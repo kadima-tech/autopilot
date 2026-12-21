@@ -1,62 +1,97 @@
 # Worker lease model (TLA+)
 
 A TLC-checked model of one workstream run's lease, between the control
-plane's `leases` table and the workers that run it. It is a hand-run pilot:
-nothing in CI runs it, and a failing or stale check blocks no ticket and no
-merge. What it found and whether to build on it:
-[`docs/research/worker-lease-tla-pilot.md`](../../docs/research/worker-lease-tla-pilot.md).
+plane's `leases` table and the workers that run it. CI runs every check below
+on each pull request (`Formal models`, [`../README.md`](../README.md)). What
+the pilot found: [`docs/research/worker-lease-tla-pilot.md`](../../docs/research/worker-lease-tla-pilot.md).
 How an agent rechecks it after a change: [`skills/verify-worker-lease`](../../skills/verify-worker-lease/SKILL.md).
 
 ## Run it by hand
 
-You need Java 11 or later and `tla2tools.jar`. The pilot used a Temurin 21 JRE
-and the jar from the TLA+ `v1.8.0` release, which reports itself as
-`TLC2 Version 2026.12.06.053005 (rev: ee917f6)` (sha256
-`28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b`). Install
-both outside the checkout, for example in `$AUTOPILOT_TOOLCHAIN_HOME`:
+Install Java 11 or later and the pinned `tla2tools.jar` as
+[`../README.md`](../README.md) says, then, from the repository root:
 
 ```sh
-cd "$AUTOPILOT_TOOLCHAIN_HOME" && mkdir -p tla jdk
-curl -fsSL -o tla/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-curl -fsSL https://api.adoptium.net/v3/binary/latest/21/ga/mac/aarch64/jre/hotspot/normal/eclipse | tar xz -C jdk
-```
-
-Then, from the repository root:
-
-```sh
-JAVA=$AUTOPILOT_TOOLCHAIN_HOME/jdk/jdk-21*/Contents/Home/bin/java \
-TLA2TOOLS=$AUTOPILOT_TOOLCHAIN_HOME/tla/tla2tools.jar \
-verification/leases/check.sh            # every check, about 2.5 minutes on 16 cores
+verification/leases/check.sh            # every check
 verification/leases/check.sh fixed      # one check
+verification/leases/check.sh --list     # the checks and what each must give
 ```
 
-Each line says whether the check passed or which rule broke, and in how many
-steps. TLC's full output, with the counterexample, is in
+Each line says whether the check gave what it must and which rule broke, and
+in how many steps. TLC's full output, with the counterexample, is in
 `verification/leases/out/<check>.out` (git-ignored). TLC searches breadth
 first and stops at the first broken rule, so the trace is a shortest one.
-The traces from the pilot run are in [`traces/`](traces).
+The pilot's traces are in [`traces/`](traces), with the trace of
+`finding-double-interrupt` from the split interruption.
 
 ## The checks
 
-The model has two switches for the fixes of the findings
-(`FixKeyByLease`, made in #931 and so on in today's code; `FixRecoverFinished`, proposed) and one for a past bug put back
-(`Mutation`). The past bugs run on the *fixed* model, so the rule a mutation
-breaks is broken by that mutation alone.
+The model has three switches for the fixes of the findings
+(`FixKeyByLease`, made in #931; `FixRecoverFinished`, made in #930;
+`FixInterruptOnce`, proposed below) and one for a past bug put back
+(`Mutation`). `fixed` is today's code with the proposed fix; the past bugs run
+on it, so the rule a mutation breaks is broken by that mutation alone.
+Results with TLC `2026.12.16` (the pinned jar), 14 cores, worker symmetry:
 
-| Check | What it is | Pilot result |
+| Check | What it is | Result |
 |---|---|---|
-| `fixed` | Today's code (both fixes made) | pass: 25,036,528 states, 47 steps deep, 65 s |
-| `as-is` | The code before #931 and #930 | breaks `CompletedRunNotRerun` in 6 steps |
-| `finding-rerun-after-restart` | `recover` before #930, fixed worker | breaks `CompletedRunNotRerun` in 6 steps |
-| `finding-stale-cancels-new-turn` | The worker before #931 (turns keyed by run), fixed `recover` | breaks `PlatformNeverEndsARun` in 14 steps |
-| `finding-adopt-by-run-id` | The worker before #931 (hello lists run ids), fixed `recover` | breaks `HeldLeaseIsRunning` in 9 steps |
+| `fixed` | Today's code with `FixInterruptOnce` | pass: 48,129,712 states, 56 steps deep, 342 s |
+| `finding-double-interrupt` | Today's code | breaks `OneActiveLease` in 14 steps |
+| `as-is` | The code before #930 | breaks `CompletedRunNotRerun` in 9 steps |
+| `finding-rerun-after-restart` | `recover` before #930 | breaks `CompletedRunNotRerun` in 9 steps |
+| `finding-stale-cancels-new-turn` | The worker before #931 (turns keyed by run) | breaks `PlatformNeverEndsARun` in 17 steps |
+| `finding-adopt-by-run-id` | The worker before #931 (hello lists run ids) | breaks `HeldLeaseIsRunning` in 12 steps |
 | `M1_disconnect_expires` | 64c55b9f put back | breaks `PlatformNeverEndsARun` in 3 steps |
 | `M2_adopt_any` | 6d7de538 put back | breaks `HeldLeaseIsRunning` in 4 steps |
+| `M2_adopt_any-restart` | the same, `ReconnectKeepsOnlyOwnLease` only | breaks it in 4 steps (grant, restart, hello) |
 | `M3_complete_two_steps` | b1e15ea2 (completion) put back | breaks `HeldLeaseIsRunning` in 5 steps |
-| `M3_complete_two_steps-rerun` | the same, `CompletedRunNotRerun` only | breaks it in 7 steps |
-| `M3b_expire_no_held_guard` | b1e15ea2 (expiry guard) put back | pass: **not caught** |
-| `M4_shutdown_cancels` | 7b6b7085 put back | breaks `NoWorkLost` in 4 steps |
-| `S_fence_ignores_epoch` | sanity: the fence ignores the epoch | breaks `StaleWritesRejected` in 9 steps |
+| `M3_complete_two_steps-rerun` | the same, `CompletedRunNotRerun` only | breaks it in 9 steps |
+| `M3b_expire_no_held_guard` | b1e15ea2 (expiry guard) put back | pass: **not caught** (48,129,712 states, as `fixed`: the unguarded branch is never reached) |
+| `M4_shutdown_cancels` | 7b6b7085 put back | breaks `NoWorkLost` in 5 steps |
+| `S_fence_ignores_epoch` | sanity: the fence ignores the epoch | breaks `StaleWritesRejected` in 12 steps |
+
+Splitting the interruption made the older checks' traces longer (an
+interruption now takes steps of its own) but changed no verdict.
+
+## Finding: two interruptions of one lease lease the run twice
+
+`finding-double-interrupt`, trace in
+[`traces/finding-double-interrupt.txt`](traces/finding-double-interrupt.txt).
+In the code's words, with the trace's state numbers:
+
+1. (2) w1 is granted lease 1 of run R; (3) its socket drops; (4) lease 1
+   lapses (`expires_at <= now()`) before the expiry loop next runs.
+2. (5) w1 reconnects. Its hello's `adopt` reads lease 1 as active and
+   lapsed, and calls `interrupt_lease(R)`.
+3. (6) Meanwhile the expiry loop's `expire` marks lease 1 expired, finds no
+   other active lease of R and R not finished, and also calls
+   `interrupt_lease(R)`. Two interruptions of the same lease are in flight.
+4. (7, 8, 11) adopt's interruption runs: nothing left to expire,
+   `record_run_interruption`, then `run.interrupted`, which the projector
+   turns into `recovering`.
+5. (12) Dispatch re-leases R: lease 2 to w1, `run.leased`, R is `leased`.
+6. (9, 10, 13) The expiry loop's interruption reaches its own
+   `run.interrupted`. The projector sets R to `recovering` whatever its
+   status, so a run with an active lease is queued again.
+7. (14) Dispatch leases R again: lease 3 to w2. Leases 2 and 3 are both
+   active, and two workers run R on one branch.
+
+Each step was checked against the code (`lease_fence.rs` `adopt`, `expire`,
+`interrupt_lease`, `note_interruption`; `projector.rs` on `run.interrupted`;
+`workstream_grant.rs` `claim_candidate` and the lease insert, which takes
+`epoch = max + 1` and does not look for an active lease). It has not been
+reproduced on a running server. The window is a lease lapsing shortly before
+the expiry loop runs, and dispatch re-leasing between the two
+`run.interrupted` appends.
+
+Proposed fix, `FixInterruptOnce`: only the caller whose update moved the
+lease out of `active` goes on to interrupt the run. `expire` already makes
+that update; `adopt` would expire the lease it saw by id and stop when no row
+changed; `recover` sees no active lease and goes on as today. With it,
+`fixed` passes, including a control-plane crash between any two statements
+of an interruption: `recover` closes each of those gaps. Refusing
+`run.interrupted` for a run that has an active lease (checked under
+`lock_workstream`) would close it too.
 
 ## The rules
 
@@ -67,7 +102,8 @@ breaks is broken by that mutation alone.
 | `CompletedRunNotRerun` | Once the control plane has taken a run's completion, the run is never queued or leased again. |
 | `PlatformNeverEndsARun` | A run is never stalled or cancelled by anything but the user, and never failed unless its harness failed. |
 | `NoWorkLost` | A turn that ends, rather than dying with its process, has pushed its work to the branch. |
-| `HeldLeaseIsRunning` | A live lease on a connected worker is one that worker process is running, about to receive, or has just completed. |
+| `ReconnectKeepsOnlyOwnLease` | A restarted worker never keeps its previous process's lease ([`../LeaseHolder.tla`](../LeaseHolder.tla)). |
+| `HeldLeaseIsRunning` | A live lease on a connected worker, once its hello's adopt has run, is one that worker process is running, about to receive, or has just completed. |
 
 ## What it covers
 
@@ -80,9 +116,10 @@ turns by lease, merged with main):
 | `Grant` | `apps/server/src/domain/workstream_grant.rs` (`claim_candidate`, the `insert into leases` with `epoch = max + 1`), `dispatch.rs` (a slot counts active leases) |
 | `ServerTakesMessage` | `apps/server/src/domain/worker_hub.rs` (`fenced`, `run_message`), `lease_fence.rs` (`fence_lease`, `fence_lease_ending`) |
 | `FinishRun` | `worker_hub.rs` `complete_run` → `run_completion.rs` `complete_run` (its run row and end event, after the capture step) |
-| `Lapse`, `Expire` | `lease_fence.rs` `expire` (with the `held` guard), `interrupt_lease` |
-| `ServerRestart` | `worker_hub.rs` `recover_leases` → `lease_fence.rs` `recover`; a taken completion (stored on its lease by `fence_lease_ending`) is finished again, not requeued (`FixRecoverFinished`, #930) |
-| `Connect` | `lease_fence.rs` `adopt` (incarnation, `activeLeases`, lapsed) |
+| `Lapse`, `Expire` | `lease_fence.rs` `expire` (its update, then the `held` guard); the loop in `worker_hub.rs` `run_expiry` awaits each interruption |
+| `InterruptStep` | `lease_fence.rs` `interrupt_lease`, one committed statement per step: expire the run's active leases, `record_run_interruption` (reads the recoveries), `run.interrupted` (the projector's `recovering`), then `park_run` or the requeue update (only `runtime_id`, not modelled). Confirmed at `c20f046c`. |
+| `ServerRestart` | `worker_hub.rs` `recover_leases` → `lease_fence.rs` `recover`; a taken completion (stored on its lease by `fence_lease_ending`) is finished again, not requeued (`FixRecoverFinished`, #930); interruptions in progress are lost wherever they stopped |
+| `Connect` | `worker_hub.rs` hello (the worker is live before adopt runs) → `lease_fence.rs` `adopt` (incarnation, `activeLeases`, lapsed), which starts an interruption |
 | `Disconnect` | `worker_hub.rs` socket close (workstream leases left to the TTL); `lease.rs` `LeaseSink::send` dropping messages |
 | `WorkerTakesLease` | `apps/worker/src/control.rs` `"lease"` → `handle_lease` (`shared.active.insert(lease_id, …)`) |
 | `WorkerHearsStale` | `control.rs` `"error"` (the error carries the refused `leaseId`; only that lease's turn is cancelled) |
@@ -98,9 +135,16 @@ the steps within those bounds.
 ## Assumptions and what it leaves out
 
 - **Atomic steps.** Each SQL statement is one step, and so are the few that
-  run together with nothing in between that the model cares about:
-  `interrupt_lease` (expire the leases, record the interruption, requeue or
-  park) and `recover` at boot are single steps here.
+  run together with nothing in between that the model cares about.
+  `interrupt_lease` is not one of them: its statements are separate steps
+  (`InterruptStep`) that other steps and a control-plane restart interleave.
+  Still single steps here: `recover`'s scan at boot (no worker is let in
+  until it finishes), `adopt`'s read and decision, and the grant (its epoch
+  read, lease insert and `run.leased`; one claim per run at a time, by
+  `IN_FLIGHT`).
+- **Callers.** Each caller (the expiry loop, `recover`, each worker's hello)
+  runs one interruption at a time, and a worker's second hello waits for its
+  first one's adopt.
 - **Time.** There are no clocks. A lease "lapses" only while nobody renews it:
   its socket is down, its process restarted, or its turn is gone and no
   lease or `complete` for it is in flight. A lapse while the worker is

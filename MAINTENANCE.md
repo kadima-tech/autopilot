@@ -24,6 +24,19 @@ texture; when the pinned version has it, replace `harness/layer.rs` with it and
 delete the layer subclass. Re-check the pinned macOS helper crates (`objc`,
 `core-graphics`, `image`, `raw-window-handle`) against what `gpui` links.
 
+## Bumping the TLA+ tools
+
+The formal models (`verification/`, the `Formal models` CI check) run on the
+`tla2tools.jar` pinned by version and sha256 in
+`verification/install-tools.sh`. A release tag's jar can be re-uploaded: the
+`v1.8.0` jar the lease pilot used (TLC `2026.12.06`) was replaced on
+2026-12-16 by TLC `2026.12.16` under the same tag, so the digest is what pins
+it. To bump, set both lines from `gh release view <tag> -R tlaplus/tlaplus
+--json assets` (the asset's `digest`), run `pnpm formal` locally, and compare
+every line with the models' READMEs: a different state count is fine, a
+`DRIFT` or `ERROR` is not. The CI cache keys on the script, so the next run
+downloads the new jar and reruns every check.
+
 ## Recurring patterns
 
 ### Moving a legacy table into a shared store at boot

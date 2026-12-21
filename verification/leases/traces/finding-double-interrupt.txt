@@ -1,0 +1,395 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Error: Invariant OneActiveLease is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 0 @@ w2 :> 0)
+/\ lease = << [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "queued"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "idle", e |-> 0] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "idle", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 2: <Grant(w1) line 148, col 5 to line 161, col 70 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 0 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "active", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<[e |-> 1, k |-> "lease"]>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "idle", e |-> 0] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "idle", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 3: <Disconnect(w1) line 311, col 5 to line 321, col 119 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "down" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "active", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "idle", e |-> 0] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "idle", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 4: <Lapse(1) line 216, col 5 to line 227, col 82 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "down" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "active", lapsed |-> TRUE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "idle", e |-> 0] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "idle", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 5: <Connect(w1) line 332, col 5 to line 355, col 109 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "active", lapsed |-> TRUE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "expire_leases", e |-> 1] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "idle", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 6: <Expire(1) line 233, col 5 to line 241, col 76 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "expire_leases", e |-> 1] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "expire_leases", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 7: <InterruptStep(w1) line 253, col 5 to line 279, col 71 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "checkpoint", e |-> 1] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "expire_leases", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 8: <InterruptStep(w1) line 253, col 5 to line 279, col 71 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "note_requeue", e |-> 1] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "expire_leases", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 9: <InterruptStep("expire") line 253, col 5 to line 279, col 71 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "note_requeue", e |-> 1] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "checkpoint", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 10: <InterruptStep("expire") line 253, col 5 to line 279, col 71 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "note_requeue", e |-> 1] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "note_requeue", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 11: <InterruptStep(w1) line 253, col 5 to line 279, col 71 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<>> @@ w2 :> <<>>)
+/\ run = "recovering"
+/\ recoveries = 0
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "idle", e |-> 0] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "note_requeue", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 12: <Grant(w1) line 148, col 5 to line 161, col 70 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 1, rt |-> w1, st |-> "active", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<[e |-> 2, k |-> "lease"]>> @@ w2 :> <<>>)
+/\ run = "leased"
+/\ recoveries = 1
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "idle", e |-> 0] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "note_requeue", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 13: <InterruptStep("expire") line 253, col 5 to line 279, col 71 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 1, rt |-> w1, st |-> "active", lapsed |-> FALSE],
+   [inc |-> 0, rt |-> "none", st |-> "none", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<[e |-> 2, k |-> "lease"]>> @@ w2 :> <<>>)
+/\ run = "recovering"
+/\ recoveries = 1
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "idle", e |-> 0] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "idle", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+
+State 14: <Grant(w2) line 148, col 5 to line 161, col 70 of module WorkerLease>
+/\ cancelled = (w1 :> {} @@ w2 :> {})
+/\ active = (w1 :> {} @@ w2 :> {})
+/\ finishing = [e |-> 0, res |-> "none"]
+/\ harnessFailed = FALSE
+/\ tasks = (w1 :> {} @@ w2 :> {})
+/\ conn = (w1 :> "up" @@ w2 :> "up")
+/\ accepted = [e |-> 0, res |-> "none"]
+/\ stopping = (w1 :> FALSE @@ w2 :> FALSE)
+/\ drops = (w1 :> 1 @@ w2 :> 0)
+/\ lease = << [inc |-> 1, rt |-> w1, st |-> "expired", lapsed |-> TRUE],
+   [inc |-> 1, rt |-> w1, st |-> "active", lapsed |-> FALSE],
+   [inc |-> 1, rt |-> w2, st |-> "active", lapsed |-> FALSE] >>
+/\ toServer = (w1 :> <<>> @@ w2 :> <<>>)
+/\ pushed = {}
+/\ wRestarts = (w1 :> 0 @@ w2 :> 0)
+/\ inc = (w1 :> 1 @@ w2 :> 1)
+/\ toWorker = (w1 :> <<[e |-> 2, k |-> "lease"]>> @@ w2 :> <<[e |-> 3, k |-> "lease"]>>)
+/\ run = "leased"
+/\ recoveries = 2
+/\ staleApplied = FALSE
+/\ intr = ( w1 :> [pc |-> "idle", e |-> 0] @@
+  w2 :> [pc |-> "idle", e |-> 0] @@
+  "expire" :> [pc |-> "idle", e |-> 0] @@
+  "recover" :> [pc |-> "idle", e |-> 0] )
+/\ sRestarts = 0
+/\ ended = {}
+

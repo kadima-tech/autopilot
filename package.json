@@ -27,7 +27,8 @@
     "harnesses": "cargo run -q -p autopilot-worker -- harnesses",
     "contracts:docs": "cargo run -q -p autopilot-contracts --features docs --bin contracts-docs",
     "docs:generate": "pnpm contracts:docs && pnpm --filter @autopilot/dev-portal generate",
-    "docs:check": "pnpm --filter @autopilot/dev-portal check"
+    "docs:check": "pnpm --filter @autopilot/dev-portal check",
+    "formal": "node verification/models.mjs check"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

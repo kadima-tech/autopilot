@@ -1,0 +1,97 @@
+name: Formal models
+
+# Runs TLC on every model registered in verification/models.json: each
+# exhaustive check must pass and each mutation must break the rule it names
+# (verification/README.md). The `Formal models` job is the one to require.
+#
+# TLC's answer depends only on verification/ and the pinned tla2tools.jar, so a
+# shard that passed is remembered under the hash of those files: a change that
+# leaves them alone gets the remembered result in seconds, and a change to a
+# model, a check, the runner or the pin runs TLC again. Running the workflow by
+# hand ignores what was remembered.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: matrix
+        run: echo "matrix=$(node verification/models.mjs matrix)" >>"$GITHUB_OUTPUT"
+
+  check:
+    needs: plan
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      AUTOPILOT_TOOLCHAIN_HOME: ${{ github.workspace }}/.toolchain
+      JAVA_OPTS: -Xmx10g
+      CHECK: ${{ matrix.check }}
+      NAMES: ${{ matrix.names }}
+      LABEL: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "passed=formal-passed-${{ hashFiles('verification/**', '.github/workflows/formal.yml') }}-$(printf '%s' "$LABEL" | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
+      - id: passed
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@v4
+        with:
+          path: .formal-passed
+          key: ${{ steps.key.outputs.passed }}
+          lookup-only: true
+      - if: steps.passed.outputs.cache-hit == 'true'
+        run: echo "These checks passed before with these exact models and tools; TLC is not run again."
+      - if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .toolchain/tla
+          key: tla2tools-${{ hashFiles('verification/install-tools.sh') }}
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: verification/install-tools.sh
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: sh -c "$CHECK $NAMES"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tlc-output-${{ strategy.job-index }}
+          path: verification/*/out/*.out
+          retention-days: 14
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: mkdir -p .formal-passed && printf '%s\n' "$LABEL" >.formal-passed/label
+      - if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .formal-passed
+          key: ${{ steps.key.outputs.passed }}
+
+  formal:
+    name: Formal models
+    needs: [plan, check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - if: needs.plan.result != 'success' || needs.check.result != 'success'
+        run: |
+          echo "plan: ${{ needs.plan.result }}, checks: ${{ needs.check.result }}"
+          exit 1
+      - run: echo "Every model's checks gave what they must."

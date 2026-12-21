@@ -1,30 +1,108 @@
 # Formal models
 
 A repository registers its formal (TLA+) models in
-[`models.json`](models.json). The `autopilot.formal-verification` plugin
-([`plugins/formal-verification`](../plugins/formal-verification/plugin.json))
-keeps them honest after each engineering run. It only warns: nothing here is
-a CI gate and no result blocks a ticket or a merge. A project with no
-`models.json` costs nothing.
+[`models.json`](models.json). Two things keep them honest:
+
+- **CI** ([`.github/workflows/formal.yml`](../.github/workflows/formal.yml),
+  the `Formal models` check) runs every registered model on every pull request
+  and on main: each exhaustive check must pass and each broken variant must
+  break the rule it names. A model that no longer catches its mutations fails
+  the build like a broken one does.
+- The `autopilot.formal-verification` plugin
+  ([`plugins/formal-verification`](../plugins/formal-verification/plugin.json))
+  runs after each engineering run and warns when covered code changed without
+  the model (`stale`). That is a warning, not a gate: TLC cannot see the code,
+  so only a person or an agent can say the model still describes it.
+
+| Model | What it is |
+|---|---|
+| [`leases/`](leases/README.md) | Worker leasing as the code does it today: grant, fence, expiry, adopt, recover, interruption. |
+| [`runs/`](runs/README.md) | One run's lifecycle in the target design: approval, lease, push, PR, VMs, recovery. |
+| [`LeaseHolder.tla`](LeaseHolder.tla) | The reconnect rule every kind of lease holder keeps (below). |
+
+## Run them locally
+
+You need Java 11 or later (any JRE; CI uses Temurin 21) and the pinned
+`tla2tools.jar`:
+
+```sh
+export AUTOPILOT_TOOLCHAIN_HOME=~/.autopilot-toolchain   # anywhere outside the checkout
+verification/install-tools.sh                           # downloads and checks the pinned jar
+pnpm formal                                             # every model, every check
+pnpm formal run-lifecycle                               # one model, by id
+verification/leases/check.sh fixed M2_adopt_any         # some checks of one model
+verification/runs/check.sh --list                       # a model's checks and what each must give
+```
+
+`JAVA` names the java binary (default: `java` on the path) and `TLA2TOOLS`
+the jar, if it is not in `$AUTOPILOT_TOOLCHAIN_HOME/tla`. Each line of output
+starts with `ok`, `DRIFT` (the check gave something else than it must) or
+`ERROR` (TLC did not finish); TLC's full output and counterexample are in
+`<model>/out/<check>.out`. The exhaustive lease check (`fixed`) explores tens
+of millions of states: minutes on a laptop, longer on a CI runner.
+
+## How CI runs them
+
+`node verification/models.mjs matrix` splits each model into jobs: one per
+exhaustive check (`pass`) and one for all its broken variants, so the wall
+time is the slowest exhaustive check. TLC's answer depends only on
+`verification/` and the pinned jar, so a job that passed is remembered under
+the hash of those files and the workflow: a pull request that changes neither
+gets the remembered result in seconds, and any change to a model, a check,
+[`tlc.sh`](tlc.sh) or the pin runs TLC again. Running the workflow by hand
+(`workflow_dispatch`) ignores what was remembered.
+
+On a failure, the job uploads `verification/*/out/*.out` as the
+`tlc-output-*` artifact: the counterexample is there.
+
+Making it required is a branch protection setting on `main`: require the
+status check **`Formal models`** (the job that waits for all the others; the
+per-check jobs' names change with the models, so do not require those).
+
+## Rules every lease holder keeps
+
+A worker process holds leases today; a device session and a VM will. Whatever
+holds a lease must, when it comes back (a reconnect, a restart, a resumed
+session), keep the lease only if it is the same incarnation the lease was
+granted to, the check `lease_fence::adopt` makes on a worker's hello. A
+restarted process never carries on under its previous process's lease; that
+lease is interrupted. The run lifecycle model's first draft let a restarted
+worker reconnect while its old process's lease was still live, and TLC broke
+`LiveLeaseIsHeld` in four steps (grant, crash, restart, reconnect).
+
+[`LeaseHolder.tla`](LeaseHolder.tla) states the rule once, as
+`AdoptsOnlyItsOwnLease`. A model with lease holders:
+
+1. `EXTENDS LeaseHolder` and checks, as an invariant, the rule over its live
+   leases (`ReconnectKeepsOnlyOwnLease` in both models here);
+2. records on each lease the incarnation it was granted to, and gives the
+   holder a new incarnation on every restart;
+3. has a broken variant that keeps any lease on reconnect and must break the
+   rule (`M2_adopt_any-restart` in `leases/`, `adopt_any` in `runs/`).
+
+A new holder kind in the code is added to a model this way before its code
+merges.
 
 ## Register a model
 
-Add an entry to `models.json` (version 1):
+Put it in its own directory with a `check.sh` that sources
+[`tlc.sh`](tlc.sh) (see [`runs/check.sh`](runs/check.sh)), a README that states
+its rules, coverage and assumptions, and `out/` in its `.gitignore`. Every
+rule needs at least one broken variant that breaks it. Then add an entry to
+`models.json` (version 1); CI picks it up from there.
 
 | Field | Meaning |
 |---|---|
 | `id`, `title` | Lowercase id (letters, digits, dashes) and a name. |
 | `kind` | `tla+` (the default). |
-| `covers` | Globs of the code the model describes. A change to one triggers the check. |
-| `files` | Globs of the model's own files (spec, check script, README). Editing them counts as updating the model. |
-| `check` | Command run from the repository root. For TLA+ it prints `ok`/`DRIFT`/`ERROR` lines, one per check, and `summary:`; see `leases/check.sh`. |
+| `covers` | Globs of the code the model describes. A change to one triggers the plugin's check. |
+| `files` | Globs of the model's own files (spec, check script, README, the shared `tlc.sh` and `LeaseHolder.tla`). Editing them counts as updating the model. |
+| `check` | Command run from the repository root. It prints `ok`/`DRIFT`/`ERROR` lines, one per check, and `summary:`, and lists its checks with `--list`; `tlc.sh` does all three. |
 | `setup` | What the check needs installed, in words. |
 | `assumptions` | The file that states what the model assumes; re-checked against every change to the covered paths. |
 | `pin` | The commit the model was last confirmed against. Move it, in the same change as the code, when you confirm the model still matches. |
 
-Worker leasing ([`leases/`](leases/README.md)) is the first registration.
-
-## What a run reports
+## What the plugin reports
 
 Add the project workflow node `autopilot.formal-verification/after-run`
 (Engineering's `pr.opened` and `pr.updated` link to it). After a change

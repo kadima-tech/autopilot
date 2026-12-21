@@ -18,10 +18,12 @@
 (*                               event, written after a slow capture step  *)
 (*                                                                         *)
 (* One run, a few workers. Each step below is one statement or one         *)
-(* uninterrupted piece of code there. Time is abstract: a lease "lapses"   *)
-(* (expires_at <= now()) only while nobody renews it.                      *)
+(* uninterrupted piece of code there. interrupt_lease is several commits,  *)
+(* so it is a small program (`intr`) that other steps and a crash can      *)
+(* interleave. Time is abstract: a lease "lapses" (expires_at <= now())    *)
+(* only while nobody renews it.                                            *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, TLC, LeaseHolder
 
 CONSTANTS
     Workers,            \* the runtimes (computers)
@@ -31,7 +33,8 @@ CONSTANTS
     MaxDisconnects,     \* bound on dropped sockets, per worker
     Mutation,           \* "none" or a past bug put back (see README.md)
     FixKeyByLease,      \* TRUE: the worker keys its turns by lease (today's code, #931); FALSE: by run, as before
-    FixRecoverFinished  \* TRUE: recover finishes a run whose completion was taken (proposed fix)
+    FixRecoverFinished, \* TRUE: recover finishes a run whose completion was taken (today's code, #930)
+    FixInterruptOnce    \* TRUE: only the caller that moved the lease out of active interrupts the run (proposed fix)
 
 Mutations == {"none",
               "M1_disconnect_expires",   \* 64c55b9f: a dropped socket stalled its runs
@@ -42,7 +45,7 @@ Mutations == {"none",
               "S_fence_ignores_epoch"}   \* sanity: the fence does not compare the epoch
 
 ASSUME Mutation \in Mutations
-ASSUME FixKeyByLease \in BOOLEAN /\ FixRecoverFinished \in BOOLEAN
+ASSUME FixKeyByLease \in BOOLEAN /\ FixRecoverFinished \in BOOLEAN /\ FixInterruptOnce \in BOOLEAN
 
 Epochs == 1..(MaxRecoveries + 1)
 NoEpoch == 0
@@ -55,6 +58,7 @@ VARIABLES
     run,         \* the run's status: queued, leased, recovering, parked, stalled, completed, failed, cancelled
     recoveries,  \* run_checkpoints.recoveries
     finishing,   \* the spawned complete_run task (memory; a restart loses it)
+    intr,        \* each caller's interrupt_lease in progress (memory; a restart loses it)
     \* --- the workers ---
     inc,         \* the worker process's incarnation
     conn,        \* the worker's socket: "up" or "down"
@@ -74,7 +78,7 @@ VARIABLES
     harnessFailed,
     staleApplied
 
-server == <<lease, run, recoveries, finishing>>
+server == <<lease, run, recoveries, finishing, intr>>
 worker == <<inc, conn, stopping, tasks, cancelled, active>>
 net == <<toServer, toWorker>>
 bounds == <<wRestarts, sRestarts, drops>>
@@ -82,6 +86,13 @@ ghosts == <<accepted, pushed, ended, harnessFailed, staleApplied>>
 vars == <<server, worker, net, bounds, ghosts>>
 
 NoLease == [rt |-> "none", inc |-> 0, st |-> "none", lapsed |-> FALSE]
+
+(* Who calls interrupt_lease: the expiry loop, recover at boot, and the    *)
+(* adopt of each worker's hello. Each runs one interruption at a time.     *)
+Interrupters == {"expire", "recover"} \cup Workers
+Idle == [pc |-> "idle", e |-> NoEpoch]
+Steps == {"idle", "expire_leases", "checkpoint", "note_requeue", "note_park", "park"}
+
 NoFinish == [e |-> NoEpoch, res |-> "none"]
 
 Hb(e) == [k |-> "heartbeat", e |-> e, res |-> "none"]
@@ -94,6 +105,7 @@ Init ==
     /\ run = "queued"
     /\ recoveries = 0
     /\ finishing = NoFinish
+    /\ intr = [i \in Interrupters |-> Idle]
     /\ inc = [w \in Workers |-> 1]
     /\ conn = [w \in Workers |-> "up"]
     /\ stopping = [w \in Workers |-> FALSE]
@@ -115,10 +127,16 @@ ActiveLeases == {e \in Epochs : lease[e].st = "active"}
 Granted == {e \in Epochs : lease[e].st /= "none"}
 NextEpoch == IF Granted = {} THEN 1 ELSE (CHOOSE m \in Granted : \A e \in Granted : e <= m) + 1
 
-(* interrupt_lease: every active lease of the run is expired, then the run *)
-(* is requeued (recovering) or, past MAX_RUN_RECOVERIES, parked.            *)
 InterruptedLeases == [e \in Epochs |-> IF lease[e].st = "active" THEN [lease[e] EXCEPT !.st = "expired"] ELSE lease[e]]
-InterruptedRun == IF recoveries < MaxRecoveries THEN "recovering" ELSE "parked"
+Interrupting == {i \in Interrupters : intr[i] /= Idle}
+
+(* A caller decides to interrupt the run, having seen lease e (NoEpoch: it *)
+(* already expired the lease itself, or saw none). FixInterruptOnce: adopt *)
+(* expires that one lease and stops if it was no longer active; expire and *)
+(* recover go straight on.                                                 *)
+StartInterrupt(i, e) ==
+    intr' = [intr EXCEPT ![i] = [pc |-> IF FixInterruptOnce /\ e = NoEpoch THEN "checkpoint" ELSE "expire_leases", e |-> e]]
+Goto(i, pc) == intr' = [intr EXCEPT ![i] = IF pc = "idle" THEN Idle ELSE [@ EXCEPT !.pc = pc]]
 
 -----------------------------------------------------------------------------
 (* The control plane *)
@@ -140,7 +158,7 @@ Grant(w) ==
             /\ recoveries' = IF run = "recovering" THEN recoveries + 1 ELSE recoveries
             /\ run' = "leased"
             /\ toWorker' = [toWorker EXCEPT ![w] = Append(@, LeaseMsg(e))]
-    /\ UNCHANGED <<finishing, worker, toServer, bounds, ghosts>>
+    /\ UNCHANGED <<finishing, intr, worker, toServer, bounds, ghosts>>
 
 (* fence_lease: id, run, epoch and runtime match, the row is active and    *)
 (* unexpired. The model keys leases by epoch, so the epoch is the id.      *)
@@ -153,6 +171,7 @@ FenceTarget(w, e) ==
 (* worker_hub::fenced / run_message, one frame from a worker's socket.     *)
 ServerTakesMessage(w) ==
     /\ conn[w] = "up"
+    /\ intr[w] = Idle
     /\ toServer[w] /= <<>>
     /\ LET m == Head(toServer[w])
            target == FenceTarget(w, m.e)
@@ -176,7 +195,7 @@ ServerTakesMessage(w) ==
                     /\ UNCHANGED <<run, recoveries>>
             /\ UNCHANGED toWorker
     /\ toServer' = [toServer EXCEPT ![w] = Tail(@)]
-    /\ UNCHANGED <<worker, bounds, pushed, ended, harnessFailed>>
+    /\ UNCHANGED <<intr, worker, bounds, pushed, ended, harnessFailed>>
 
 (* run_completion::complete_run, after integrate_pushed and the capture    *)
 (* step: the run row and its run.completed / run.failed / run.cancelled.   *)
@@ -187,7 +206,7 @@ FinishRun ==
                 THEN [lease EXCEPT ![finishing.e].st = "completed"]
                 ELSE lease
     /\ finishing' = NoFinish
-    /\ UNCHANGED <<recoveries, worker, net, bounds, ghosts>>
+    /\ UNCHANGED <<recoveries, intr, worker, net, bounds, ghosts>>
 
 (* Time passes for a lease nobody renews: its holder's socket is down,     *)
 (* its turn is gone, or the process that held it restarted.                *)
@@ -205,26 +224,65 @@ Lapse(e) ==
           /\ ~InFlight(toWorker[w], LeaseMsg(e))
           /\ ~\E res \in Results : InFlight(toServer[w], Complete(e, res))
     /\ lease' = [lease EXCEPT ![e].lapsed = TRUE]
-    /\ UNCHANGED <<run, recoveries, finishing, worker, net, bounds, ghosts>>
+    /\ UNCHANGED <<run, recoveries, finishing, intr, worker, net, bounds, ghosts>>
 
 (* lease_fence::expire: the lapsed row is expired; unless a newer lease of *)
 (* the run is active ("held"), or the run finished, the run is interrupted.*)
+(* The loop awaits each interruption before it expires again.             *)
 Expire(e) ==
     /\ lease[e].st = "active"
     /\ lease[e].lapsed
-    /\ LET expired == [lease EXCEPT ![e].st = "expired"]
-           held == \E f \in Epochs : expired[f].st = "active"
+    /\ intr["expire"] = Idle
+    /\ lease' = [lease EXCEPT ![e].st = "expired"]
+    /\ LET held == \E f \in Epochs : lease'[f].st = "active"
        IN IF (Mutation = "M3b_expire_no_held_guard" \/ ~held) /\ run \notin Finished
-          THEN /\ lease' = [f \in Epochs |-> IF expired[f].st = "active" THEN [expired[f] EXCEPT !.st = "expired"] ELSE expired[f]]
-               /\ run' = InterruptedRun
-          ELSE /\ lease' = expired
-               /\ UNCHANGED run
+          THEN StartInterrupt("expire", NoEpoch)
+          ELSE UNCHANGED intr
+    /\ UNCHANGED <<run, recoveries, finishing, worker, net, bounds, ghosts>>
+
+(* interrupt_lease, one committed statement per step:                      *)
+(*   expire_leases  update leases set status = 'expired' (every active     *)
+(*                  lease of the run, not only the one the caller saw)     *)
+(*   checkpoint     record_run_interruption; recoverable is read here      *)
+(*   note_*         append run.interrupted: the projector sets the run     *)
+(*                  to recovering, whatever its status                     *)
+(*   park           park_run (one transaction): run.stalled unless the run *)
+(*                  finished. The requeue update only clears runtime_id,   *)
+(*                  which the model does not track.                        *)
+InterruptStep(i) ==
+    /\ intr[i] /= Idle
+    /\ LET e == intr[i].e IN
+       CASE intr[i].pc = "expire_leases" /\ FixInterruptOnce ->
+              IF lease[e].st = "active"
+              THEN /\ lease' = [lease EXCEPT ![e].st = "expired"]
+                   /\ Goto(i, "checkpoint")
+              ELSE /\ Goto(i, "idle")
+                   /\ UNCHANGED lease
+         [] intr[i].pc = "expire_leases" ->
+              /\ lease' = InterruptedLeases
+              /\ Goto(i, "checkpoint")
+         [] intr[i].pc = "checkpoint" ->
+              /\ Goto(i, IF recoveries < MaxRecoveries THEN "note_requeue" ELSE "note_park")
+              /\ UNCHANGED lease
+         [] intr[i].pc = "note_requeue" ->
+              /\ Goto(i, "idle")
+              /\ UNCHANGED lease
+         [] intr[i].pc = "note_park" ->
+              /\ Goto(i, "park")
+              /\ UNCHANGED lease
+         [] intr[i].pc = "park" ->
+              /\ Goto(i, "idle")
+              /\ UNCHANGED lease
+    /\ run' = CASE intr[i].pc \in {"note_requeue", "note_park"} -> "recovering"
+                 [] intr[i].pc = "park" /\ run \notin Finished -> "parked"
+                 [] OTHER -> run
     /\ UNCHANGED <<recoveries, finishing, worker, net, bounds, ghosts>>
 
-(* A control-plane restart: every socket and the completion tasks in       *)
-(* memory are gone; lease_fence::recover runs before any worker is let in. *)
-(* recover: a leased/running run with an active lease gets a fresh TTL;    *)
-(* one without is interrupted.                                             *)
+(* A control-plane restart: every socket and every task in memory (the    *)
+(* completion tasks, the interruptions in progress) is gone, wherever it   *)
+(* stopped. lease_fence::recover runs before any worker is let in: a       *)
+(* leased/running run with an active lease gets a fresh TTL; one without   *)
+(* is interrupted.                                                         *)
 ServerRestart ==
     /\ sRestarts < MaxServerRestarts
     /\ sRestarts' = sRestarts + 1
@@ -232,16 +290,15 @@ ServerRestart ==
     /\ toServer' = [w \in Workers |-> <<>>]
     /\ toWorker' = [w \in Workers |-> <<>>]
     /\ finishing' = NoFinish
-    /\ IF run /= "leased"
-       THEN UNCHANGED <<lease, run>>
-       ELSE IF ActiveLeases /= {}
-       THEN /\ lease' = [e \in Epochs |-> IF lease[e].st = "active" THEN [lease[e] EXCEPT !.lapsed = FALSE] ELSE lease[e]]
-            /\ UNCHANGED run
-       ELSE IF FixRecoverFinished /\ finishing /= NoFinish
-       THEN /\ run' = finishing.res   \* the completion that was taken is finished, not rerun
-            /\ UNCHANGED lease
-       ELSE /\ lease' = InterruptedLeases
-            /\ run' = InterruptedRun
+    /\ LET recovers == run = "leased" /\ ActiveLeases = {}
+           finishes == recovers /\ FixRecoverFinished /\ finishing /= NoFinish
+       IN /\ lease' = IF run = "leased" /\ ActiveLeases /= {}
+                      THEN [e \in Epochs |-> IF lease[e].st = "active" THEN [lease[e] EXCEPT !.lapsed = FALSE] ELSE lease[e]]
+                      ELSE lease
+          /\ run' = IF finishes THEN finishing.res ELSE run  \* a taken completion is finished, not rerun
+          /\ intr' = [i \in Interrupters |-> IF i = "recover" /\ recovers /\ ~finishes
+                                              THEN [pc |-> IF FixInterruptOnce THEN "checkpoint" ELSE "expire_leases", e |-> NoEpoch]
+                                              ELSE Idle]
     /\ UNCHANGED <<recoveries, inc, stopping, tasks, cancelled, active, wRestarts, drops, ghosts>>
 
 -----------------------------------------------------------------------------
@@ -261,18 +318,21 @@ Disconnect(w) ==
        THEN /\ lease' = [e \in Epochs |-> IF lease[e].st = "active" /\ lease[e].rt = w THEN [lease[e] EXCEPT !.st = "expired"] ELSE lease[e]]
             /\ run' = IF run = "leased" THEN "stalled" ELSE run
        ELSE UNCHANGED <<lease, run>>
-    /\ UNCHANGED <<recoveries, finishing, inc, stopping, tasks, cancelled, active, wRestarts, sRestarts, ghosts>>
+    /\ UNCHANGED <<recoveries, finishing, intr, inc, stopping, tasks, cancelled, active, wRestarts, sRestarts, ghosts>>
 
 (* hello, then lease_fence::adopt for this runtime's active leases.        *)
 (* adopt: a lease of another incarnation, of a run the worker no longer    *)
 (* lists in activeLeases (FixKeyByLease; activeRuns, by run id, before),  *)
-(* or one that lapsed while away is                                        *)
-(* interrupted; the rest are renewed. M2_adopt_any: every unexpired lease  *)
-(* is renewed                                                              *)
-(* (64c55b9f, before 6d7de538).                                            *)
+(* or one that lapsed while away starts an interruption; the rest are      *)
+(* renewed. M2_adopt_any: every unexpired lease is renewed (64c55b9f,      *)
+(* before 6d7de538). The worker is live before adopt runs, so dispatch can *)
+(* grant it a lease meanwhile; its socket's next frame waits for adopt.    *)
+(* Recover finishes before any worker is let in.                           *)
 Connect(w) ==
     /\ conn[w] = "down"
     /\ ~stopping[w]
+    /\ intr[w] = Idle
+    /\ intr["recover"] = Idle
     /\ conn' = [conn EXCEPT ![w] = "up"]
     /\ LET mine == IF run = "leased" THEN {e \in ActiveLeases : lease[e].rt = w} ELSE {}
            \* FixKeyByLease: activeLeases lists leases; before, activeRuns listed run ids.
@@ -283,16 +343,16 @@ Connect(w) ==
                           \/ ~listed(e)
                           \/ lease[e].lapsed
        IN IF mine = {}
-          THEN UNCHANGED <<lease, run>>
+          THEN UNCHANGED <<lease, intr>>
           ELSE LET e == CHOOSE e \in mine : TRUE IN
                IF bad(e) /\ Mutation /= "M2_adopt_any"
-               THEN /\ lease' = InterruptedLeases
-                    /\ run' = IF run \in Finished THEN run ELSE InterruptedRun
+               THEN /\ StartInterrupt(w, e)
+                    /\ UNCHANGED lease
                ELSE IF bad(e)
-               THEN UNCHANGED <<lease, run>>  \* left to expire
+               THEN UNCHANGED <<lease, intr>>  \* left to expire
                ELSE /\ lease' = [lease EXCEPT ![e].lapsed = FALSE]
-                    /\ UNCHANGED run
-    /\ UNCHANGED <<recoveries, finishing, inc, stopping, tasks, cancelled, active, net, bounds, ghosts>>
+                    /\ UNCHANGED intr
+    /\ UNCHANGED <<run, recoveries, finishing, inc, stopping, tasks, cancelled, active, net, bounds, ghosts>>
 
 -----------------------------------------------------------------------------
 (* A worker *)
@@ -391,6 +451,7 @@ Done ==
     /\ run \in Finished \cup {"parked", "stalled"}
     /\ \A w \in Workers : tasks[w] = {} /\ toServer[w] = <<>> /\ toWorker[w] = <<>>
     /\ finishing = NoFinish
+    /\ Interrupting = {}
     /\ UNCHANGED vars
 
 Next ==
@@ -399,6 +460,7 @@ Next ==
     \/ FinishRun
     \/ \E e \in Epochs : Lapse(e)
     \/ \E e \in Epochs : Expire(e)
+    \/ \E i \in Interrupters : InterruptStep(i)
     \/ ServerRestart
     \/ \E w \in Workers : Disconnect(w)
     \/ \E w \in Workers : Connect(w)
@@ -417,6 +479,7 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
     /\ run \in {"queued", "leased", "recovering", "parked", "stalled"} \cup Finished
+    /\ \A i \in Interrupters : intr[i].pc \in Steps /\ intr[i].e \in {NoEpoch} \cup Epochs
     /\ \A e \in Epochs : lease[e].st \in {"none", "active", "expired", "completed"}
     /\ \A w \in Workers : conn[w] \in {"up", "down"} /\ tasks[w] \subseteq Epochs
 
@@ -441,16 +504,27 @@ PlatformNeverEndsARun ==
 (* A turn that ended (not one killed with its process) pushed its work.    *)
 NoWorkLost == ended \subseteq pushed
 
+(* A worker is back once its hello's adopt has run; until then the hub     *)
+(* reads none of its frames.                                               *)
+Back(w) == conn[w] = "up" /\ ~stopping[w] /\ intr[w] = Idle
+LiveLeases == {e \in ActiveLeases : ~lease[e].lapsed}
+
+(* A restarted worker never keeps its previous process's lease (LeaseHolder). *)
+ReconnectKeepsOnlyOwnLease ==
+    AdoptsOnlyItsOwnLease(LiveLeases, LAMBDA e : lease[e].rt, LAMBDA e : lease[e].inc, LAMBDA w : inc[w], Back)
+
 (* A live lease on a connected, running worker is one that process is      *)
 (* running, about to receive, or has just completed.                       *)
 HeldLeaseIsRunning ==
-    \A e \in ActiveLeases :
+    \A e \in LiveLeases :
         LET w == lease[e].rt IN
-        (conn[w] = "up" /\ ~lease[e].lapsed /\ ~stopping[w]) =>
-            /\ lease[e].inc = inc[w]
-            /\ \/ e \in tasks[w]
-               \/ InFlight(toWorker[w], LeaseMsg(e))
-               \/ \E res \in Results : InFlight(toServer[w], Complete(e, res))
+        Back(w) =>
+            \/ e \in tasks[w]
+            \/ InFlight(toWorker[w], LeaseMsg(e))
+            \/ \E res \in Results : InFlight(toServer[w], Complete(e, res))
+
+(* The workers are interchangeable; TLC checks one order of each set.     *)
+WorkerSymmetry == Permutations(Workers)
 
 (* Keeps channels short; nothing the rules need lies beyond it.            *)
 Bounded == \A w \in Workers : Len(toServer[w]) <= 3 /\ Len(toWorker[w]) <= 3
