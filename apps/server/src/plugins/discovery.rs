@@ -7,7 +7,7 @@ use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
 use serde_json::{json, Map, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use super::discovery_assess::{assess_discovery, finding, DiscoveryOutcome, DISCOVERY_AGENT, DISCOVERY_INSTRUCTIONS};
 use super::discovery_context::{project_state, PROJECT_STATE_HEADING};
@@ -356,7 +356,20 @@ fn judgement(verdict: &str, headline: &str, repo_id: Option<&str>, delivery: &De
     json!({ "verdict": verdict, "headline": headline, "repoId": repo_id, "delivery": delivery.to_value() })
 }
 
-async fn release_ticket(db: &PgPool, task_id: &str) -> Result<()> {
+async fn write_record<'e>(db: impl sqlx::PgExecutor<'e>, task_id: &str, record: &Value) -> Result<()> {
+    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(record).execute(db).await?;
+    Ok(())
+}
+
+async fn record_and_release(db: &PgPool, task_id: &str, record: &Value) -> Result<()> {
+    let mut tx = db.begin().await?;
+    write_record(&mut *tx, task_id, record).await?;
+    release_ticket(&mut tx, task_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn release_ticket(conn: &mut PgConnection, task_id: &str) -> Result<()> {
     let active: Vec<String> = ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| status.to_string()).collect();
     let released = sqlx::query(
         "update project_tasks set status = 'planned', updated_at = now()
@@ -365,10 +378,10 @@ async fn release_ticket(db: &PgPool, task_id: &str) -> Result<()> {
     )
     .bind(task_id)
     .bind(&active)
-    .execute(db)
+    .execute(&mut *conn)
     .await?;
     if released.rows_affected() > 0 {
-        board_changed(db).await?;
+        board_changed(conn).await?;
     }
     Ok(())
 }
@@ -377,9 +390,10 @@ async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutco
     let (project_id, task_id, payload) = (run.project_id, run.task_id, run.payload);
     let node_id = project_node(reach.db, project_id, DISCOVERY_AGENT).await?.map(|node| node.id);
     let record = stored_record(outcome, bug, constraints, &js::now_iso());
-    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(&record).execute(reach.db).await?;
-    if outcome.verdict != "ready" {
-        release_ticket(reach.db, task_id).await?;
+    if outcome.verdict == "ready" {
+        write_record(reach.db, task_id, &record).await?;
+    } else {
+        record_and_release(reach.db, task_id, &record).await?;
     }
     if let (Some(brief), "ready") = (&outcome.brief, outcome.verdict) {
         let body = json!({
@@ -414,14 +428,12 @@ async fn replace_discovery(db: &PgPool, task_id: &str, outcome: &DiscoveryOutcom
     let bug = stored.as_ref().and_then(|stored| stored.get("bug")).and_then(Value::as_bool).unwrap_or(false);
     let constraints = stored.as_ref().map(|stored| strings(&stored["constraints"])).unwrap_or_default();
     let record = stored_record(outcome, bug, &constraints, &js::now_iso());
-    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(&record).execute(db).await?;
-    release_ticket(db, task_id).await?;
-    board_changed(db).await
+    record_and_release(db, task_id, &record).await?;
+    board_changed(&mut *db.acquire().await?).await
 }
 
-async fn board_changed(db: &PgPool) -> Result<()> {
-    let mut conn = db.acquire().await?;
-    crate::stream::publish_hint(&mut conn, autopilot_contracts::stream::StreamHintKind::Board).await?;
+async fn board_changed(conn: &mut PgConnection) -> Result<()> {
+    crate::stream::publish_hint(conn, autopilot_contracts::stream::StreamHintKind::Board).await?;
     Ok(())
 }
 
@@ -631,7 +643,7 @@ async fn start_investigation(reach: &Reach<'_>, run: &Run<'_>, questions: &[(Str
     let mut record = autopilot_contracts::discovery::fresh_discovery("discovering", Some(workstream_id), bug, &js::now_iso());
     record.summary = INVESTIGATING.to_string();
     record.asked = questions.iter().map(|(question, _)| js::truncate(question, 400)).collect();
-    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(run.task_id).bind(record.stored()).execute(db).await?;
+    write_record(db, run.task_id, &record.stored()).await?;
     Ok(Ok(()))
 }
 
