@@ -18,9 +18,8 @@ use crate::domain::pm_notes::{create_pm_notes, PmNoteDraft, PmNotesInput};
 use crate::domain::tool_input::{self, Fields};
 use crate::domain::{memory, planning, planning_refinement, project_notes, project_tasks, ticket_history, tools};
 
-const TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "memory", "config", "initiative", "ask"];
+pub(crate) const TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "memory", "config", "initiative", "ask"];
 const CONTEXT_READ_FAILED: &str = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
-const AGENT_THREAD_TOOL_REFUSED: &str = "This is an agent-to-agent thread: answer the question in your final message. Here you can read context, ask a worker and take board actions your project's autonomy applies by itself; plan and note changes belong to your conversation with the user.";
 
 type TurnFacts = (String, String, String, Option<String>, Option<String>);
 
@@ -70,29 +69,8 @@ pub async fn tool(p: &Planning<'_>, token: &str, body: &Value) -> Result<Value> 
             return Err(thrown(refusal));
         }
     }
-    if c.kind() == "breakout" {
-        if tool == "plan" {
-            return Err(thrown(
-                "This breakout can only capture notes, read context, propose new tickets and work its own refinement sessions. Plan changes belong to the PM thread.",
-            ));
-        }
-        if tool == "action" {
-            let (_, _, action) = action_request(input)?;
-            if !matches!(action, PlanningActionInput::CreateTask(_)) {
-                return Err(thrown("This breakout can only propose new tickets. It cannot update the board or start workers."));
-            }
-        }
-    }
-    if c.kind() == "agent" && !matches!(tool, "context" | "ask" | "action") {
-        return Err(thrown(AGENT_THREAD_TOOL_REFUSED));
-    }
     match tool {
-        "ask" => {
-            if matches!(c.kind(), "breakout" | "canvas") {
-                return Err(thrown("Only the project manager asks its workers questions."));
-            }
-            ask_tool(p, &t, &c, input).await
-        }
+        "ask" => ask_tool(p, &t, &c, input).await,
         "context" => context_tool(db, &t, &c, input).await,
         "plan" => plan_tool(db, &t, &c, input).await,
         "refine" => planning_refinement::refine_tool(p, &t, &c, input).await,
@@ -292,9 +270,6 @@ async fn focus_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Valu
 }
 
 async fn config_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {
-    if c.kind() != "pm" {
-        return Err(thrown("Configuration can only be requested from the PM conversation."));
-    }
     let empty = json!({});
     let mut fields = Fields::new(Some(input.filter(|input| !input.is_null()).unwrap_or(&empty)));
     let request_key = fields.text("requestKey", true, 1, 120, false).unwrap_or_default();
@@ -360,9 +335,6 @@ async fn config_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Val
 }
 
 async fn initiative_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {
-    if c.kind() != "pm" {
-        return Err(thrown("Only the PM thread keeps initiatives. Read them from context here."));
-    }
     let change: InitiativeOperation = tool_input::parse(input)?;
     let actor = InitiativeActor { kind: "pm", id: t.id.clone(), name: "Project manager".into(), conversation_id: Some(c.id.clone()) };
     let (message, initiative, duplicate) = apply_initiative_operation(db, &t.project_id, &change, &actor).await?.map_err(thrown)?;
@@ -379,9 +351,6 @@ async fn memory_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Val
             Ok(json!({ "ok": true, "result": memory::search(db, &t.project_id, &query).await? }))
         }
         MemoryTool::Assess(assess) => {
-            if c.kind() != "pm" {
-                return Err(thrown("Only a PM conversation can assess and write project memory. Search is still available."));
-            }
             let adapter = t.adapter.clone().filter(|adapter| !adapter.is_empty()).unwrap_or_else(|| "pm".into());
             let assessed_by = match t.model.as_deref().filter(|model| !model.is_empty()) {
                 Some(model) => format!("{adapter} / {model}"),

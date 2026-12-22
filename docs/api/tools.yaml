@@ -3,7 +3,8 @@ tag:
   name: Tool library
   description: |
     The install-wide library of tools agents may call, and the grants that
-    give them to an agent role or a project. Every grant pins the version it
+    give them to an agent role or a project. The built-in tools are granted
+    to every role when they are seeded. Every grant pins the version it
     was made against, so a running worker keeps the definition it started
     with while the library moves on; revoking a grant takes effect on the next
     resolution. A definition may name a secret (`secretRef`) but never holds

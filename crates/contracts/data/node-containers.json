@@ -43,7 +43,7 @@
       "subscribes": [],
       "emits": [],
       "prompt": ["role.breakout", "tool.planning.breakout", "ui.a2ui"],
-      "tools": ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"],
       "widgets": ["planning.action", "planning.breakout", "planning.focus", "approval", "run.progress", "tool.call", "error"],
       "composer": {
         "attachments": true,
@@ -164,7 +164,7 @@
       "subscribes": ["direction.proposed", "design.requested"],
       "emits": ["design.approved"],
       "prompt": ["role.canvas", "ui.a2ui"],
-      "tools": [],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"],
       "widgets": ["approval", "run.progress", "tool.call", "image", "error"],
       "composer": {
         "attachments": true,

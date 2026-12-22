@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "tools": [
     {
       "key": "pr.open",
@@ -25,9 +25,6 @@
           "description": "Open as a draft pull request.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -60,9 +57,6 @@
           "description": "What this image shows, e.g. 'after' or 'mobile checkout'.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -70,11 +64,7 @@
       "name": "Read project context",
       "description": "Read the live project snapshot, board, notes and pending actions.",
       "permission": "planning:read",
-      "parameters": [],
-      "roles": [
-        "pm",
-        "breakout"
-      ]
+      "parameters": []
     },
     {
       "key": "planning.focus",
@@ -88,10 +78,6 @@
           "description": "The panel target to focus.",
           "required": false
         }
-      ],
-      "roles": [
-        "pm",
-        "breakout"
       ]
     },
     {
@@ -106,10 +92,6 @@
           "description": "The action proposal.",
           "required": false
         }
-      ],
-      "roles": [
-        "pm",
-        "breakout"
       ]
     },
     {
@@ -124,9 +106,6 @@
           "description": "The plan body.",
           "required": false
         }
-      ],
-      "roles": [
-        "pm"
       ]
     },
     {
@@ -141,10 +120,6 @@
           "description": "The rough note to refine.",
           "required": false
         }
-      ],
-      "roles": [
-        "pm",
-        "breakout"
       ]
     },
     {
@@ -177,10 +152,6 @@
           "description": "Note body.",
           "required": true
         }
-      ],
-      "roles": [
-        "pm",
-        "breakout"
       ]
     },
     {
@@ -231,9 +202,6 @@
           "description": "True when work is blocked until it is set.",
           "required": false
         }
-      ],
-      "roles": [
-        "pm"
       ]
     },
     {
@@ -266,10 +234,6 @@
           "description": "For assess: one tight, durable claim per learning.",
           "required": false
         }
-      ],
-      "roles": [
-        "pm",
-        "breakout"
       ]
     },
     {
@@ -308,9 +272,6 @@
           "description": "For complete: [{kind: run|pr|check|brief|ticket, ref, note}].",
           "required": false
         }
-      ],
-      "roles": [
-        "pm"
       ]
     },
     {
@@ -337,9 +298,6 @@
           "description": "One question the worker can answer from its work.",
           "required": true
         }
-      ],
-      "roles": [
-        "pm"
       ]
     },
     {
@@ -366,9 +324,6 @@
           "description": "Optional retrieval tags.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -419,9 +374,6 @@
           "description": "For split: at least two {title, risk} work packages.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -448,9 +400,6 @@
           "description": "Caveats, such as what a capture does not show.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -471,9 +420,6 @@
           "description": "Why this checkout is the wrong one.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -518,9 +464,6 @@
           "description": "For request: what you want to investigate and why.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -571,9 +514,6 @@
           "description": "For open: the app or executable to open, as a path in the run's checkout.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -581,10 +521,7 @@
       "name": "Read this work's state",
       "description": "Read the workstream's state as the platform recorded it: whether its commits are on the forge or only on one computer, the pull request and whether it can merge, CI, how the previous run ended and what waits on the user. The same state the app shows.",
       "permission": "workstream:read",
-      "parameters": [],
-      "roles": [
-        "engineering"
-      ]
+      "parameters": []
     },
     {
       "key": "release.report",
@@ -628,9 +565,6 @@
           "description": "The runbook step that failed (a failed outcome).",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     },
     {
@@ -657,9 +591,6 @@
           "description": "Why the work needs it, shown to the user with the request.",
           "required": false
         }
-      ],
-      "roles": [
-        "engineering"
       ]
     }
   ]

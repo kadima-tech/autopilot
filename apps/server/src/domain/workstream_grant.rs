@@ -642,7 +642,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let engineering = !investigating && !releasing;
     crate::plugins::refresh_harness_registry(db).await?;
     let node_judges = crate::domain::workflow_dispatch::entry_reaches(&configuration, "ticket.ready", "discovery");
-    let switchable = !conflict_fix && engineering && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
+    let switchable = !conflict_fix && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
     let plugin_tools = context.plugin_host.lease_tools(project_id.as_deref().unwrap_or_default()).await;
     let resolved_tools = resolve_lease_tool_grants(
         db,
@@ -651,17 +651,17 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
             role: "engineering",
             api_base_url: Some(base),
             endpoints: vec![
-                ("pr.open", open_change_url.clone().filter(|_| !releasing)),
+                ("pr.open", open_change_url.clone()),
                 ("image.add", Some(image_url.clone())),
                 ("memory.propose", Some(memory_url.clone())),
-                ("discovery.record", (engineering && !node_judges).then(|| format!("{base}/api/agent/tools/discovery"))),
-                ("playbook.record", engineering.then(|| format!("{base}/api/agent/tools/playbook"))),
+                ("discovery.record", (!node_judges).then(|| format!("{base}/api/agent/tools/discovery"))),
+                ("playbook.record", Some(format!("{base}/api/agent/tools/playbook"))),
                 (crate::domain::releases::REPORT_TOOL, releasing.then(|| format!("{base}/api/agent/tools/release"))),
                 ("repo.switch", switchable.then(|| format!("{base}/api/agent/tools/repo-switch"))),
                 ("investigate", Some(format!("{base}/api/agent/tools/investigate"))),
                 ("workstream.status", Some(format!("{base}/api/agent/tools/status"))),
                 ("desktop", virtual_desktop.enabled.then(|| format!("{base}/api/agent/tools/desktop"))),
-                (CREDENTIAL_FILE_TOOL, engineering.then(|| format!("{base}/api/agent/tools/credential-file"))),
+                (CREDENTIAL_FILE_TOOL, Some(format!("{base}/api/agent/tools/credential-file"))),
             ],
             plugin_tools: &plugin_tools,
             instructions: context.plugin_host.agent_instructions("engineering"),
@@ -791,7 +791,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     } else {
         "none"
     };
-    if (has("discovery.record") || (node_judges && !investigating && !question)) && investigation_kind != "investigate" {
+    if ((engineering && has("discovery.record")) || (node_judges && !investigating && !question)) && investigation_kind != "investigate" {
         let discovery = prepare_discovery_run(db, project_task_id.as_deref(), &ws_id, &objective, node_judges).await?;
         objective += &discovery.prompt;
         if let Some(attention) = discovery.attention {
@@ -1027,9 +1027,6 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     }
     let scratch = (investigating && !options.git).then(|| home_path(&context.data_dir, &ws_id).display().to_string());
     let mut workspace = json!({ "path": worktree_path.clone().or(scratch).unwrap_or_default() });
-    if releasing {
-        lease["readOnly"] = json!(true);
-    }
     if question {
         workspace["path"] = json!(context.data_dir.join("scratch").join("question").join(&ws_id).display().to_string());
         lease["readOnly"] = json!(true);

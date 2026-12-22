@@ -101,8 +101,8 @@ before approving work:
 - The user edits the playbook on the project's Settings → Repositories page.
 - An engineering run can record a command entry itself:
   `autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture>
-  --command "…" [--note "…"]` (tool `playbook.record`, granted to the
-  engineering role and revocable like any tool; `POST
+  --command "…" [--note "…"]` (tool `playbook.record`, granted to every
+  role and revocable like any tool; `POST
   /api/agent/tools/playbook` with the run's token). It writes that one entry
   of the run's own project and nothing else; `rules` cannot be recorded. The
   entry is marked in `configuration.playbook.recorded.<entry>` (`by: "agent"`,

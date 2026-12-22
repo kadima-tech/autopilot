@@ -615,9 +615,8 @@ client contract is `docs/voice.md`.
   `apps/server/tests/parity_forge.rs`.
 - The tool shim is table-driven: each verb and alias names one grant and the
   lease's `toolGrants` give its URL. A verb without a grant is refused locally
-  ("not available on this run"). Breakouts are granted context, focus, action,
-  refine and note; the API still refuses plan, board changes and worker starts
-  for them, and refine only works a session the breakout holds.
+  ("not available on this run"). The PM, its breakouts and the canvas get every
+  planning verb; refine only works a session the breakout holds.
 
 ### Single chat store (S1, built)
 
