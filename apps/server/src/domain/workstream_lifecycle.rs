@@ -332,6 +332,8 @@ async fn publish_change_event(
         payload.insert("number".into(), json!(number));
         payload.insert("url".into(), json!(url));
         payload.insert("head".into(), ws.get("branch").cloned().unwrap_or(Value::Null));
+        let sha: Option<String> = sqlx::query_scalar("select head_sha from workstreams where id = $1").bind(text(ws, "id")).fetch_optional(reach.db).await?.flatten();
+        payload.insert("sha".into(), json!(sha));
         payload.insert("base".into(), json!(base.unwrap_or("main")));
         payload.insert("remoteUrl".into(), repo.get("remote_url").cloned().unwrap_or(Value::Null));
         payload.insert("paths".into(), json!(paths));
@@ -521,7 +523,7 @@ pub async fn execute(reach: &Reach<'_>, command: &autopilot_contracts::commands:
             let payload = OpenChange { title: input.title.clone(), body: input.body.clone(), draft: input.draft, provider: input.provider.clone() };
             open_change(reach, &input.workstream_id, payload, actor_id).await?
         }
-        CommandInput::WorkstreamIntegrate(input) => crate::domain::integration::integrate(reach, &input.workstream_id, actor_id).await?,
+        CommandInput::WorkstreamIntegrate(input) => crate::domain::integration::integrate(reach, &input.workstream_id, actor_id, None).await?,
         CommandInput::ApprovalResolve(input) => return crate::domain::approval_resolution::execute(reach, input, actor_id).await,
         _ => anyhow::bail!("this command does not run in the workstream lifecycle"),
     };

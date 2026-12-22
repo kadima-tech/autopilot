@@ -113,6 +113,8 @@ pub struct WorkPackage {
     pub paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ci: Option<PackageCi>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -177,6 +179,8 @@ pub struct ReviewDecisionRecord {
     pub verified: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_head: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -434,6 +438,10 @@ pub fn route_review(project_id: &str, policy: &ReviewPolicy, signal: &ReviewSign
         ReviewSignal::Ci { status, .. } => *status,
         _ => package.ci.unwrap_or(PackageCi::None),
     };
+    let reviewed_head = match signal {
+        ReviewSignal::PackageReady { .. } | ReviewSignal::Verdict { .. } => package.head.clone(),
+        _ => prior.and_then(|prior| prior.reviewed_head.clone()).or_else(|| package.head.clone()),
+    };
     let decided = decide(signal, policy, &classification, ci, verdict, verified, prior);
     ReviewDecisionRecord {
         id: id.to_string(),
@@ -451,6 +459,7 @@ pub fn route_review(project_id: &str, policy: &ReviewPolicy, signal: &ReviewSign
         verdict: decided.verdict,
         verified: decided.verified,
         event: None,
+        reviewed_head,
     }
 }
 
@@ -524,7 +533,7 @@ mod tests {
     }
 
     fn package(list: &[&str], ci: Option<PackageCi>) -> WorkPackage {
-        WorkPackage { id: "pr_1".into(), title: Some("Docs".into()), paths: paths(list), ci }
+        WorkPackage { id: "pr_1".into(), title: Some("Docs".into()), paths: paths(list), ci, head: None }
     }
 
     fn ready(list: &[&str], ci: Option<PackageCi>) -> ReviewSignal {
@@ -536,7 +545,7 @@ mod tests {
     }
 
     fn ci(status: PackageCi, scope: CiScope, list: &[&str]) -> ReviewSignal {
-        ReviewSignal::Ci { status, scope, package: WorkPackage { id: "pr_1".into(), title: None, paths: paths(list), ci: None } }
+        ReviewSignal::Ci { status, scope, package: WorkPackage { id: "pr_1".into(), title: None, paths: paths(list), ci: None, head: None } }
     }
 
     fn route(signal: &ReviewSignal, policy: &ReviewPolicy, prior: Option<&ReviewDecisionRecord>) -> ReviewDecisionRecord {

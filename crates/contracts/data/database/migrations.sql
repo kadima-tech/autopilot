@@ -1781,3 +1781,10 @@ alter table settings_audit add column if not exists owner_profile_id text not nu
 -- calls it was refused, so a review that lacked access says so.
 alter table node_turns add column if not exists tool_token text;
 alter table node_turns add column if not exists access_denied jsonb not null default '[]'::jsonb
+
+-- migration
+-- A node turn works on its own branch; it records the commit its checkout
+-- started from and the head it pushed.
+alter table node_turns add column if not exists branch text;
+alter table node_turns add column if not exists base_sha text;
+alter table node_turns add column if not exists head_sha text

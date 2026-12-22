@@ -773,8 +773,17 @@ impl WorkerHub {
                 let (hub, host, runtime_id) = (self.clone(), host.clone(), runtime_id.to_string());
                 tokio::spawn(async move {
                     let (status, error, summary, output) = node_turns::completion(&message);
+                    let own_checkout = node_turns::record_checkout(&hub.db, &turn, &message).await.unwrap_or_else(|err| {
+                        hub.error(conn, &format!("{err:#}"));
+                        false
+                    });
                     match node_turns::finish(&hub.db, &host, &turn, status, error.as_deref(), summary.as_deref(), &output).await {
-                        Ok(_) => hub.node_released(&runtime_id),
+                        Ok(_) => {
+                            hub.node_released(&runtime_id);
+                            if own_checkout {
+                                hub.release_workspaces(std::slice::from_ref(&turn.id));
+                            }
+                        }
                         Err(err) => hub.error(conn, &format!("{err:#}")),
                     }
                     hub.wake();

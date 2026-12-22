@@ -803,6 +803,11 @@ create table if not exists node_turns (
   -- it was refused: a turn nobody can answer an approval for is told no.
   tool_token       text,
   access_denied    jsonb not null default '[]'::jsonb,
+  -- A turn's own branch, the commit its checkout started from and the head it
+  -- pushed: a review merges only the commit it was given.
+  branch           text,
+  base_sha         text,
+  head_sha         text,
   created_at       timestamptz not null default now(),
   started_at       timestamptz,
   finished_at      timestamptz,

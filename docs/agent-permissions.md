@@ -29,9 +29,14 @@ a filter on what the agent runs.
 No role is held back from the platform's own tools either. Every built-in tool
 is granted to every role (an operator can still revoke a grant), the PM, its
 breakouts and the canvas share every planning tool, and release and canvas
-runs commit and push like any other run. Only a review node turn keeps its
-checkout read-only: it works in the engineer's checkout, so a push would put
-unreviewed commits on the pull request it judges.
+runs commit and push like any other run. A review node turn has the same
+full access on its own branch (`review/<turn>`, started from the pull
+request's head in its own worktree), so it never pushes to the pull request it
+judges. What it commits is offered back to the engineer as a suggestion (a
+comment on the pull request, a workstream note and, on a request for changes,
+the comments sent back to engineering), never applied. The review records the
+commit it checked out and merges only that one: the merge is refused when the
+forge's head differs, and the forge is asked to merge that exact sha.
 
 ## Guardrails (opt-in)
 
