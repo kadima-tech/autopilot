@@ -894,7 +894,7 @@ mod tests {
                 "task": { "title": "Design canvas", "objective": "Sketch it", "risk": "low" },
                 "profile": null, "credential": null,
                 "git": { "mode": "forge", "repoId": "repo_1", "branch": "canvas/pconv_canvas", "baseBranch": "main", "expectedHead": null, "forge": { "url": url, "access": null } },
-                "workspace": { "path": "", "branch": "canvas/pconv_canvas", "baseBranch": "main", "baseRef": "", "repoPath": "" }
+                "workspace": { "path": "", "transport": "git", "branch": "canvas/pconv_canvas", "baseBranch": "main", "baseRef": "", "repoPath": "" }
             }))
             .unwrap()
         };

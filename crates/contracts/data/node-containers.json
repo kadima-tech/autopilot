@@ -64,7 +64,7 @@
       "activity": "intent-only",
       "contextFile": {
         "file": "project-context.txt",
-        "objective": "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy."
+        "objective": "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You have the PM's planning tools: read context, capture rough notes, focus the panel, change the plan and the board, start workers and work the refinement sessions this breakout holds. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy."
       }
     },
     {
