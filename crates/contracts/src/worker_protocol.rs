@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn a_breakout_refines_but_does_not_plan_or_configure_and_the_pm_does_both() {
+    fn a_breakout_and_the_canvas_get_every_planning_tool_the_pm_has() {
         let tools = LeaseToolUrls { open_change_url: Some(None), image_url: Some(Some(String::new())), planning_url: Some(Some("http://api/planning/tools".into())), ..Default::default() };
         let options = LeaseChatOptions { tools: Some(&tools), ..Default::default() };
         let planning = lease_chat(ChatSurface::Planning, &options);
@@ -434,10 +434,8 @@ mod tests {
             grant_ids(&planning),
             vec!["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"]
         );
-        assert_eq!(
-            grant_ids(&lease_chat(ChatSurface::Breakout, &options)),
-            vec!["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"]
-        );
+        assert_eq!(grant_ids(&lease_chat(ChatSurface::Breakout, &options)), grant_ids(&planning));
+        assert_eq!(grant_ids(&lease_chat(ChatSurface::Canvas, &options)), grant_ids(&planning));
         assert_eq!(planning.context_file.map(|file| file.file).as_deref(), Some("project-context.txt"));
     }
 

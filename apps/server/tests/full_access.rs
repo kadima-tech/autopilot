@@ -119,6 +119,7 @@ async fn a_breakout_and_a_canvas_use_every_planning_tool_the_pm_has() {
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
     seed(&db).await;
+    sqlx::query("update chat_turns set expires_at = now() + interval '1 hour'").execute(&db).await.unwrap();
 
     let call = |token: &'static str, tool: &'static str, input: Value| {
         let server = &server;

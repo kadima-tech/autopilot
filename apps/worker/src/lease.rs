@@ -884,7 +884,6 @@ mod tests {
         use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
         let root = tempfile::tempdir().unwrap();
         let (forge, url) = forge(root.path()).await;
-        accept_any_token(&forge).await;
         let mut runtime = runtime(root.path());
         let mut chat = serde_json::to_value(lease_chat(ChatSurface::Canvas, &LeaseChatOptions::default())).unwrap();
         chat["workspace"] = json!("git-worktree");
