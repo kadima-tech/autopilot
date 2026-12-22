@@ -70,3 +70,18 @@ property relies on either acting.
 - **Left out:** control-plane restarts and the in-memory completion task
   (the lease model has them), the agent pushing to the forge itself, and the
   forge as a process of its own.
+- **The agent's own push and pull request.** Since #1041 an agent may push
+  and open its pull request itself. The platform adopts a pull request already
+  open on the run's branch instead of opening a second one (#1048), so
+  `AtMostOnePR` still describes the code; the model keeps only the platform's
+  push and pull request.
+
+## Pin
+
+The pin in `verification/models.json` is `699cf43a`. Since the previous pin
+(`c20f046c`), #1044 made a grant open a lease only while the run has no active
+one and made an interruption end exactly one lease, which matches this
+model's atomic grant and interruption more closely than before; #1041 and
+#1050 changed which tool endpoints a lease names and let release and canvas
+runs push. `expected` and every broken variant were run uncached on the
+merged model tree and gave what they must.
