@@ -750,6 +750,56 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "planning.action",
+                  "name": "Propose planning action",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.ask",
+                  "name": "Ask a worker a question",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.config",
+                  "name": "Request configuration",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.context",
+                  "name": "Read project context",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.focus",
+                  "name": "Focus planning panel",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.initiative",
+                  "name": "Keep an initiative's account",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.memory",
+                  "name": "Search or write project memory",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.note",
+                  "name": "Capture or read project note",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.plan",
+                  "name": "Write project plan",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.refine",
+                  "name": "Refine rough note",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "release.report",
                   "name": "Report a release",
                   "reason": "This run has no endpoint for this tool."
@@ -1740,6 +1790,56 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "planning.action",
+                  "name": "Propose planning action",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.ask",
+                  "name": "Ask a worker a question",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.config",
+                  "name": "Request configuration",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.context",
+                  "name": "Read project context",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.focus",
+                  "name": "Focus planning panel",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.initiative",
+                  "name": "Keep an initiative's account",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.memory",
+                  "name": "Search or write project memory",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.note",
+                  "name": "Capture or read project note",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.plan",
+                  "name": "Write project plan",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.refine",
+                  "name": "Refine rough note",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "release.report",
                   "name": "Report a release",
                   "reason": "This run has no endpoint for this tool."
@@ -2341,6 +2441,56 @@
                 {
                   "id": "desktop",
                   "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.action",
+                  "name": "Propose planning action",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.ask",
+                  "name": "Ask a worker a question",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.config",
+                  "name": "Request configuration",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.context",
+                  "name": "Read project context",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.focus",
+                  "name": "Focus planning panel",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.initiative",
+                  "name": "Keep an initiative's account",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.memory",
+                  "name": "Search or write project memory",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.note",
+                  "name": "Capture or read project note",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.plan",
+                  "name": "Write project plan",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.refine",
+                  "name": "Refine rough note",
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
@@ -3230,6 +3380,56 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "planning.action",
+                  "name": "Propose planning action",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.ask",
+                  "name": "Ask a worker a question",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.config",
+                  "name": "Request configuration",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.context",
+                  "name": "Read project context",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.focus",
+                  "name": "Focus planning panel",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.initiative",
+                  "name": "Keep an initiative's account",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.memory",
+                  "name": "Search or write project memory",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.note",
+                  "name": "Capture or read project note",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.plan",
+                  "name": "Write project plan",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.refine",
+                  "name": "Refine rough note",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "release.report",
                   "name": "Report a release",
                   "reason": "This run has no endpoint for this tool."
@@ -3831,6 +4031,56 @@
                 {
                   "id": "desktop",
                   "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.action",
+                  "name": "Propose planning action",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.ask",
+                  "name": "Ask a worker a question",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.config",
+                  "name": "Request configuration",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.context",
+                  "name": "Read project context",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.focus",
+                  "name": "Focus planning panel",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.initiative",
+                  "name": "Keep an initiative's account",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.memory",
+                  "name": "Search or write project memory",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.note",
+                  "name": "Capture or read project note",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.plan",
+                  "name": "Write project plan",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.refine",
+                  "name": "Refine rough note",
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
