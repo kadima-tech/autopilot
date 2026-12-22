@@ -257,6 +257,19 @@ pub fn completion(message: &Value) -> (&'static str, Option<String>, Option<Stri
     (status, text("error"), text("summary"), output)
 }
 
+pub async fn record_checkout(db: &PgPool, turn: &NodeTurn, message: &Value) -> sqlx::Result<bool> {
+    let sha = |name: &str| message.get(name).and_then(Value::as_str).filter(|sha| !sha.is_empty()).map(str::to_string);
+    let own: Option<bool> = sqlx::query_scalar("update node_turns set base_sha = coalesce($2, base_sha), head_sha = coalesce($3, head_sha) where id = $1 returning branch is not null")
+        .bind(&turn.id)
+        .bind(sha("baseSha"))
+        .bind(sha("headSha"))
+        .fetch_optional(db)
+        .await?;
+    Ok(own == Some(true))
+}
+
+type KeptRow = (Value, Option<String>, Option<String>, Option<String>);
+
 pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &str, error: Option<&str>, summary: Option<&str>, output: &Value) -> sqlx::Result<bool> {
     let stored = (!output.is_null()).then(|| output.clone());
     let ended: Option<String> = sqlx::query_scalar(
@@ -276,10 +289,14 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
         return Ok(false);
     }
     crate::domain::workstream_steps::step_moved(db, &turn.id, status, if status == "completed" { summary } else { error }).await;
-    let denied: Option<Value> = sqlx::query_scalar("select access_denied from node_turns where id = $1").bind(&turn.id).fetch_optional(db).await?;
+    let kept: Option<KeptRow> =
+        sqlx::query_as("select access_denied, branch, base_sha, head_sha from node_turns where id = $1").bind(&turn.id).fetch_optional(db).await?;
+    let (denied, branch, base_sha, head_sha) = kept.unwrap_or((json!([]), None, None, None));
+    let checkout = branch.map_or(Value::Null, |branch| json!({ "branch": branch, "baseSha": base_sha, "headSha": head_sha }));
     let result = json!({
         "turnId": turn.id,
-        "accessDenied": denied.unwrap_or_else(|| json!([])),
+        "accessDenied": denied,
+        "checkout": checkout,
         "projectId": turn.project_id,
         "agent": turn.agent,
         "workstreamId": turn.workstream_id,
@@ -377,21 +394,26 @@ pub struct Reaches {
     pub forge_workspace: bool,
 }
 
-type CheckoutRow = (String, String, Option<String>, Option<String>, Option<bool>, Option<String>, Option<String>);
+type CheckoutRow = (String, String, Option<String>, Option<bool>, Option<String>, Option<String>);
 
-async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, reaches: Reaches, workstream_id: &str) -> anyhow::Result<Option<(Value, String, String, String)>> {
-    use crate::domain::forge_workspace::{fixed_workspace_mode, FORGE_ACCESS_PATH};
+pub fn own_branch(agent: &str, turn_id: &str) -> String {
+    let name = agent.split('/').next().and_then(|plugin| plugin.rsplit('.').next()).filter(|name| !name.is_empty()).unwrap_or("turn");
+    format!("{name}/{turn_id}")
+}
+
+async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, reaches: Reaches, workstream_id: &str, own: &str) -> anyhow::Result<Option<(Value, String, String, String)>> {
+    use crate::domain::forge_workspace::fixed_workspace_mode;
     if !reaches.git || !reaches.forge_workspace {
         return Ok(None);
     }
     let row: Option<CheckoutRow> = sqlx::query_as(
-        "select w.branch, w.base_branch, w.head_sha, w.workspace_mode, w.repo_ready, w.repo_id, r.remote_url
+        "select w.branch, w.base_branch, w.workspace_mode, w.repo_ready, w.repo_id, r.remote_url
            from workstreams w join repos r on r.id = w.repo_id where w.id = $1",
     )
     .bind(workstream_id)
     .fetch_optional(db)
     .await?;
-    let Some((branch, base, head, mode, ready, Some(repo_id), Some(url))) = row else { return Ok(None) };
+    let Some((branch, base, mode, ready, Some(repo_id), Some(url))) = row else { return Ok(None) };
     if fixed_workspace_mode(mode.as_deref(), ready) != Some("forge") || url.trim().is_empty() {
         return Ok(None);
     }
@@ -401,13 +423,16 @@ async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, r
         return Ok(None);
     }
     let note = format!(
-        "Working directory: a checkout of {url} on the branch {branch} under review (base {base}), the same checkout the engineer worked in. Read and run what you need to check the change, such as the code, the tests and the CI results through the forge's command line when it is installed. The platform posts your comments and merges."
+        "Working directory: a checkout of {url} on your own branch {own}, started from the head of {branch}, the pull request under review (its base is {base}). Read and run what you need to check the change, such as the code, the tests and the CI results through the forge's command line when it is installed. What you commit is pushed to {own}, never to {branch}. The platform posts your comments and merges."
     );
-    let git = json!({
-        "mode": "forge", "repoId": repo_id, "branch": branch, "baseBranch": base, "expectedHead": head.filter(|head| !head.is_empty()),
-        "forge": { "url": url, "access": access, "refreshUrl": FORGE_ACCESS_PATH },
-    });
-    Ok(Some((git, branch, base, note)))
+    Ok(Some((own_branch_lease(&repo_id, own, &branch, &url, access), own.to_string(), branch, note)))
+}
+
+fn own_branch_lease(repo_id: &str, own: &str, branch: &str, url: &str, access: Value) -> Value {
+    json!({
+        "mode": "forge", "repoId": repo_id, "branch": own, "baseBranch": branch, "expectedHead": null,
+        "forge": { "url": url, "access": access, "refreshUrl": crate::domain::forge_workspace::FORGE_ACCESS_PATH },
+    })
 }
 
 async fn discovery_repositories(db: &PgPool, host: &PluginHost, runtime_id: &str, project_id: &str) -> anyhow::Result<Result<(Vec<Value>, String), String>> {
@@ -506,10 +531,14 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             None => None,
         };
         let wants_checkout = chat.as_ref().is_some_and(|chat| chat.workspace == autopilot_contracts::chat::ChatWorkspace::GitWorktree);
+        let own = own_branch(&field("agent"), turn_id);
         let checkout = match (&workstream_id, wants_checkout) {
-            (Some(workstream_id), true) => workstream_checkout(db, host, runtime_id, reaches, workstream_id).await?,
+            (Some(workstream_id), true) => workstream_checkout(db, host, runtime_id, reaches, workstream_id, &own).await?,
             _ => None,
         };
+        if checkout.is_some() {
+            sqlx::query("update node_turns set branch = $2 where id = $1").bind(turn_id).bind(&own).execute(db).await?;
+        }
         let workspace = match (&workstream_id, harness_resume) {
             (Some(workstream_id), true) => data_dir.join("node-turns").join(workstream_id).join("session"),
             _ => data_dir.join("node-turns").join(turn_id),
@@ -530,7 +559,11 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
         lease.insert("leaseId".into(), json!(lease_id));
         lease.insert("epoch".into(), json!(epoch));
         lease.insert("runId".into(), json!(turn_id));
-        lease.insert("workstreamId".into(), json!(workstream_id.clone().unwrap_or_else(|| turn_id.to_string())));
+        let lease_workstream = match (&checkout, &workstream_id) {
+            (None, Some(workstream_id)) => workstream_id.clone(),
+            _ => turn_id.to_string(),
+        };
+        lease.insert("workstreamId".into(), json!(lease_workstream));
         lease.insert("adapter".into(), json!(adapter));
         lease.insert("model".into(), json!(field("model")));
         lease.insert("profile".into(), profile.clone().unwrap_or(Value::Null));
@@ -563,7 +596,6 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
         match checkout {
             Some((git, branch, base, _)) => {
                 lease.insert("git".into(), git);
-                lease.insert("readOnly".into(), json!(true));
                 lease.insert("workspace".into(), json!({ "path": "", "branch": branch, "baseBranch": base, "baseRef": "", "repoPath": "" }));
             }
             None => {
@@ -583,5 +615,19 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             fail_claim(db, host, &turn, &format!("{err:#}")).await?;
             Ok(None)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_review_turn_works_on_its_own_branch_started_from_the_pull_requests_head() {
+        let own = own_branch("autopilot.review/agent", "nturn_1");
+        assert_eq!(own, "review/nturn_1");
+        let lease = own_branch_lease("repo_1", &own, "ws/feature", "https://github.com/acme/app.git", json!("sealed"));
+        assert_eq!((&lease["branch"], &lease["baseBranch"], &lease["expectedHead"]), (&json!("review/nturn_1"), &json!("ws/feature"), &Value::Null));
+        assert_eq!(own_branch("", "nturn_2"), "turn/nturn_2");
     }
 }

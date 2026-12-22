@@ -170,6 +170,9 @@ pub struct LeaseComplete {
     /// v1 design leases: the same contents under their old name.
     #[contract(optional)]
     pub artifact: Option<Value>,
+    /// Git transport: the newest base branch commit the checkout held when the turn started.
+    #[contract(optional)]
+    pub base_sha: Option<String>,
     /// Git transport: the commit pushed; for a forge workspace, the branch head on the forge.
     #[contract(optional)]
     pub head_sha: Option<String>,

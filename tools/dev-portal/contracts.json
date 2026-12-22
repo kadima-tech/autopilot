@@ -15175,6 +15175,10 @@
         "artifact": {
           "description": "v1 design leases: the same contents under their old name."
         },
+        "baseSha": {
+          "type": "string",
+          "description": "Git transport: the newest base branch commit the checkout held when the turn started."
+        },
         "headSha": {
           "type": "string",
           "description": "Git transport: the commit pushed; for a forge workspace, the branch head on the forge."

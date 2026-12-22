@@ -174,6 +174,7 @@ impl TurnHarness for Registered {
 
 struct TurnState {
     prepared: Option<PreparedGitWorktree>,
+    started_from: Option<String>,
     credential: ForgeCredential,
     harness_credential: Option<RunCredential>,
 }
@@ -203,7 +204,10 @@ async fn unpushed_head(lease: &Lease, state: &TurnState) -> Option<String> {
     local_only_head(state.prepared.as_ref()?, lease.git.as_ref()?).await
 }
 
-fn report_fields(fields: &mut Value, report: GitPushReport) {
+fn report_fields(fields: &mut Value, report: GitPushReport, state: &TurnState) {
+    if let Some(started_from) = &state.started_from {
+        fields["baseSha"] = json!(started_from);
+    }
     if let Some(head) = report.head_sha {
         fields["headSha"] = json!(head);
     }
@@ -299,7 +303,7 @@ async fn run_lease_with(
         })
     };
 
-    let mut git = TurnState { prepared: None, credential: ForgeCredential::leased(None), harness_credential: None };
+    let mut git = TurnState { prepared: None, started_from: None, credential: ForgeCredential::leased(None), harness_credential: None };
     let turned = turn(&shared, &lease, &chat, &sink, &cancel, &mut git, harness).await;
     shared.checkouts.lock().unwrap_or_else(|p| p.into_inner()).remove(&lease.lease_id);
     let outcome = match turned {
@@ -318,7 +322,7 @@ async fn run_lease_with(
             if let Some((key, value)) = output {
                 fields[key] = redactor.value(value);
             }
-            report_fields(&mut fields, report);
+            report_fields(&mut fields, report, &git);
             sink.send(LeaseMessageKind::Complete, fields);
             sink.log(&format!("completed {}", lease.run_id));
         }
@@ -357,7 +361,7 @@ async fn run_lease_with(
             }
             message = redactor.text(&message);
             let mut fields = json!({ "status": if aborted { "cancelled" } else { "failed" }, "error": message, "usage": usage() });
-            report_fields(&mut fields, report);
+            report_fields(&mut fields, report, &git);
             sink.send(LeaseMessageKind::Complete, fields);
             sink.log(&format!("failed {}: {message}", lease.run_id));
         }
@@ -444,7 +448,11 @@ async fn turn(
             git_env = prepared.git_env.clone();
             git_config = prepared.git_config.clone();
             base_info = Some((prepared.base_ref.clone(), prepared.base_sha.clone(), prepared.fetched_refs));
+            git_state.started_from = autopilot_worker_kit::git::git(&worktree, &["merge-base", "HEAD", &prepared.base_ref]).await.ok();
             git_state.prepared = Some(prepared);
+            if let Some(output) = &chat.output {
+                autopilot_worker_kit::git::exclude_from_commits(&worktree, &[autopilot_worker_kit::git::literal_exclude_pattern(&output.file)]).await?;
+            }
             design = materialise_design(&worktree, design).await?;
             let (key, missing) = match vault_key(shared) {
                 Ok(key) => (Some(key), String::new()),
@@ -909,6 +917,56 @@ mod tests {
         let (complete, _) = run(&mut runtime, canvas("turn_sketch", false), &sketched).await;
         assert_eq!(complete["status"], "completed", "{complete}");
         assert!(pushed().await.is_ok(), "the canvas turn pushed its branch: {complete}");
+    }
+
+    struct Reviewing;
+
+    impl TurnHarness for Reviewing {
+        fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a> {
+            Box::pin(async move {
+                tokio::fs::write(ctx.worktree.join("verdict.json"), r#"{"outcome":"approve","summary":"Ran it.","appRunPassed":true}"#).await?;
+                tokio::fs::write(ctx.worktree.join("suggestion.txt"), "tidier\n").await?;
+                commit_worktree_changes(&ctx.worktree, "Suggest a tidier version").await?;
+                Ok(AdapterResult { summary: "done".into(), reply: None })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_review_turn_pushes_its_own_branch_and_leaves_the_pull_requests_branch_alone() {
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let mut runtime = runtime(root.path());
+        let engineered = Committing { files: vec!["feature.txt"], objective: Mutex::default() };
+        let engineering = lease(&runtime, "run_1", &url);
+        let (complete, _) = run(&mut runtime, engineering, &engineered).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        let reviewed = forge_head(&forge).await.expect("the engineer pushed the pull request's branch");
+
+        let mut chat = serde_json::to_value(lease_chat(ChatSurface::Canvas, &LeaseChatOptions::default())).unwrap();
+        chat["surface"] = json!("autopilot.review/agent");
+        chat["workspace"] = json!("git-worktree");
+        chat["output"] = json!({ "kind": "json-file", "file": "verdict.json", "maxBytes": 65536 });
+        chat["contextFile"] = Value::Null;
+        let review: Lease = serde_json::from_value(json!({
+            "leaseId": "lease_nturn_1", "epoch": 1, "runId": "nturn_1", "workstreamId": "nturn_1", "adapter": "scripted", "model": "default",
+            "chat": chat, "task": { "title": "Review ws_1", "objective": "Judge it", "risk": "low" },
+            "profile": null, "credential": null,
+            "git": { "mode": "forge", "repoId": "repo_1", "branch": "review/nturn_1", "baseBranch": "ws/feature", "expectedHead": null, "forge": { "url": url, "access": null } },
+            "workspace": { "path": "", "transport": "git", "branch": "review/nturn_1", "baseBranch": "ws/feature", "baseRef": "", "repoPath": "" }
+        }))
+        .unwrap();
+        let (complete, _) = run(&mut runtime, review, &Reviewing).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        assert_eq!(complete["artifact"]["outcome"], "approve", "{complete}");
+        assert_eq!(complete["baseSha"], json!(reviewed), "the turn reports the commit it reviewed");
+        assert_eq!(forge_head(&forge).await, Some(reviewed.clone()), "the pull request's branch is untouched");
+        let suggested = git(&forge, &["rev-parse", "--verify", "-q", "refs/heads/review/nturn_1"]).await.expect("the review pushed its own branch");
+        assert_eq!(complete["headSha"], json!(suggested));
+        assert_eq!(git(&forge, &["rev-parse", &format!("{suggested}^")]).await.unwrap(), reviewed, "the suggestion sits on the reviewed commit");
+        assert!(git(&forge, &["show", &format!("{suggested}:suggestion.txt")]).await.is_ok());
+        assert!(git(&forge, &["show", &format!("{suggested}:verdict.json")]).await.is_err(), "the verdict is kept out of the suggestion");
     }
 
     #[tokio::test]

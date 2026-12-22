@@ -128,7 +128,12 @@ async fn read_settled_change(reach: &Reach<'_>, forge: &str, repo: &Value, numbe
     Ok(change)
 }
 
-pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -> Result<Result<Value, String>> {
+fn unreviewed(reviewed_head: Option<&str>, head: Option<&str>) -> Option<String> {
+    let reviewed = reviewed_head?;
+    (head != Some(reviewed)).then(|| format!("The head is {} but the review approved {reviewed}; refusing to merge commits it did not review.", head.unwrap_or("unknown")))
+}
+
+pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, reviewed_head: Option<&str>) -> Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
     let Some(repo_id) = present(&ws, "repo_id").map(str::to_string) else { return Ok(Err("No repository linked to this workstream".into())) };
@@ -215,6 +220,12 @@ pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -
         IntegrationAction::Refuse => return Ok(Err(decision.reason)),
         IntegrationAction::SyncMergedPr => return reconcile_merged_change(reach, workstream_id, actor_id, change.as_ref()).await,
         IntegrationAction::LocalFastForward => {
+            if reviewed_head.is_some() {
+                let head = rev_parse(&mirror, &format!("refs/heads/{branch}")).await.ok();
+                if let Some(refused) = unreviewed(reviewed_head, head.as_deref()) {
+                    return Ok(Err(refused));
+                }
+            }
             let before = local_base_sha.clone();
             let advanced = async {
                 mirrors(reach).fast_forward(&mirror, &branch, &base_branch).await.map_err(|error| error.message())?;
@@ -249,6 +260,9 @@ pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -
                 return Ok(Err(error.message()));
             }
         }
+    }
+    if let Some(refused) = unreviewed(reviewed_head, change.get("headSha").and_then(Value::as_str)) {
+        return Ok(Err(refused));
     }
     let request = json!({ "repo": repo_ref, "number": number, "sha": change.get("headSha") });
     let merged = match reach.host.forge_call(&forge.id, "mergeChangeRequest", json!([request])).await {
@@ -475,6 +489,15 @@ mod tests {
 
     fn remote(state: Option<&'static str>, draft: bool, local: Option<&'static str>, remote_sha: Option<&'static str>) -> IntegrationInput<'static> {
         IntegrationInput { push: true, change_requests: true, has_change_request: true, mergeable_state: state, draft, local_base_sha: local, remote_base_sha: remote_sha, mirror: true }
+    }
+
+    #[test]
+    fn a_reviewed_merge_refuses_any_head_but_the_one_reviewed() {
+        assert_eq!(unreviewed(Some(LOCAL), Some(LOCAL)), None);
+        assert_eq!(unreviewed(None, Some(REMOTE)), None, "a person's own integrate names no reviewed head");
+        let moved = unreviewed(Some(LOCAL), Some(REMOTE)).unwrap();
+        assert!(moved.contains(REMOTE) && moved.contains(LOCAL) && moved.contains("refusing to merge"), "{moved}");
+        assert!(unreviewed(Some(LOCAL), None).unwrap().contains("The head is unknown"));
     }
 
     #[test]

@@ -1084,7 +1084,11 @@ breadth.
   the turn's `waiting` reason, the claim, the billing and broker capability
   through `credential_broker::bill_turn` on its `node_turns` row, the chat
   with the plugin's instructions, the harness session to resume, the
-  project's MCPs and the scratch workspace), fences node lease messages,
+  project's MCPs and the scratch workspace; a `git-worktree` turn on a
+  workstream gets its own branch, `<plugin>/<turn>` (`review/<turn>`) from the workstream's
+  branch, in its own worktree, recorded with the commit it started from and
+  the head it pushed on the row and handed to the plugin as `checkout`),
+  fences node lease messages,
   renews on a heartbeat, keeps a `session.started`, finishes the turn and
   hands its result to the plugin (`turns.result` on the plugin host),
   expires lapsed turns and ends interrupted ones at boot. No chat surface
