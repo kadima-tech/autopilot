@@ -29,7 +29,7 @@ use crate::domain::harness_resolver::{check_harness_access, open_shell_available
 use crate::domain::harness_session::resume_session_id;
 use crate::domain::ids::{new_id, random_uuid};
 use crate::domain::investigations::investigate_prompt;
-use crate::domain::lease_fence::{park_run, LEASE_TTL};
+use crate::domain::lease_fence::{open_lease, park_run, NewLease};
 use crate::domain::memory::{get_or_create_injection, select_for_task, InjectionInput};
 use crate::domain::project_mcps::lease_project_mcp;
 use crate::domain::project_services;
@@ -106,6 +106,7 @@ async fn row_of(db: &PgPool, sql: &str, bind: &str) -> sqlx::Result<Option<Row>>
 enum GrantError {
     DesignMissing { message: String, code: String },
     Failed(String),
+    Held,
 }
 
 impl From<anyhow::Error> for GrantError {
@@ -231,11 +232,13 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
     .await;
     match outcome {
         Ok(lease) => Ok(lease),
+        Err(GrantError::Held) => Ok(None),
         Err(err) => {
             sqlx::query("update leases set status = 'expired' where run_id = $1 and status = 'active'").bind(&run_id).execute(db).await?;
             match err {
                 GrantError::DesignMissing { message, code } => fail_unleased_run(db, run, &message, &message, Some(&code)).await?,
                 GrantError::Failed(message) => fail_unleased_run(db, run, &message, &format!("lease failed: {message}"), None).await?,
+                GrantError::Held => {}
             }
             Ok(None)
         }
@@ -849,23 +852,21 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     }
     let chat = serde_json::to_value(&chat).map_err(|err| fail(err.to_string()))?;
 
-    let epoch: i32 = sqlx::query_scalar("select coalesce(max(epoch),0)::int from leases where run_id = $1").bind(&run_id).fetch_one(db).await?;
-    let epoch = epoch + 1;
     let lease_id = new_id("lease");
     let stored_git = git_lease.as_ref().filter(|git| git.get("mode").and_then(Value::as_str) != Some("forge"));
-    sqlx::query(&format!(
-        "insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token, runtime_incarnation, git)
-         values ($1,$2,$3,$4, now() + interval '{LEASE_TTL}', $5, $6, $7::jsonb)"
-    ))
-    .bind(&lease_id)
-    .bind(&run_id)
-    .bind(runtime_id)
-    .bind(epoch)
-    .bind(agent_tools["token"].as_str())
-    .bind(options.incarnation)
-    .bind(stored_git.cloned())
-    .execute(db)
+    let opened = open_lease(
+        db,
+        &NewLease {
+            lease_id: &lease_id,
+            run_id: &run_id,
+            runtime_id,
+            tool_token: agent_tools["token"].as_str(),
+            incarnation: options.incarnation,
+            git: stored_git,
+        },
+    )
     .await?;
+    let Some(epoch) = opened else { return Err(GrantError::Held) };
     let broker = issue_broker_capability(db, &lease_id, &billing, &resolved_billing.account).await?;
     pin_lease_tools(db, &lease_id, &resolved_tools).await?;
     let repository_mode = if mode == "forge" { "forge" } else if options.git { "git" } else { "shared" };

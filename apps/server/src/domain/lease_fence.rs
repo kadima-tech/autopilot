@@ -39,6 +39,32 @@ fn to_lease(row: &PgRow) -> sqlx::Result<Lease> {
     })
 }
 
+pub struct NewLease<'a> {
+    pub lease_id: &'a str,
+    pub run_id: &'a str,
+    pub runtime_id: &'a str,
+    pub tool_token: Option<&'a str>,
+    pub incarnation: Option<&'a str>,
+    pub git: Option<&'a Value>,
+}
+
+pub async fn open_lease(db: &PgPool, lease: &NewLease<'_>) -> sqlx::Result<Option<i32>> {
+    sqlx::query_scalar(&format!(
+        "insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token, runtime_incarnation, git)
+         select $1, $2, $3, coalesce(max(epoch), 0) + 1, now() + interval '{LEASE_TTL}', $4, $5, $6::jsonb from leases where run_id = $2
+         having count(*) filter (where status = 'active') = 0
+         returning epoch"
+    ))
+    .bind(lease.lease_id)
+    .bind(lease.run_id)
+    .bind(lease.runtime_id)
+    .bind(lease.tool_token)
+    .bind(lease.incarnation)
+    .bind(lease.git)
+    .fetch_optional(db)
+    .await
+}
+
 pub struct Fence<'a> {
     pub run_id: Option<&'a str>,
     pub lease_id: Option<&'a str>,
@@ -227,8 +253,15 @@ pub(crate) async fn park_run(db: &PgPool, run: &RunIdentity, checkpoint: &RunChe
     Ok(())
 }
 
-async fn interrupt_lease(db: &PgPool, run: &RunIdentity, reason: &str) -> Result<bool> {
-    sqlx::query("update leases set status = 'expired' where run_id = $1 and status = 'active'").bind(&run.id).execute(db).await?;
+async fn interrupt_lease(db: &PgPool, lease_id: &str, run: &RunIdentity, reason: &str) -> Result<()> {
+    let ended = sqlx::query("update leases set status = 'expired' where id = $1 and status = 'active'").bind(lease_id).execute(db).await?;
+    if ended.rows_affected() == 1 {
+        interrupt_run(db, run, reason).await?;
+    }
+    Ok(())
+}
+
+async fn interrupt_run(db: &PgPool, run: &RunIdentity, reason: &str) -> Result<()> {
     let (checkpoint, recoverable) = note_interruption(db, run, reason, false).await?;
     if recoverable {
         sqlx::query(
@@ -241,7 +274,7 @@ async fn interrupt_lease(db: &PgPool, run: &RunIdentity, reason: &str) -> Result
     } else {
         park_run(db, run, &checkpoint, reason).await?;
     }
-    Ok(recoverable)
+    Ok(())
 }
 
 pub struct Ended {
@@ -270,7 +303,7 @@ pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
         if is_finished(&run.status) {
             continue;
         }
-        interrupt_lease(db, &run.identity, "lease expired — worker stopped heartbeating").await?;
+        interrupt_run(db, &run.identity, "lease expired — worker stopped heartbeating").await?;
         announce_runtime(db).await?;
         ended.push(Ended { runtime_id, workstream_id: run.identity.workstream_id });
     }
@@ -298,7 +331,7 @@ pub async fn recover(db: &PgPool, reason: &str) -> Result<Recovered> {
                     taken.push(completion);
                     continue;
                 }
-                interrupt_lease(db, &run.identity, reason).await?;
+                interrupt_run(db, &run.identity, reason).await?;
             }
             Some(lease_id) => {
                 note_interruption(db, &run.identity, reason, true).await?;
@@ -346,20 +379,20 @@ pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, run
     let mut adopted = 0;
     for row in &rows {
         let run = to_run(row)?;
+        let lease_id: String = row.try_get("lease_id")?;
         let lease_incarnation: Option<String> = row.try_get::<Option<String>, _>("lease_incarnation")?.filter(|value| !value.is_empty());
         if let (Some(held), Some(incoming)) = (lease_incarnation.as_deref(), incarnation.filter(|value| !value.is_empty())) {
             if held != incoming {
-                interrupt_lease(db, &run.identity, "the worker restarted while this run was in flight").await?;
+                interrupt_lease(db, &lease_id, &run.identity, "the worker restarted while this run was in flight").await?;
                 continue;
             }
         }
-        let lease_id: String = row.try_get("lease_id")?;
         if !running.has(&lease_id, &run.identity.id) {
-            interrupt_lease(db, &run.identity, "the worker no longer has this run in flight").await?;
+            interrupt_lease(db, &lease_id, &run.identity, "the worker no longer has this run in flight").await?;
             continue;
         }
         if row.try_get::<bool, _>("lapsed")? {
-            interrupt_lease(db, &run.identity, "the lease expired while the worker was away").await?;
+            interrupt_lease(db, &lease_id, &run.identity, "the lease expired while the worker was away").await?;
             continue;
         }
         renew_lease(&mut *db.acquire().await?, &lease_id).await?;
