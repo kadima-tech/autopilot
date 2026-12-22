@@ -143,6 +143,10 @@
         "heartbeatMs": 5000.0,
         "protocol": 2.0,
         "runtimeId": "rt_parity",
+        "toolbelt": {
+          "token": "<generated>",
+          "url": "<server>"
+        },
         "type": "hello.ok",
         "vaultKey": null,
         "workspaceProbe": "<data>/install-id"
@@ -1445,6 +1449,10 @@
         "heartbeatMs": 5000.0,
         "protocol": 2.0,
         "runtimeId": "rt_parity",
+        "toolbelt": {
+          "token": "<generated>",
+          "url": "<server>"
+        },
         "type": "hello.ok",
         "vaultKey": null,
         "workspaceProbe": "<data>/install-id"
