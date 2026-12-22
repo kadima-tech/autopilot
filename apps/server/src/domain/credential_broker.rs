@@ -18,7 +18,7 @@ use crate::plugins::refresh_harness_registry;
 use crate::profile_scope::current;
 
 mod mint;
-pub use mint::{mint_broker_token, mint_usage_token, MintRefusal, Minted};
+pub use mint::{mint_broker_token, mint_usage_token, open_broker_vault_key, MintRefusal, Minted};
 
 const BROKER_VAULT_ROW: &str = "broker_install";
 

@@ -1,9 +1,14 @@
 use anyhow::{bail, Result};
 use autopilot_contracts::commands::TaskCreate;
 use autopilot_contracts::domain::Risk;
+use autopilot_contracts::harness_credentials::CredentialCiphertext;
+use autopilot_contracts::project_vault::{decrypt_project_vault_file, ProjectVaultFileRef};
+use base64::Engine;
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::domain::agent_tools::{self, ImageInput, ToolAnswer};
+use crate::domain::credential_broker::open_broker_vault_key;
 use crate::domain::harness_credentials::vault_envelope_for_runtime;
 use crate::domain::mcp_access::{self, Holder, McpClient, McpRefusal};
 use crate::domain::planning_actions::Planning;
@@ -91,17 +96,6 @@ async fn delegate(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result
 
 async fn read_vault_file(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<Value> {
     let db = p.db();
-    let runtime_id = match &client.holder {
-        Holder::Client => bail!(McpRefusal("Vault files are decrypted on a worker: read them with a run token or this computer's device token.".into())),
-        Holder::Device { runtime_id, .. } => runtime_id.clone(),
-        Holder::Run { run_id, .. } => {
-            let runtime: Option<String> = sqlx::query_scalar("select runtime_id from leases where run_id = $1 and status = 'active' order by created_at desc limit 1")
-                .bind(run_id)
-                .fetch_optional(db)
-                .await?;
-            runtime.unwrap_or_default()
-        }
-    };
     let project = project_of(p, client, input, "project:read").await?;
     let Some(path) = text(input, "path") else { bail!(McpRefusal("read_vault_file needs the file's path.".into())) };
     let row: Option<(String, String, String, Option<i32>, Value)> = sqlx::query_as(
@@ -115,13 +109,50 @@ async fn read_vault_file(p: &Planning<'_>, client: &McpClient, input: &Value) ->
     .fetch_optional(db)
     .await?;
     let Some((repo_id, path, sha256, mode, ciphertext)) = row else { bail!(McpRefusal("The project's vault has no file at that path.".into())) };
+    let ciphertext = crate::db::stored_json(&ciphertext);
+    let mut file = json!({ "projectId": project, "repoId": repo_id, "path": path, "sha256": sha256, "mode": mode.unwrap_or(0o600) });
+    let runtime_id = match &client.holder {
+        Holder::Client => {
+            file["content"] = json!(decrypt_on_server(db, &file, &ciphertext).await?);
+            return Ok(file);
+        }
+        Holder::Device { runtime_id, .. } => runtime_id.clone(),
+        Holder::Run { run_id, .. } => {
+            let runtime: Option<String> = sqlx::query_scalar("select runtime_id from leases where run_id = $1 and status = 'active' order by created_at desc limit 1")
+                .bind(run_id)
+                .fetch_optional(db)
+                .await?;
+            runtime.unwrap_or_default()
+        }
+    };
     let fingerprint: Option<String> = sqlx::query_scalar("select fingerprint from runtimes where id = $1").bind(&runtime_id).fetch_optional(db).await?.flatten();
     let vault_key = vault_envelope_for_runtime(db, &runtime_id, fingerprint.as_deref()).await?;
     if vault_key.is_null() {
         bail!(McpRefusal("The vault is not sealed to this computer yet: approve it in Settings, then try again.".into()));
     }
-    Ok(json!({
-        "projectId": project, "repoId": repo_id, "path": path, "sha256": sha256, "mode": mode.unwrap_or(0o600),
-        "runtimeId": runtime_id, "ciphertext": crate::db::stored_json(&ciphertext), "vaultKey": vault_key,
-    }))
+    file["runtimeId"] = json!(runtime_id);
+    file["ciphertext"] = ciphertext;
+    file["vaultKey"] = vault_key;
+    Ok(file)
+}
+
+/// A client token has no computer to decrypt on, so the server opens the file with the broker's copy of the vault key.
+async fn decrypt_on_server(db: &sqlx::PgPool, file: &Value, ciphertext: &Value) -> Result<String> {
+    let vault_key = match open_broker_vault_key(db).await? {
+        Ok(key) => key,
+        Err(refusal) => bail!(McpRefusal(format!(
+            "This server cannot open the vault for a client token: {} Read the file with a run or device token instead, which decrypt on the worker.",
+            refusal.error
+        ))),
+    };
+    let ciphertext: CredentialCiphertext = serde_json::from_value(ciphertext.clone()).map_err(|_| McpRefusal("The vault file is unreadable.".into()))?;
+    let field = |key: &str| file[key].as_str().unwrap_or_default().to_string();
+    let (project_id, repo_id, path) = (field("projectId"), field("repoId"), field("path"));
+    let reference = ProjectVaultFileRef { project_id: &project_id, repo_id: &repo_id, path: &path };
+    let bytes = decrypt_project_vault_file(&vault_key, &ciphertext, reference).map_err(|_| McpRefusal(format!("{path} could not be decrypted with the broker's vault key.")))?;
+    let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+    if digest != field("sha256") {
+        bail!(McpRefusal(format!("{path} does not match what the vault recorded.")));
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }

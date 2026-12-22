@@ -476,7 +476,7 @@
                 "openWorldHint": false,
                 "readOnlyHint": false
               },
-              "description": "Create a new project with a name and optional description, optionally attaching one repository by its remote URL. Requires the project:create scope on any project this client is granted (\"Create new projects\" in a project's Agents tab). The project is created exactly as one made in the app, with no approval step, and this client is granted the same scopes on it as on the grant that allowed the call. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.",
+              "description": "Create a new project with a name and optional description, optionally attaching one repository by its remote URL. An MCP client token needs the project:create scope on any project it is granted (\"Create new projects\" in a project's Agents tab), and is granted the same scopes on the new project as on the grant that allowed the call; a run or device token needs no grant. The project is created exactly as one made in the app, with no approval step. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.",
               "inputSchema": {
                 "additionalProperties": false,
                 "properties": {
@@ -518,6 +518,57 @@
               },
               "name": "create_project",
               "title": "Create a project"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "work:propose"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": false,
+                "readOnlyHint": false
+              },
+              "description": "Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the new workstream and run ids.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "adapter": {
+                    "description": "Harness to run it with; defaults to the project's.",
+                    "type": "string"
+                  },
+                  "model": {
+                    "description": "Model to run it with; defaults to the project's.",
+                    "type": "string"
+                  },
+                  "objective": {
+                    "description": "What the other agent should do and how to know it is done.",
+                    "type": "string"
+                  },
+                  "projectId": {
+                    "description": "Project id. May be omitted when the token reaches exactly one project.",
+                    "type": "string"
+                  },
+                  "repoId": {
+                    "description": "Repository to work in; defaults to the project's first.",
+                    "type": "string"
+                  },
+                  "title": {
+                    "description": "Short title for the work.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "type": "object"
+              },
+              "name": "delegate",
+              "title": "Delegate work to another agent"
             },
             {
               "_meta": {
@@ -576,6 +627,45 @@
               },
               "name": "list_vault_files",
               "title": "List the project's vault files"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "project:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "One vault file. For a run or device token it comes still encrypted, with the vault key sealed to the computer that holds the token, and the ap command decrypts it there. For an MCP client token the server decrypts it with the credential broker's copy of the vault key and returns the contents base64-encoded in content; without a sealed broker key the server holds no key and says so.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "description": "The file's path in its repository.",
+                    "type": "string"
+                  },
+                  "projectId": {
+                    "description": "Project id. May be omitted when the token reaches exactly one project.",
+                    "type": "string"
+                  },
+                  "repoId": {
+                    "description": "Repository the file belongs to, when two repositories hold the same path.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              "name": "read_vault_file",
+              "title": "Read a vault file"
             }
           ]
         }

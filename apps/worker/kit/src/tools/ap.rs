@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use autopilot_contracts::harness_credentials::{open_sealed_vault_key, CredentialCiphertext, SealedBoxEnvelope};
 use autopilot_contracts::project_vault::{decrypt_project_vault_file, ProjectVaultFileRef};
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -301,6 +302,9 @@ async fn read_vault_file(platform: &Platform, flags: &Flags) -> ToolOutcome {
 
 fn decrypt(file: &Value) -> Result<Vec<u8>, String> {
     let text = |key: &str| super::json_text(file, key);
+    if let Some(content) = file.get("content").and_then(Value::as_str) {
+        return base64::engine::general_purpose::STANDARD.decode(content).map_err(|_| "Autopilot sent unreadable vault contents".to_owned());
+    }
     let loader = RUNTIME_SECRET.get().ok_or("this command cannot read the runtime's key")?;
     let secret = loader(&text("runtimeId")).map_err(|err| format!("could not read this computer's runtime key: {err}"))?;
     let envelope: SealedBoxEnvelope = serde_json::from_value(file["vaultKey"].clone()).map_err(|_| "Autopilot sent no vault key for this computer")?;
@@ -358,6 +362,12 @@ mod tests {
         assert_eq!((device.url.as_str(), device.auth.token.as_str()), ("http://autopilot.test", "apdev_x"));
         let run = platform(Some(dir.path()), "http://run.test", "run-token").unwrap();
         assert_eq!((run.url.as_str(), run.auth.token.as_str()), ("http://run.test", "run-token"));
+    }
+
+    #[test]
+    fn contents_the_server_decrypted_are_used_as_they_came() {
+        let file = json!({ "path": ".env", "content": base64::engine::general_purpose::STANDARD.encode(b"API_KEY=x\n") });
+        assert_eq!(decrypt(&file).unwrap(), b"API_KEY=x\n");
     }
 
     #[test]

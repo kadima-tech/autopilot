@@ -187,7 +187,7 @@ fn needs_reconnect(reason: Option<&str>, harness_id: &str) -> MintRefusal {
     MintRefusal::new(BrokerErrorCode::AccountNeedsReconnect, format!("{} {}", reconnect_reason_label(reason), reconnect_instruction(harness_id)))
 }
 
-async fn open_broker_vault_key(db: &PgPool) -> sqlx::Result<Result<String, MintRefusal>> {
+pub async fn open_broker_vault_key(db: &PgPool) -> sqlx::Result<Result<String, MintRefusal>> {
     let Some(secret) = broker_secret_key() else { return Ok(Err(MintRefusal::of(BrokerErrorCode::BrokerUnavailable))) };
     let envelope: Option<Value> =
         sqlx::query_scalar("select envelope from broker_vault_keys where id = $1").bind(BROKER_VAULT_ROW).fetch_optional(db).await?;

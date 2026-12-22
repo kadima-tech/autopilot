@@ -8,6 +8,7 @@ use autopilot_contracts::note_text::project_note_title;
 use autopilot_contracts::stream::{hint, StreamHintKind};
 use autopilot_contracts::views::ProjectNoteSummary;
 use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
+use futures_util::FutureExt;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -216,7 +217,7 @@ async fn call(p: &Planning<'_>, client: &McpClient, name: &str, input: &Value) -
     let mut project_id = None;
     let outcome = async {
         project_id = project_for_call(p, name, input).await?;
-        dispatch(p, client, name, input).await
+        dispatch(p, client, name, input).boxed().await
     }
     .await;
     match outcome {
@@ -578,16 +579,21 @@ async fn create_project(p: &Planning<'_>, client: &McpClient, input: &Value) -> 
             out
         })?),
     };
-    let allowing: Option<Value> = sqlx::query_scalar(
-        "select g.scopes from mcp_grants g join projects p on p.id = g.project_id
-          where g.client_id = $1 and g.revoked_at is null and g.scopes ? 'project:create'
-          order by g.created_at asc, g.id asc limit 1",
-    )
-    .bind(&client.id)
-    .fetch_optional(db)
-    .await?;
-    let Some(allowing) = allowing else {
-        return Err(refusal("This MCP client does not have the project:create permission. Turn on \"Create new projects\" for it in a project's Agents tab."));
+    let allowing = if matches!(client.holder, mcp_access::Holder::Client) {
+        let allowing: Option<Value> = sqlx::query_scalar(
+            "select g.scopes from mcp_grants g join projects p on p.id = g.project_id
+              where g.client_id = $1 and g.revoked_at is null and g.scopes ? 'project:create'
+              order by g.created_at asc, g.id asc limit 1",
+        )
+        .bind(&client.id)
+        .fetch_optional(db)
+        .await?;
+        let Some(allowing) = allowing else {
+            return Err(refusal("This MCP client does not have the project:create permission. Turn on \"Create new projects\" for it in a project's Agents tab."));
+        };
+        Some(allowing)
+    } else {
+        None
     };
     if repository.as_ref().is_some_and(|repository| project_vault::is_local_path(repository["remoteUrl"].as_str())) {
         return Err(refusal("Attach a repository by its remote URL; a path on a computer cannot be attached through MCP."));
@@ -606,14 +612,17 @@ async fn create_project(p: &Planning<'_>, client: &McpClient, input: &Value) -> 
     let project_id = js::to_string(created.pointer("/result/projectId")).unwrap_or_default();
     let project_name: Option<String> = sqlx::query_scalar("select name from projects where id = $1").bind(&project_id).fetch_optional(db).await?;
     let project_name = project_name.ok_or_else(|| anyhow::anyhow!("The project was created but could not be read back."))?;
-    let grant = mcp_access::set_mcp_grant(db, &client.id, &project_id, &mcp_access::scopes_of(&allowing), &actor).await?;
+    let scopes = match &allowing {
+        Some(allowing) => mcp_access::set_mcp_grant(db, &client.id, &project_id, &mcp_access::scopes_of(allowing), &actor).await?.scopes,
+        None => Vec::new(),
+    };
     let repositories = created.pointer("/result/repositories").and_then(Value::as_array).map_or(0, Vec::len);
     Ok(json!({
         "ok": true,
         "projectId": project_id,
         "name": project_name,
         "repositoryCount": repositories,
-        "scopes": grant.scopes,
+        "scopes": scopes,
         "message": format!("Created project {project_name} ({project_id})."),
     }))
 }

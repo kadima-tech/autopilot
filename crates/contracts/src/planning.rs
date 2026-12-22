@@ -341,7 +341,7 @@ pub struct MessageWorkstreamAction {
     pub text: String,
 }
 
-/// Start a read-only investigation engineer for evidence the PM cannot get itself; its findings
+/// Start an investigation engineer for evidence the PM cannot get itself; its findings
 /// return to the PM's conversation as a message that starts a turn.
 #[contract]
 pub struct StartInvestigationAction {

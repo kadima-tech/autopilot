@@ -410,7 +410,7 @@ pub fn playbook_state(configuration: &Value, repositories: &[String]) -> Value {
     out
 }
 
-const MISSING_INSTRUCTION: &str = "This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start a read-only investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.";
+const MISSING_INSTRUCTION: &str = "This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start an investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.";
 const STALE_INSTRUCTION: &str = "The project changed since its playbook was written. Refresh the entries this affects with planning action save_playbook, then tell the user what changed. Entries the user wrote by hand are not replaced without their approval.";
 
 pub const LABELS: &[(&str, &str)] = &[
