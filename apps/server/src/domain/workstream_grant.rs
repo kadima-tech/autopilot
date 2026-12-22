@@ -658,6 +658,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                 ("playbook.record", engineering.then(|| format!("{base}/api/agent/tools/playbook"))),
                 (crate::domain::releases::REPORT_TOOL, releasing.then(|| format!("{base}/api/agent/tools/release"))),
                 ("repo.switch", switchable.then(|| format!("{base}/api/agent/tools/repo-switch"))),
+                ("repo.find", engineering.then(|| format!("{base}/api/agent/tools/repo-find"))),
+                ("repo.link", (engineering && id(run, "ws_project_task_id").is_some()).then(|| format!("{base}/api/agent/tools/repo-link"))),
                 ("investigate", Some(format!("{base}/api/agent/tools/investigate"))),
                 ("workstream.status", Some(format!("{base}/api/agent/tools/status"))),
                 ("desktop", virtual_desktop.enabled.then(|| format!("{base}/api/agent/tools/desktop"))),
@@ -772,6 +774,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     }
     if has("repo.switch") {
         objective += &repo_switch_prompt(&project_repo_list, id(&project, "repo_id").as_deref());
+    }
+    if has("repo.find") {
+        objective += &crate::domain::unlinked_repos::unlinked_repositories_prompt(has("repo.link"));
     }
     if has("investigate") {
         objective += &investigate_prompt();

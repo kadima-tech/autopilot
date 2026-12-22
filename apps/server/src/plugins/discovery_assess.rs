@@ -28,19 +28,23 @@ A fact only a running computer or system shows, such as whether a worker machine
 
 When the work needs a repository the project does not have, or a credential or access you lack, record it as a gap and attach what the user can grant, so it is requested before work starts: `{"kind":"repository","summary","unblock","request":{"kind":"repository","forge":"github","fullName":"owner/name"}}` for a repository, or `{"kind":"credential","summary","unblock","request":{"kind":"config","key":"STRIPE_API_KEY","name":"Stripe API key","purpose":"why","scope":"project","secret":true}}` for a value.
 
+A repository the project does not have is never missing or unreadable from its name alone. Search for it with the project's account (`gh search repos <name>`, `gh repo list <owner>`, `gh repo view <owner>/<name>`), read what you find read-only (`gh api repos/<owner>/<name>/contents/<path>`, or a clone in a temporary folder outside your working directory), and name the exact `owner/name` you found in the gap's request. When the search finds nothing you can read, the gap has no request: list in its `tried` each search and what it returned, and say in `unblock` what access would reach it, such as an account with access to its owner.
+
 ## Format
 
-Every repository of the project is already checked out at its default branch in your working directory, in a folder named after the repository. Read the code there; do not clone or fetch, and do not use stale copies elsewhere on the machine.
+Every repository of the project is already checked out at its default branch in your working directory, in a folder named after the repository. Read the code there; do not clone or fetch them, and do not use stale copies elsewhere on the machine. Only a repository the project does not have is read from the forge, as above.
 
 Write `discovery.json` as one JSON object. The server rejects any other shape, and then asks you to fix it. Allowed values, exactly:
 - `touches`: a list of `{"repoId","summary","dependsOnRepoIds":[repoId…]}`; `repoId` is the id given in the repository list.
 - `dependencies`: a list of `{"id","title","kind":"ticket"|"work","blocks":true|false,"repoId"?}`. Leave it out when there are none.
-- `gaps`: a list of `{"kind":"credential"|"access"|"repository"|"decision","summary","unblock"?,"request"?}`. No other kind exists; never invent one.
+- `gaps`: a list of `{"kind":"credential"|"access"|"repository"|"decision","summary","unblock"?,"request"?,"tried"?}`. No other kind exists; never invent one. `tried` lists what you tried before recording the gap.
 - `signals`: a list of `{"repoId","read":"read"|"unreadable"|"not_tried","unreadReason"?,"ci":"green"|"red"|"pending"|"none"|"unknown","contracts":"ok"|"broken"|"none"|"unknown"}`.
 - `investigations`: a list of `{"question","scope"?}`: one fact each, and where to look (a computer, an app, a log, a port).
 - `inspected`, `couldNotInspect`, `risks` and `questions` are lists of text.
 
 `couldNotInspect` is for what neither you nor an investigation can read. Name each item so a person knows what to supply (the system, the computer or the credential that has it), and add a gap with its `request` when one exists. If you could not read a repository or a part of one, say so honestly: set `"read":"unreadable"` with `unreadReason` in its `signals` entry and name it in `couldNotInspect`. That is a valid, complete answer; a guess is not. If a list has nothing to say, use `[]`."#;
+
+const UNSEARCHED_REPOSITORY: &str = "A repository gap without a request must list in `tried` how you searched for the repository and what each search returned. A repository is never missing from its name alone: search for it, and when you find it, name its exact owner/name in the request.";
 
 const CI: &[&str] = &["green", "red", "pending", "none", "unknown"];
 const CONTRACTS: &[&str] = &["ok", "broken", "none", "unknown"];
@@ -91,6 +95,8 @@ pub struct DiscoveryGap {
     pub unblock: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -432,7 +438,11 @@ fn parse_gaps(value: Option<&Value>) -> Parsed<Vec<DiscoveryGap>> {
             };
             let unblock = optional_text(row.get("unblock"), DISCOVERY_ITEM_MAX, "A gap's unblock text is too long.")?;
             let request = parse_request(row.get("request"), &kind)?;
-            Ok(DiscoveryGap { kind, summary, unblock, request })
+            let tried = string_list(row.get("tried"), "tried")?;
+            if kind == "repository" && request.is_none() && tried.is_empty() {
+                return Err(UNSEARCHED_REPOSITORY.into());
+            }
+            Ok(DiscoveryGap { kind, summary, unblock, request, tried })
         })
         .collect()
 }
@@ -791,6 +801,13 @@ fn outcome(verdict: &'static str, headline: String, reasons: Vec<DiscoveryFindin
     DiscoveryOutcome { verdict, headline, reasons, brief: None, children: None, blockers: Vec::new(), questions: Vec::new(), withheld_split: None, options: None }
 }
 
+fn gap_summary(gap: &DiscoveryGap) -> String {
+    if gap.tried.is_empty() {
+        return gap.summary.clone();
+    }
+    format!("{} Tried: {}.", gap.summary, gap.tried.join("; "))
+}
+
 fn decide(snapshot: &DiscoverySnapshot) -> DiscoveryOutcome {
     if snapshot.package.kind == "design" {
         let reason = finding("design_ticket", "Discovery judges engineering packages. This one is a design ticket.", "needs_human", None);
@@ -857,7 +874,7 @@ fn decide(snapshot: &DiscoverySnapshot) -> DiscoveryOutcome {
         match &gap.unblock {
             Some(unblock) if gap.kind != "decision" => reasons.push(DiscoveryFinding {
                 request: gap.request.clone(),
-                ..finding(if gap.kind == "credential" { "credential" } else { "access_missing" }, gap.summary.clone(), "blocked", Some(unblock.clone()))
+                ..finding(if gap.kind == "credential" { "credential" } else { "access_missing" }, gap_summary(gap), "blocked", Some(unblock.clone()))
             }),
             _ => reasons.push(finding("decision", gap.summary.clone(), "needs_human", None)),
         }
@@ -1150,6 +1167,23 @@ mod tests {
         })));
         assert_eq!(partial.verdict, "needs_human");
         assert!(partial.headline.contains("does not cover web"));
+    }
+
+    #[test]
+    fn a_repository_gap_without_the_exact_repository_says_how_it_was_searched() {
+        let by_name = snap(json!({ "gaps": [{ "kind": "repository", "summary": "The veed-sdk repo isn't linked to this project.", "unblock": "Link veed-sdk." }] }));
+        let refused = assess_discovery(&by_name).unwrap_err();
+        assert!(refused.contains("`tried`") && refused.contains("never missing from its name alone"), "{refused}");
+        let searched = snap(json!({ "gaps": [{
+            "kind": "repository",
+            "summary": "The SDK release process lives outside the project.",
+            "unblock": "Give the project's GitHub account access to the owner of the SDK repositories.",
+            "tried": ["gh search repos veed-sdk: no results", "gh repo view veedstudio/veed-sdk: not found"],
+        }] }));
+        let judged = outcome(searched);
+        assert_eq!(judged.verdict, "blocked");
+        assert!(judged.blockers[0].summary.ends_with("Tried: gh search repos veed-sdk: no results; gh repo view veedstudio/veed-sdk: not found."), "{}", judged.blockers[0].summary);
+        assert!(DISCOVERY_INSTRUCTIONS.contains("never missing or unreadable from its name alone"));
     }
 
     #[test]

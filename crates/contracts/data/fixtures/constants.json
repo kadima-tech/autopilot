@@ -679,6 +679,8 @@
     "discovery.record",
     "playbook.record",
     "repo.switch",
+    "repo.find",
+    "repo.link",
     "investigate",
     "workstream.status",
     "desktop",

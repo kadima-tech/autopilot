@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::node_row;
-use crate::domain::{access_grants, attachments, discovery, project_playbook, repo_switch, tools, workstream_brief};
+use crate::domain::{access_grants, attachments, discovery, project_playbook, repo_switch, tools, unlinked_repos, workstream_brief};
 use crate::domain::store::append_workstream;
 use crate::stream;
 
@@ -162,6 +162,17 @@ pub async fn switch_repo(db: &PgPool, token: &str, body: &Map<String, Value>) ->
     append_workstream(&mut tx, &run.workstream_id, &[("run.progress", json!({ "runId": run.run_id, "message": message }))], "worker").await?;
     tx.commit().await?;
     Ok(Ok(json!({ "repoId": request.repo_id, "message": repo_switch::repo_switch_accepted(&request) })))
+}
+
+pub async fn find_repo(db: &PgPool, host: &crate::plugin_host::PluginHost, token: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {
+    let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot search for a repository", Some("repo.find")));
+    unlinked_repos::find(db, host, &run, body).await
+}
+
+pub async fn link_repo(hub: &crate::domain::worker_hub::WorkerHub, token: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {
+    let run = run_or_refuse!(tool_run(hub.db(), token, "The run has already finished; it cannot ask to link a repository", Some("repo.link")));
+    let planning = crate::domain::planning_actions::Planning::new(hub)?;
+    unlinked_repos::link(&planning, &run, body).await
 }
 
 pub async fn record_playbook(db: &PgPool, token: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {

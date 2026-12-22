@@ -50,6 +50,16 @@ async fn repo_switch(State(state): State<AppState>, headers: HeaderMap, JsonBody
     answer(agent_tools::switch_repo(&state.db, &run_token(&headers, &body), &body).await)
 }
 
+async fn repo_find(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = object(body);
+    answer(agent_tools::find_repo(&state.db, &state.plugin_host, &run_token(&headers, &body), &body).await)
+}
+
+async fn repo_link(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = object(body);
+    answer(agent_tools::link_repo(&state.hub, &run_token(&headers, &body), &body).await)
+}
+
 async fn release(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
     let body = object(body);
     answer(crate::domain::releases::report(&state.db, &state.plugin_host, &run_token(&headers, &body), &body).await)
@@ -242,6 +252,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agent/tools/approval/{id}", get(approval_status))
         .route("/api/agent/tools/status", post(status))
         .route("/api/agent/tools/repo-switch", post(repo_switch))
+        .route("/api/agent/tools/repo-find", post(repo_find))
+        .route("/api/agent/tools/repo-link", post(repo_link))
         .route("/api/agent/tools/playbook", post(playbook))
         .route("/api/agent/tools/release", post(release))
         .route("/api/agent/tools/attach-image", post(image))
