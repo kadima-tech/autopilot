@@ -9,6 +9,18 @@ call goes through the control plane first, so a shell command never waits on
 or fails because of an unreachable server. A harness profile that sets its own
 permission mode or sandbox keeps it.
 
+The harness also runs with the user's own configuration, as it would in their
+terminal: its own config directory (`~/.claude`, `~/.codex`, `~/.grok`, …)
+with their skills, agents, plugins, settings and MCP servers, and the worker's
+environment (cloud CLI profiles, `KUBECONFIG`, the SSH agent, API keys of
+other tools). The project's MCP servers are added alongside the user's own.
+The worker keeps back only its own configuration (`AUTOPILOT_*`,
+`RUNTIME_*`, `CONTROL_URL`, `DATA_DIR`, `PORT`) and the harnesses' sign-in
+variables, which each run gets from the account the platform chose for it. A
+run that brings its own credential (a vault key or broker billing) gets a
+per-workstream directory linking everything in the user's config except the
+sign-in files.
+
 What the platform still gates is what it owns: revealing vault secrets,
 environment grants and live-system writes, credential files, merges, and
 access to another computer. That is access control on platform resources, not

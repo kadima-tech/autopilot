@@ -9,7 +9,7 @@ use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{declared_sign_in, definitions_from_json, harness_config_env, helper_command};
-use autopilot_worker_kit::homes::{isolated_home, link_into, remove_path, Link};
+use autopilot_worker_kit::homes::{harness_home, link_into, remove_path, Link};
 use autopilot_worker_kit::loose::{read_loose, Loose, LooseShape};
 use autopilot_worker_kit::tool_calls::{result_text, ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::models::{
@@ -17,7 +17,7 @@ use autopilot_worker_kit::models::{
 };
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
-use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, subscription_billing, vault_credential, HarnessRun};
+use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, subscription_billing, vault_credential, HarnessRun};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
 use serde_json::{json, Value};
@@ -50,6 +50,8 @@ impl WorkerHarness for Grok {
         Some(declared_sign_in("grok"))
     }
 }
+
+const SIGN_IN_FILE: &str = "auth.json";
 
 pub const NOT_SIGNED_IN: &str = "Grok Build is not signed in on this computer. Sign it in from Settings → Computers (an xAI API key or a SuperGrok sign-in, added once for every computer), then retry.";
 
@@ -124,24 +126,22 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         Some(source) if source.exists() => source,
         _ => ambient,
     };
-    let credentials: Vec<Link> = if using_vault || using_broker {
-        Vec::new()
-    } else if ctx.profile.is_some() {
-        vec![Link::file(credential_source.join("auth.json"))]
-    } else {
-        vec![Link::file(credential_source.join("auth.json")), Link::file(credential_source.join("config.toml"))]
-    };
-    let (home, _) = isolated_home(ctx, "grok-home", &credentials).await?;
     let profile_env = match ctx.profile.as_ref() {
         Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
         None => Default::default(),
     };
     let tool_env = agent_tool_env(ctx).await?;
-    let grok_home = profile_env.get("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
-    let linked = if using_vault || using_broker { Vec::new() } else { link_into(&grok_home, &credentials).await? };
+    let (grok_home, linked) = match profile_env.get("GROK_HOME").map(PathBuf::from) {
+        Some(grok_home) => {
+            let credentials = if using_vault || using_broker { Vec::new() } else { vec![Link::file(credential_source.join(SIGN_IN_FILE))] };
+            let linked = link_into(&grok_home, &credentials).await?;
+            (grok_home, linked)
+        }
+        None => (harness_home(ctx, "grok-home", &credential_source, &[SIGN_IN_FILE], using_vault || using_broker).await?, Vec::new()),
+    };
     // With no login, Grok would only fail later with advice to log in by hand.
     let ambient_key = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"].iter().any(|name| autopilot_worker_kit::env::var(name).is_some());
-    if !using_vault && !using_broker && !ambient_key && !grok_home.join("auth.json").is_file() {
+    if !using_vault && !using_broker && !ambient_key && !grok_home.join(SIGN_IN_FILE).is_file() {
         anyhow::bail!(NOT_SIGNED_IN);
     }
     if !linked.is_empty() {
@@ -153,14 +153,13 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         }
     }
     if using_broker {
-        remove_path(&grok_home.join("auth.json")).await;
+        remove_path(&grok_home.join(SIGN_IN_FILE)).await;
         let label = ctx.billing.as_ref().map(|billing| billing.label.clone()).unwrap_or_default();
         ctx.progress(format!("Billing: {label}. Grok mints through the credential broker; no local login is read."));
     }
 
     let mut env = merged(merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx, "grok")), [
         ("GROK_HOME", grok_home.display().to_string()),
-        ("XDG_CACHE_HOME", cache_home(&home)),
         ("NO_COLOR", "1".into()),
     ]);
     if using_broker {

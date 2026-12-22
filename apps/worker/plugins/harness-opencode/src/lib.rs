@@ -86,11 +86,6 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if let Some(item) = server.as_ref() {
         local::preflight(&LiveProbe, item).await.map_err(anyhow::Error::msg)?;
     }
-    // Workstream-scoped: OpenCode keeps sessions in XDG_DATA_HOME, so a per-run directory would make the next `--session` unresolvable.
-    let home = session_home(ctx, "opencode-home").await?;
-    for dir in ["data", "cache", "state"] {
-        tokio::fs::create_dir_all(home.join(dir)).await?;
-    }
     ctx.step(format!("Starting OpenCode ({model})"), 1, 3);
     let profile_env = match ctx.profile.as_ref() {
         Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
@@ -100,19 +95,13 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let tool_env = agent_tool_env(ctx).await?;
     let mut env = merged(
         merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx, "opencode")),
-        [
-            ("XDG_DATA_HOME", home.join("data").display().to_string()),
-            ("XDG_CACHE_HOME", home.join("cache").display().to_string()),
-            ("XDG_STATE_HOME", home.join("state").display().to_string()),
-            ("NO_COLOR", "1".into()),
-            ("CI", "1".into()),
-        ],
+        [("NO_COLOR", "1"), ("CI", "1")],
     );
     if let Some(item) = server.as_ref() {
         let config_home = match imported_config {
             Some(path) => PathBuf::from(path),
             None => {
-                let path = home.join("config");
+                let path = session_home(ctx, "opencode-home").await?.join("config");
                 env.insert("XDG_CONFIG_HOME".into(), path.display().to_string());
                 path
             }

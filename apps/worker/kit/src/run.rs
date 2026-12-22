@@ -1,5 +1,5 @@
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -177,10 +177,6 @@ pub fn harness_model(ctx: &AdapterContext, adapter: &str) -> Option<String> {
 
 pub fn extra_args(ctx: &AdapterContext) -> Vec<String> {
     setting(ctx, "extraArgs").map(|value| value.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()
-}
-
-pub fn cache_home(fallback: &Path) -> String {
-    crate::env::var("XDG_CACHE_HOME").unwrap_or_else(|| fallback.display().to_string())
 }
 
 pub fn subscription_billing(ctx: &AdapterContext) -> anyhow::Result<bool> {

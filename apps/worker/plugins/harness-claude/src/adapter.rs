@@ -6,12 +6,12 @@ use std::sync::LazyLock;
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::finalize_run;
-use autopilot_worker_kit::homes::{isolated_home, link_into, Link};
+use autopilot_worker_kit::homes::{harness_home, link_into, session_home, Link};
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::process::fits_command_line;
 use autopilot_worker_kit::profile::apply_profile;
-use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, setting, vault_credential, HarnessRun};
+use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, setting, vault_credential, HarnessRun};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult};
 use autopilot_contracts::events::LineRange;
@@ -21,6 +21,12 @@ use serde_json::{json, Map, Value};
 
 use crate::approvals::{base_settings, claude_run_settings};
 use crate::credentials::{ambient_config_dir, app_state_file, claude_run_config_env, config_dir};
+
+/// Claude Code's sign-in, which an overlay home leaves out when the run brings its own credential.
+const SIGN_IN_FILES: &[&str] = &[".credentials.json", ".claude.json"];
+
+/// An inherited API key would silently switch the run from the account the platform chose to API billing.
+const API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 
 /// The model Claude Code names on the assistant turns it writes itself.
 const SYNTHETIC_MODEL: &str = "<synthetic>";
@@ -104,57 +110,58 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         Some(source) if source.exists() => source,
         _ => ambient,
     };
-    let credentials: Vec<Link> = if using_vault {
-        Vec::new()
-    } else {
-        let mut links = vec![Link::file(app_state_file(&credential_source))];
-        if ctx.profile_source().is_none() {
-            links.push(Link::file(credential_source.join("settings.json")));
-        }
-        links
-    };
-    let (home, _) = isolated_home(ctx, "claude-home", &credentials).await?;
+    let run_files = session_home(ctx, "claude-run").await?;
     let profile_env = match ctx.profile.as_ref() {
         Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
         None => Default::default(),
     };
     let tool_env = agent_tool_env(ctx).await?;
     let settings = if openshell_enabled(ctx) { base_settings() } else { claude_run_settings(ctx) };
-    let settings_file = home.join("autopilot-approvals.json");
+    let settings_file = run_files.join("autopilot-settings.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);
     if let Some(mcp) = ctx.mcp.as_ref() {
-        args.extend(mcp.claude_args(&home).await?);
+        args.extend(mcp.claude_args(&run_files).await?);
         ctx.progress(mcp.summary());
     }
     // A long system prompt does not fit on a Windows command line.
     if !fits_command_line(&binary, &args) {
         if let Some(at) = args.iter().position(|arg| arg == "--append-system-prompt") {
-            let prompt_file = home.join("autopilot-system-prompt.md");
+            let prompt_file = run_files.join("autopilot-system-prompt.md");
             tokio::fs::write(&prompt_file, &args[at + 1]).await?;
             args[at] = "--append-system-prompt-file".into();
             args[at + 1] = prompt_file.display().to_string();
         }
     }
-    let config_home = profile_env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home.clone());
-    let linked = if using_vault { Vec::new() } else { link_into(&config_home, &credentials).await? };
-    if !linked.is_empty() {
-        ctx.progress(format!("Claude credentials linked: {}", linked.join(", ")));
-    }
+    let config_home = match profile_env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from) {
+        Some(config_home) => {
+            let mut credentials = Vec::new();
+            if !using_vault {
+                credentials.push(Link::file(app_state_file(&credential_source)));
+                if ctx.profile_source().is_none() {
+                    credentials.push(Link::file(credential_source.join("settings.json")));
+                }
+            }
+            let linked = link_into(&config_home, &credentials).await?;
+            if !linked.is_empty() {
+                ctx.progress(format!("Claude credentials linked: {}", linked.join(", ")));
+            }
+            config_home
+        }
+        None => harness_home(ctx, "claude-home", &credential_source, SIGN_IN_FILES, using_vault).await?,
+    };
     if let Some(credential) = ctx.credential.as_ref() {
         ctx.progress(format!("Using the profile credential {}; no local Claude sign-in is read.", credential.env_var));
     }
 
     let store = if using_vault { config_home.clone() } else { credential_source };
-    let env = merged(
+    let mut env = merged(
         merged(merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx, "claude")), claude_run_config_env(&config_home, &store)),
-        [
-            ("XDG_CACHE_HOME", cache_home(&home)),
-            ("NO_COLOR", "1".into()),
-            ("CI", "1".into()),
-            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
-        ],
+        [("NO_COLOR", "1"), ("CI", "1"), ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")],
     );
+    if ctx.credential.as_ref().is_none_or(|credential| credential.env_var != API_KEY_ENV) {
+        env.remove(API_KEY_ENV);
+    }
 
     ctx.step(format!("Starting Claude Code ({})", model.as_deref().unwrap_or("default model")), 1, 3);
 
@@ -645,7 +652,7 @@ echo '{"type":"result","subtype":"success","result":"done"}'
         outcome.unwrap();
         let argv: Vec<&str> = argv.lines().collect();
         assert!(argv.contains(&"--mcp-config"), "claude was not given the granted servers: {argv:?}");
-        assert!(argv.contains(&"--strict-mcp-config"), "claude may add servers of its own: {argv:?}");
+        assert!(!argv.contains(&"--strict-mcp-config"), "the user's own servers stay: {argv:?}");
         assert!(!argv.iter().any(|arg| arg.contains("probe-secret")), "a credential value is on the command line");
         let config: serde_json::Value = serde_json::from_str(&config).expect("the --mcp-config file is JSON");
         assert_eq!(config["mcpServers"]["probe"]["command"], "npx");

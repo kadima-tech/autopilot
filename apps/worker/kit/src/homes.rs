@@ -46,6 +46,28 @@ impl Link {
     }
 }
 
+/// The user's own config directory; when the run must not read the user's sign-in, a per-workstream directory linking every entry of it except the credential files.
+pub async fn harness_home(ctx: &AdapterContext, name: &str, user_dir: &Path, credential_files: &[&str], isolate: bool) -> anyhow::Result<PathBuf> {
+    if !isolate {
+        return Ok(user_dir.to_path_buf());
+    }
+    let home = session_home(ctx, name).await?;
+    for file in credential_files {
+        remove_path(&home.join(file)).await;
+    }
+    let mut links = Vec::new();
+    if let Ok(mut entries) = tokio::fs::read_dir(user_dir).await {
+        while let Some(entry) = entries.next_entry().await? {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            if !credential_files.contains(&file.as_str()) {
+                links.push(Link::file(entry.path()));
+            }
+        }
+    }
+    link_into(&home, &links).await?;
+    Ok(home)
+}
+
 pub async fn isolated_home(ctx: &AdapterContext, name: &str, links: &[Link]) -> anyhow::Result<(PathBuf, Vec<String>)> {
     let home = session_home(ctx, name).await?;
     let linked = link_into(&home, links).await?;
@@ -87,4 +109,27 @@ async fn link_file_windows(from: &Path, target: &Path) {
 pub async fn remove_path(path: &Path) {
     let path = path.to_path_buf();
     let _ = tokio::task::spawn_blocking(move || crate::tree::remove(&path)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_run_uses_the_users_own_home_and_an_overlay_leaves_out_only_the_sign_in() {
+        let user = tempfile::tempdir().unwrap();
+        for file in ["settings.json", "auth.json"] {
+            std::fs::write(user.path().join(file), "{}").unwrap();
+        }
+        std::fs::create_dir_all(user.path().join("skills").join("review")).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut ctx = crate::testing::context(scratch.path());
+        ctx.workspace_kind = autopilot_contracts::chat::ChatWorkspace::Scratch;
+        assert_eq!(harness_home(&ctx, "codex-home", user.path(), &["auth.json"], false).await.unwrap(), user.path());
+        let overlay = harness_home(&ctx, "codex-home", user.path(), &["auth.json"], true).await.unwrap();
+        assert_ne!(overlay, user.path());
+        assert!(overlay.join("settings.json").exists() && overlay.join("skills").join("review").is_dir(), "the user's config and skills come along");
+        assert!(!overlay.join("auth.json").exists(), "the sign-in stays out");
+        assert!(user.path().join("auth.json").exists());
+    }
 }
