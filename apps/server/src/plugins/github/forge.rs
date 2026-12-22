@@ -12,6 +12,7 @@ use sqlx::{PgPool, Row};
 
 use super::account::{mark_needs_reauthorization, resolve_credential, text, Env};
 use super::api::{redact_secrets, rest_api, Http, LiveHttp, Reply, Request};
+use crate::auth::encode_uri_component;
 use crate::db::stored_object;
 use crate::domain::providers::{exec_tool, parse_repo_slug, push_branch, ref_path, unified_patch, ComparedFile};
 use crate::plugin_host::process::CallError;
@@ -336,8 +337,23 @@ impl GitHub<'_> {
         }
     }
 
+    async fn open_change_request_for(&self, slug: &str, head: &str) -> Option<Value> {
+        let owner = slug.split('/').next().filter(|owner| !owner.is_empty())?;
+        let reply = self.send("GET", &format!("/repos/{slug}/pulls?state=open&head={}", encode_uri_component(&format!("{owner}:{head}"))), None).await.ok()?;
+        let pull = reply.ok().then(|| reply.json())?.as_array()?.first()?.clone();
+        Some(json!({
+            "number": js::number_value(js::to_number(pull.get("number"))),
+            "url": js::to_string(pull.get("html_url")).unwrap_or_default(),
+            "state": js::to_string(pull.get("state")).unwrap_or_else(|| "open".into()),
+            "provider": "github",
+        }))
+    }
+
     async fn create_change_request(&self, input: &Value) -> Result<Value, String> {
         let slug = repo_slug(&input["repo"]);
+        if let Some(open) = self.open_change_request_for(&slug, input["head"].as_str().unwrap_or_default()).await {
+            return Ok(open);
+        }
         let draft = input.get("draft").filter(|draft| !draft.is_null()).cloned().unwrap_or(Value::Bool(false));
         let body = json!({ "title": or_null(input.get("title")), "body": or_null(input.get("body")), "head": or_null(input.get("head")), "base": or_null(input.get("base")), "draft": draft });
         let reply = self.send("POST", &format!("/repos/{slug}/pulls"), Some(&body)).await?;

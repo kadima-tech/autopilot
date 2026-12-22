@@ -1092,6 +1092,11 @@
       ],
       "merge requests": [
         {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests?state=opened&source_branch=feature%2Ffull"
+        },
+        {
           "body": {
             "description": "\n\n**Run:** Wrote it\n**Diff:** 1 files, +1 −0\n**Branch:** `feature/full`\n\n_Opened by Autopilot._",
             "remove_source_branch": false,

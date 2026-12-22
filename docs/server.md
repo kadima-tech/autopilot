@@ -485,6 +485,12 @@ discovery (`discovery::prove_reproduction` over the contracts'
 change request (`open_change_for`, which pushes and calls
 `createChangeRequest` on the plugin host).
 
+`createChangeRequest` is idempotent in the GitHub and GitLab forges: when a
+pull or merge request is already open for the branch, they return that one
+instead of opening another. A request the agent opened itself during the run
+(with `gh pr create`, say) is therefore adopted: the completion records it as
+the workstream's change request, and later runs update it.
+
 #### Resolving approvals
 
 `approval.resolve` (`domain/approval_resolution.rs`: `resolve_approval`
