@@ -14,7 +14,6 @@ pub struct BuiltinTool {
     pub description: String,
     pub permission: String,
     pub parameters: serde_json::Value,
-    pub roles: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]

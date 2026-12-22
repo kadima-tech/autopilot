@@ -518,7 +518,7 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
     .await?;
     event(db, c, Some(&t.id), "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
     let autonomy = settings(db, &t.project_id).await?.autonomy;
-    let automatic = c.kind() != "breakout" && applies_itself(&action, autonomy);
+    let automatic = applies_itself(&action, autonomy);
     let outcome = if automatic { Some(apply_action(p, &action_id).await?) } else { None };
     if !automatic {
         event(db, c, Some(&t.id), "panel.focus", json!({ "panel": "decision", "actionId": action_id, "reason": reason })).await?;

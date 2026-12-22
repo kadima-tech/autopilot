@@ -43,8 +43,8 @@
       "subscribes": [],
       "emits": [],
       "prompt": ["role.breakout", "tool.planning.breakout", "ui.a2ui"],
-      "tools": ["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"],
-      "widgets": ["planning.action", "planning.breakout", "planning.focus", "approval", "run.progress", "tool.call", "error"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"],
+      "widgets": ["planning.action", "planning.breakout", "planning.focus", "config.request", "agent.thread", "approval", "run.progress", "tool.call", "error"],
       "composer": {
         "attachments": true,
         "queueWhileRunning": true,
@@ -64,7 +64,7 @@
       "activity": "intent-only",
       "contextFile": {
         "file": "project-context.txt",
-        "objective": "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You may read context, capture rough notes, focus the panel, propose new tickets and work the refinement sessions this breakout holds; plan, board updates and worker starts are refused in a breakout. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy."
+        "objective": "Read {path} for the breakout problem, link back to the PM thread and the shared project snapshot. Respond to the latest user message. You have the PM's planning tools: read context, capture rough notes, focus the panel, change the plan and the board, start workers and work the refinement sessions this breakout holds. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy."
       }
     },
     {
@@ -164,8 +164,8 @@
       "subscribes": ["direction.proposed", "design.requested"],
       "emits": ["design.approved"],
       "prompt": ["role.canvas", "ui.a2ui"],
-      "tools": [],
-      "widgets": ["approval", "run.progress", "tool.call", "image", "error"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"],
+      "widgets": ["config.request", "agent.thread", "approval", "run.progress", "tool.call", "image", "error"],
       "composer": {
         "attachments": true,
         "queueWhileRunning": true,

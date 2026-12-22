@@ -111,15 +111,12 @@ pub async fn create_configuration_request(
     tx: &mut PgConnection,
     input: &NewConfigurationRequest<'_>,
 ) -> sqlx::Result<Result<(ConfigurationRequestView, bool), String>> {
-    let conversation = sqlx::query("select project_id, kind from planning_conversations where id = $1")
+    let conversation = sqlx::query("select project_id from planning_conversations where id = $1")
         .bind(input.conversation_id)
         .fetch_optional(&mut *tx)
         .await?;
-    let Some(conversation) = conversation.filter(|row| row.try_get::<String, _>("project_id").is_ok_and(|id| id == input.project_id)) else {
+    if !conversation.is_some_and(|row| row.try_get::<String, _>("project_id").is_ok_and(|id| id == input.project_id)) {
         return Ok(Err("Unknown planning conversation for this project".into()));
-    };
-    if conversation.try_get::<String, _>("kind")? != "pm" {
-        return Ok(Err("Configuration can only be requested from the PM conversation.".into()));
     }
     let existing = sqlx::query("select * from configuration_requests where conversation_id = $1 and request_key = $2")
         .bind(input.conversation_id)

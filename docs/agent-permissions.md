@@ -26,6 +26,13 @@ environment grants and live-system writes, credential files, merges, and
 access to another computer. That is access control on platform resources, not
 a filter on what the agent runs.
 
+No role is held back from the platform's own tools either. Every built-in tool
+is granted to every role (an operator can still revoke a grant), the PM, its
+breakouts and the canvas share every planning tool, and release and canvas
+runs commit and push like any other run. Only a review node turn keeps its
+checkout read-only: it works in the engineer's checkout, so a push would put
+unreviewed commits on the pull request it judges.
+
 ## Guardrails (opt-in)
 
 A project, or the global harness defaults, can turn on **Guardrails**

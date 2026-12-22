@@ -6,7 +6,7 @@ use autopilot_contracts::tools::{
     is_tool_secret_ref, parse_tool_secret_ref, EffectiveToolGrant, LeaseToolGrant, ToolDefinitionInput, ToolDefinitionUpdate,
     ToolDefinitionView, ToolGrantInput, ToolGrantView, ToolParameter, ToolParameterType, ToolRole, ToolScopeKind,
     ToolSecretRef, ToolSecretRefView, ToolSecretSource, ToolVersionView, CORE_TOOL_HANDLERS,
-    TOOL_ENV_SECRET_NAMES, TOOL_INTEGRATION_SECRET_FIELDS,
+    TOOL_ENV_SECRET_NAMES, TOOL_INTEGRATION_SECRET_FIELDS, TOOL_ROLES,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -815,7 +815,7 @@ pub async fn seed_tool_catalog(db: &PgPool) -> Result<()> {
         .bind(&tool.parameters)
         .execute(&mut *tx)
         .await?;
-        for role in &tool.roles {
+        for role in TOOL_ROLES {
             sqlx::query(
                 "insert into tool_grants (id, tool_id, version, scope_kind, scope_id, granted_by)
                  select $1,$2,1,'role',$3,'system:seed'

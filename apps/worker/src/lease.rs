@@ -186,7 +186,7 @@ fn forge_renewal(lease: &Lease, forge: Option<&LeaseGitForge>, control_base: &st
 }
 
 fn read_only_checkout(lease: &Lease) -> bool {
-    lease.read_only == Some(true) || matches!(lease.purpose, Some(autopilot_contracts::worker_protocol::LeasePurpose::Canvas))
+    lease.read_only == Some(true)
 }
 
 async fn push(lease: &Lease, state: &TurnState, keep: Option<&str>) -> anyhow::Result<GitPushReport> {
@@ -877,6 +877,38 @@ mod tests {
                 anyhow::bail!("stopped")
             })
         }
+    }
+
+    #[tokio::test]
+    async fn a_canvas_turn_pushes_what_it_committed_and_only_a_read_only_lease_does_not() {
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let mut runtime = runtime(root.path());
+        let mut chat = serde_json::to_value(lease_chat(ChatSurface::Canvas, &LeaseChatOptions::default())).unwrap();
+        chat["workspace"] = json!("git-worktree");
+        let canvas = |run_id: &str, read_only: bool| -> Lease {
+            serde_json::from_value(json!({
+                "leaseId": format!("lease_{run_id}"), "epoch": 1, "runId": run_id, "workstreamId": "pconv_canvas", "adapter": "scripted", "model": "default",
+                "purpose": "canvas", "chat": chat, "readOnly": read_only,
+                "task": { "title": "Design canvas", "objective": "Sketch it", "risk": "low" },
+                "profile": null, "credential": null,
+                "git": { "mode": "forge", "repoId": "repo_1", "branch": "canvas/pconv_canvas", "baseBranch": "main", "expectedHead": null, "forge": { "url": url, "access": null } },
+                "workspace": { "path": "", "transport": "git", "branch": "canvas/pconv_canvas", "baseBranch": "main", "baseRef": "", "repoPath": "" }
+            }))
+            .unwrap()
+        };
+
+        let held = Committing { files: vec!["held.txt"], objective: Mutex::default() };
+        let (complete, _) = run(&mut runtime, canvas("turn_held", true), &held).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        let pushed = || git(&forge, &["rev-parse", "--verify", "-q", "refs/heads/canvas/pconv_canvas"]);
+        assert!(pushed().await.is_err(), "a lease marked read-only pushes nothing");
+
+        let sketched = Committing { files: vec!["sketch.txt"], objective: Mutex::default() };
+        let (complete, _) = run(&mut runtime, canvas("turn_sketch", false), &sketched).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        assert!(pushed().await.is_ok(), "the canvas turn pushed its branch: {complete}");
     }
 
     #[tokio::test]

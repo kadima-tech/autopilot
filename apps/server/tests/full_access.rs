@@ -26,14 +26,16 @@ async fn seed(db: &PgPool) {
         "insert into projects (id, name, slug) values ('proj_full', 'Full', 'full')".into(),
         "insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_full', 'proj_full', 'app', '/tmp/app.git', 'git@github.com:acme/app.git')".into(),
         "insert into runtimes (id, name, token, status, fingerprint, approval_state, capabilities) values ('rt_full', 'Builder', 'tok', 'online', 'rtfp-full', 'approved', '{}'::jsonb)".into(),
-        "insert into planning_conversations (id, project_id, title) values ('pconv_full', 'proj_full', 'Plan')".into(),
+        "insert into planning_conversations (id, project_id, title, kind) values
+           ('pconv_full', 'proj_full', 'Plan', 'pm'), ('pconv_full_breakout', 'proj_full', 'Docs', 'breakout'), ('pconv_full_canvas', 'proj_full', 'Design canvas', 'canvas')"
+            .into(),
         r#"insert into design_reviews (id, project_id, intent, title, brief, mode, status, stage) values
            ('rev_full', 'proj_full', 'new_feature', 'Review', 'Brief', 'html-prototype', 'in_progress', 'directions')"#
             .into(),
         "insert into chat_turns (id, surface, chat_id, conversation_id, review_id, status, adapter, token) values
            ('turn_full_plan', 'planning', 'pconv_full', 'pconv_full', null, 'running', 'scripted', 'tok-full-plan'),
-           ('turn_full_breakout', 'breakout', 'pconv_full', 'pconv_full', null, 'running', 'scripted', 'tok-full-breakout'),
-           ('turn_full_canvas', 'canvas', 'pconv_full', 'pconv_full', null, 'running', 'scripted', 'tok-full-canvas'),
+           ('turn_full_breakout', 'breakout', 'pconv_full_breakout', 'pconv_full_breakout', null, 'running', 'scripted', 'tok-full-breakout'),
+           ('turn_full_canvas', 'canvas', 'pconv_full_canvas', 'pconv_full_canvas', null, 'running', 'scripted', 'tok-full-canvas'),
            ('turn_full_design', 'design', 'rev_full', null, 'rev_full', 'running', 'scripted', 'tok-full-design')"
             .into(),
         "insert into node_turns (id, project_id, agent, status, adapter, title, tool_token) values
@@ -82,6 +84,61 @@ async fn every_role_runs_with_full_access_until_its_project_turns_on_guardrails(
     sqlx::query("update projects set configuration = '{\"guardrails\": true}'::jsonb where id = 'proj_full'").execute(&db).await.unwrap();
     for (role, token) in ROLES {
         assert_eq!(decide(&server, token, "Bash", json!({ "command": "sudo make install" })).await["decision"], "deny", "{role} under guardrails");
+    }
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_role_is_granted_every_built_in_tool() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed(&db).await;
+
+    let built_in: Vec<&str> = autopilot_contracts::database::builtin_tool_seed().tools.iter().map(|tool| tool.key.as_str()).collect();
+    for role in autopilot_contracts::tools::TOOL_ROLES {
+        let (status, answer) = server.call("GET", &format!("/api/tools/effective?projectId=proj_full&role={role}"), None).await;
+        assert_eq!(status, 200, "{answer}");
+        let granted: Vec<&str> = answer["grants"].as_array().unwrap().iter().filter_map(|grant| grant["key"].as_str()).collect();
+        for key in &built_in {
+            assert!(granted.contains(key), "{role} is not granted {key}");
+        }
+    }
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_breakout_and_a_canvas_use_every_planning_tool_the_pm_has() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed(&db).await;
+    sqlx::query("update chat_turns set expires_at = now() + interval '1 hour'").execute(&db).await.unwrap();
+
+    let call = |token: &'static str, tool: &'static str, input: Value| {
+        let server = &server;
+        async move {
+            let body = json!({ "tool": tool, "input": input });
+            server.call_with("POST", "/api/planning/tools", Some(&body), &[("authorization", &format!("Bearer {token}"))]).await
+        }
+    };
+    for (revision, (chat, token)) in [("breakout", "tok-full-breakout"), ("canvas", "tok-full-canvas")].into_iter().enumerate() {
+        let calls = [
+            ("plan", json!({ "body": format!("Plan from the {chat}"), "expectedRevision": revision, "summary": "Set priorities" })),
+            ("config", json!({ "requestKey": format!("cfg-{chat}"), "name": "API key", "purpose": "Calls the API", "destination": "env", "scope": "project", "secret": true, "required": true })),
+            ("initiative", json!({ "operation": "create", "requestKey": format!("init-{chat}"), "title": format!("Outcome from the {chat}"), "owner": "Team", "items": [{ "kind": "check", "title": "Verified", "owner": "QA" }] })),
+            ("ask", json!({ "requestKey": format!("ask-{chat}"), "workstreamId": "ws_full_work", "question": "How far along is it?" })),
+        ];
+        for (tool, input) in calls {
+            let (status, answer) = call(token, tool, input).await;
+            assert_eq!((status, &answer["ok"]), (200, &json!(true)), "{chat} {tool}: {answer}");
+        }
     }
 
     drop(server);

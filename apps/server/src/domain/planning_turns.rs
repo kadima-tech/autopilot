@@ -250,7 +250,7 @@ fn breakout_objective(breakout: &Value, parent_title: &str, snapshot: &Value, tr
         lines.push(js::stringify_pretty(refinements));
         lines.push(String::new());
     }
-    lines.push("Project brief (shared with the PM; read-only for a breakout):".into());
+    lines.push("Project brief (shared with the PM):".into());
     lines.extend(brief_lines(snapshot));
     wrap(lines)
 }
@@ -635,7 +635,7 @@ pub(crate) async fn wake_asker(hub: &WorkerHub, surface: &str, chat_id: &str) {
             return Ok(());
         }
         match surface {
-            "planning" => continue_with_replies(hub, chat_id).await,
+            "planning" | "breakout" | "canvas" => continue_with_replies(hub, chat_id).await,
             "supervisor" => crate::domain::supervisor_turns::continue_with_replies(hub, chat_id).await,
             _ => Ok(()),
         }
@@ -883,6 +883,10 @@ async fn claim_one(hub: &WorkerHub, slot: &Slot<'_>, turn: Row, adapter: String)
     }
 }
 
+fn planning_endpoints(planning_url: &str) -> Vec<(String, Option<String>)> {
+    crate::domain::planning_tools::TOOLS.iter().map(|tool| (format!("planning.{tool}"), Some(planning_url.to_string()))).collect()
+}
+
 async fn tools_for(hub: &WorkerHub, project_id: &str, role: &str, surface: ChatSurface, endpoints: Vec<(&str, Option<String>)>) -> Result<ResolvedLeaseTools> {
     let context = context_of(hub)?;
     let plugin_tools = context.plugin_host.lease_tools(project_id).await;
@@ -1023,16 +1027,8 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
         "token": claimed.token,
     });
     let lease_surface = if breakout.is_some() { ChatSurface::Breakout } else { ChatSurface::Planning };
-    let endpoints = ["context", "focus", "action", "plan", "refine", "note", "config", "memory", "initiative", "ask"]
-        .map(|tool| (format!("planning.{tool}"), Some(planning_url.clone())));
-    let resolved = tools_for(
-        hub,
-        &c.project_id,
-        if breakout.is_some() { "breakout" } else { "pm" },
-        lease_surface,
-        endpoints.iter().map(|(key, url)| (key.as_str(), url.clone())).collect(),
-    )
-    .await?;
+    let endpoints = planning_endpoints(&planning_url);
+    let resolved = tools_for(hub, &c.project_id, if breakout.is_some() { "breakout" } else { "pm" }, lease_surface, endpoints.iter().map(|(key, url)| (key.as_str(), url.clone())).collect()).await?;
     pin_lease_tools(db, &turn_id, &resolved).await?;
     let (billing, broker) = match bill(db, claimed, &adapter).await? {
         Ok(billed) => billed,
@@ -1228,13 +1224,16 @@ async fn canvas_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> Re
     .await?
     .flatten()
     .filter(|id| !id.is_empty());
-    let recent: Vec<Event> = transcript(db, surface, &c.id, CANVAS_TRANSCRIPT_MESSAGES, &["user.message", "agent.message"]).await?.into_iter().rev().collect();
+    agent_threads::mark_read(db, surface, &c.id).await?;
+    let recent: Vec<Event> = transcript(db, surface, &c.id, CANVAS_TRANSCRIPT_MESSAGES, &["user.message", "agent.message", AGENT_REPLY_EVENT]).await?.into_iter().rev().collect();
     let shown: Vec<&Event> = recent.iter().filter(|event| resume.is_none() || event.turn_id.as_deref() == Some(turn_id.as_str())).collect();
     let attachments = attachment_payloads_for_turn(db, &context.data_dir, surface.as_str(), &c.id, &turn_id).await?;
     let project = views::load_project_view(db, &c.project_id).await?.ok_or_else(|| refused("Project not found"))?;
     event(db, surface, &c.id, Some(&turn_id), "turn.status", json!({ "status": "running" })).await?;
     changed(db, &c.project_id, &c.id).await?;
-    let resolved = tools_for(hub, &c.project_id, "canvas", ChatSurface::Canvas, Vec::new()).await?;
+    let planning_url = format!("{}/api/planning/tools", context.public_url);
+    let endpoints = planning_endpoints(&planning_url);
+    let resolved = tools_for(hub, &c.project_id, "canvas", ChatSurface::Canvas, endpoints.iter().map(|(key, url)| (key.as_str(), url.clone())).collect()).await?;
     pin_lease_tools(db, &turn_id, &resolved).await?;
     let (billing, broker) = match bill(db, claimed, &adapter).await? {
         Ok(billed) => billed,
@@ -1244,11 +1243,11 @@ async fn canvas_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> Re
         }
     };
     let approval_url = project_tool_approval_url(db, &context.public_url, Some(&c.project_id)).await?;
-    let tools = json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": approval_url, "token": claimed.token });
+    let tools = json!({ "openChangeUrl": null, "imageUrl": "", "planningUrl": planning_url, "approvalUrl": approval_url, "token": claimed.token });
     let ticket = canvas_ticket(db, c).await?;
     let repo_id = ticket.as_ref().and_then(|ticket| ticket.pointer("/application/repoId")).and_then(Value::as_str).map(str::to_string);
     let checkout = canvas_checkout(hub, c, slot, repo_id.as_deref()).await.unwrap_or(None);
-    let urls = LeaseToolUrls { open_change_url: Some(None), image_url: Some(Some(String::new())), ..Default::default() };
+    let urls = LeaseToolUrls { open_change_url: Some(None), image_url: Some(Some(String::new())), planning_url: Some(Some(planning_url.clone())), memory_url: None };
     let mut chat = serde_json::to_value(lease_chat(
         ChatSurface::Canvas,
         &LeaseChatOptions { tools: Some(&urls), tool_grants: Some(resolved.grants.clone()), instructions: Some(resolved.instructions.clone()), ..Default::default() },
