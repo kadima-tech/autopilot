@@ -170,12 +170,12 @@ worker default, then normal routing; an unavailable harness or account fails the
 action with its reason (with the project's harness fallback on, an unavailable
 harness runs on another allowed one and the run records a "Fell back to" note), and a model or account without an adapter is refused,
 as for `delegate`). An
-investigation is a read-only engineer for evidence the PM cannot get itself: it
+investigation is an engineer for evidence the PM cannot get itself: it
 runs as a workstream of kind `investigation` with no repository, branch or change
-request (so it cannot commit, push or open a pull request). It may read: it is
-told the project's repositories and may clone them shallow into its scratch
-directory, use git history commands and read-only `gh` queries, and read through the
-project's approved investigation targets; it must not write anywhere. It follows worker-start rules (only
+request of its own, so its result is the findings rather than a pull request. It is
+told the project's repositories and may clone them into its scratch directory, use
+`gh` and its other tools, and reach the user's systems through the project's
+approved investigation targets. It follows worker-start rules (only
 `delegate` autonomy applies it without the user; the worker limit applies). Its
 logs show in the engineering panel marked "Investigation · no PR", its final
 message is the findings report and returns to the PM as an `agent.reply` that

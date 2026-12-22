@@ -39,14 +39,14 @@ field, so discovery returns the permission before a call is made.
 | [`read_note`](portal/reference/mcp-tools.md#read_note) | `note:read` | `client`, `run`, `device` | no | Read one note's full body and state. |
 | [`create_note`](portal/reference/mcp-tools.md#create_note) | `note:create` | `client`, `run`, `device` | yes | File one raw note in a project. |
 | [`propose_work`](portal/reference/mcp-tools.md#propose_work) | `work:propose` | `client`, `run`, `device` | yes | Ask Autopilot to start work on an eligible ticket. |
-| [`create_project`](portal/reference/mcp-tools.md#create_project) | `project:create` | `client` | yes | Create a new project with a name and optional description, optionally attaching one repository by its remote URL. |
+| [`create_project`](portal/reference/mcp-tools.md#create_project) | `project:create` | `client`, `run`, `device` | yes | Create a new project with a name and optional description, optionally attaching one repository by its remote URL. |
 | [`workstream_status`](portal/reference/mcp-tools.md#workstream_status) | `project:read` | `run`, `device` | no | The state of the workstream a run belongs to: its objective, branch, change request, checks and recent events, as lines and as structured state. |
 | [`open_pull_request`](portal/reference/mcp-tools.md#open_pull_request) | `work:propose` | `run`, `device` | yes | Ask the platform to open or update the pull request for a run's branch, with this title and body. |
 | [`add_image`](portal/reference/mcp-tools.md#add_image) | `work:propose` | `run`, `device` | yes | Publish a screenshot or other image on a run's workstream, where the user sees it. |
-| [`delegate`](portal/reference/mcp-tools.md#delegate) | `work:propose` | `run`, `device` | yes | Start a new workstream in the project for another agent to carry out, with its own branch and run. |
+| [`delegate`](portal/reference/mcp-tools.md#delegate) | `work:propose` | `client`, `run`, `device` | yes | Start a new workstream in the project for another agent to carry out, with its own branch and run. |
 | [`read_playbook`](portal/reference/mcp-tools.md#read_playbook) | `project:read` | `client`, `run`, `device` | no | The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs. |
 | [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
-| [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `run`, `device` | no | One vault file, still encrypted, with the vault key sealed to the computer that holds the token, so only that computer can decrypt it. |
+| [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
 
 The full descriptions and input schemas are in the [MCP tool reference](portal/reference/mcp-tools.md).
 <!-- /generated:mcp-tools -->
@@ -142,9 +142,14 @@ The same endpoint answers three kinds of token:
   reaches only leases taken by its own worker process, so a restarted worker
   never acts through its old process's lease.
 
-Only run and device tokens read a vault file. `read_vault_file` answers with
-the file still encrypted and the vault key sealed to the token's computer, and
-`ap vault read` decrypts it there. The server never sends plaintext.
+Every token reads vault files. For a run or device token, `read_vault_file`
+answers with the file still encrypted and the vault key sealed to the token's
+computer, and `ap vault read` decrypts it there. An MCP client token has no
+computer of its own, so the server decrypts the file with the credential
+broker's sealed copy of the vault key and answers with the contents; when no
+broker key is sealed, the server holds no key and says so.
+
+Run and device tokens also create projects (`create_project`) without a grant.
 
 `ap` is the one command for all of this. Inside a run it is on PATH next to
 `autopilot` (they are the same command) and uses the run's token. Outside a
@@ -179,8 +184,10 @@ application path as a PM proposal:
 - A cancelled/done ticket, an active workstream, the project worker limit, a
   missing objective or a stale proposal is refused with a readable reason. No
   worker starts.
-- The client never supplies a harness, account, repository, branch, approval
-  decision or GitHub credential.
+- `propose_work` takes no harness, account, repository, branch, approval
+  decision or GitHub credential. `delegate`, open to every token with the
+  `work:propose` scope, starts new work directly and may name its repository,
+  harness and model.
 
 ## Attribution and audit
 
@@ -201,6 +208,5 @@ same key returns the note/proposal already created instead of duplicating it.
 ## Non-goals
 
 MCP deliberately does not expose SQL, the shell, arbitrary REST routes,
-credentials, tracker sync triggers, approval decisions or a way to bypass
-autonomy. It is one scoped surface over the existing PM permissions, not a
+harness or forge credentials, tracker sync triggers or approval decisions. It is one scoped surface over the existing PM permissions, not a
 second control plane.

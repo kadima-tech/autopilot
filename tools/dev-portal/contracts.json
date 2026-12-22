@@ -1019,7 +1019,7 @@
       {
         "name": "create_project",
         "title": "Create a project",
-        "description": "Create a new project with a name and optional description, optionally attaching one repository by its remote URL. Requires the project:create scope on any project this client is granted (\"Create new projects\" in a project's Agents tab). The project is created exactly as one made in the app, with no approval step, and this client is granted the same scopes on it as on the grant that allowed the call. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.",
+        "description": "Create a new project with a name and optional description, optionally attaching one repository by its remote URL. An MCP client token needs the project:create scope on any project it is granted (\"Create new projects\" in a project's Agents tab), and is granted the same scopes on the new project as on the grant that allowed the call; a run or device token needs no grant. The project is created exactly as one made in the app, with no approval step. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1067,9 +1067,6 @@
         },
         "requiredScopes": [
           "project:create"
-        ],
-        "holders": [
-          "client"
         ]
       },
       {
@@ -1247,10 +1244,6 @@
         },
         "requiredScopes": [
           "work:propose"
-        ],
-        "holders": [
-          "run",
-          "device"
         ]
       },
       {
@@ -1306,7 +1299,7 @@
       {
         "name": "read_vault_file",
         "title": "Read a vault file",
-        "description": "One vault file, still encrypted, with the vault key sealed to the computer that holds the token, so only that computer can decrypt it. The ap command decrypts it for you.",
+        "description": "One vault file. For a run or device token it comes still encrypted, with the vault key sealed to the computer that holds the token, and the ap command decrypts it there. For an MCP client token the server decrypts it with the credential broker's copy of the vault key and returns the contents base64-encoded in content; without a sealed broker key the server holds no key and says so.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1336,10 +1329,6 @@
         },
         "requiredScopes": [
           "project:read"
-        ],
-        "holders": [
-          "run",
-          "device"
         ]
       }
     ],
@@ -28693,7 +28682,7 @@
       "required": [
         "question"
       ],
-      "description": "Start a read-only investigation engineer for evidence the PM cannot get itself; its findings return to the PM's conversation as a message that starts a turn."
+      "description": "Start an investigation engineer for evidence the PM cannot get itself; its findings return to the PM's conversation as a message that starts a turn."
     },
     "StategraphChart": {
       "type": "object",
@@ -29433,7 +29422,7 @@
         "investigation": {
           "type": "boolean",
           "default": false,
-          "description": "A read-only investigation for a PM's question: no repository, branch, change request or planning task."
+          "description": "An investigation for a PM's question: no repository, branch, change request or planning task."
         },
         "runtimeId": {
           "type": "string",

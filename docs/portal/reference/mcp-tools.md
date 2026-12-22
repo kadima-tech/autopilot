@@ -240,11 +240,11 @@ Takes no arguments.
 
 ## create_project
 
-**Create a project.** Create a new project with a name and optional description, optionally attaching one repository by its remote URL. Requires the project:create scope on any project this client is granted ("Create new projects" in a project's Agents tab). The project is created exactly as one made in the app, with no approval step, and this client is granted the same scopes on it as on the grant that allowed the call. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.
+**Create a project.** Create a new project with a name and optional description, optionally attaching one repository by its remote URL. An MCP client token needs the project:create scope on any project it is granted ("Create new projects" in a project's Agents tab), and is granted the same scopes on the new project as on the grant that allowed the call; a run or device token needs no grant. The project is created exactly as one made in the app, with no approval step. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.
 
 | Scope | Tokens | Read-only | Idempotent | Destructive |
 | --- | --- | --- | --- | --- |
-| `project:create` | `client` | no | no | no |
+| `project:create` | `client`, `run`, `device` | no | no | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -360,7 +360,7 @@ Takes no arguments.
 
 | Scope | Tokens | Read-only | Idempotent | Destructive |
 | --- | --- | --- | --- | --- |
-| `work:propose` | `run`, `device` | no | no | no |
+| `work:propose` | `client`, `run`, `device` | no | no | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -435,11 +435,11 @@ Takes no arguments.
 
 ## read_vault_file
 
-**Read a vault file.** One vault file, still encrypted, with the vault key sealed to the computer that holds the token, so only that computer can decrypt it. The ap command decrypts it for you.
+**Read a vault file.** One vault file. For a run or device token it comes still encrypted, with the vault key sealed to the computer that holds the token, and the ap command decrypts it there. For an MCP client token the server decrypts it with the credential broker's copy of the vault key and returns the contents base64-encoded in content; without a sealed broker key the server holds no key and says so.
 
 | Scope | Tokens | Read-only | Idempotent | Destructive |
 | --- | --- | --- | --- | --- |
-| `project:read` | `run`, `device` | yes | yes | no |
+| `project:read` | `client`, `run`, `device` | yes | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

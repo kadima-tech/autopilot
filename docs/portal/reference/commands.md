@@ -50,7 +50,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | `attachments[].mimeType` | string | yes |  | 1–100 characters. |
 | `attachments[].data` | string | yes |  | Not empty. |
 | `projectTaskId` | string |  |  | Spawn this execution from a planning task. Not empty. |
-| `investigation` | boolean |  | `false` | A read-only investigation for a PM's question: no repository, branch, change request or planning task. |
+| `investigation` | boolean |  | `false` | An investigation for a PM's question: no repository, branch, change request or planning task. |
 | `runtimeId` | string |  |  | Limit the workstream's runs to this computer. Not empty. |
 | `ticket` | boolean |  | `false` | Open a board ticket for this work and start it through the board's start, so the project's workflow decides it like any other ticket. Ignored when `projectTaskId` names one. |
 

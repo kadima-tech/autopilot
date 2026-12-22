@@ -22120,7 +22120,7 @@
         "required": [
           "question"
         ],
-        "description": "Start a read-only investigation engineer for evidence the PM cannot get itself; its findings return to the PM's conversation as a message that starts a turn.",
+        "description": "Start an investigation engineer for evidence the PM cannot get itself; its findings return to the PM's conversation as a message that starts a turn.",
         "x-generated": "rust"
       },
       "StategraphChart": {

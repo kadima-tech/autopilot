@@ -1,10 +1,15 @@
 mod support;
 
+use autopilot_contracts::harness_credentials::{seal_vault_key_for_recipient, sealed_box_public_key_for};
+use autopilot_contracts::project_vault::{encrypt_project_vault_file, ProjectVaultFileRef};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use support::worker::{admit, Worker, RUNTIME};
-use support::{start, Database, Server};
+use support::{start, start_with, Database, Server};
 
 async fn seed(db: &PgPool) {
     let statements = [
@@ -72,7 +77,7 @@ async fn a_run_token_reaches_its_own_project_and_run() {
 
     let names = tool_names(&server, "tok-tb-run").await;
     assert!(names.iter().any(|name| name == "delegate") && names.iter().any(|name| name == "open_pull_request"), "{names:?}");
-    assert!(!names.iter().any(|name| name == "create_project"), "{names:?}");
+    assert!(names.iter().any(|name| name == "create_project"), "{names:?}");
 
     assert_eq!(project_ids(&tool(&server, "tok-tb-run", "list_projects", json!({})).await.unwrap()), ["proj_tb"]);
     let tickets = tool(&server, "tok-tb-run", "list_tickets", json!({ "projectId": "proj_tb" })).await.unwrap();
@@ -85,6 +90,9 @@ async fn a_run_token_reaches_its_own_project_and_run() {
     assert!(status["lines"].is_array(), "{status}");
     let other = tool(&server, "tok-tb-run", "workstream_status", json!({ "runId": "run_someone_else" })).await.unwrap_err();
     assert!(other.contains("only on its own run"), "{other}");
+
+    let made = tool(&server, "tok-tb-run", "create_project", json!({ "name": "Spun off" })).await.unwrap();
+    assert_eq!(made["name"], "Spun off", "{made}");
 
     let delegated = tool(&server, "tok-tb-run", "delegate", json!({ "title": "Write the docs", "objective": "Document the ap command" })).await.unwrap();
     let workstream = delegated["workstreamId"].as_str().unwrap();
@@ -127,22 +135,55 @@ async fn a_device_token_dies_with_its_worker_process_and_never_reaches_an_older_
     assert!(refused.contains("does not hold that run"), "{refused}");
 }
 
+const BROKER_SECRET: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const VAULT_KEY: &str = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+const ENV_FILE: &[u8] = b"API_KEY=sk-test-123\n";
+
+async fn seed_vault_file(db: &PgPool) {
+    let reference = ProjectVaultFileRef { project_id: "proj_tb", repo_id: "repo_tb", path: ".env" };
+    let ciphertext = serde_json::to_value(encrypt_project_vault_file(VAULT_KEY, ENV_FILE, reference).unwrap()).unwrap();
+    let digest: String = Sha256::digest(ENV_FILE).iter().map(|byte| format!("{byte:02x}")).collect();
+    sqlx::query("insert into credential_vaults (id, recovery_wrap) values ('vault_tb', '{}'::jsonb) on conflict do nothing").execute(db).await.unwrap();
+    sqlx::query(
+        "insert into project_vault_files (id, project_id, repo_id, rel_path, vault_id, ciphertext, size, sha256, mode)
+         values ('pvf_tb', 'proj_tb', 'repo_tb', '.env', 'vault_tb', $1, $2, $3, 384)",
+    )
+    .bind(&ciphertext)
+    .bind(ENV_FILE.len() as i32)
+    .bind(&digest)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_user_token_keeps_its_grants_and_cannot_act_on_runs_or_decrypt_the_vault() {
+async fn a_user_token_delegates_and_reads_vault_plaintext_through_the_brokers_key() {
     let Some(database) = Database::open().await else { return };
-    let server = start(&database.data_dir(), &database.url).await;
+    let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_BROKER_SECRET_KEY", BROKER_SECRET)]).await;
     let db = database.pool().await;
     seed(&db).await;
+    seed_vault_file(&db).await;
     let (status, created) = server.call("POST", "/api/mcp/clients", Some(&json!({ "name": "Laptop", "projectId": "proj_tb" }))).await;
     assert_eq!(status, 201, "{created}");
     let token = created["token"].as_str().unwrap().to_string();
 
     let names = tool_names(&server, &token).await;
-    assert!(names.iter().any(|name| name == "read_playbook") && names.iter().any(|name| name == "list_vault_files"), "{names:?}");
-    for run_only in ["workstream_status", "open_pull_request", "add_image", "delegate", "read_vault_file"] {
-        assert!(!names.iter().any(|name| name == run_only), "{run_only} is listed for a user token");
-        assert_eq!(tool(&server, &token, run_only, json!({ "path": "x" })).await.unwrap_err(), "Unknown tool.");
+    for tool_name in ["delegate", "read_vault_file", "create_project", "read_playbook", "list_vault_files"] {
+        assert!(names.iter().any(|name| name == tool_name), "{tool_name} is not listed for a user token: {names:?}");
     }
     assert_eq!(tool(&server, &token, "read_playbook", json!({ "projectId": "proj_tb" })).await.unwrap()["playbook"]["test"], "cargo test");
     assert!(tool(&server, &token, "read_playbook", json!({ "projectId": "proj_other" })).await.unwrap_err().contains("no access"));
+
+    let delegated = tool(&server, &token, "delegate", json!({ "projectId": "proj_tb", "title": "Write the docs" })).await.unwrap();
+    let project: String = sqlx::query_scalar("select project_id from workstreams where id = $1").bind(delegated["workstreamId"].as_str().unwrap()).fetch_one(&db).await.unwrap();
+    assert_eq!(project, "proj_tb");
+
+    let unsealed = tool(&server, &token, "read_vault_file", json!({ "projectId": "proj_tb", "path": ".env" })).await.unwrap_err();
+    assert!(unsealed.contains("cannot open the vault"), "{unsealed}");
+    let public = sealed_box_public_key_for(BROKER_SECRET).unwrap();
+    let sealed = serde_json::to_value(seal_vault_key_for_recipient(VAULT_KEY, &public, None).unwrap()).unwrap();
+    sqlx::query("insert into broker_vault_keys (id, envelope) values ('broker_install', $1)").bind(&sealed).execute(&db).await.unwrap();
+    let file = tool(&server, &token, "read_vault_file", json!({ "projectId": "proj_tb", "path": ".env" })).await.unwrap();
+    assert_eq!(STANDARD.decode(file["content"].as_str().unwrap()).unwrap(), ENV_FILE);
+    assert!(file.get("ciphertext").is_none(), "{file}");
 }
