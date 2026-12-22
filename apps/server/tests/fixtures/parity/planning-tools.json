@@ -693,10 +693,16 @@
       },
       "tool": "plan"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "This breakout can only capture notes, read context, propose new tickets and work its own refinement sessions. Plan changes belong to the PM thread.",
-      "ok": false
+      "ok": true,
+      "result": {
+        "plan": {
+          "body": "x",
+          "revision": 2.0,
+          "updatedAt": "<time>"
+        }
+      }
     }
   },
   {
@@ -1025,10 +1031,20 @@
       },
       "tool": "config"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "Configuration can only be requested from the PM conversation.",
-      "ok": false
+      "ok": true,
+      "result": {
+        "configured": false,
+        "created": true,
+        "key": "cfg-2",
+        "message": "Asked the user for X. Only the presence indicator is available to you.",
+        "name": "X",
+        "requestId": "<id>",
+        "required": false,
+        "scope": "project",
+        "status": "pending"
+      }
     }
   },
   {
@@ -1147,10 +1163,24 @@
       },
       "tool": "memory"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "Only a PM conversation can assess and write project memory. Search is still available.",
-      "ok": false
+      "ok": true,
+      "result": {
+        "assessmentId": "<id>",
+        "duplicate": false,
+        "memories": [
+          {
+            "citation": "<id> · v1 · claude · <date>",
+            "id": "<id>",
+            "statement": "Breakouts cannot write memory at all."
+          }
+        ],
+        "memoryIds": [
+          "<id>"
+        ],
+        "message": "Assessed 1 learning for this session."
+      }
     }
   },
   {
@@ -1176,6 +1206,15 @@
           "required": false,
           "secret": true,
           "status": "pending"
+        },
+        {
+          "destination": "X",
+          "name": "X",
+          "purpose": "",
+          "requested_scope": "project",
+          "required": false,
+          "secret": true,
+          "status": "pending"
         }
       ],
       "events": [
@@ -1184,6 +1223,14 @@
           "payload": {
             "revision": 1.0,
             "summary": "First plan"
+          },
+          "type": "plan.updated"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "revision": 2.0,
+            "summary": "x"
           },
           "type": "plan.updated"
         },
@@ -1270,6 +1317,30 @@
           "type": "config.requested"
         },
         {
+          "chat_surface": "breakout",
+          "payload": {
+            "request": {
+              "conversationId": "pconv_breakout",
+              "createdAt": "<time>",
+              "destination": "X",
+              "id": "<id>",
+              "key": "cfg-2",
+              "name": "X",
+              "projectId": "proj_pm",
+              "purpose": "",
+              "requestedScope": "project",
+              "required": false,
+              "secret": true,
+              "setAt": null,
+              "setBy": null,
+              "status": "pending",
+              "updatedAt": "<time>",
+              "valueScope": null
+            }
+          },
+          "type": "config.requested"
+        },
+        {
           "chat_surface": "planning",
           "payload": {
             "memory": {
@@ -1306,6 +1377,42 @@
             }
           },
           "type": "memory.created"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "memory": {
+              "assessedAt": "<time>",
+              "assessedBy": "claude",
+              "author": {
+                "id": "pm",
+                "kind": "pm"
+              },
+              "citation": "<id> · v1 · claude · <date>",
+              "createdAt": "<time>",
+              "id": "<id>",
+              "importance": 3.0,
+              "ownerProjectId": "proj_pm",
+              "projectId": "proj_pm",
+              "retiredAt": null,
+              "retiredBy": null,
+              "revision": 1.0,
+              "shared": false,
+              "sharedFromProjectId": null,
+              "source": {
+                "id": "pturn_breakout",
+                "surface": "pm"
+              },
+              "statement": "Breakouts cannot write memory at all.",
+              "status": "active",
+              "supersededById": null,
+              "supersedesId": null,
+              "tags": [],
+              "title": "",
+              "updatedAt": "<time>"
+            }
+          },
+          "type": "memory.created"
         }
       ],
       "memories": [
@@ -1314,6 +1421,12 @@
           "source_session_surface": "pm",
           "statement": "The changelog is written from merged pull requests.",
           "title": "Changelog"
+        },
+        {
+          "assessed_by": "claude",
+          "source_session_surface": "pm",
+          "statement": "Breakouts cannot write memory at all.",
+          "title": ""
         }
       ],
       "notes": [
@@ -1356,8 +1469,8 @@
       ],
       "plans": [
         {
-          "body": "Ship 1.0 with a changelog",
-          "revision": 1.0
+          "body": "x",
+          "revision": 2.0
         }
       ],
       "sessions": [],
@@ -1599,10 +1712,15 @@
       },
       "tool": "action"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "This breakout can only propose new tickets. It cannot update the board or start workers.",
-      "ok": false
+      "ok": true,
+      "result": {
+        "actionId": "<id>",
+        "message": "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.",
+        "outcome": null,
+        "status": "pending"
+      }
     }
   },
   {
@@ -1641,7 +1759,7 @@
     },
     "status": 400,
     "response": {
-      "error": "This is an agent-to-agent thread: answer the question in your final message. Here you can read context, ask a worker and take board actions your project's autonomy applies by itself; plan and note changes belong to your conversation with the user.",
+      "error": "The project plan changed. Read context and reconcile with the current plan before updating.",
       "ok": false
     }
   },
@@ -1690,10 +1808,16 @@
       },
       "tool": "ask"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "Only the project manager asks its workers questions.",
-      "ok": false
+      "ok": true,
+      "result": {
+        "duplicate": false,
+        "exchangeId": "<id>",
+        "note": "Asked. The worker's reply comes back to you in a later turn, which starts by itself; end this turn and say what you asked.",
+        "status": "asked",
+        "threadId": "<id>"
+      }
     }
   },
   {
@@ -1834,6 +1958,20 @@
         },
         {
           "action": {
+            "kind": "update_task",
+            "taskId": "ptask_log",
+            "title": "x"
+          },
+          "actor_kind": null,
+          "actor_name": null,
+          "conversation_id": "pconv_breakout",
+          "project_task_id": "ptask_log",
+          "reason": "x",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
             "kind": "create_task",
             "objective": "",
             "status": "backlog",
@@ -1865,6 +2003,15 @@
           "required": false,
           "secret": true,
           "status": "pending"
+        },
+        {
+          "destination": "X",
+          "name": "X",
+          "purpose": "",
+          "requested_scope": "project",
+          "required": false,
+          "secret": true,
+          "status": "pending"
         }
       ],
       "events": [
@@ -1873,6 +2020,14 @@
           "payload": {
             "revision": 1.0,
             "summary": "First plan"
+          },
+          "type": "plan.updated"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "revision": 2.0,
+            "summary": "x"
           },
           "type": "plan.updated"
         },
@@ -1959,6 +2114,30 @@
           "type": "config.requested"
         },
         {
+          "chat_surface": "breakout",
+          "payload": {
+            "request": {
+              "conversationId": "pconv_breakout",
+              "createdAt": "<time>",
+              "destination": "X",
+              "id": "<id>",
+              "key": "cfg-2",
+              "name": "X",
+              "projectId": "proj_pm",
+              "purpose": "",
+              "requestedScope": "project",
+              "required": false,
+              "secret": true,
+              "setAt": null,
+              "setBy": null,
+              "status": "pending",
+              "updatedAt": "<time>",
+              "valueScope": null
+            }
+          },
+          "type": "config.requested"
+        },
+        {
           "chat_surface": "planning",
           "payload": {
             "memory": {
@@ -1991,6 +2170,42 @@
                 "release"
               ],
               "title": "Changelog",
+              "updatedAt": "<time>"
+            }
+          },
+          "type": "memory.created"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "memory": {
+              "assessedAt": "<time>",
+              "assessedBy": "claude",
+              "author": {
+                "id": "pm",
+                "kind": "pm"
+              },
+              "citation": "<id> · v1 · claude · <date>",
+              "createdAt": "<time>",
+              "id": "<id>",
+              "importance": 3.0,
+              "ownerProjectId": "proj_pm",
+              "projectId": "proj_pm",
+              "retiredAt": null,
+              "retiredBy": null,
+              "revision": 1.0,
+              "shared": false,
+              "sharedFromProjectId": null,
+              "source": {
+                "id": "pturn_breakout",
+                "surface": "pm"
+              },
+              "statement": "Breakouts cannot write memory at all.",
+              "status": "active",
+              "supersededById": null,
+              "supersedesId": null,
+              "tags": [],
+              "title": "",
               "updatedAt": "<time>"
             }
           },
@@ -2136,6 +2351,28 @@
           "chat_surface": "breakout",
           "payload": {
             "action": {
+              "kind": "update_task",
+              "taskId": "ptask_log",
+              "title": "x"
+            },
+            "actionId": "<id>",
+            "reason": "x"
+          },
+          "type": "action.proposed"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "actionId": "<id>",
+            "panel": "decision",
+            "reason": "x"
+          },
+          "type": "panel.focus"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "action": {
               "kind": "create_task",
               "objective": "",
               "status": "backlog",
@@ -2154,6 +2391,17 @@
             "reason": "Docs need a page"
           },
           "type": "panel.focus"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "exchangeId": "<id>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<id>"
+          },
+          "type": "agent.thread"
         }
       ],
       "memories": [
@@ -2162,6 +2410,12 @@
           "source_session_surface": "pm",
           "statement": "The changelog is written from merged pull requests.",
           "title": "Changelog"
+        },
+        {
+          "assessed_by": "claude",
+          "source_session_surface": "pm",
+          "statement": "Breakouts cannot write memory at all.",
+          "title": ""
         }
       ],
       "notes": [
@@ -2204,8 +2458,8 @@
       ],
       "plans": [
         {
-          "body": "Ship 1.0 with a changelog",
-          "revision": 1.0
+          "body": "x",
+          "revision": 2.0
         }
       ],
       "sessions": [],
@@ -2223,7 +2477,15 @@
           "title": "Write the changelog"
         }
       ],
-      "threads": []
+      "threads": [
+        {
+          "answerer_kind": "workstream",
+          "answerer_name": "Worker: Build pipeline",
+          "asker_name": "Release PM",
+          "question": "x",
+          "status": "asked"
+        }
+      ]
     }
   },
   {
@@ -2769,6 +3031,20 @@
         },
         {
           "action": {
+            "kind": "update_task",
+            "taskId": "ptask_log",
+            "title": "x"
+          },
+          "actor_kind": null,
+          "actor_name": null,
+          "conversation_id": "pconv_breakout",
+          "project_task_id": "ptask_log",
+          "reason": "x",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
             "kind": "create_task",
             "objective": "",
             "status": "backlog",
@@ -2800,6 +3076,15 @@
           "required": false,
           "secret": true,
           "status": "pending"
+        },
+        {
+          "destination": "X",
+          "name": "X",
+          "purpose": "",
+          "requested_scope": "project",
+          "required": false,
+          "secret": true,
+          "status": "pending"
         }
       ],
       "events": [
@@ -2808,6 +3093,14 @@
           "payload": {
             "revision": 1.0,
             "summary": "First plan"
+          },
+          "type": "plan.updated"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "revision": 2.0,
+            "summary": "x"
           },
           "type": "plan.updated"
         },
@@ -2894,6 +3187,30 @@
           "type": "config.requested"
         },
         {
+          "chat_surface": "breakout",
+          "payload": {
+            "request": {
+              "conversationId": "pconv_breakout",
+              "createdAt": "<time>",
+              "destination": "X",
+              "id": "<id>",
+              "key": "cfg-2",
+              "name": "X",
+              "projectId": "proj_pm",
+              "purpose": "",
+              "requestedScope": "project",
+              "required": false,
+              "secret": true,
+              "setAt": null,
+              "setBy": null,
+              "status": "pending",
+              "updatedAt": "<time>",
+              "valueScope": null
+            }
+          },
+          "type": "config.requested"
+        },
+        {
           "chat_surface": "planning",
           "payload": {
             "memory": {
@@ -2926,6 +3243,42 @@
                 "release"
               ],
               "title": "Changelog",
+              "updatedAt": "<time>"
+            }
+          },
+          "type": "memory.created"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "memory": {
+              "assessedAt": "<time>",
+              "assessedBy": "claude",
+              "author": {
+                "id": "pm",
+                "kind": "pm"
+              },
+              "citation": "<id> · v1 · claude · <date>",
+              "createdAt": "<time>",
+              "id": "<id>",
+              "importance": 3.0,
+              "ownerProjectId": "proj_pm",
+              "projectId": "proj_pm",
+              "retiredAt": null,
+              "retiredBy": null,
+              "revision": 1.0,
+              "shared": false,
+              "sharedFromProjectId": null,
+              "source": {
+                "id": "pturn_breakout",
+                "surface": "pm"
+              },
+              "statement": "Breakouts cannot write memory at all.",
+              "status": "active",
+              "supersededById": null,
+              "supersedesId": null,
+              "tags": [],
+              "title": "",
               "updatedAt": "<time>"
             }
           },
@@ -3071,6 +3424,28 @@
           "chat_surface": "breakout",
           "payload": {
             "action": {
+              "kind": "update_task",
+              "taskId": "ptask_log",
+              "title": "x"
+            },
+            "actionId": "<id>",
+            "reason": "x"
+          },
+          "type": "action.proposed"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "actionId": "<id>",
+            "panel": "decision",
+            "reason": "x"
+          },
+          "type": "panel.focus"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "action": {
               "kind": "create_task",
               "objective": "",
               "status": "backlog",
@@ -3089,6 +3464,17 @@
             "reason": "Docs need a page"
           },
           "type": "panel.focus"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "exchangeId": "<id>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<id>"
+          },
+          "type": "agent.thread"
         },
         {
           "chat_surface": "planning",
@@ -3196,6 +3582,12 @@
           "source_session_surface": "pm",
           "statement": "The changelog is written from merged pull requests.",
           "title": "Changelog"
+        },
+        {
+          "assessed_by": "claude",
+          "source_session_surface": "pm",
+          "statement": "Breakouts cannot write memory at all.",
+          "title": ""
         }
       ],
       "notes": [
@@ -3238,8 +3630,8 @@
       ],
       "plans": [
         {
-          "body": "Ship 1.0 with a changelog",
-          "revision": 1.0
+          "body": "x",
+          "revision": 2.0
         }
       ],
       "sessions": [],
@@ -3263,7 +3655,15 @@
           "title": "Release notes page"
         }
       ],
-      "threads": []
+      "threads": [
+        {
+          "answerer_kind": "workstream",
+          "answerer_name": "Worker: Build pipeline",
+          "asker_name": "Release PM",
+          "question": "x",
+          "status": "asked"
+        }
+      ]
     }
   },
   {
@@ -4605,6 +5005,20 @@
         },
         {
           "action": {
+            "kind": "update_task",
+            "taskId": "ptask_log",
+            "title": "x"
+          },
+          "actor_kind": null,
+          "actor_name": null,
+          "conversation_id": "pconv_breakout",
+          "project_task_id": "ptask_log",
+          "reason": "x",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
             "kind": "create_task",
             "objective": "",
             "status": "backlog",
@@ -4836,6 +5250,15 @@
           "required": false,
           "secret": true,
           "status": "pending"
+        },
+        {
+          "destination": "X",
+          "name": "X",
+          "purpose": "",
+          "requested_scope": "project",
+          "required": false,
+          "secret": true,
+          "status": "pending"
         }
       ],
       "events": [
@@ -4844,6 +5267,14 @@
           "payload": {
             "revision": 1.0,
             "summary": "First plan"
+          },
+          "type": "plan.updated"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "revision": 2.0,
+            "summary": "x"
           },
           "type": "plan.updated"
         },
@@ -4930,6 +5361,30 @@
           "type": "config.requested"
         },
         {
+          "chat_surface": "breakout",
+          "payload": {
+            "request": {
+              "conversationId": "pconv_breakout",
+              "createdAt": "<time>",
+              "destination": "X",
+              "id": "<id>",
+              "key": "cfg-2",
+              "name": "X",
+              "projectId": "proj_pm",
+              "purpose": "",
+              "requestedScope": "project",
+              "required": false,
+              "secret": true,
+              "setAt": null,
+              "setBy": null,
+              "status": "pending",
+              "updatedAt": "<time>",
+              "valueScope": null
+            }
+          },
+          "type": "config.requested"
+        },
+        {
           "chat_surface": "planning",
           "payload": {
             "memory": {
@@ -4962,6 +5417,42 @@
                 "release"
               ],
               "title": "Changelog",
+              "updatedAt": "<time>"
+            }
+          },
+          "type": "memory.created"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "memory": {
+              "assessedAt": "<time>",
+              "assessedBy": "claude",
+              "author": {
+                "id": "pm",
+                "kind": "pm"
+              },
+              "citation": "<id> · v1 · claude · <date>",
+              "createdAt": "<time>",
+              "id": "<id>",
+              "importance": 3.0,
+              "ownerProjectId": "proj_pm",
+              "projectId": "proj_pm",
+              "retiredAt": null,
+              "retiredBy": null,
+              "revision": 1.0,
+              "shared": false,
+              "sharedFromProjectId": null,
+              "source": {
+                "id": "pturn_breakout",
+                "surface": "pm"
+              },
+              "statement": "Breakouts cannot write memory at all.",
+              "status": "active",
+              "supersededById": null,
+              "supersedesId": null,
+              "tags": [],
+              "title": "",
               "updatedAt": "<time>"
             }
           },
@@ -5107,6 +5598,28 @@
           "chat_surface": "breakout",
           "payload": {
             "action": {
+              "kind": "update_task",
+              "taskId": "ptask_log",
+              "title": "x"
+            },
+            "actionId": "<id>",
+            "reason": "x"
+          },
+          "type": "action.proposed"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "actionId": "<id>",
+            "panel": "decision",
+            "reason": "x"
+          },
+          "type": "panel.focus"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "action": {
               "kind": "create_task",
               "objective": "",
               "status": "backlog",
@@ -5125,6 +5638,17 @@
             "reason": "Docs need a page"
           },
           "type": "panel.focus"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "exchangeId": "<id>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<id>"
+          },
+          "type": "agent.thread"
         },
         {
           "chat_surface": "planning",
@@ -5573,6 +6097,12 @@
           "source_session_surface": "pm",
           "statement": "The changelog is written from merged pull requests.",
           "title": "Changelog"
+        },
+        {
+          "assessed_by": "claude",
+          "source_session_surface": "pm",
+          "statement": "Breakouts cannot write memory at all.",
+          "title": ""
         }
       ],
       "notes": [
@@ -5615,8 +6145,8 @@
       ],
       "plans": [
         {
-          "body": "Ship 1.0 with a changelog",
-          "revision": 1.0
+          "body": "x",
+          "revision": 2.0
         }
       ],
       "sessions": [
@@ -5652,7 +6182,15 @@
           "title": "Release list"
         }
       ],
-      "threads": []
+      "threads": [
+        {
+          "answerer_kind": "workstream",
+          "answerer_name": "Worker: Build pipeline",
+          "asker_name": "Release PM",
+          "question": "x",
+          "status": "asked"
+        }
+      ]
     }
   },
   {
@@ -5893,6 +6431,20 @@
         },
         {
           "action": {
+            "kind": "update_task",
+            "taskId": "ptask_log",
+            "title": "x"
+          },
+          "actor_kind": null,
+          "actor_name": null,
+          "conversation_id": "pconv_breakout",
+          "project_task_id": "ptask_log",
+          "reason": "x",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
             "kind": "create_task",
             "objective": "",
             "status": "backlog",
@@ -6124,6 +6676,15 @@
           "required": false,
           "secret": true,
           "status": "pending"
+        },
+        {
+          "destination": "X",
+          "name": "X",
+          "purpose": "",
+          "requested_scope": "project",
+          "required": false,
+          "secret": true,
+          "status": "pending"
         }
       ],
       "events": [
@@ -6132,6 +6693,14 @@
           "payload": {
             "revision": 1.0,
             "summary": "First plan"
+          },
+          "type": "plan.updated"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "revision": 2.0,
+            "summary": "x"
           },
           "type": "plan.updated"
         },
@@ -6218,6 +6787,30 @@
           "type": "config.requested"
         },
         {
+          "chat_surface": "breakout",
+          "payload": {
+            "request": {
+              "conversationId": "pconv_breakout",
+              "createdAt": "<time>",
+              "destination": "X",
+              "id": "<id>",
+              "key": "cfg-2",
+              "name": "X",
+              "projectId": "proj_pm",
+              "purpose": "",
+              "requestedScope": "project",
+              "required": false,
+              "secret": true,
+              "setAt": null,
+              "setBy": null,
+              "status": "pending",
+              "updatedAt": "<time>",
+              "valueScope": null
+            }
+          },
+          "type": "config.requested"
+        },
+        {
           "chat_surface": "planning",
           "payload": {
             "memory": {
@@ -6250,6 +6843,42 @@
                 "release"
               ],
               "title": "Changelog",
+              "updatedAt": "<time>"
+            }
+          },
+          "type": "memory.created"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "memory": {
+              "assessedAt": "<time>",
+              "assessedBy": "claude",
+              "author": {
+                "id": "pm",
+                "kind": "pm"
+              },
+              "citation": "<id> · v1 · claude · <date>",
+              "createdAt": "<time>",
+              "id": "<id>",
+              "importance": 3.0,
+              "ownerProjectId": "proj_pm",
+              "projectId": "proj_pm",
+              "retiredAt": null,
+              "retiredBy": null,
+              "revision": 1.0,
+              "shared": false,
+              "sharedFromProjectId": null,
+              "source": {
+                "id": "pturn_breakout",
+                "surface": "pm"
+              },
+              "statement": "Breakouts cannot write memory at all.",
+              "status": "active",
+              "supersededById": null,
+              "supersedesId": null,
+              "tags": [],
+              "title": "",
               "updatedAt": "<time>"
             }
           },
@@ -6395,6 +7024,28 @@
           "chat_surface": "breakout",
           "payload": {
             "action": {
+              "kind": "update_task",
+              "taskId": "ptask_log",
+              "title": "x"
+            },
+            "actionId": "<id>",
+            "reason": "x"
+          },
+          "type": "action.proposed"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "actionId": "<id>",
+            "panel": "decision",
+            "reason": "x"
+          },
+          "type": "panel.focus"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "action": {
               "kind": "create_task",
               "objective": "",
               "status": "backlog",
@@ -6413,6 +7064,17 @@
             "reason": "Docs need a page"
           },
           "type": "panel.focus"
+        },
+        {
+          "chat_surface": "breakout",
+          "payload": {
+            "exchangeId": "<id>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<id>"
+          },
+          "type": "agent.thread"
         },
         {
           "chat_surface": "planning",
@@ -6869,6 +7531,12 @@
           "source_session_surface": "pm",
           "statement": "The changelog is written from merged pull requests.",
           "title": "Changelog"
+        },
+        {
+          "assessed_by": "claude",
+          "source_session_surface": "pm",
+          "statement": "Breakouts cannot write memory at all.",
+          "title": ""
         }
       ],
       "notes": [
@@ -6911,8 +7579,8 @@
       ],
       "plans": [
         {
-          "body": "Ship 1.0 with a changelog",
-          "revision": 1.0
+          "body": "x",
+          "revision": 2.0
         }
       ],
       "sessions": [
@@ -6948,7 +7616,15 @@
           "title": "Release list"
         }
       ],
-      "threads": []
+      "threads": [
+        {
+          "answerer_kind": "workstream",
+          "answerer_name": "Worker: Build pipeline",
+          "asker_name": "Release PM",
+          "question": "x",
+          "status": "asked"
+        }
+      ]
     }
   }
 ]
