@@ -1,0 +1,127 @@
+use anyhow::{bail, Result};
+use autopilot_contracts::commands::TaskCreate;
+use autopilot_contracts::domain::Risk;
+use serde_json::{json, Map, Value};
+
+use crate::domain::agent_tools::{self, ImageInput, ToolAnswer};
+use crate::domain::harness_credentials::vault_envelope_for_runtime;
+use crate::domain::mcp_access::{self, Holder, McpClient, McpRefusal};
+use crate::domain::planning_actions::Planning;
+use crate::domain::workstream_lifecycle::{request_change, ChangeRequestInput};
+use crate::domain::{project_playbook, project_vault, routing, tasks};
+
+fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
+    input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn answered(answer: ToolAnswer) -> Result<Value> {
+    match answer {
+        Ok(result) => Ok(result),
+        Err(refusal) => bail!(McpRefusal(refusal.error)),
+    }
+}
+
+fn changed(answer: Result<Value, String>) -> Result<Value> {
+    answer.map_err(|error| McpRefusal(error).into())
+}
+
+async fn project_of(p: &Planning<'_>, client: &McpClient, input: &Value, scope: &str) -> Result<String> {
+    let project = match (text(input, "projectId"), mcp_access::holder_projects(p.db(), client).await?) {
+        (Some(project), _) => project.to_string(),
+        (None, Some(projects)) if projects.len() == 1 => projects[0].clone(),
+        _ => bail!(McpRefusal("Name the project with projectId.".into())),
+    };
+    mcp_access::require_mcp_scope(p.db(), client, &project, scope).await?;
+    Ok(project)
+}
+
+pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &Value) -> Result<Value> {
+    let db = p.db();
+    let run_token = || mcp_access::holder_run_token(db, client, text(input, "runId"));
+    match name {
+        "workstream_status" => answered(agent_tools::workstream_status(db, &run_token().await?).await?),
+        "open_pull_request" => {
+            let body = input.as_object().cloned().unwrap_or_default();
+            changed(request_change(&p.reach, &run_token().await?, ChangeRequestInput::from_body(&body)).await?)
+        }
+        "add_image" => {
+            let field = |key: &str| text(input, key).map(str::to_string);
+            let image = ImageInput { name: field("name"), mime_type: field("mimeType"), data: field("data"), caption: field("caption"), source: field("source") };
+            answered(agent_tools::attach_image(db, p.reach.data_dir, &run_token().await?, &image).await?)
+        }
+        "delegate" => delegate(p, client, input).await,
+        "read_playbook" => {
+            let project = project_of(p, client, input, "project:read").await?;
+            let configuration = routing::project_configuration(db, &project).await?.unwrap_or(Value::Null);
+            let entries: Map<String, Value> = project_playbook::project_playbook(&configuration).into_iter().map(|(field, text)| (field.to_string(), json!(text))).collect();
+            Ok(json!({ "projectId": project, "playbook": entries }))
+        }
+        "list_vault_files" => {
+            let project = project_of(p, client, input, "project:read").await?;
+            let files = project_vault::project_vault(db, &project).await?.files;
+            Ok(json!({ "projectId": project, "files": files }))
+        }
+        "read_vault_file" => read_vault_file(p, client, input).await,
+        _ => bail!(McpRefusal("Unknown tool.".into())),
+    }
+}
+
+async fn delegate(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<Value> {
+    let project = project_of(p, client, input, "work:propose").await?;
+    let Some(title) = text(input, "title") else { bail!(McpRefusal("delegate needs a title.".into())) };
+    let payload = TaskCreate {
+        project_id: project.clone(),
+        repo_id: text(input, "repoId").map(str::to_string),
+        title: title.to_string(),
+        objective: text(input, "objective").unwrap_or_default().to_string(),
+        risk: Risk::Low,
+        adapter: text(input, "adapter").map(str::to_string),
+        model: text(input, "model").map(str::to_string),
+        profile_id: None,
+        requires_approval: None,
+        attachments: Vec::new(),
+        project_task_id: None,
+        investigation: false,
+        ticket: false,
+        runtime_id: None,
+    };
+    let created = changed(tasks::create_task(&p.reach, &payload, &client.id).await?)?;
+    Ok(json!({ "projectId": project, "workstreamId": created["workstreamId"], "runId": created["runId"], "branch": created["branch"], "requiresApproval": created["requiresApproval"] }))
+}
+
+async fn read_vault_file(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<Value> {
+    let db = p.db();
+    let runtime_id = match &client.holder {
+        Holder::Client => bail!(McpRefusal("Vault files are decrypted on a worker: read them with a run token or this computer's device token.".into())),
+        Holder::Device { runtime_id, .. } => runtime_id.clone(),
+        Holder::Run { run_id, .. } => {
+            let runtime: Option<String> = sqlx::query_scalar("select runtime_id from leases where run_id = $1 and status = 'active' order by created_at desc limit 1")
+                .bind(run_id)
+                .fetch_optional(db)
+                .await?;
+            runtime.unwrap_or_default()
+        }
+    };
+    let project = project_of(p, client, input, "project:read").await?;
+    let Some(path) = text(input, "path") else { bail!(McpRefusal("read_vault_file needs the file's path.".into())) };
+    let row: Option<(String, String, String, Option<i32>, Value)> = sqlx::query_as(
+        "select f.repo_id, f.rel_path, f.sha256, f.mode, f.ciphertext from project_vault_files f join repos r on r.id = f.repo_id
+          where r.project_id = $1 and f.rel_path = $2 and ($3::text is null or f.repo_id = $3)
+          order by r.sort_order asc, r.created_at asc limit 1",
+    )
+    .bind(&project)
+    .bind(path)
+    .bind(text(input, "repoId"))
+    .fetch_optional(db)
+    .await?;
+    let Some((repo_id, path, sha256, mode, ciphertext)) = row else { bail!(McpRefusal("The project's vault has no file at that path.".into())) };
+    let fingerprint: Option<String> = sqlx::query_scalar("select fingerprint from runtimes where id = $1").bind(&runtime_id).fetch_optional(db).await?.flatten();
+    let vault_key = vault_envelope_for_runtime(db, &runtime_id, fingerprint.as_deref()).await?;
+    if vault_key.is_null() {
+        bail!(McpRefusal("The vault is not sealed to this computer yet: approve it in Settings, then try again.".into()));
+    }
+    Ok(json!({
+        "projectId": project, "repoId": repo_id, "path": path, "sha256": sha256, "mode": mode.unwrap_or(0o600),
+        "runtimeId": runtime_id, "ciphertext": crate::db::stored_json(&ciphertext), "vaultKey": vault_key,
+    }))
+}

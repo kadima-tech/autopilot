@@ -29,17 +29,24 @@ Each tool declares the scope it needs in its `_meta.autopilot.requiredScopes`
 field, so discovery returns the permission before a call is made.
 
 <!-- generated:mcp-tools -->
-| Tool | Scope | Writes | What it does |
-| --- | --- | --- | --- |
-| [`list_projects`](portal/reference/mcp-tools.md#list_projects) | `project:read` | no | List the projects this client may read. |
-| [`read_project`](portal/reference/mcp-tools.md#read_project) | `project:read` | no | Read one project's identity, ticket summaries, active workstreams and pending approvals. |
-| [`list_tickets`](portal/reference/mcp-tools.md#list_tickets) | `ticket:read` | no | List a project's tickets with status, progress and delivery links. |
-| [`read_ticket`](portal/reference/mcp-tools.md#read_ticket) | `ticket:read` | no | Read one ticket, including its objective, acceptance criteria, workstreams and latest result. |
-| [`list_notes`](portal/reference/mcp-tools.md#list_notes) | `note:read` | no | List a project's rough notes with id, title, status, a short excerpt and updated time. |
-| [`read_note`](portal/reference/mcp-tools.md#read_note) | `note:read` | no | Read one note's full body and state. |
-| [`create_note`](portal/reference/mcp-tools.md#create_note) | `note:create` | yes | File one raw note in a project. |
-| [`propose_work`](portal/reference/mcp-tools.md#propose_work) | `work:propose` | yes | Ask Autopilot to start work on an eligible ticket. |
-| [`create_project`](portal/reference/mcp-tools.md#create_project) | `project:create` | yes | Create a new project with a name and optional description, optionally attaching one repository by its remote URL. |
+| Tool | Scope | Tokens | Writes | What it does |
+| --- | --- | --- | --- | --- |
+| [`list_projects`](portal/reference/mcp-tools.md#list_projects) | `project:read` | `client`, `run`, `device` | no | List the projects this client may read. |
+| [`read_project`](portal/reference/mcp-tools.md#read_project) | `project:read` | `client`, `run`, `device` | no | Read one project's identity, ticket summaries, active workstreams and pending approvals. |
+| [`list_tickets`](portal/reference/mcp-tools.md#list_tickets) | `ticket:read` | `client`, `run`, `device` | no | List a project's tickets with status, progress and delivery links. |
+| [`read_ticket`](portal/reference/mcp-tools.md#read_ticket) | `ticket:read` | `client`, `run`, `device` | no | Read one ticket, including its objective, acceptance criteria, workstreams and latest result. |
+| [`list_notes`](portal/reference/mcp-tools.md#list_notes) | `note:read` | `client`, `run`, `device` | no | List a project's rough notes with id, title, status, a short excerpt and updated time. |
+| [`read_note`](portal/reference/mcp-tools.md#read_note) | `note:read` | `client`, `run`, `device` | no | Read one note's full body and state. |
+| [`create_note`](portal/reference/mcp-tools.md#create_note) | `note:create` | `client`, `run`, `device` | yes | File one raw note in a project. |
+| [`propose_work`](portal/reference/mcp-tools.md#propose_work) | `work:propose` | `client`, `run`, `device` | yes | Ask Autopilot to start work on an eligible ticket. |
+| [`create_project`](portal/reference/mcp-tools.md#create_project) | `project:create` | `client` | yes | Create a new project with a name and optional description, optionally attaching one repository by its remote URL. |
+| [`workstream_status`](portal/reference/mcp-tools.md#workstream_status) | `project:read` | `run`, `device` | no | The state of the workstream a run belongs to: its objective, branch, change request, checks and recent events, as lines and as structured state. |
+| [`open_pull_request`](portal/reference/mcp-tools.md#open_pull_request) | `work:propose` | `run`, `device` | yes | Ask the platform to open or update the pull request for a run's branch, with this title and body. |
+| [`add_image`](portal/reference/mcp-tools.md#add_image) | `work:propose` | `run`, `device` | yes | Publish a screenshot or other image on a run's workstream, where the user sees it. |
+| [`delegate`](portal/reference/mcp-tools.md#delegate) | `work:propose` | `run`, `device` | yes | Start a new workstream in the project for another agent to carry out, with its own branch and run. |
+| [`read_playbook`](portal/reference/mcp-tools.md#read_playbook) | `project:read` | `client`, `run`, `device` | no | The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs. |
+| [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
+| [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `run`, `device` | no | One vault file, still encrypted, with the vault key sealed to the computer that holds the token, so only that computer can decrypt it. |
 
 The full descriptions and input schemas are in the [MCP tool reference](portal/reference/mcp-tools.md).
 <!-- /generated:mcp-tools -->
@@ -118,6 +125,46 @@ configuration.
 
 A tool the client may not use answers with `isError: true` and a sentence
 saying why; a missing or revoked token is `401` before any method runs.
+
+## Run and device tokens, and the `ap` command
+
+The same endpoint answers three kinds of token:
+
+- **MCP client token** (`apmcp_…`): the grants above decide what it reaches.
+- **Run token**: the token a run already holds. It reaches its own project,
+  with every scope, and can act on its own run (`workstream_status`,
+  `open_pull_request`, `add_image`) and start other agents (`delegate`).
+- **Device token** (`apdev_…`): every connected worker gets one in its
+  `hello.ok` and writes it next to an `ap` command in `bin/` under its data
+  folder. The token reaches the projects of the runs that worker process holds,
+  and acts on one of them when the call names its `runId`. It is fenced the
+  way a lease is: each hello revokes the runtime's earlier tokens, and a token
+  reaches only leases taken by its own worker process, so a restarted worker
+  never acts through its old process's lease.
+
+Only run and device tokens read a vault file. `read_vault_file` answers with
+the file still encrypted and the vault key sealed to the token's computer, and
+`ap vault read` decrypts it there. The server never sends plaintext.
+
+`ap` is the one command for all of this. Inside a run it is on PATH next to
+`autopilot` (they are the same command) and uses the run's token. Outside a
+run it uses the device token from the folder it sits in, or an MCP client token
+in `AP_TOKEN` (with `AP_URL`):
+
+```sh
+ap tickets                       # the project's tickets
+ap delegate --title "Document ap" --objective "…"
+ap playbook show                 # the commands earlier runs verified
+ap test                          # runs the playbook's test command here
+ap app run | ap app capture      # runs the playbook's run / capture command
+ap vault list | ap vault read .env --out .env
+ap status --run run_…            # a run's state, with a device token
+ap mcp                           # the same tools to a local MCP client over stdio
+```
+
+`ap mcp` relays an MCP client's JSON-RPC on stdin to this endpoint, so a
+harness that only speaks stdio MCP gets the same tools:
+`claude mcp add autopilot -- ap mcp`.
 
 ## Autonomy and eligibility
 

@@ -14,13 +14,20 @@ function writes(tool: McpToolDefinition): string {
   return tool.annotations.readOnlyHint ? "no" : "yes";
 }
 
+const HOLDERS = ["client", "run", "device"];
+
+function holders(tool: McpToolDefinition): string {
+  return (tool.holders ?? HOLDERS).map(code).join(", ");
+}
+
 export function renderMcpToolsRegion(page: string): string {
   return (
     table(
-      ["Tool", "Scope", "Writes", "What it does"],
+      ["Tool", "Scope", "Tokens", "Writes", "What it does"],
       mcpTools().map((tool) => [
         `[${code(tool.name)}](${relativePath(page, MCP_TOOLS_PAGE)}#${tool.name})`,
         tool.requiredScopes.map(code).join(", "),
+        holders(tool),
         writes(tool),
         firstSentence(tool.description),
       ]),
@@ -43,7 +50,8 @@ export function renderMcpToolsPage(): string {
     "",
     "What `tools/list` returns from `POST /api/mcp`, tool by tool. Each tool states the scope it needs in " +
       "`_meta.autopilot.requiredScopes`; a call without that scope on the project is refused with a readable reason " +
-      "(`isError: true`), not a protocol error. How clients, tokens and grants work is in [External MCP clients](../../mcp.md).",
+      "(`isError: true`), not a protocol error. **Tokens** says who may call it: `client` is an MCP client token, " +
+      "`run` a run's own token and `device` a connected worker's device token. How they work is in [External MCP clients](../../mcp.md).",
     "",
     "## Scopes",
     "",
@@ -58,9 +66,10 @@ export function renderMcpToolsPage(): string {
       `**${tool.title}.** ${tool.description}`,
       "",
       table(
-        ["Scope", "Read-only", "Idempotent", "Destructive"],
+        ["Scope", "Tokens", "Read-only", "Idempotent", "Destructive"],
         [[
           tool.requiredScopes.map(code).join(", "),
+          holders(tool),
           annotations.readOnlyHint ? "yes" : "no",
           annotations.idempotentHint ? "yes" : "no",
           annotations.destructiveHint ? "yes" : "no",

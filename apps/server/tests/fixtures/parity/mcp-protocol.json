@@ -518,6 +518,64 @@
               },
               "name": "create_project",
               "title": "Create a project"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "project:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "projectId": {
+                    "description": "Project id. May be omitted when the token reaches exactly one project.",
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "name": "read_playbook",
+              "title": "Read the project's playbook"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "project:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "The files the project keeps in its vault (path, repository, size, checksum and when they changed). Contents are not included.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "projectId": {
+                    "description": "Project id. May be omitted when the token reaches exactly one project.",
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "name": "list_vault_files",
+              "title": "List the project's vault files"
             }
           ]
         }

@@ -24,6 +24,13 @@ pub fn mcp_tools() -> &'static serde_json::Value {
     crate::constants::value("MCP_TOOLS")
 }
 
+/// `holder` is `client`, `run` or `device`; a tool without `holders` serves all three.
+pub fn mcp_tools_for(holder: &str) -> impl Iterator<Item = &'static Value> + '_ {
+    mcp_tools().as_array().into_iter().flatten().filter(move |tool| {
+        tool.get("holders").and_then(Value::as_array).is_none_or(|holders| holders.iter().any(|allowed| allowed == holder))
+    })
+}
+
 impl McpScope {
     pub fn label(self) -> &'static str {
         match self {

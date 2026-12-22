@@ -13,6 +13,7 @@ use crate::env::Env;
 use crate::homes::run_dir;
 use crate::process::APPROVAL_WAIT_MS;
 
+pub mod ap;
 mod credential;
 mod desktop;
 mod investigate;
@@ -30,6 +31,8 @@ struct ToolConfig {
     approval_timeout_ms: Option<u64>,
     #[serde(default)]
     token: String,
+    #[serde(default)]
+    api_url: String,
     #[serde(default)]
     post_timeout_ms: Option<u64>,
     #[serde(default)]
@@ -95,6 +98,7 @@ async fn write_bootstraps(bin: &Path) -> anyhow::Result<()> {
 }
 
 const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
+const COMMAND_NAMES: [&str; 2] = ["autopilot", "ap"];
 
 fn writable_folders(toolchain_home: Option<&Path>) -> Vec<String> {
     let temp = std::env::temp_dir();
@@ -154,11 +158,13 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
     let bin_dir = run_dir(&ctx.worktree, ctx.is_scratch()).await?.join("autopilot").join("bin");
     tokio::fs::create_dir_all(&bin_dir).await?;
     let worker = std::env::current_exe()?;
-    let command = bin_dir.join("autopilot");
-    tokio::fs::write(&command, wrapper(&worker)).await?;
-    set_mode(&command, 0o755).await;
-    if cfg!(windows) {
-        tokio::fs::write(bin_dir.join("autopilot.cmd"), cmd_wrapper(&worker)).await?;
+    for name in COMMAND_NAMES {
+        let command = bin_dir.join(name);
+        tokio::fs::write(&command, wrapper(&worker)).await?;
+        set_mode(&command, 0o755).await;
+        if cfg!(windows) {
+            tokio::fs::write(bin_dir.join(format!("{name}.cmd")), cmd_wrapper(&worker)).await?;
+        }
     }
 
     let config = ToolConfig {
@@ -166,6 +172,7 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
         approval_url: tools.approval_url.clone().unwrap_or_default(),
         approval_timeout_ms: Some(APPROVAL_WAIT_MS),
         token: tools.token.clone(),
+        api_url: ap::api_base(&tools.image_url).to_owned(),
         post_timeout_ms: None,
         workspace: ctx.worktree.display().to_string(),
         writable: writable_folders(toolchain.as_ref().map(|(home, _)| home.as_path())),
@@ -198,7 +205,7 @@ async fn set_mode(path: &Path, mode: u32) {
 
 const PLANNING_TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory", "initiative", "ask"];
 
-const USAGE: &str = "usage:
+const USAGE: &str = "usage (autopilot and ap are the same command):
   autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--reproduced \"...\" | --reproduced-file FILE] [--follow-up \"...\"]... [--draft]
   autopilot image add <file> [--caption \"...\"]
   autopilot image unavailable --reason \"...\"
@@ -246,7 +253,7 @@ impl ToolOutcome {
         if !message.is_empty() {
             stderr.push(format!("autopilot: {message}"));
         }
-        stderr.push(USAGE.to_owned());
+        stderr.push(format!("{USAGE}\n{}", ap::USAGE));
         Self { stdout: Vec::new(), stderr, code: 2 }
     }
 
@@ -278,6 +285,9 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
     if words.is_empty() || matches!(words[0], "help" | "--help" | "-h") {
         return ToolOutcome::usage("");
     }
+    if ap::is_platform_verb(&words) {
+        return ap::run(&args, ap::platform(wrapper_dir, &config.api_url, &token), stdin).await;
+    }
 
     let (grant, rest, verb): (String, &[&str], Verb) = match words.as_slice() {
         ["pr", "open", rest @ ..] => ("pr.open".into(), rest, Verb::PullRequest),
@@ -298,7 +308,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         }
         ["playbook", rest @ ..] => {
             if rest.first() != Some(&"set") {
-                return ToolOutcome::usage("playbook supports set");
+                return ToolOutcome::usage("playbook supports set and show");
             }
             ("playbook.record".into(), rest, Verb::Playbook)
         }
@@ -324,6 +334,25 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         }
         _ => return ToolOutcome::usage("unknown command"),
     };
+    if let Some(at) = rest.iter().position(|word| *word == "--run") {
+        let Some(run) = rest.get(at + 1).map(|run| (*run).to_owned()) else { return ToolOutcome::usage("--run needs the run's id") };
+        let Some(platform) = ap::platform(wrapper_dir, "", "") else { return ToolOutcome::usage("--run needs this computer's device token or an MCP client token") };
+        let name = match verb {
+            Verb::PullRequest => "open_pull_request",
+            Verb::Image | Verb::ImageUnavailable => "add_image",
+            Verb::Status => "workstream_status",
+            _ => return ToolOutcome::usage("--run works with status, pr open and image add"),
+        };
+        let rest: Vec<String> = rest.iter().enumerate().filter(|(i, _)| *i != at && *i != at + 1).map(|(_, word)| (*word).to_owned()).collect();
+        let target = Target::Tool { platform: &platform, name, run: &run };
+        let auth = Auth { token: String::new(), timeout: POST_TIMEOUT };
+        return match verb {
+            Verb::PullRequest => open_pull_request(&rest, &target, &auth, stdin).await,
+            Verb::Image => publish_image(&rest, &target, &auth).await,
+            Verb::ImageUnavailable => image_unavailable(&rest, &target, &auth).await,
+            _ => workstream_status(&rest, &target, &auth).await,
+        };
+    }
     let Some(url) = config.grants.get(&grant).filter(|url| !url.is_empty()) else {
         let refusal = match verb {
             Verb::Memory => "memory propose is not available on this run".to_owned(),
@@ -346,9 +375,9 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
     let rest: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
     let auth = Auth { token, timeout: config.post_timeout_ms.filter(|ms| *ms > 0).map(Duration::from_millis).unwrap_or(POST_TIMEOUT) };
     match verb {
-        Verb::PullRequest => open_pull_request(&rest, url, &auth, stdin).await,
-        Verb::Image => publish_image(&rest, url, &auth).await,
-        Verb::ImageUnavailable => image_unavailable(&rest, url, &auth).await,
+        Verb::PullRequest => open_pull_request(&rest, &Target::Rest(url), &auth, stdin).await,
+        Verb::Image => publish_image(&rest, &Target::Rest(url), &auth).await,
+        Verb::ImageUnavailable => image_unavailable(&rest, &Target::Rest(url), &auth).await,
         Verb::Memory => memory_propose(&rest[1..], url, &auth).await,
         Verb::Discovery if rest[0] == "wait" => discovery_wait(&rest[1..], url, &auth, &config).await,
         Verb::Discovery => discovery_record(&rest[1..], url, &auth, &config).await,
@@ -359,7 +388,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Investigate => investigate::run(&rest, url, &auth, &config).await,
         Verb::Desktop => desktop::run(&rest, url, &auth).await,
         Verb::Credential => credential::run(&rest, url, &auth, &config).await,
-        Verb::Status => workstream_status(&rest, url, &auth).await,
+        Verb::Status => workstream_status(&rest, &Target::Rest(url), &auth).await,
     }
 }
 
@@ -378,6 +407,22 @@ enum Verb {
     Desktop,
     Credential,
     Status,
+}
+
+enum Target<'a> {
+    Rest(&'a str),
+    Tool { platform: &'a ap::Platform, name: &'static str, run: &'a str },
+}
+
+async fn send(target: &Target<'_>, auth: &Auth, payload: &Value) -> Result<Value, String> {
+    match target {
+        Target::Rest(url) => post(url, auth, payload).await,
+        Target::Tool { platform, name, run } => {
+            let mut arguments = payload.clone();
+            arguments["runId"] = json!(run);
+            ap::call(platform, name, arguments).await.map(|result| json!({ "ok": true, "result": result }))
+        }
+    }
 }
 
 async fn post(url: &str, auth: &Auth, payload: &Value) -> Result<Value, String> {
@@ -411,7 +456,7 @@ fn take_value(args: &[String], index: usize, flag: &str) -> Result<String, ToolO
     }
 }
 
-async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut dyn std::io::Read) -> ToolOutcome {
+async fn open_pull_request(args: &[String], target: &Target<'_>, auth: &Auth, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let (mut title, mut body, mut body_file, mut draft, mut as_json) = (None::<String>, String::new(), None::<String>, false, false);
     let (mut reproduced, mut reproduced_file) = (None::<String>, None::<String>);
     let mut follow_ups: Vec<String> = Vec::new();
@@ -463,7 +508,7 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
     if !follow_ups.is_empty() {
         payload["followUps"] = json!(follow_ups);
     }
-    match post(url, auth, &payload).await {
+    match send(target, auth, &payload).await {
         Err(message) => ToolOutcome::fail(message),
         Ok(data) if as_json => ToolOutcome::print(vec![data.to_string()]),
         Ok(data) => {
@@ -495,7 +540,7 @@ fn image_mime(file: &str) -> &'static str {
     }
 }
 
-async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+async fn publish_image(args: &[String], target: &Target<'_>, auth: &Auth) -> ToolOutcome {
     let Some(file) = args.first().filter(|file| !file.starts_with("--")) else {
         return ToolOutcome::usage("image add needs a file path");
     };
@@ -544,7 +589,7 @@ async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
         "data": base64::engine::general_purpose::STANDARD.encode(data),
         "caption": caption,
     });
-    match post(url, auth, &payload).await {
+    match send(target, auth, &payload).await {
         Err(message) => ToolOutcome::fail(message),
         Ok(data) => {
             let mut lines = vec![result_text(&data, "message").unwrap_or_else(|| "Image published.".to_owned())];
@@ -563,7 +608,7 @@ fn blank_image_refusal(file: &str, data: &[u8]) -> Option<String> {
     autopilot_platform::screenshot::refusal(data).map(|why| format!("{file} was not published: {why}"))
 }
 
-async fn image_unavailable(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+async fn image_unavailable(args: &[String], target: &Target<'_>, auth: &Auth) -> ToolOutcome {
     let mut reason = String::new();
     let mut i = 0;
     while i < args.len() {
@@ -583,7 +628,7 @@ async fn image_unavailable(args: &[String], url: &str, auth: &Auth) -> ToolOutco
     if reason.trim().is_empty() {
         return ToolOutcome::usage("image unavailable needs --reason");
     }
-    match post(url, auth, &json!({ "unavailable": reason })).await {
+    match send(target, auth, &json!({ "unavailable": reason })).await {
         Err(message) => ToolOutcome::fail(message),
         Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Recorded.".to_owned())]),
     }
@@ -615,13 +660,13 @@ async fn memory_propose(args: &[String], url: &str, auth: &Auth) -> ToolOutcome 
     }
 }
 
-async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
+async fn workstream_status(args: &[String], target: &Target<'_>, auth: &Auth) -> ToolOutcome {
     let as_json = match args {
         [] => false,
         [flag] if flag == "--json" => true,
         _ => return ToolOutcome::usage("status takes only --json"),
     };
-    match post(url, auth, &json!({})).await {
+    match send(target, auth, &json!({})).await {
         Err(message) => ToolOutcome::fail(message),
         Ok(data) => {
             let result = data.get("result").cloned().unwrap_or(Value::Null);
@@ -965,10 +1010,10 @@ mod tests {
         assert_eq!(other.stderr[0], "autopilot: discovery supports record and wait");
     }
 
-    fn answering(bodies: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    pub(super) fn serving(path: &str, bodies: Vec<String>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/api/agent/tools/discovery", listener.local_addr().unwrap());
+        let url = format!("http://{}{path}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             bodies
                 .into_iter()
@@ -976,13 +1021,19 @@ mod tests {
                     let (mut stream, _) = listener.accept().unwrap();
                     let mut buf = [0u8; 8192];
                     let read = stream.read(&mut buf).unwrap();
-                    let body = json!({ "ok": true, "result": body }).to_string();
                     let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
-                    String::from_utf8_lossy(&buf[..read]).lines().next().unwrap_or_default().to_owned()
+                    String::from_utf8_lossy(&buf[..read]).into_owned()
                 })
                 .collect()
         });
         (url, server)
+    }
+
+    fn answering(bodies: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let bodies = bodies.into_iter().map(|body| json!({ "ok": true, "result": body }).to_string()).collect();
+        let (url, server) = serving("/api/agent/tools/discovery", bodies);
+        let first_lines = std::thread::spawn(move || server.join().unwrap().iter().map(|request| request.lines().next().unwrap_or_default().to_owned()).collect());
+        (url, first_lines)
     }
 
     #[tokio::test]
@@ -1285,6 +1336,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_device_token_acts_on_the_run_it_names_and_no_token_says_where_to_get_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = run_tool_command(vec!["tickets".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(outcome.code, 2);
+        assert!(outcome.stderr[0].contains("no Autopilot token here"), "{:?}", outcome.stderr);
+
+        let answer = json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": { "lines": ["Branch: tb-run"] }, "isError": false } });
+        let (url, server) = serving("", vec![answer.to_string()]);
+        std::fs::write(dir.path().join(ap::DEVICE_FILE), json!({ "url": url, "token": "apdev_test" }).to_string()).unwrap();
+        let words = ["status", "--run", "run_1"].map(str::to_owned).to_vec();
+        let outcome = run_tool_command(words, Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(outcome, ToolOutcome::print(vec!["Branch: tb-run".into()]));
+        let request = &server.join().unwrap()[0];
+        assert!(request.contains(r#""name":"workstream_status""#) && request.contains(r#""runId":"run_1""#), "{request}");
+    }
+
+    #[tokio::test]
     async fn playbook_set_needs_its_grant() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"image.add":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
@@ -1292,8 +1360,8 @@ mod tests {
         let outcome = run_tool_command(words, Some(dir.path()), &mut std::io::empty()).await;
         assert_eq!(outcome.code, 2);
         assert!(outcome.stderr.join("\n").contains("playbook set is not available on this run"), "{:?}", outcome.stderr);
-        let outcome = run_tool_command(vec!["playbook".into(), "show".into()], Some(dir.path()), &mut std::io::empty()).await;
-        assert!(outcome.stderr.join("\n").contains("playbook supports set"), "{:?}", outcome.stderr);
+        let outcome = run_tool_command(vec!["playbook".into(), "edit".into()], Some(dir.path()), &mut std::io::empty()).await;
+        assert!(outcome.stderr.join("\n").contains("playbook supports set and show"), "{:?}", outcome.stderr);
     }
 
     #[test]

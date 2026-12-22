@@ -1058,6 +1058,17 @@ create table if not exists mcp_calls (
 create index if not exists mcp_calls_client_idx on mcp_calls (client_id, created_at desc);
 create index if not exists mcp_calls_project_idx on mcp_calls (project_id, created_at desc);
 
+-- A worker's credential for the ap command outside a run. Each hello revokes
+-- the runtime's earlier tokens, so only the current process can use one.
+create table if not exists device_tokens (
+  token_hash  text primary key,
+  runtime_id  text not null,
+  incarnation text,
+  created_at  timestamptz not null default now(),
+  revoked_at  timestamptz
+);
+create index if not exists device_tokens_runtime_idx on device_tokens (runtime_id) where revoked_at is null;
+
 -- Shared tool library. A definition is managed once; every edit appends an
 -- immutable version, and grants pin the version they were made against. The
 -- definition itself never stores a credential: secret_ref names an entry in

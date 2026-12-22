@@ -1084,6 +1084,9 @@ impl WorkerHub {
         if identity.approved {
             let delivery = self.vault_delivery(id, identity.fingerprint.as_deref()).await?;
             ok.as_object_mut().expect("an object").extend(delivery);
+            let incarnation = self.state().live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
+            let token = crate::domain::mcp_access::mint_device_token(&self.db, id, incarnation.as_deref()).await?;
+            ok["toolbelt"] = json!({ "url": self.runs.public_url, "token": token });
         }
         self.send(conn, &ok);
         if identity.approved {

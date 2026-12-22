@@ -2,7 +2,7 @@
 
 # MCP tool reference
 
-What `tools/list` returns from `POST /api/mcp`, tool by tool. Each tool states the scope it needs in `_meta.autopilot.requiredScopes`; a call without that scope on the project is refused with a readable reason (`isError: true`), not a protocol error. How clients, tokens and grants work is in [External MCP clients](../../mcp.md).
+What `tools/list` returns from `POST /api/mcp`, tool by tool. Each tool states the scope it needs in `_meta.autopilot.requiredScopes`; a call without that scope on the project is refused with a readable reason (`isError: true`), not a protocol error. **Tokens** says who may call it: `client` is an MCP client token, `run` a run's own token and `device` a connected worker's device token. How they work is in [External MCP clients](../../mcp.md).
 
 ## Scopes
 
@@ -19,9 +19,9 @@ What `tools/list` returns from `POST /api/mcp`, tool by tool. Each tool states t
 
 **List projects.** List the projects this client may read. Requires the project:read scope. Returns only project identity and stage; no tickets, secrets or database handles.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `project:read` | yes | yes | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `client`, `run`, `device` | yes | yes | no |
 
 Takes no arguments.
 
@@ -41,9 +41,9 @@ Takes no arguments.
 
 **Read project state.** Read one project's identity, ticket summaries, active workstreams and pending approvals. Requires the project:read scope for that project. This is the same project state the PM reads; it is not raw database access.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `project:read` | yes | yes | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `client`, `run`, `device` | yes | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -67,9 +67,9 @@ Takes no arguments.
 
 **List tickets.** List a project's tickets with status, progress and delivery links. Requires the ticket:read scope for that project.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `ticket:read` | yes | yes | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `ticket:read` | `client`, `run`, `device` | yes | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -95,9 +95,9 @@ Takes no arguments.
 
 **Read ticket state.** Read one ticket, including its objective, acceptance criteria, workstreams and latest result. Requires the ticket:read scope for the ticket's project.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `ticket:read` | yes | yes | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `ticket:read` | `client`, `run`, `device` | yes | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -121,9 +121,9 @@ Takes no arguments.
 
 **List project notes.** List a project's rough notes with id, title, status, a short excerpt and updated time. Requires the note:read scope for that project. By default only notes still awaiting refinement (raw or shaping) are returned; set includePromoted and/or includeDismissed to also see those notes, which then carry their produced tickets or dismissal reason. Read-only.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `note:read` | yes | yes | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `note:read` | `client`, `run`, `device` | yes | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -150,9 +150,9 @@ Takes no arguments.
 
 **Read one project note.** Read one note's full body and state. Requires the note:read scope for that project. A promoted or dismissed note is only returned when includePromoted or includeDismissed is set on this call. Read-only.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `note:read` | yes | yes | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `note:read` | `client`, `run`, `device` | yes | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -180,9 +180,9 @@ Takes no arguments.
 
 **Create a project note.** File one raw note in a project. Requires the note:create scope. This writes the existing project-note store with this client recorded as the author; it never creates a ticket, starts a worker or changes autonomy. A repeated requestKey returns the note already filed.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `note:create` | no | yes | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `note:create` | `client`, `run`, `device` | no | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -211,9 +211,9 @@ Takes no arguments.
 
 **Propose or start eligible work.** Ask Autopilot to start work on an eligible ticket. Requires the work:propose scope. The proposal follows the project's existing autonomy: Delegate may start it through the same gate as the PM, while Review and Board leave it pending for a human approval. It cannot bypass the agent capacity limit, an active worker, a cancelled ticket or a stale proposal.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `work:propose` | no | yes | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `client`, `run`, `device` | no | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -242,9 +242,9 @@ Takes no arguments.
 
 **Create a project.** Create a new project with a name and optional description, optionally attaching one repository by its remote URL. Requires the project:create scope on any project this client is granted ("Create new projects" in a project's Agents tab). The project is created exactly as one made in the app, with no approval step, and this client is granted the same scopes on it as on the grant that allowed the call. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.
 
-| Scope | Read-only | Idempotent | Destructive |
-| --- | --- | --- | --- |
-| `project:create` | no | no | no |
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:create` | `client` | no | no | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -264,6 +264,198 @@ Takes no arguments.
     "name": "create_project",
     "arguments": {
       "name": "<name>"
+    }
+  }
+}
+```
+
+## workstream_status
+
+**Read a run's workstream.** The state of the workstream a run belongs to: its objective, branch, change request, checks and recent events, as lines and as structured state.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `run`, `device` | yes | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "workstream_status",
+    "arguments": {}
+  }
+}
+```
+
+## open_pull_request
+
+**Open a run's pull request.** Ask the platform to open or update the pull request for a run's branch, with this title and body. The platform commits, pushes and opens it when the run finishes; asking again updates the same request.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | no | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `title` | string | yes | Pull request title. |
+| `body` | string |  | Pull request description in Markdown. |
+| `draft` | boolean |  | Open it as a draft. |
+| `reproduced` | string |  | Output that shows the problem before the change, when the work fixes one. |
+| `followUps` | array of string |  | Work left for later, one item each. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "open_pull_request",
+    "arguments": {
+      "title": "<title>"
+    }
+  }
+}
+```
+
+## add_image
+
+**Publish an image for a run.** Publish a screenshot or other image on a run's workstream, where the user sees it. Send the image base64-encoded.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | no | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `name` | string |  | File name. |
+| `mimeType` | string |  | For example image/png. |
+| `data` | string | yes | The image, base64-encoded. |
+| `caption` | string |  | What the image shows. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "add_image",
+    "arguments": {
+      "data": "<data>"
+    }
+  }
+}
+```
+
+## delegate
+
+**Delegate work to another agent.** Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the new workstream and run ids.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | no | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | string |  | Project id. May be omitted when the token reaches exactly one project. |
+| `title` | string | yes | Short title for the work. |
+| `objective` | string |  | What the other agent should do and how to know it is done. |
+| `repoId` | string |  | Repository to work in; defaults to the project's first. |
+| `adapter` | string |  | Harness to run it with; defaults to the project's. |
+| `model` | string |  | Model to run it with; defaults to the project's. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "delegate",
+    "arguments": {
+      "title": "<title>"
+    }
+  }
+}
+```
+
+## read_playbook
+
+**Read the project's playbook.** The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `client`, `run`, `device` | yes | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | string |  | Project id. May be omitted when the token reaches exactly one project. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "read_playbook",
+    "arguments": {}
+  }
+}
+```
+
+## list_vault_files
+
+**List the project's vault files.** The files the project keeps in its vault (path, repository, size, checksum and when they changed). Contents are not included.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `client`, `run`, `device` | yes | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | string |  | Project id. May be omitted when the token reaches exactly one project. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "list_vault_files",
+    "arguments": {}
+  }
+}
+```
+
+## read_vault_file
+
+**Read a vault file.** One vault file, still encrypted, with the vault key sealed to the computer that holds the token, so only that computer can decrypt it. The ap command decrypts it for you.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `run`, `device` | yes | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | string |  | Project id. May be omitted when the token reaches exactly one project. |
+| `path` | string | yes | The file's path in its repository. |
+| `repoId` | string |  | Repository the file belongs to, when two repositories hold the same path. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "read_vault_file",
+    "arguments": {
+      "path": "<path>"
     }
   }
 }
