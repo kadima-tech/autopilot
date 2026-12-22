@@ -2,9 +2,10 @@
 
 ## The problem
 
-Autopilot drives agents by spawning a harness CLI in a per-run git worktree. The
-boundary that is supposed to make that safe belongs to the harness: Codex runs
-with `--sandbox workspace-write`, DeepSeek Harness with `--permission-mode
+Autopilot drives agents by spawning a harness CLI in a per-run git worktree.
+By default every harness runs with full access. A project that turns on
+Guardrails gets the harness's own boundary instead: Codex runs with
+`--sandbox workspace-write`, DeepSeek Harness with `--permission-mode
 workspace-write`, and so on. Those sandboxes are not portable. They depend on
 kernel facilities that are frequently unavailable or blocked on developer
 machines, and when they cannot start, the agent loses `bash` — the one tool it

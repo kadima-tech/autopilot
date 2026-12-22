@@ -1,14 +1,29 @@
 # What agents may run
 
-Autopilot supports agents in their work instead of restricting them. A run
-in any workstream (engineering, review, discovery, investigation, a PM's
-breakout) runs what it needs without asking: builds and test suites, process,
-port and file inspection (`ps`, `lsof`, `sed`, `grep`), local servers and a
-preview stack, and installs into its workspace or `$AUTOPILOT_TOOLCHAIN_HOME`.
-Only the operations listed below are restricted. This follows the model of
-tools such as Conductor: agents run with approvals off in an isolated
-workspace (a git worktree per workstream), and only risky operations are held
-back.
+Autopilot is a toolset for the agent, not a cage around it. Every agent
+(engineering, review, discovery, investigation, a PM and its breakouts,
+design, canvas, the supervisor) runs with its harness's full access by
+default: Claude Code in `bypassPermissions`, Codex and DSH in
+`danger-full-access`, the others in their own approve-everything modes. No
+call goes through the control plane first, so a shell command never waits on
+or fails because of an unreachable server. A harness profile that sets its own
+permission mode or sandbox keeps it.
+
+What the platform still gates is what it owns: revealing vault secrets,
+environment grants and live-system writes, credential files, merges, and
+access to another computer. That is access control on platform resources, not
+a filter on what the agent runs.
+
+## Guardrails (opt-in)
+
+A project, or the global harness defaults, can turn on **Guardrails**
+(`guardrails: true` in the configuration; Settings › Harness in the app).
+Only then does a run get an approval endpoint (`tools.approvalUrl` on its
+lease), Claude Code start in `acceptEdits` with the `autopilot approval hook`
+on its shell, web and MCP calls, and Codex and DSH start in their own
+`workspace-write` sandboxes. Everything below this section describes
+Guardrails. If the hook cannot reach the control plane, it lets the call
+through rather than fail closed.
 
 A tool that is not installed never blocks a run by itself. The worker puts a
 `gh` bootstrap in `$AUTOPILOT_TOOLCHAIN_HOME/bin`
@@ -20,9 +35,8 @@ missing access is only a missing CLI, unless `installAttempt` says what was
 tried and why it failed; a tool that then needs a credential is blocked on
 that credential.
 
-The list guards against mistakes. It is not a sandbox: a script or a
-substitution can hide a command from it. The boundary is the run's workspace,
-and OpenShell where a project turns it on.
+Under Guardrails, the list guards against mistakes. It is not a sandbox: a
+script or a substitution can hide a command from it.
 
 The authoritative list is `restricted_operations()` in
 `crates/contracts/src/restricted_operations.rs`. Each rule carries its
@@ -30,7 +44,7 @@ reason, an alternative route, and example commands that the rule's tests
 refuse. The module's tests also fail when this page leaves out a rule or its
 reason.
 
-## How a call is decided
+## How a call is decided under Guardrails
 
 The Claude harness sends each tool call to the control plane through
 `autopilot approval hook`, together with the run's workspace, its current
@@ -50,8 +64,8 @@ decides, in this order:
 5. An MCP tool still follows the project's tool rules, auto-approve and
    "Always allow"; the user approves anything else once per run.
 
-Codex runs in its own `workspace-write` sandbox with approvals off. That
-sandbox already keeps writes inside the workspace.
+Under Guardrails, Codex runs in its own `workspace-write` sandbox with
+approvals off. That sandbox already keeps writes inside the workspace.
 
 A refusal is not a failure of the run's work. A review is not reported
 blocked because a command was refused: it takes another route and reports

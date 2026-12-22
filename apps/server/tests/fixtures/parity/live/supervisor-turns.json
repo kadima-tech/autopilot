@@ -450,7 +450,7 @@
           "title": "Project manager: Release"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "planningUrl": "<server>/api/planning/tools",
@@ -3513,7 +3513,7 @@
           "title": "Project manager: Release"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "planningUrl": "<server>/api/planning/tools",

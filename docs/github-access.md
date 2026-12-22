@@ -2,7 +2,9 @@
 
 A worker on a GitHub project is signed in to GitHub. It may use `gh`,
 `gh api` and `git ls-remote` for anything the task needs. It needs no approval
-rule for this: `bash:gh` and `bash:git ls-remote` are default rules. Autopilot
+rule for this: `bash:gh` and `bash:git ls-remote` are default rules. Nothing
+is intercepted unless the project turned on Guardrails
+([What agents may run](agent-permissions.md)); with Guardrails on, Autopilot
 intercepts only the operations listed below.
 
 The authoritative list is `GITHUB_INTERCEPTS` in
@@ -174,8 +176,8 @@ What remains with the platform, and why:
 - Interception reads the commands an agent asks to run. It is a guardrail, not
   a security boundary. A program that calls the GitHub API with the token
   itself (for example `curl`) is subject only to the ordinary approval rules.
-- Only harnesses that route tool calls through Autopilot are intercepted. The
-  others learn the same boundary from the run rules (`AUTOPILOT_RULES`).
+- Only harnesses that route tool calls through Autopilot are intercepted, and
+  only when Guardrails are on.
 - The table recognises `main` and `master` by name. A project whose base
   branch has another name is protected by the plain `git push` entry, whose
   message does not name the base branch.

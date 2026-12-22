@@ -30,7 +30,7 @@ use crate::domain::project_mcps::{lease_project_mcp, mcp_reports_from, record_pr
 use crate::domain::project_playbook::project_playbook;
 use crate::domain::providers::remote_host;
 use crate::domain::task_worker::planning_settings_from;
-use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, ResolvedLeaseTools, TOOL_APPROVAL_PATH};
+use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, ResolvedLeaseTools, project_tool_approval_url};
 use crate::domain::tool_input::string_bound;
 use crate::domain::turn_store::{self, id, text, Finish, TurnRow as Row};
 use crate::domain::lease_fence::Fence;
@@ -1014,11 +1014,12 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     event(db, surface, &c.id, Some(&turn_id), "turn.status", json!({ "status": "running" })).await?;
     changed(db, &c.project_id, &c.id).await?;
     let planning_url = format!("{}/api/planning/tools", context.public_url);
+    let approval_url = project_tool_approval_url(db, &context.public_url, Some(&c.project_id)).await?;
     let tools = json!({
         "openChangeUrl": null,
         "imageUrl": "",
         "planningUrl": planning_url,
-        "approvalUrl": format!("{}{TOOL_APPROVAL_PATH}", context.public_url),
+        "approvalUrl": approval_url,
         "token": claimed.token,
     });
     let lease_surface = if breakout.is_some() { ChatSurface::Breakout } else { ChatSurface::Planning };
@@ -1242,7 +1243,8 @@ async fn canvas_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> Re
             return Ok(None);
         }
     };
-    let tools = json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": format!("{}{TOOL_APPROVAL_PATH}", context.public_url), "token": claimed.token });
+    let approval_url = project_tool_approval_url(db, &context.public_url, Some(&c.project_id)).await?;
+    let tools = json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": approval_url, "token": claimed.token });
     let ticket = canvas_ticket(db, c).await?;
     let repo_id = ticket.as_ref().and_then(|ticket| ticket.pointer("/application/repoId")).and_then(Value::as_str).map(str::to_string);
     let checkout = canvas_checkout(hub, c, slot, repo_id.as_deref()).await.unwrap_or(None);

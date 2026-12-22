@@ -14,6 +14,7 @@ pub enum HarnessSettingKey {
     BillingMode,
     AutoApproveTools,
     HarnessFallback,
+    Guardrails,
 }
 
 pub const HARNESS_SETTING_KEYS: &[&str] = HarnessSettingKey::WIRE;
@@ -29,6 +30,7 @@ impl HarnessSettingKey {
             HarnessSettingKey::BillingMode => &["billingMode", "billing"],
             HarnessSettingKey::AutoApproveTools => &["autoApproveTools"],
             HarnessSettingKey::HarnessFallback => &["harnessFallback"],
+            HarnessSettingKey::Guardrails => &["guardrails"],
         }
     }
 
@@ -61,6 +63,9 @@ pub struct HarnessSettings {
     /// Run on another allowed harness when the chosen one is unavailable; on unless turned off.
     #[contract(optional)]
     pub harness_fallback: Option<bool>,
+    /// Opt-in: agents ask Autopilot before shell, web and MCP calls, and restricted operations are refused. Off unless set; without it every agent runs with its harness's full access.
+    #[contract(optional)]
+    pub guardrails: Option<bool>,
 }
 
 /// Where an effective value came from.
@@ -126,7 +131,9 @@ fn parse_value(key: HarnessSettingKey, value: &Value) -> Option<Value> {
         HarnessSettingKey::HarnessAccounts | HarnessSettingKey::HarnessModels => {
             string_map(value).map(|map| serde_json::to_value(map).unwrap())
         }
-        HarnessSettingKey::AutoRouteModels | HarnessSettingKey::AutoApproveTools | HarnessSettingKey::HarnessFallback => value.as_bool().map(Value::Bool),
+        HarnessSettingKey::AutoRouteModels | HarnessSettingKey::AutoApproveTools | HarnessSettingKey::HarnessFallback | HarnessSettingKey::Guardrails => {
+            value.as_bool().map(Value::Bool)
+        }
         HarnessSettingKey::BillingMode => normalize_billing_mode(value).map(|mode| Value::String(mode.as_str().to_string())),
     }
 }

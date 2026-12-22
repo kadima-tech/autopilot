@@ -11,10 +11,13 @@ pub struct HarnessPolicy {
     pub auto_route_models: bool,
     pub harness_fallback: bool,
     pub auto_approve_tools: bool,
+    pub guardrails: bool,
     pub billing_mode: Option<String>,
 }
 
-pub use autopilot_contracts::tool_approval::AUTO_APPROVE_TOOLS_KEY;
+pub use autopilot_contracts::tool_approval::{AUTO_APPROVE_TOOLS_KEY, GUARDRAILS_KEY};
+
+pub const GUARDRAILS_HINT: &str = "Off by default: agents run with their harness's full access, as they would in your own terminal. On, Autopilot checks each shell, web and MCP call first: it refuses restricted operations and asks you about the rest.";
 
 pub const TOOL_APPROVAL_LABELS: [&str; 2] = ["Ask before tools", "Auto-approve tools"];
 pub const TOOL_APPROVAL_HINT: &str =
@@ -40,6 +43,7 @@ impl HarnessPolicy {
             auto_approve_tools: autopilot_contracts::tool_approval::project_auto_approves_tools(
                 &configuration,
             ),
+            guardrails: autopilot_contracts::tool_approval::project_guardrails(&configuration),
             billing_mode: autopilot_contracts::credential_broker::project_billing_mode(
                 &configuration,
             )

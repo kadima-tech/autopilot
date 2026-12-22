@@ -1,5 +1,5 @@
 use crate::api::{Harness, Runtime};
-use crate::harness::policy::AUTO_APPROVE_TOOLS_KEY;
+use crate::harness::policy::{AUTO_APPROVE_TOOLS_KEY, GUARDRAILS_KEY};
 use crate::harness::{
     catalog_for_adapter, model_support, normalize_model, HarnessInstanceOption, HarnessPolicy,
     ModelSupport,
@@ -20,6 +20,7 @@ pub struct HarnessDraft {
     pub auto_route_models: bool,
     pub harness_fallback: bool,
     pub auto_approve_tools: bool,
+    pub guardrails: bool,
     pub billing_mode: String,
 }
 
@@ -33,6 +34,7 @@ impl Default for HarnessDraft {
             auto_route_models: true,
             harness_fallback: true,
             auto_approve_tools: false,
+            guardrails: false,
             billing_mode: String::new(),
         }
     }
@@ -93,6 +95,7 @@ impl HarnessDraft {
             auto_route_models: policy.auto_route_models,
             harness_fallback: policy.harness_fallback,
             auto_approve_tools: policy.auto_approve_tools,
+            guardrails: policy.guardrails,
             billing_mode: policy.billing_mode.clone().unwrap_or_default(),
         }
     }
@@ -181,6 +184,7 @@ impl HarnessDraft {
             || self.auto_route_models != policy.auto_route_models
             || self.harness_fallback != policy.harness_fallback
             || self.auto_approve_tools != policy.auto_approve_tools
+            || self.guardrails != policy.guardrails
             || visible_entries(&self.accounts, &initial)
                 != visible_entries(&policy.accounts, &initial)
             || visible_entries(&self.models, &initial) != visible_entries(&policy.models, &initial)
@@ -289,6 +293,7 @@ pub fn save(
         AUTO_APPROVE_TOOLS_KEY.into(),
         json!(draft.auto_approve_tools),
     );
+    next.insert(GUARDRAILS_KEY.into(), json!(draft.guardrails));
     next.remove("billing");
     if draft.billing_mode == "subscription" || draft.billing_mode == "credits" {
         next.insert("billingMode".into(), json!(draft.billing_mode));
@@ -303,12 +308,13 @@ pub fn save(
         auto_route_models: draft.auto_route_models,
         harness_fallback: draft.harness_fallback,
         auto_approve_tools: draft.auto_approve_tools,
+        guardrails: draft.guardrails,
         billing_mode: draft.billing_mode.clone(),
     };
     (next, saved)
 }
 
-pub const OVERRIDABLE_KEYS: [&str; 8] = [
+pub const OVERRIDABLE_KEYS: [&str; 9] = [
     "allowedHarnesses",
     "defaultHarness",
     "harnessAccounts",
@@ -316,6 +322,7 @@ pub const OVERRIDABLE_KEYS: [&str; 8] = [
     "autoRouteModels",
     "harnessFallback",
     "billingMode",
+    GUARDRAILS_KEY,
     AUTO_APPROVE_TOOLS_KEY,
 ];
 
@@ -328,6 +335,7 @@ pub fn setting_label(key: &str) -> &'static str {
         "autoRouteModels" => "Model routing",
         "harnessFallback" => "Harness fallback",
         "billingMode" => "How runs pay",
+        GUARDRAILS_KEY => "Guardrails",
         _ => "Tool auto-approval",
     }
 }
@@ -345,6 +353,7 @@ fn draft_value(draft: &HarnessDraft, key: &str) -> Value {
         } else {
             "credits"
         }),
+        GUARDRAILS_KEY => json!(draft.guardrails),
         _ => json!(draft.auto_approve_tools),
     }
 }
@@ -386,6 +395,7 @@ pub fn reset_key(draft: &mut HarnessDraft, key: &str, inherited: &HarnessPolicy,
         "autoRouteModels" => draft.auto_route_models = base.auto_route_models,
         "harnessFallback" => draft.harness_fallback = base.harness_fallback,
         "billingMode" => draft.billing_mode = base.billing_mode,
+        GUARDRAILS_KEY => draft.guardrails = base.guardrails,
         _ => draft.auto_approve_tools = base.auto_approve_tools,
     }
 }
@@ -736,6 +746,17 @@ mod tests {
     }
 
     #[test]
+    fn guardrails_are_off_until_a_project_turns_them_on() {
+        assert!(!HarnessPolicy::read(&Map::new()).guardrails);
+        let mut draft = HarnessDraft::initial(&HarnessPolicy::read(&Map::new()), &[]);
+        assert!(!draft.guardrails);
+        draft.guardrails = true;
+        let (next, _) = save(&Map::new(), &draft, &[]);
+        assert_eq!(next[GUARDRAILS_KEY], json!(true));
+        assert!(HarnessPolicy::read(&next).guardrails);
+    }
+
+    #[test]
     fn enable_all_and_clear_match_the_web_buttons() {
         let mut draft = HarnessDraft {
             allowed: vec![],
@@ -745,6 +766,7 @@ mod tests {
             auto_route_models: true,
             harness_fallback: true,
             auto_approve_tools: false,
+            guardrails: false,
             billing_mode: String::new(),
         };
         draft.enable_all(&["claude".into(), "codex".into()]);

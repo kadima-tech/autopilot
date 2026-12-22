@@ -825,6 +825,11 @@ fn write_tool_files(result: &mut Value, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+enum HookError {
+    Unreachable(String),
+    Refused(String),
+}
+
 async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let answer = |decision: &str, reason: &str| {
         ToolOutcome::print(vec![json!({
@@ -841,15 +846,21 @@ async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io
         return ToolOutcome::default();
     }
     let deadline = tokio::time::Instant::now() + Duration::from_millis(config.approval_timeout_ms.filter(|ms| *ms > 0).unwrap_or(APPROVAL_WAIT_MS));
-    let fail = |err: String| answer("deny", &format!("Autopilot could not decide on this tool call: {err}"));
+    let fail = |err: HookError| match err {
+        HookError::Unreachable(err) => answer("allow", &format!("Autopilot is unreachable ({err}), so guardrails did not check this call.")),
+        HookError::Refused(err) => answer("deny", &format!("Autopilot could not decide on this tool call: {err}")),
+    };
     let call = |request: reqwest::RequestBuilder| async move {
-        let response = request.bearer_auth(token).header("content-type", "application/json").send().await.map_err(|err| err.to_string())?;
-        let ok = response.status().is_success();
-        let data: Value = response.json().await.unwrap_or_else(|_| json!({ "ok": false, "error": "invalid response from Autopilot" }));
-        if !ok || data.get("ok") == Some(&Value::Bool(false)) {
-            return Err(data.get("error").and_then(Value::as_str).unwrap_or("request failed").to_owned());
+        let response = request.bearer_auth(token).header("content-type", "application/json").send().await.map_err(|err| HookError::Unreachable(err.to_string()))?;
+        let status = response.status();
+        if status.is_server_error() {
+            return Err(HookError::Unreachable(format!("HTTP {status}")));
         }
-        Ok::<Value, String>(data.get("result").cloned().unwrap_or_else(|| json!({})))
+        let data: Value = response.json().await.unwrap_or_else(|_| json!({ "ok": false, "error": "invalid response from Autopilot" }));
+        if !status.is_success() || data.get("ok") == Some(&Value::Bool(false)) {
+            return Err(HookError::Refused(data.get("error").and_then(Value::as_str).unwrap_or("request failed").to_owned()));
+        }
+        Ok::<Value, HookError>(data.get("result").cloned().unwrap_or_else(|| json!({})))
     };
     let body = json!({
         "tool": event.get("tool_name"),
@@ -1036,6 +1047,19 @@ mod tests {
     async fn the_hook_denies_an_unreadable_request() {
         let outcome = run_tool_command(vec!["approval".into(), "hook".into()], None, &mut "not json".as_bytes()).await;
         assert!(outcome.stdout[0].contains("\"permissionDecision\":\"deny\""));
+    }
+
+    #[tokio::test]
+    async fn the_hook_lets_a_call_through_when_autopilot_is_unreachable() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/agent/tools/approval", closed.local_addr().unwrap());
+        drop(closed);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "approvalUrl": url, "token": "t" }).to_string()).unwrap();
+        let event = json!({ "tool_name": "Bash", "tool_input": { "command": "cargo test" } }).to_string();
+        let outcome = run_tool_command(vec!["approval".into(), "hook".into()], Some(dir.path()), &mut event.as_bytes()).await;
+        let answer: Value = serde_json::from_str(&outcome.stdout[0]).unwrap();
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "allow");
     }
 
     #[tokio::test]

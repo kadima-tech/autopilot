@@ -569,7 +569,9 @@ paths:
       description: |
         A harness's hook (`autopilot approval hook`) asks before a tool call (a
         shell command, an MCP tool), with an engineering run's token or a PM,
-        breakout, canvas or design turn's. A shell command runs unless it is a
+        breakout, canvas or design turn's. The hook is installed only in a
+        project that turned on Guardrails, and every call in a project that has
+        not is allowed at once. A shell command runs unless it is a
         restricted operation (`docs/agent-permissions.md`), which is denied with
         the rule, the reason and another route; a GitHub operation the platform
         performs itself is denied with the platform's way to do it. `WebFetch`

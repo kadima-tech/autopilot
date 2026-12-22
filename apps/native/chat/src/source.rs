@@ -81,7 +81,8 @@ pub trait ChatSource: Sized + 'static {
         let id = self.project_id()?;
         let catalog = harness_picker::catalog(cx)?;
         let catalog = catalog.read(cx);
-        catalog.knows_project(&id).then(|| catalog.policy(Some(&id)).auto_approve_tools)
+        let policy = catalog.knows_project(&id).then(|| catalog.policy(Some(&id)))?;
+        policy.guardrails.then_some(policy.auto_approve_tools)
     }
 
     fn set_auto_approve(&mut self, on: bool, cx: &mut Context<Self>) {

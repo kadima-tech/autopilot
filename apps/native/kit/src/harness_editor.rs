@@ -7,6 +7,7 @@ use autopilot_shared::harness::{
     harness_instance_key, ready_harnesses, HarnessInstanceOption, HarnessPolicy, HarnessSelection,
     InstanceChoice, PickerSpec,
 };
+use autopilot_shared::harness::policy::GUARDRAILS_HINT;
 use autopilot_shared::present::plural;
 use autopilot_shared::projects::harness::{
     self, known_adapters, ready_adapters, save_payload, stale_accounts, unsupported_models,
@@ -647,15 +648,27 @@ impl HarnessEditor {
                     "When the harness chosen for work is not assigned to this project or has no online runtime, run on another allowed harness and say why. Off fails the work with the reason. A harness you choose for a ticket is used whenever it is available.",
                 )),
         );
-        let approve_pid = pid.clone();
-        policy_box = policy_box.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .pt(px(9.))
-                .border_t_1()
-                .border_color(color(base.line_soft))
+        let guardrails_pid = pid.clone();
+        let mut guardrails_box = div()
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .pt(px(9.))
+            .border_t_1()
+            .border_color(color(base.line_soft))
+            .child(
+                Checkbox::new("project-guardrails", "Guardrails")
+                    .checked(draft.guardrails)
+                    .disabled(busy)
+                    .on_toggle(cx.listener(move |this, checked: &bool, _, cx| {
+                        let (pid, checked) = (guardrails_pid.clone(), *checked);
+                        this.edit_harness(&pid, move |d, _| d.guardrails = checked, cx)
+                    })),
+            )
+            .child(hint_text(GUARDRAILS_HINT));
+        if draft.guardrails {
+            let approve_pid = pid.clone();
+            guardrails_box = guardrails_box
                 .child(
                     Checkbox::new("project-auto-approve", "Auto-approve tool calls")
                         .checked(draft.auto_approve_tools)
@@ -667,8 +680,9 @@ impl HarnessEditor {
                 )
                 .child(hint_text(
                     "Agents run every shell command and tool without asking you first, and calls already waiting are approved on save. Off asks before anything outside the read-only checks and your \"Always allow\" rules.",
-                )),
-        );
+                ));
+        }
+        policy_box = policy_box.child(guardrails_box);
         policy_box = policy_box.children(status.banners());
         let unsupported = match &catalog {
             Some(catalog) => {

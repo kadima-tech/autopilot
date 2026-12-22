@@ -17,7 +17,7 @@ async fn a_run_reads_a_repository_outside_the_project_but_cannot_change_it() {
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
     for statement in [
-        "insert into projects (id, name, slug, configuration) values ('proj_sibling', 'App', 'app', '{\"autoApproveTools\": true}'::jsonb)",
+        "insert into projects (id, name, slug, configuration) values ('proj_sibling', 'App', 'app', '{\"autoApproveTools\": true, \"guardrails\": true}'::jsonb)",
         "insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_app', 'proj_sibling', 'app', '/tmp/app.git', 'git@github.com:acme/app.git')",
         "insert into workstreams (id, project_id, title, branch) values ('ws_sibling', 'proj_sibling', 'Sibling', 'feature')",
         "insert into tasks (id, workstream_id, title) values ('task_sibling', 'ws_sibling', 'Task')",

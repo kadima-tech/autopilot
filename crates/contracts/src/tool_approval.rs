@@ -44,6 +44,12 @@ pub fn project_auto_approves_tools(configuration: &Value) -> bool {
     configuration.as_object().and_then(|config| config.get(AUTO_APPROVE_TOOLS_KEY)) == Some(&Value::Bool(true))
 }
 
+pub const GUARDRAILS_KEY: &str = "guardrails";
+
+pub fn project_guardrails(configuration: &Value) -> bool {
+    configuration.as_object().and_then(|config| config.get(GUARDRAILS_KEY)) == Some(&Value::Bool(true))
+}
+
 const SHELL_TOOLS: &[&str] = &["Bash", "bash", "shell", "Shell"];
 
 pub const UNASKED_TOOLS: &[&str] = &["WebFetch", "WebSearch"];

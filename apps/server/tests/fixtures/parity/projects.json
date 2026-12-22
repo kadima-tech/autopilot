@@ -16,6 +16,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "global",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -83,6 +84,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "global",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -225,6 +227,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "global",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -294,6 +297,7 @@
             "autoRouteModels": "project",
             "billingMode": "default",
             "defaultHarness": "project",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -675,6 +679,7 @@
           "autoRouteModels": "project",
           "billingMode": "default",
           "defaultHarness": "project",
+          "guardrails": "default",
           "harnessAccounts": "default",
           "harnessFallback": "default",
           "harnessModels": "default"
@@ -1290,6 +1295,7 @@
           "autoRouteModels": "default",
           "billingMode": "default",
           "defaultHarness": "global",
+          "guardrails": "default",
           "harnessAccounts": "default",
           "harnessFallback": "default",
           "harnessModels": "default"
@@ -1509,6 +1515,7 @@
           "autoRouteModels": "default",
           "billingMode": "default",
           "defaultHarness": "global",
+          "guardrails": "default",
           "harnessAccounts": "default",
           "harnessFallback": "default",
           "harnessModels": "default"

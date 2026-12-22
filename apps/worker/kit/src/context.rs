@@ -114,6 +114,10 @@ impl AdapterContext {
         self.task.attachments.iter().filter_map(|attachment| attachment.path.as_ref()).map(|path| path.display().to_string()).collect()
     }
 
+    pub fn guardrails(&self) -> bool {
+        self.tools.as_ref().and_then(|tools| tools.approval_url.as_deref()).is_some_and(|url| !url.is_empty())
+    }
+
     pub fn profile_source(&self) -> Option<&str> {
         self.profile.as_ref().and_then(|profile| profile.source_path.as_ref()).and_then(|source| source.as_deref())
     }

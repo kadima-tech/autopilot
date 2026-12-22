@@ -540,10 +540,10 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             lease.insert("broker".into(), broker);
         }
         lease.insert("resumeSessionId".into(), json!(resume));
-        if decides_each_call(&field("agent")) {
+        let approval_url = crate::domain::tools::tool_approval_url(public_url, &configuration).filter(|_| decides_each_call(&field("agent")));
+        if let Some(approval_url) = approval_url {
             let tool_token = crate::domain::ids::random_uuid();
             sqlx::query("update node_turns set tool_token = $2, access_denied = '[]'::jsonb where id = $1").bind(turn_id).bind(&tool_token).execute(db).await?;
-            let approval_url = format!("{public_url}{}", crate::domain::tools::TOOL_APPROVAL_PATH);
             lease.insert("tools".into(), json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": approval_url, "token": tool_token }));
         }
         let mut objective = match &checkout {

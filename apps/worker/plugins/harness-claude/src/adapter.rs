@@ -51,13 +51,21 @@ impl Stream {
     }
 }
 
+pub fn default_permission_mode(ctx: &AdapterContext) -> &'static str {
+    if ctx.guardrails() {
+        "acceptEdits"
+    } else {
+        "bypassPermissions"
+    }
+}
+
 pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("claude", "claude");
     let configured = setting(ctx, "permissionMode");
     let permission_mode = if openshell_enabled(ctx) {
         "bypassPermissions".to_owned()
     } else {
-        configured.filter(|mode| NON_INTERACTIVE_PERMISSION_MODES.contains(&mode.as_str())).unwrap_or_else(|| "acceptEdits".into())
+        configured.filter(|mode| NON_INTERACTIVE_PERMISSION_MODES.contains(&mode.as_str())).unwrap_or_else(|| default_permission_mode(ctx).into())
     };
     let model = harness_model(ctx, "claude");
     let allowed = list_setting(ctx, "allowedTools");
@@ -111,8 +119,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         None => Default::default(),
     };
     let tool_env = agent_tool_env(ctx).await?;
-    // Headless Claude denies any command outside its allowlist.
-    let settings = if permission_mode == "bypassPermissions" { base_settings() } else { claude_run_settings(ctx) };
+    let settings = if openshell_enabled(ctx) { base_settings() } else { claude_run_settings(ctx) };
     let settings_file = home.join("autopilot-approvals.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);

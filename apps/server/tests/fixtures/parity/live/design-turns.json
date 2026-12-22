@@ -65,7 +65,7 @@
           "title": "Design: brief"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "token": "<generated>"
@@ -559,7 +559,7 @@
           "title": "Design: brief"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "token": "<generated>"
@@ -749,7 +749,7 @@
           "title": "Design: brief"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "token": "<generated>"
@@ -955,7 +955,7 @@
           "title": "Design: brief"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "token": "<generated>"
@@ -1365,7 +1365,7 @@
           "title": "Design: spec"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "token": "<generated>"
@@ -1710,7 +1710,7 @@
           "title": "Design: critique"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "token": "<generated>"
@@ -1783,7 +1783,7 @@
           "title": "Design: directions"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "",
           "openChangeUrl": null,
           "token": "<generated>"
