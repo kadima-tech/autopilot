@@ -73,7 +73,7 @@ async fn a_discovery_lease_carries_every_repository_checked_out_at_its_default_b
     let listed: Vec<(&str, &str, &str)> = repositories.iter().map(|repo| (repo["name"].as_str().unwrap(), repo["branch"].as_str().unwrap(), repo["forge"]["url"].as_str().unwrap())).collect();
     assert_eq!(listed, [("app", "trunk", "https://github.com/acme/app.git"), ("web", "trunk", "https://github.com/acme/web.git")]);
     let objective = lease["task"]["objective"].as_str().unwrap();
-    assert!(objective.contains("- app/ is app at trunk") && objective.contains("do not clone or fetch"), "{objective}");
+    assert!(objective.contains("- app/ is app at trunk") && objective.contains("are current: read the code from them"), "{objective}");
 
     drop(server);
     db.close().await;

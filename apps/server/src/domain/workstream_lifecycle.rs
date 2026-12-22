@@ -624,7 +624,7 @@ pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &st
         format!("2. Merge it into this branch: `git merge --no-ff origin/{base}`."),
         "3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.".to_string(),
         "4. Run the checks that cover the resolved files.".to_string(),
-        format!("Do not push and do not merge the {noun}; the platform pushes this branch when this run finishes."),
+        format!("The platform pushes this branch when this run finishes and the {noun} picks it up."),
         "If a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.".to_string(),
     ]);
     let prompt = prompt.join("\n");

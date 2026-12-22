@@ -5,154 +5,45 @@ description: Autopilot's harness-neutral contract for work branches, worktrees a
 
 # Pull request skill
 
-Autopilot's contract for every agent run. It is harness-neutral: Claude Code,
-Codex, OpenCode, Grok, Antigravity and DSH all receive it in their prompt.
+How an Autopilot run turns its work into a pull request. It is harness-neutral:
+every harness receives it.
 
-## The one rule
+## Your branch
 
-Your branch is yours; the base branch and the hand-off are the platform's. You
-own the change, the evidence and the pull request text.
+The workstream's branch is yours: commit, fetch, merge the latest base in
+(`git fetch origin <base>`, then `git merge origin/<base>`), rebase, reset. The
+platform created it from the latest base. One workstream is one branch and one
+pull request; independent work gets a workstream of its own.
 
-Use standard git on your workstream branch: commit, fetch, merge the latest
-base into it (a real merge commit), rebase, reset, resolve conflicts, move its
-head. The platform keeps only what must go through it, each for a reason:
+Sub-agents get their own worktree and branch, never a shared checkout:
 
-- Pushing: the platform pushes your branch when the run finishes, leased on
-  the head it fetched, and records what it pushed. Do not git push.
-- The base branch and other branches: every change to main (or the base
-  branch) goes through the pull request, and other branches belong to other
-  workstreams. Do not commit to, move or push them, and stay on your branch.
-- The pull request: do not open or merge it with gh, glab or the provider API.
-  The platform opens it and reports its URL when the run finishes.
+    git worktree add .autopilot/worktrees/<name> -b sub/<name> HEAD
 
-## 1. Start from the latest base
+Bring their results into your branch and remove the worktrees when you are
+done. The git stash is shared by every worktree of the repository, so park
+work in a temporary commit instead.
 
-The platform creates the workstream from the latest base (origin/<base-branch>
-when a remote exists), and this run's worktree from that workstream branch.
-Treat that checkout as the only starting point:
+## Verify
 
-- Never start from a stale local main, the primary checkout, or another agent's
-  worktree.
-- Do not switch branches. Your branch is the review unit.
-- To see or bring in the latest base, fetch it: git fetch origin <base>.
-  If origin/<base> is missing, say so instead of guessing.
+Run the checks the repository defines (tests, typecheck, lint, build) and
+record the exact command and its result; a check you did not run is not
+passing. Add tests for new behaviour, and give a bug fix a test that fails
+before it. Before you finish, check that the branch still merges cleanly:
 
-One workstream produces one branch and one pull request. Do not open a second
-pull request for the same workstream.
+    git fetch origin <base> && git merge-tree --write-tree HEAD origin/<base>
 
-## 2. Parallel work uses worktrees, never shared checkouts
+Exit 1 means the pull request would conflict: merge the base in, then rerun
+the affected checks.
 
-Git refuses two checkouts of one branch. If you delegate to subagents:
+## Hand off
 
-- Give each subagent its own worktree and its own branch, created from your
-  current HEAD:
-      git worktree add .autopilot/worktrees/<name> -b sub/<name> HEAD
-- Keep sub-worktrees under .autopilot/ and exclude that directory first:
-      printf '\n.autopilot/\n' >> "$(git rev-parse --path-format=absolute --git-path info/exclude)"
-  It is scratch and is never committed. The platform also excludes it from the
-  commit defensively.
-- A sub-worktree is scratch: bring its result into your branch by merging,
-  cherry-picking or applying it as a diff, whichever reads best.
-- Remove every sub-worktree and scratch branch before you finish, and leave no
-  subagent work behind.
-- Never let two agents share one worktree or one branch. If work cannot be
-  separated onto its own branch, do it serially.
-
-Independent tasks get their own workstream and worktree, not a sub-worktree.
-
-## 3. Keep the diff reviewable
-
-- Work only inside the current worktree. Do not edit .git by hand, remotes or
-  other agents' files. Do not use git stash: the stash is shared by every
-  worktree of the repository; make a temporary commit instead.
-- Change only what the task needs. Do not revert or reformat unrelated code.
-- Never add secrets, tokens, credentials, build output or editor state.
-- Keep generated files out of the diff unless the repository tracks them.
-
-## 4. Verify before hand-off
-
-- Run the checks the repository already defines: its test command, typecheck,
-  lint and build. Do not invent commands.
-- A check you did not run is not passing. Record the exact command and result.
-- Add or update tests for new behaviour. A bug fix needs a test that fails
-  before the fix and passes after it.
-- If a check was already failing, separate that pre-existing failure from a new
-  one and give the evidence.
-- Before finishing, prove the branch does not conflict with the latest base:
-      git fetch origin <base>
-      git merge-tree --write-tree HEAD origin/<base>
-  Exit 1 means the pull request would conflict; any other non-zero exit means
-  the check could not run, so report that instead of guessing. Resolve a real
-  overlap by merging the base into your branch (git merge origin/<base>),
-  rerun the affected checks and repeat. If the conflict cannot be resolved
-  without touching commits you do not own, stop and report the exact files.
-
-## 5. Write the pull request
-
-The platform opens the pull request. You provide the title and description.
-
-Title: imperative, at most 72 characters, the outcome rather than the process.
-
-Body:
-
-    ## What changed
-    ...
-    ## Why
-    ...
-    ## Verification
-    - command - result
-    ## Risks and follow-ups
-    ...
-
-Rules:
-
-- Describe only what you actually changed and verified.
-- Never write "all tests pass" for a check that did not run.
-- Do not add "Generated with ..." attribution.
-- Do not claim the pull request exists until the platform reports its URL.
-
-When the run provides the platform's pull request hand-off command, run it
-exactly once as your final action:
+When the run ends, the platform commits what you leave, pushes the branch and
+opens or updates the pull request. Give it the title and description as your
+last step:
 
     autopilot pr open --title "<concise title>" --body "<what changed and why>"
 
-That command hands the title and body to the platform; it does not push or
-create the pull request itself. If it is not available, end with the same title
-and body in your final message and say the pull request was not opened. Never
-fall back to gh, glab or a manual push.
-
-## 6. Definition of done
-
-Work is not done when the code compiles. It is done only when all of these hold:
-
-- [ ] the change is complete, scoped and inside the worktree;
-- [ ] the platform has committed it and pushed the branch to the remote;
-- [ ] the pull request is open against the correct base branch;
-- [ ] the pull request has no merge conflicts with the latest base;
-- [ ] required checks are green, or every failure is explained as pre-existing
-      with evidence;
-- [ ] the description covers what changed, why, how it was verified and what
-      risk remains;
-- [ ] the diff contains no secrets and no unrelated files.
-
-Items 2 to 4 are the platform's hand-off; you cannot mark them done yourself.
-Report the pull request URL only when the platform gives it to you.
-
-You cannot merge. Merging is a human decision. Never disable, skip or weaken a
-check to make a pull request look green.
-
-## 7. When something is blocked
-
-- Conflicts: fetch the base, merge it into your branch, resolve the overlap,
-  rerun the affected checks and re-check with merge-tree.
-- Base moved: repeat the same check. Prefer merging the base to rebasing once
-  someone may have reviewed the branch, so their review still applies.
-- Red check: fix it, or report the exact failing command and output. Do not call
-  it flaky without evidence.
-- No remote or no credentials: stop and report the blocker. Do not invent a
-  remote or push somewhere else.
-- Pull request already open: keep working on the same branch; never open a
-  duplicate.
-
-If you cannot satisfy this contract, say which item is unmet and why. An honest
-blocked hand-off is better than a false "done".
+The title is imperative, at most 72 characters, and names the outcome. The
+body says what changed, why, how you verified it (command - result) and what
+risk remains. Describe only what you changed and verified. The platform
+reports the pull request URL once it is open.
