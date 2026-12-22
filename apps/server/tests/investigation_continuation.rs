@@ -24,7 +24,7 @@ async fn seed_investigation(db: &PgPool) {
     .await;
 }
 
-async fn fork_stays_read_only(server: &Server, db: &PgPool, archive_source: bool) -> String {
+async fn fork_stays_an_investigation(server: &Server, db: &PgPool, archive_source: bool) -> String {
     let (status, answer) = server
         .call("POST", "/api/commands", Some(&command("workstream.forkTranscript", json!({ "workstreamId": "ws_inv", "archiveSource": archive_source }))))
         .await;
@@ -59,17 +59,17 @@ async fn fork_stays_read_only(server: &Server, db: &PgPool, archive_source: bool
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn forking_and_continuing_an_investigation_stay_read_only() {
+async fn forking_and_continuing_an_investigation_keep_it_an_investigation() {
     let Some(database) = Database::open().await else { return };
     let server = start_with(&database.data_dir(), &database.url, NO_POLLING).await;
     let db = database.pool().await;
     seed_investigation(&db).await;
 
-    fork_stays_read_only(&server, &db, false).await;
+    fork_stays_an_investigation(&server, &db, false).await;
     let archived: bool = sqlx::query_scalar("select archived from workstreams where id = 'ws_inv'").fetch_one(&db).await.unwrap();
     assert!(!archived, "a fork leaves the source open");
 
-    fork_stays_read_only(&server, &db, true).await;
+    fork_stays_an_investigation(&server, &db, true).await;
     let archived: bool = sqlx::query_scalar("select archived from workstreams where id = 'ws_inv'").fetch_one(&db).await.unwrap();
     assert!(archived, "continuing archives the source");
 
