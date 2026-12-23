@@ -87,6 +87,20 @@ pub async fn keep_on_ticket(db: &PgPool, task_id: &str, texts: Option<&[String]>
     Ok(Ok(()))
 }
 
+/// Puts what an agent found the work needs on its ticket, in place of what an agent said before.
+pub async fn restate_on_ticket(db: &PgPool, workstream_id: &str, texts: &[String], actor: &str) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let ticket: Option<Value> = sqlx::query_scalar("select to_jsonb(t) from project_tasks t where id = (select project_task_id from workstreams where id = $1) for update")
+        .bind(workstream_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(ticket) = ticket.as_ref().and_then(Value::as_object) else { return Ok(()) };
+    let needs = rewritten(ticket, Some(texts), actor).map_err(anyhow::Error::msg)?;
+    sqlx::query("update project_tasks set needs = $2 where id = $1").bind(text(ticket, "id")).bind(needs).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn read_files(reach: &Reach<'_>, repo: &Row) -> Option<Vec<String>> {
     let (remote_url, branch) = (text(repo, "remote_url"), text(repo, "default_branch"));
     if let Some((forge, _)) = reach.host.forge_for_remote(remote_url) {

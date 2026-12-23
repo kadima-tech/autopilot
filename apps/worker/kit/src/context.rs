@@ -17,6 +17,10 @@ pub trait RunSink: Send + Sync {
     fn emit(&self, kind: &str, payload: Map<String, Value>);
     fn report_usage(&self, usage: ReportedRunUsage);
     fn log(&self, message: &str);
+    /// The run is about to continue on another computer, so what it has not committed moves as it is.
+    fn leaving(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]

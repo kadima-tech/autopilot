@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 use autopilot_contracts::chat::ChatWorkspace;
 use autopilot_contracts::prompt_parts::ComposedPrompt;
 use autopilot_contracts::views::ReportedRunUsage;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
-use crate::context::{AdapterContext, RunSink, Task};
+use crate::context::{AdapterContext, RunCredential, RunSink, Task};
 
 #[derive(Default)]
 pub struct Recorded {
@@ -62,4 +62,14 @@ pub fn context_with(worktree: &Path, sink: Arc<dyn RunSink>) -> AdapterContext {
         sink,
         cancel: CancellationToken::new(),
     }
+}
+
+/// A run with a vault credential keeps its harness's home of its own, so a test never touches the user's.
+pub fn context_with_own_home(worktree: &Path, adapter: &str, config_dir_env: &str) -> AdapterContext {
+    let mut ctx = context(worktree);
+    ctx.workspace_kind = ChatWorkspace::Scratch;
+    ctx.credential = Some(RunCredential { profile_id: "hp".into(), kind: "token".into(), env_var: "TEST_TOKEN".into(), value: "x".into() });
+    let profile = json!({ "id": "hp", "name": "p", "adapter": adapter, "settings": {}, "files": {}, "configDirEnv": config_dir_env });
+    ctx.profile = Some(serde_json::from_value(profile).unwrap());
+    ctx
 }

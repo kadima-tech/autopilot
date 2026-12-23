@@ -49,6 +49,8 @@ pub struct Shared {
     pub vault: Mutex<VaultKey>,
     pub active: Mutex<HashMap<String, ActiveRun>>,
     pub checkouts: Mutex<HashMap<String, RunCheckout>>,
+    /// The runs that can be asked to move to another computer now, by lease id.
+    pub movable: Mutex<HashMap<String, Arc<crate::handoff::Leaving>>>,
     stopping: std::sync::atomic::AtomicBool,
     stop: CancellationToken,
     pub sleep: SleepGuard,
@@ -70,6 +72,7 @@ impl Shared {
             vault: Mutex::default(),
             active: Mutex::default(),
             checkouts: Mutex::default(),
+            movable: Mutex::default(),
             stopping: Default::default(),
             stop: CancellationToken::new(),
             sleep: SleepGuard::default(),

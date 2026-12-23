@@ -11,6 +11,8 @@ use tokio::io::AsyncReadExt;
 use crate::workspace::{workstream_home, GitTransport};
 
 const OUTPUT_TAIL: usize = 6000;
+/// The action that only gets the checkout ready, for a run that is about to move here.
+const PREPARE: &str = "prepare";
 const RUN_LIMIT: Duration = Duration::from_secs(14 * 60);
 const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -20,7 +22,7 @@ fn tail(text: &str) -> String {
     text[start..].to_owned()
 }
 
-fn answer(request_id: &str, ok: bool, detail: impl Into<String>, output: Option<String>, screenshot: Option<ExecScreenshot>) -> WorkspaceExecResult {
+pub fn answer(request_id: &str, ok: bool, detail: impl Into<String>, output: Option<String>, screenshot: Option<ExecScreenshot>) -> WorkspaceExecResult {
     WorkspaceExecResult { request_id: request_id.to_owned(), ok, detail: detail.into(), output, screenshot, checkout: None, exit_code: None }
 }
 
@@ -59,6 +61,12 @@ pub async fn exec_with_checkout(request: &WorkspaceExec, ctx: &ExecContext<'_>, 
     };
     if ctx.busy {
         return refused(ExecCheckout::Busy, "A run on this computer is working in this workstream's checkout; nothing was prepared or run.".into());
+    }
+    if request.action == PREPARE {
+        return match crate::checkout::check_out(ctx.transport, &request.workstream_id, checkout, ctx.secret_key, ctx.on_progress).await {
+            Ok(_) => WorkspaceExecResult { checkout: Some(ExecCheckout::Prepared), ..answer(id, true, "The checkout is ready.", None, None) },
+            Err(refusal) => refused(refusal.state, refusal.detail),
+        };
     }
     match crate::checkout::prepare(ctx.transport, &request.workstream_id, checkout, ctx.secret_key, ctx.on_progress).await {
         Ok(path) => {

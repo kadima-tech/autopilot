@@ -8,6 +8,7 @@ mod desktop;
 mod detect;
 mod forge_access;
 mod git_progress;
+mod handoff;
 mod identity;
 mod install;
 mod instance_lock;

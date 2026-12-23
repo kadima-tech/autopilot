@@ -485,3 +485,31 @@ Takes no arguments.
   }
 }
 ```
+
+## switch_computer
+
+**Move a run to another computer.** Move the run to a computer that has what the work needs. Its commits, uncommitted changes and conversation go along; ignored files, installed dependencies, build output and running servers do not. The run stays where it is until the other computer is ready, and if anything fails it carries on there. Answers `waiting` while the other computer is prepared (call it again with the same needs), `ready` when the run should end its turn, or `here` when this computer already fits.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `needs` | string | yes | What the computer must have, separated by commas, such as macos,xcode>=16 or docker. They are added to what the work already must have. |
+| `why` | string |  | Why the work needs it, in one sentence. The user sees it. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "switch_computer",
+    "arguments": {
+      "needs": "<needs>"
+    }
+  }
+}
+```

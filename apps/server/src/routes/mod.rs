@@ -14,6 +14,7 @@ mod design;
 mod desktop;
 mod devices;
 mod diffs;
+mod env_switches;
 mod environments;
 mod forge;
 mod git;
@@ -73,6 +74,7 @@ pub fn router() -> Router<AppState> {
         .merge(desktop::routes())
         .merge(devices::routes())
         .merge(diffs::routes())
+        .merge(env_switches::routes())
         .merge(git::routes())
         .merge(github::routes())
         .merge(harnesses::routes())

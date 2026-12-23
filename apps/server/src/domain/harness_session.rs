@@ -10,7 +10,7 @@ pub async fn resume_session_id(db: &PgPool, workstream_id: &str, adapter: &str, 
             and coalesce(s.workstream_id, r.workstream_id, n.workstream_id) = $1
             and coalesce(r.adapter, n.adapter) = $2
             and (
-              exists (select 1 from leases l where l.run_id = s.run_id and l.runtime_id = $3)
+              (select l.runtime_id from leases l where l.run_id = s.run_id and l.created_at <= s.created_at order by l.epoch desc limit 1) = $3
               or n.runtime_id = $3
             )
           order by s.created_at desc

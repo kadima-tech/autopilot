@@ -75,7 +75,7 @@ pub fn rebase_tool_grants(base: &str, grants: Vec<LeaseToolGrant>) -> Vec<LeaseT
     grants.into_iter().map(|grant| LeaseToolGrant { url: rebase_control_url(base, &grant.url), ..grant }).collect()
 }
 
-fn segment(value: &str) -> String {
+pub fn segment(value: &str) -> String {
     let mapped: String = value.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-') { ch } else { '-' }).collect();
     let stripped = mapped.trim_start_matches('.');
     let lead = if stripped.len() != mapped.len() { format!("_{stripped}") } else { mapped.clone() };
@@ -602,7 +602,7 @@ async fn ensure_base_branch(
     Ok(())
 }
 
-async fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
+pub async fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
     git(cwd, &["merge-base", "--is-ancestor", ancestor, descendant]).await.is_ok()
 }
 
@@ -901,6 +901,11 @@ pub struct GitPushReport {
     pub refused: Option<PushRefusalKind>,
 }
 
+/// This computer need not keep `head` any more: the work is on the branch, or another computer has it.
+pub async fn settle(prepared: &PreparedGitWorktree, head: &str) {
+    let _ = git(&prepared.repo, &["update-ref", &prepared.settled_ref, head]).await;
+}
+
 pub async fn local_only_head(prepared: &PreparedGitWorktree, lease: &LeaseGit) -> Option<String> {
     let worktree = &prepared.path;
     let head = git(worktree, &["rev-parse", "HEAD"]).await.ok()?;
@@ -943,7 +948,7 @@ pub async fn push_git_worktree(
         }
     };
     if report.head_sha.as_deref() == Some(head.as_str()) {
-        let _ = git(&prepared.repo, &["update-ref", &prepared.settled_ref, &head]).await;
+        settle(prepared, &head).await;
         return Ok(report);
     }
     Ok(GitPushReport { unpushed_head: local_only_head(prepared, lease).await, ..report })

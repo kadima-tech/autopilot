@@ -64,6 +64,28 @@
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes about a minute.",
       "assumptions": "verification/routing/README.md",
       "pin": "a3b789dc98d9ff13d4d10ea20c18a7754956fff4"
+    },
+    {
+      "id": "env-switch",
+      "title": "Environment switch",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/env_switch.rs",
+        "apps/server/src/domain/lease_fence.rs",
+        "apps/server/src/domain/workstream_grant.rs",
+        "apps/worker/src/handoff.rs",
+        "apps/worker/src/lease.rs",
+        "crates/contracts/src/handoff.rs"
+      ],
+      "files": [
+        "verification/switch/**",
+        "verification/LeaseHolder.tla",
+        "verification/tlc.sh"
+      ],
+      "check": "verification/switch/check.sh",
+      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes a few minutes.",
+      "assumptions": "verification/switch/README.md",
+      "pin": "a3b789dc98d9ff13d4d10ea20c18a7754956fff4"
     }
   ]
 }

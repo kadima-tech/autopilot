@@ -74,6 +74,9 @@ pub struct WorkerCapabilities {
     /// Writes an approved credential into a run's checkout (`credential.file.write`); an older worker must not be sent one.
     #[contract(optional)]
     pub credential_files: Option<bool>,
+    /// Hands a run over to another computer and takes one over (`run.handoff`, a lease's `handoff`); an older worker must not be sent one.
+    #[contract(optional)]
+    pub env_switch: Option<bool>,
     /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
     #[contract(optional)]
     pub desktop: Option<bool>,
@@ -521,6 +524,9 @@ pub struct Lease {
     /// The playbook's command that installs dependencies in a fresh checkout; without it the worker works one out from the lockfile.
     #[contract(optional)]
     pub setup: Option<String>,
+    /// Work that moved with this workstream and that this computer does not have yet; the worker restores it before the turn.
+    #[contract(optional)]
+    pub handoff: Option<crate::handoff::LeaseHandoff>,
     pub workspace: LeaseWorkspace,
 }
 
@@ -570,7 +576,7 @@ pub struct WorkspaceCheckout {
     pub lease_id: String,
     pub ttl_ms: i64,
     pub base_branch: String,
-    /// The branch tip the control plane recorded; the prepared checkout must hold exactly this commit, or nothing runs.
+    /// The branch tip the control plane recorded; the prepared checkout must hold exactly this commit, or nothing runs. Not checked for the `prepare` action, which runs nothing.
     pub expected_head: Option<String>,
     pub git: LeaseGit,
 }
@@ -721,6 +727,8 @@ pub enum ControlToWorker {
     Lease(Box<Lease>),
     #[serde(rename = "cancel")]
     Cancel(CancelRequest),
+    #[serde(rename = "run.handoff")]
+    RunHandoff(crate::handoff::RunHandoff),
     #[serde(rename = "workspaces.release")]
     WorkspacesRelease(WorkspacesRelease),
     #[serde(rename = "workspace.exec")]

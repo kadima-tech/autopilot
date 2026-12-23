@@ -15,5 +15,8 @@ regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "time"] }
 
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true

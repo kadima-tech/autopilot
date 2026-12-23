@@ -939,6 +939,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "unicode-normalization",
 ]
@@ -953,6 +954,7 @@ dependencies = [
  "autopilot-worker-kit",
  "futures",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
 ]
@@ -993,6 +995,7 @@ dependencies = [
  "autopilot-worker-kit",
  "regex",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

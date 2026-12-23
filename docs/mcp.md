@@ -48,6 +48,7 @@ field, so discovery returns the permission before a call is made.
 | [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
 | [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
 | [`list_devices`](portal/reference/mcp-tools.md#list_devices) | `project:read` | `client`, `run`, `device` | no | The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. |
+| [`switch_computer`](portal/reference/mcp-tools.md#switch_computer) | `work:propose` | `run`, `device` | yes | Move the run to a computer that has what the work needs. |
 
 The full descriptions and input schemas are in the [MCP tool reference](portal/reference/mcp-tools.md).
 <!-- /generated:mcp-tools -->
@@ -134,7 +135,8 @@ The same endpoint answers three kinds of token:
 - **MCP client token** (`apmcp_…`): the grants above decide what it reaches.
 - **Run token**: the token a run already holds. It reaches its own project,
   with every scope, and can act on its own run (`workstream_status`,
-  `open_pull_request`, `add_image`) and start other agents (`delegate`).
+  `open_pull_request`, `add_image`), move it to another computer
+  (`switch_computer`) and start other agents (`delegate`).
 - **Device token** (`apdev_…`): every connected worker gets one in its
   `hello.ok` and writes it next to an `ap` command in `bin/` under its data
   folder. The token reaches the projects of the runs that worker process holds,
@@ -167,11 +169,20 @@ ap app run | ap app capture      # runs the playbook's run / capture command
 ap vault list | ap vault read .env --out .env
 ap device list                   # the computers, and what each one has
 ap device list --needs "macos,xcode>=16"   # and whether each one fits
+ap env switch --needs "macos,xcode>=16" --why "the app only builds there"   # move this run
 ap status --run run_…            # a run's state, with a device token
 ap mcp                           # the same tools to a local MCP client over stdio
 ```
 
 Quote `--needs`: a shell reads a bare `>` as a redirect.
+
+`ap env switch` moves the run that calls it to a connected computer that has
+what `--needs` names. It answers when that computer has the branch checked
+out; the agent then ends its turn, and the run continues there with its
+commits, its uncommitted changes and its conversation. Ignored files,
+installed dependencies and running servers stay behind. When nothing fits or
+the move fails, the run stays where it is and the answer says why
+([server.md](server.md), "Moving a run to another computer").
 
 `ap mcp` relays an MCP client's JSON-RPC on stdin to this endpoint, so a
 harness that only speaks stdio MCP gets the same tools:

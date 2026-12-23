@@ -126,10 +126,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         Some(source) if source.exists() => source,
         _ => ambient,
     };
-    let profile_env = match ctx.profile.as_ref() {
-        Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
-        None => Default::default(),
-    };
+    let profile_env = apply_profile(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
     let (grok_home, linked) = match profile_env.get("GROK_HOME").map(PathBuf::from) {
         Some(grok_home) => {

@@ -1010,10 +1010,10 @@ fn workstream_line(row: &ChatEventRow) -> String {
         }
         "workstream.unpushed.held" => format!("Unpushed commits are held on {}", s(get("runtimeName"))),
         "workstream.unpushed.cleared" => {
-            if s(get("reason")) == "discarded" {
-                format!("Unpushed commits on {} were discarded", s(get("runtimeName")))
-            } else {
-                "Unpushed commits were pushed".to_string()
+            match s(get("reason")).as_str() {
+                "discarded" => format!("Unpushed commits on {} were discarded", s(get("runtimeName"))),
+                "moved" => format!("Unpushed commits on {} moved along with the run", s(get("runtimeName"))),
+                _ => "Unpushed commits were pushed".to_string(),
             }
         }
         "git.pushed" => format!("Pushed {} to the forge", crate::js::slice(&s(get("sha")), 0, 7)),

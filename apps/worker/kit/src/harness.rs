@@ -9,6 +9,7 @@ use autopilot_contracts::harnesses::HarnessDefinition;
 use crate::context::{AdapterContext, AdapterResult};
 use crate::env::Env;
 use crate::models::ModelProbe;
+use crate::sessions::SessionFile;
 
 #[derive(Clone)]
 pub struct UsageCredential {
@@ -55,6 +56,16 @@ pub trait WorkerHarness: Send + Sync {
 
     fn ambient_instance(&self, _runtime_id: &str) -> Option<HarnessInstance> {
         None
+    }
+
+    /// The files that hold a conversation, for another computer to continue it; none when it cannot leave this one.
+    async fn export_session(&self, _ctx: &AdapterContext, _session_id: &str) -> anyhow::Result<Vec<SessionFile>> {
+        Ok(Vec::new())
+    }
+
+    /// Puts a conversation that was exported from the checkout `from` where this run resumes it. False when it cannot be continued here.
+    async fn import_session(&self, _ctx: &AdapterContext, _session_id: &str, _from: &str, _files: &[SessionFile]) -> anyhow::Result<bool> {
+        Ok(false)
     }
 
     async fn helper(&self, _args: &[String]) -> Option<i32> {

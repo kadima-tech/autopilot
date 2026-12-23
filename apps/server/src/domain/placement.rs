@@ -37,7 +37,7 @@ impl Computer {
         self.adapters.iter().any(|offered| offered.as_str() == Some(adapter))
     }
 
-    fn can(&self, capability: &str) -> bool {
+    pub fn can(&self, capability: &str) -> bool {
         self.capabilities.get(capability) == Some(&Value::Bool(true))
     }
 }

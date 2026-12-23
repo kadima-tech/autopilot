@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessInstance, HarnessModelCatalog, HarnessUsage};
 use autopilot_worker_kit::harness::definitions_from_json;
 use autopilot_worker_kit::models::ModelProbe;
+use autopilot_worker_kit::sessions::SessionFile;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
 
 pub use adapter::{codex_args, sandbox_config, CodexArgs};
@@ -27,6 +28,14 @@ impl WorkerHarness for Codex {
 
     async fn run(&self, ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         adapter::run(ctx).await
+    }
+
+    async fn export_session(&self, ctx: &AdapterContext, session_id: &str) -> anyhow::Result<Vec<SessionFile>> {
+        adapter::export_session(ctx, session_id).await
+    }
+
+    async fn import_session(&self, ctx: &AdapterContext, session_id: &str, from: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
+        adapter::import_session(ctx, session_id, from, files).await
     }
 
     async fn account(&self, config_dir: &Path) -> Option<String> {

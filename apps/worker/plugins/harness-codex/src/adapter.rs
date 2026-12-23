@@ -1,6 +1,6 @@
 //! `--skip-git-repo-check` matters: Codex's idea of "a repo" is stricter than a fresh worktree.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,8 +15,9 @@ use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, run_harness, setting, subscription_billing, vault_credential, HarnessRun};
 use autopilot_worker_kit::sandbox::sandbox_mode;
+use autopilot_worker_kit::sessions::{read_below, write_below, SessionFile};
 use autopilot_worker_kit::tools::agent_tool_env;
-use autopilot_worker_kit::{AdapterContext, AdapterResult};
+use autopilot_worker_kit::{AdapterContext, AdapterResult, Env};
 use serde_json::{json, Value};
 
 use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
@@ -104,15 +105,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let worktree = ctx.worktree.display().to_string();
 
     let using_vault = !using_broker && vault_credential(ctx);
-    let ambient = autopilot_worker_kit::env::raw_var("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".codex"));
-    let credential_source = match ctx.profile_source().map(PathBuf::from) {
-        Some(source) if source.exists() => source,
-        _ => ambient,
-    };
-    let profile_env = match ctx.profile.as_ref() {
-        Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
-        None => Default::default(),
-    };
+    let profile_env = apply_profile(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
     let writable_roots = writable_roots_for(&tool_env, &writable_git_dirs(&ctx.worktree).await);
     let mcp_config = ctx.mcp.as_ref().map(|mcp| mcp.codex_args()).unwrap_or_default();
@@ -130,17 +123,10 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         extra: &extra,
         prompt: &prompt,
     });
-    let codex_home = match profile_env.get("CODEX_HOME").map(PathBuf::from) {
-        Some(codex_home) => {
-            let credentials = if using_vault || using_broker { Vec::new() } else { vec![Link::file(credential_source.join(SIGN_IN_FILE))] };
-            let linked = link_into(&codex_home, &credentials).await?;
-            if !linked.is_empty() {
-                ctx.progress(format!("Codex credentials linked: {}", linked.join(", ")));
-            }
-            codex_home
-        }
-        None => harness_home(ctx, "codex-home", &credential_source, &[SIGN_IN_FILE], using_vault || using_broker).await?,
-    };
+    let (codex_home, linked) = codex_home(ctx, &profile_env).await?;
+    if !linked.is_empty() {
+        ctx.progress(format!("Codex credentials linked: {}", linked.join(", ")));
+    }
     if using_vault {
         if let Some(credential) = ctx.credential.as_ref() {
             ctx.progress(format!("Using the profile credential {}; no local Codex auth.json is read.", credential.env_var));
@@ -175,6 +161,54 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         return Err(harness_exit(&result, "codex", &stream.last_error));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Codex finished without file changes.").await
+}
+
+/// The home the run works in, and the sign-in files that were linked into it.
+async fn codex_home(ctx: &AdapterContext, profile_env: &Env) -> anyhow::Result<(PathBuf, Vec<String>)> {
+    let own_sign_in = subscription_billing(ctx)? || vault_credential(ctx);
+    let ambient = autopilot_worker_kit::env::raw_var("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".codex"));
+    let credential_source = match ctx.profile_source().map(PathBuf::from) {
+        Some(source) if source.exists() => source,
+        _ => ambient,
+    };
+    let Some(home) = profile_env.get("CODEX_HOME").map(PathBuf::from) else {
+        return Ok((harness_home(ctx, "codex-home", &credential_source, &[SIGN_IN_FILE], own_sign_in).await?, Vec::new()));
+    };
+    let credentials = if own_sign_in { Vec::new() } else { vec![Link::file(credential_source.join(SIGN_IN_FILE))] };
+    let linked = link_into(&home, &credentials).await?;
+    Ok((home, linked))
+}
+
+async fn sessions_dir(ctx: &AdapterContext) -> anyhow::Result<PathBuf> {
+    Ok(codex_home(ctx, &apply_profile(ctx).await?).await?.0.join("sessions"))
+}
+
+/// Codex files a conversation as `YYYY/MM/DD/rollout-<time>-<id>.jsonl`.
+fn rollout(dir: &Path, relative: &Path, ending: &str) -> Option<PathBuf> {
+    let mut below: Vec<_> = std::fs::read_dir(dir.join(relative)).ok()?.flatten().map(|entry| relative.join(entry.file_name())).collect();
+    below.sort();
+    below.into_iter().rev().find_map(|path| if path.to_string_lossy().ends_with(ending) { Some(path) } else { rollout(dir, &path, ending) })
+}
+
+pub(crate) async fn export_session(ctx: &AdapterContext, session_id: &str) -> anyhow::Result<Vec<SessionFile>> {
+    let dir = sessions_dir(ctx).await?;
+    Ok(match rollout(&dir, Path::new(""), &format!("-{session_id}.jsonl")) {
+        Some(file) => read_below(&dir, &file)?,
+        None => Vec::new(),
+    })
+}
+
+/// Codex works in the folder its rollout names, so every mention of the old checkout becomes the new one.
+pub(crate) async fn import_session(ctx: &AdapterContext, session_id: &str, from: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
+    if from.is_empty() || !files.iter().any(|file| file.path.ends_with(&format!("-{session_id}.jsonl"))) {
+        return Ok(false);
+    }
+    let quoted = |path: &str| serde_json::to_string(path).map(|text| text.trim_matches('"').to_owned());
+    let (old, new) = (quoted(from)?, quoted(&ctx.worktree.display().to_string())?);
+    let moved: Vec<SessionFile> =
+        files.iter().map(|file| SessionFile { path: file.path.clone(), bytes: String::from_utf8_lossy(&file.bytes).replace(&old, &new).into_bytes() }).collect();
+    write_below(&sessions_dir(ctx).await?, &moved)?;
+    Ok(true)
 }
 
 fn report_tool(ctx: &AdapterContext, tools: &mut ToolCalls, tool: CodexToolItem, started: bool) {
@@ -426,6 +460,34 @@ mod tests {
         let git_dirs = [PathBuf::from("/repo.git/worktrees/home"), PathBuf::from("/repo.git/objects"), PathBuf::from("/repo.git/refs"), PathBuf::from("/repo.git/objects")];
         assert_eq!(writable_roots_for(&env, &git_dirs), ["/toolchains", "/repo.git/worktrees/home", "/repo.git/objects", "/repo.git/refs"]);
         assert!(writable_roots_for(&Default::default(), &[]).is_empty(), "a scratch directory has no git directories");
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use autopilot_worker_kit::testing::context_with_own_home;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_moved_conversation_works_in_the_new_checkout() {
+        let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let [old, new] = [&there, &here].map(|dir| context_with_own_home(dir.path(), "codex", "CODEX_HOME"));
+        let from = there.path().display().to_string();
+        let day = sessions_dir(&old).await.unwrap().join("2026/12/23");
+        std::fs::create_dir_all(&day).unwrap();
+        let line = |folder: &str| format!("{}\n", json!({ "type": "session_meta", "payload": { "cwd": folder } }));
+        std::fs::write(day.join("rollout-2026-12-23T10-00-00-s-1.jsonl"), line(&from)).unwrap();
+        std::fs::write(day.join("rollout-2026-12-23T11-00-00-s-2.jsonl"), "other").unwrap();
+
+        let files = export_session(&old, "s-1").await.unwrap();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(import_session(&new, "s-1", &from, &files).await.unwrap());
+        let moved = export_session(&new, "s-1").await.unwrap();
+        assert_eq!(moved[0].path, files[0].path);
+        assert_eq!(String::from_utf8_lossy(&moved[0].bytes), line(&here.path().display().to_string()));
+        assert!(!import_session(&new, "s-3", &from, &files).await.unwrap(), "another conversation's files are not this one's");
+        assert!(!import_session(&new, "s-1", "", &files).await.unwrap(), "without the old folder it would work in the wrong one");
     }
 }
 

@@ -23,12 +23,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::attachments::prepare_attachments;
 use crate::forge_access::{ForgeAccessRenewal, ForgeCredential};
+use crate::handoff::{self, Conversation, Gone, Landed, Left, Movable};
 use crate::project_files::restore_project_files;
 use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
     control_url, expanded_git_env, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, push_retryable,
-    rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, GitPushReport, PreparedGitWorktree, PushRefused,
+    rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, settle, GitPushReport, PreparedGitWorktree, PushRefused,
 };
 
 struct LeaseSink {
@@ -41,6 +42,7 @@ struct LeaseSink {
     usage: Mutex<ReportedRunUsage>,
     dropped: AtomicU64,
     last_event: Mutex<(Instant, String)>,
+    session: Mutex<Option<String>>,
 }
 
 const QUIET_LOG_AFTER: Duration = Duration::from_secs(5 * 60);
@@ -98,6 +100,9 @@ impl LeaseSink {
 impl RunSink for LeaseSink {
     fn emit(&self, kind: &str, payload: Map<String, Value>) {
         *self.last_event.lock().unwrap_or_else(|p| p.into_inner()) = (Instant::now(), kind.to_owned());
+        if let Some(session) = payload.get("sessionId").and_then(Value::as_str).filter(|_| kind == "session.started") {
+            *self.session.lock().unwrap_or_else(|p| p.into_inner()) = Some(session.to_owned());
+        }
         let payload = self.redactor().value(Value::Object(cap_event_payload(kind, &payload)));
         self.send(LeaseMessageKind::Event, json!({ "event": { "type": kind, "payload": payload } }));
     }
@@ -109,6 +114,10 @@ impl RunSink for LeaseSink {
 
     fn log(&self, message: &str) {
         self.shared.log(&self.redactor().text(message));
+    }
+
+    fn leaving(&self) -> bool {
+        handoff::movable(&self.shared, &self.lease_id).is_some_and(|leaving| leaving.is_asked())
     }
 }
 
@@ -150,12 +159,52 @@ fn compose_run_prompt(chat: &LeaseChat, task: &Task, worktree: &str, branch: &st
     )
 }
 
+fn registered(adapter: &str) -> anyhow::Result<Arc<dyn autopilot_worker_kit::WorkerHarness>> {
+    crate::registry::harness(adapter).ok_or_else(|| anyhow!("unsupported adapter: {adapter}"))
+}
+
 async fn run_adapter(adapter: &str, ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if adapter == "scripted" {
         return crate::scripted::run(ctx).await;
     }
-    let harness = crate::registry::harness(adapter).ok_or_else(|| anyhow!("unsupported adapter: {adapter}"))?;
-    harness.run(ctx).await
+    registered(adapter)?.run(ctx).await
+}
+
+/// The files another computer needs to continue the conversation; none when the harness cannot, and the history is used instead.
+async fn conversation(ctx: &AdapterContext, adapter: &str, session_id: Option<String>) -> Conversation {
+    let files = match (registered(adapter), session_id.as_deref().filter(|id| autopilot_worker_kit::sessions::is_file_name(id))) {
+        (Ok(harness), Some(session)) => harness.export_session(ctx, session).await.unwrap_or_else(|err| {
+            ctx.log(&format!("could not pack the conversation: {err:#}"));
+            Vec::new()
+        }),
+        _ => Vec::new(),
+    };
+    Conversation { adapter: adapter.to_owned(), session_id: session_id.filter(|_| !files.is_empty()), files }
+}
+
+/// The conversation to resume here, when the harness could take it over.
+async fn resumable(ctx: &AdapterContext, adapter: &str, landed: &Landed) -> Option<String> {
+    let session = landed.session_id.as_deref().filter(|_| landed.adapter == adapter)?;
+    let imported = registered(adapter).ok()?.import_session(ctx, session, &landed.from_worktree, &landed.session).await;
+    match imported {
+        Ok(true) => Some(session.to_owned()),
+        Ok(false) => None,
+        Err(err) => {
+            ctx.log(&format!("could not take the conversation over: {err:#}"));
+            None
+        }
+    }
+}
+
+/// Runs the harness, and stops it when it was asked to hand its work over and does not end its turn in time.
+async fn run_until_left(harness: &dyn TurnHarness, ctx: &AdapterContext, leaving: &handoff::Leaving) -> anyhow::Result<AdapterResult> {
+    let mut run = harness.run(ctx);
+    tokio::select! {
+        ran = &mut run => return ran,
+        () = leaving.overdue() => {}
+    }
+    ctx.cancel.cancel();
+    run.await
 }
 
 type HarnessFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<AdapterResult>> + Send + 'a>>;
@@ -238,6 +287,15 @@ enum Failure {
     Push(anyhow::Error),
 }
 
+impl Failure {
+    fn gone(&self) -> Option<&Gone> {
+        match self {
+            Failure::Turn(err) => err.downcast_ref(),
+            Failure::Push(_) => None,
+        }
+    }
+}
+
 fn turn_failure_message(err: &anyhow::Error, adapter: &str, credential: Option<&RunCredential>) -> String {
     match (err.downcast_ref::<HarnessExit>(), credential) {
         (Some(exit), Some(credential)) if looks_like_credential_rejection(&exit.detail) => credential_rejected_message(adapter, &credential.env_var, &exit.detail),
@@ -283,6 +341,7 @@ async fn run_lease_with(
         usage: Mutex::new(no_usage()),
         dropped: AtomicU64::new(0),
         last_event: Mutex::new((Instant::now(), "none yet".to_owned())),
+        session: Mutex::default(),
     });
     sink.log(&format!("started {} (lease epoch {}, {})", lease.run_id, lease.epoch, lease.adapter));
     if let Some(broker) = lease.broker.as_ref() {
@@ -316,6 +375,11 @@ async fn run_lease_with(
     crate::services::release_run(&lease.run_id).await;
     let usage = || reportable_usage(&sink.usage.lock().unwrap_or_else(|p| p.into_inner()), started.elapsed().as_millis() as f64);
     let redactor = sink.redactor();
+    if let Some(gone) = outcome.as_ref().err().and_then(Failure::gone) {
+        sink.log(&format!("{} {gone}", lease.run_id));
+        heartbeat.abort();
+        return;
+    }
     match outcome {
         Ok(((summary, output), report)) => {
             let mut fields = json!({ "status": "completed", "summary": redactor.text(&summary), "usage": usage() });
@@ -403,6 +467,7 @@ async fn turn(
     let mut tools = lease.tools.clone().flatten();
     let mut grants = chat.tool_grants.clone();
     let mut unpushed = 0;
+    let mut landed: Option<Landed> = None;
     let mut setup = crate::setup::Setup::Nothing;
     let mut git_env: Vec<(String, String)> = Vec::new();
     let mut git_config: Vec<(String, String)> = Vec::new();
@@ -448,6 +513,9 @@ async fn turn(
             git_env = prepared.git_env.clone();
             git_config = prepared.git_config.clone();
             base_info = Some((prepared.base_ref.clone(), prepared.base_sha.clone(), prepared.fetched_refs));
+            if let Some(moved) = lease.handoff.as_ref() {
+                landed = Some(handoff::land(shared, lease, moved, &worktree).await?);
+            }
             git_state.started_from = autopilot_worker_kit::git::git(&worktree, &["merge-base", "HEAD", &prepared.base_ref]).await.ok();
             git_state.prepared = Some(prepared);
             if let Some(output) = &chat.output {
@@ -480,6 +548,9 @@ async fn turn(
             Box::new(move |secret| redacting.redact(secret)),
         );
         let prepared = prepare_shared_checkout(&worktree, &lease.workspace.base_branch, forge, &git_state.credential).await?;
+        if let Some(moved) = lease.handoff.as_ref() {
+            landed = Some(handoff::land(shared, lease, moved, &worktree).await?);
+        }
         git_env = prepared.git_env;
         git_config = prepared.git_config;
         base_info = Some((prepared.base_ref, prepared.base_sha, prepared.fetched_refs));
@@ -581,6 +652,9 @@ async fn turn(
     if let Some(note) = services.note.as_deref() {
         task.objective = format!("{note}\n\n{}", task.objective);
     }
+    if let Some(landed) = landed.as_ref() {
+        task.objective = format!("{}\n\n{}", landed.note, task.objective);
+    }
     if let Some(context) = chat.context_file.as_ref() {
         let path = worktree.join(&context.file);
         write_private(&path, &wrap_planning_context(&task.objective, PLANNING_CONTEXT_MAX_LINE_LENGTH)).await?;
@@ -589,15 +663,11 @@ async fn turn(
 
     let worktree_text = worktree.display().to_string();
     let chat_with_grants = LeaseChat { tool_grants: grants.clone(), ..chat.clone() };
-    let prompt = compose_run_prompt(
-        &chat_with_grants,
-        &task,
-        &worktree_text,
-        &lease.workspace.branch,
-        &lease.workspace.base_branch,
-        &lease.workspace.base_ref,
-    );
-    let ctx = AdapterContext {
+    let compose = |task: &Task| {
+        compose_run_prompt(&chat_with_grants, task, &worktree_text, &lease.workspace.branch, &lease.workspace.base_branch, &lease.workspace.base_ref)
+    };
+    let prompt = compose(&task);
+    let mut ctx = AdapterContext {
         run_id: lease.run_id.clone(),
         workspace_kind: chat.workspace,
         read_only_checkout: read_only_checkout(lease),
@@ -628,7 +698,38 @@ async fn turn(
     if !ctx.read_only_checkout {
         autopilot_worker_kit::git::clear_commit_message(&ctx.worktree).await;
     }
-    let result = harness.run(&ctx).await?;
+    if let Some(landed) = landed.as_ref() {
+        ctx.resume_session_id = resumable(&ctx, &lease.adapter, landed).await;
+        ctx.emit("run.progress", json!({ "message": landed.line, "landed": landed.switch_id }));
+    }
+    let movable = Movable::open(shared, &lease.lease_id, &ctx.worktree);
+    let result = loop {
+        ctx.cancel = cancel.child_token();
+        let ran = run_until_left(harness, &ctx, &movable.leaving).await;
+        let (Some(request), Some((base_ref, ..))) = (movable.leaving.asked(), base_info.as_ref()) else { break ran? };
+        if cancel.is_cancelled() {
+            bail!("cancelled by user");
+        }
+        ctx.progress(format!("Packing the work for {}", request.to));
+        let session = sink.session.lock().unwrap_or_else(|p| p.into_inner()).clone().or_else(|| ctx.resume_session_id.clone());
+        let packed = conversation(&ctx, &lease.adapter, session.clone()).await;
+        let left = handoff::leave(shared, lease, &movable.leaving, &request, base_ref, packed).await;
+        let Left::Stays(reason) = left else {
+            if let (Left::Moved, Some(prepared)) = (&left, git_state.prepared.as_ref()) {
+                settle(prepared, &autopilot_worker_kit::git::git(&worktree, &["rev-parse", "HEAD"]).await?).await;
+            }
+            bail!(Gone(left));
+        };
+        if cancel.is_cancelled() {
+            bail!("cancelled by user");
+        }
+        ctx.log(&format!("{} stays here: {reason}", lease.run_id));
+        movable.leaving.forget();
+        ctx.resume_session_id = session;
+        let again = Task { objective: format!("{}\n\n{}", handoff::stayed_note(&request.to, &reason), ctx.task.objective), ..ctx.task.clone() };
+        ctx.prompt = compose(&again);
+    };
+    drop(movable);
 
     let Some(output) = chat.output.as_ref() else { return Ok((result.summary, None)) };
     let path = worktree.join(&output.file);
@@ -1054,5 +1155,172 @@ mod tests {
         let after = forge_head(&forge).await.unwrap();
         assert_ne!(after, head, "the second run's work was pushed too");
         assert_eq!(on_forge(after).await.as_deref(), Some("more"));
+    }
+
+    /// Stands in for the control plane: keeps the one package it is sent, and gives it back.
+    #[derive(Default)]
+    struct Desk {
+        package: Vec<u8>,
+        keys: String,
+        declined: Option<String>,
+    }
+
+    async fn desk(answer: Value) -> (String, Arc<Mutex<Desk>>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let desk = Arc::new(Mutex::new(Desk::default()));
+        let kept = desk.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut raw = Vec::new();
+                let head = loop {
+                    let mut part = [0u8; 4096];
+                    let read = stream.read(&mut part).await.unwrap();
+                    raw.extend(&part[..read]);
+                    if let Some(at) = raw.windows(4).position(|end| end == b"\r\n\r\n") {
+                        break at;
+                    }
+                };
+                let headers = String::from_utf8_lossy(&raw[..head]).into_owned();
+                let header = |name: &str| headers.lines().find_map(|line| line.split_once(": ").filter(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.to_owned()));
+                assert_eq!(header("authorization").as_deref(), Some("Bearer run-token"));
+                let length = header("content-length").and_then(|length| length.parse().ok()).unwrap_or(0);
+                let mut body = raw[head + 4..].to_vec();
+                while body.len() < length {
+                    let mut part = [0u8; 4096];
+                    let read = stream.read(&mut part).await.unwrap();
+                    body.extend(&part[..read]);
+                }
+                let reply = {
+                    let mut desk = kept.lock().unwrap();
+                    match headers.split(' ').next().unwrap() {
+                        "PUT" => {
+                            *desk = Desk { package: body, keys: header("x-autopilot-package-keys").unwrap(), declined: None };
+                            answer.to_string().into_bytes()
+                        }
+                        "DELETE" => {
+                            desk.declined = serde_json::from_slice::<Value>(&body).unwrap()["reason"].as_str().map(str::to_owned);
+                            Vec::new()
+                        }
+                        _ => desk.package.clone(),
+                    }
+                };
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", reply.len());
+                stream.write_all(head.as_bytes()).await.unwrap();
+                stream.write_all(&reply).await.unwrap();
+            }
+        });
+        (url, desk)
+    }
+
+    fn with_token(mut lease: Lease) -> Lease {
+        lease.tools = serde_json::from_value(json!({ "openChangeUrl": null, "imageUrl": "", "token": "run-token" })).unwrap();
+        lease
+    }
+
+    /// Works, is asked to move, and either ends its turn or keeps going until it is stopped.
+    struct Asked {
+        shared: Arc<Shared>,
+        recipient: String,
+        ends: bool,
+        turns: Mutex<Vec<(Option<String>, String)>>,
+    }
+
+    impl TurnHarness for Asked {
+        fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a> {
+            Box::pin(async move {
+                self.turns.lock().unwrap().push((ctx.resume_session_id.clone(), ctx.prompt.task.clone()));
+                if self.turns.lock().unwrap().len() > 1 {
+                    return autopilot_worker_kit::git::finalize_run(ctx, "done", 0, "done").await;
+                }
+                ctx.emit("session.started", json!({ "sessionId": "s-1", "resumable": true }));
+                tokio::fs::write(ctx.worktree.join("done.txt"), "done\n").await?;
+                commit_worktree_changes(&ctx.worktree, "Done").await?;
+                tokio::fs::write(ctx.worktree.join("half.txt"), "half\n").await?;
+                let request = autopilot_contracts::handoff::RunHandoff {
+                    request_id: "q".into(),
+                    lease_id: format!("lease_{}", ctx.run_id),
+                    run_id: ctx.run_id.clone(),
+                    switch_id: "switch_1".into(),
+                    to: "Linux box".into(),
+                    package_url: "/api/worker/handoffs/switch_1".into(),
+                    recipients: vec![autopilot_contracts::handoff::HandoffRecipient { runtime_id: "rt_box".into(), public_key: self.recipient.clone() }],
+                    grace_ms: if self.ends { 60_000 } else { 100 },
+                };
+                assert!(handoff::agree(&self.shared, request).await.ok);
+                if !self.ends {
+                    ctx.cancel.cancelled().await;
+                    bail!("cancelled by user");
+                }
+                autopilot_worker_kit::git::finalize_run(ctx, "handing over", 0, "done").await
+            })
+        }
+    }
+
+    fn at(root: &Path, control: &str) -> Runtime {
+        let mut made = runtime(root);
+        let shared = Arc::get_mut(&mut made.shared).unwrap();
+        shared.git.control_base = control.to_owned();
+        made
+    }
+
+    #[tokio::test]
+    async fn a_run_that_moves_leaves_no_trace_here_and_goes_on_there_with_all_of_its_work() {
+        for ends in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (forge, url) = forge(root.path()).await;
+            let (control, desk) = desk(json!({ "moved": true, "reason": null })).await;
+            let (mut old, mut new) = (at(&root.path().join("old"), &control), at(&root.path().join("new"), &control));
+            let asked = Asked { shared: old.shared.clone(), recipient: new.shared.identity.public_key.clone(), ends, turns: Mutex::default() };
+            let first = with_token(lease(&old, "run_1", &url));
+            run_lease_with(old.shared.clone(), first, CancellationToken::new(), &asked).await;
+            assert!(sent(&mut old).is_none(), "the old computer does not report the run");
+            assert_eq!(forge_head(&forge).await, None, "nor push it");
+            assert!(old.shared.movable.lock().unwrap().is_empty());
+            assert_eq!(asked.turns.lock().unwrap().len(), 1);
+
+            let mut second = with_token(lease(&new, "run_1", &url));
+            let (package, keys) = { let desk = desk.lock().unwrap(); (desk.package.clone(), desk.keys.clone()) };
+            assert!(!package.windows(5).any(|part| part == b"half\n"), "the package is encrypted");
+            second.handoff = serde_json::from_value(json!({
+                "switchId": "switch_1", "packageUrl": "/api/worker/handoffs/switch_1", "key": serde_json::from_str::<Value>(&keys).unwrap()["rt_box"],
+                "sha256": autopilot_contracts::handoff::package_digest(&package), "from": "Mac Studio", "needs": "Linux", "why": "", "history": "You said: do it"
+            })).unwrap();
+            let listening = Asked { shared: new.shared.clone(), recipient: String::new(), ends, turns: Mutex::new(vec![(None, String::new())]) };
+            let (complete, _) = run(&mut new, second, &listening).await;
+            assert_eq!(complete["status"], "completed", "{complete}");
+            let told = listening.turns.lock().unwrap()[1].1.clone();
+            assert!(told.contains("This run moved here") && told.contains("because it needs Linux") && told.contains("Do it"), "{told}");
+            let pushed = forge_head(&forge).await.expect("the new computer pushed the work");
+            for file in ["done.txt", "half.txt"] {
+                assert!(git(&forge, &["show", &format!("{pushed}:{file}")]).await.is_ok(), "{file}");
+            }
+            assert_eq!(git(&forge, &["log", "--format=%s", &format!("main..{pushed}")]).await.unwrap(), "Add the feature\nDone");
+            let checkout = crate::workspace::workstream_home(&new.shared.git, "ws_1");
+            assert_eq!(std::fs::read_to_string(checkout.join(".autopilot/moved-conversation.txt")).unwrap(), "You said: do it");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_that_does_not_move_goes_on_in_the_same_conversation_with_its_work_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        for (index, recipient) in ["", "not a key"].into_iter().enumerate() {
+            let (control, desk) = desk(json!({ "moved": false, "reason": "Linux box went offline" })).await;
+            let mut old = at(&root.path().join(format!("old{index}")), &control);
+            let recipient = if recipient.is_empty() { old.shared.identity.public_key.clone() } else { recipient.to_owned() };
+            let asked = Asked { shared: old.shared.clone(), recipient, ends: true, turns: Mutex::default() };
+            let leased = with_token(lease(&old, "run_1", &url));
+            let (complete, _) = run(&mut old, leased, &asked).await;
+            assert_eq!(complete["status"], "completed", "{complete}");
+            let turns = asked.turns.lock().unwrap().clone();
+            assert_eq!(turns.len(), 2);
+            assert_eq!(turns[1].0.as_deref(), Some("s-1"));
+            assert!(turns[1].1.contains("The run did not move to Linux box: ") && turns[1].1.contains("Do it"), "{}", turns[1].1);
+            assert_eq!(desk.lock().unwrap().declined.is_some(), index == 1, "a run that cannot be packed says so");
+            let pushed = forge_head(&forge).await.unwrap();
+            assert!(git(&forge, &["show", &format!("{pushed}:half.txt")]).await.is_ok());
+        }
     }
 }

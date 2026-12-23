@@ -21,6 +21,7 @@ pub mod profile;
 pub mod project_files;
 pub mod run;
 pub mod sandbox;
+pub mod sessions;
 pub mod testing;
 pub mod tool_calls;
 pub mod tools;

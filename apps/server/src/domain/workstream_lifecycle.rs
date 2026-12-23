@@ -66,7 +66,7 @@ pub async fn requested_change(db: &PgPool, run_id: &str) -> sqlx::Result<Option<
     Ok(Some((RequestedChange { title: string("title"), body: string("body"), draft: Some(js::truthy(payload.get("draft"))) }, clean_follow_ups(&follow_ups))))
 }
 
-async fn runtime_name(db: &PgPool, runtime_id: &str) -> sqlx::Result<String> {
+pub async fn runtime_name(db: &PgPool, runtime_id: &str) -> sqlx::Result<String> {
     let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
     Ok(name.flatten().unwrap_or_else(|| runtime_id.to_string()))
 }

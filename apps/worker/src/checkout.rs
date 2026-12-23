@@ -7,7 +7,7 @@ use autopilot_contracts::worker_protocol::LeaseGit;
 use autopilot_worker_kit::git::git;
 
 use crate::forge_access::ForgeCredential;
-use crate::workspace::{lease_forge, plural, prepare_git_worktree, GitTransport};
+use crate::workspace::{lease_forge, plural, prepare_git_worktree, GitTransport, PreparedGitWorktree};
 
 #[derive(Debug, PartialEq)]
 pub struct CheckoutRefusal {
@@ -45,13 +45,14 @@ fn classify(err: &anyhow::Error) -> CheckoutRefusal {
     refuse(ExecCheckout::Error, format!("Could not prepare a checkout: {text}"))
 }
 
-pub async fn prepare(
+/// Checks the branch out as it is now.
+pub async fn check_out(
     config: &GitTransport,
     workstream_id: &str,
     checkout: &WorkspaceCheckout,
     secret_key: &str,
     on_progress: &(dyn Fn(&str) + Sync),
-) -> Result<PathBuf, CheckoutRefusal> {
+) -> Result<PreparedGitWorktree, CheckoutRefusal> {
     let ttl = Duration::from_millis(u64::try_from(checkout.ttl_ms).unwrap_or(0));
     if ttl.is_zero() {
         return Err(refuse(ExecCheckout::Error, "The checkout lease had already ended when it arrived."));
@@ -78,11 +79,23 @@ pub async fn prepare(
     let fallback = |reason: &str| on_progress(&format!("Could not reach the forge ({reason}); fetching from the control plane"));
     let prepared = tokio::time::timeout(ttl, prepare_git_worktree(config, workstream_id, &checkout.git, &checkout.base_branch, None, &credential, &fallback, on_progress)).await;
     drop(credential);
-    let prepared = match prepared {
-        Err(_) => return Err(refuse(ExecCheckout::Error, "Preparing the checkout took longer than its lease allows.")),
-        Ok(Err(err)) => return Err(classify(&err)),
-        Ok(Ok(prepared)) => prepared,
-    };
+    match prepared {
+        Err(_) => Err(refuse(ExecCheckout::Error, "Preparing the checkout took longer than its lease allows.")),
+        Ok(Err(err)) => Err(classify(&err)),
+        Ok(Ok(prepared)) => Ok(prepared),
+    }
+}
+
+/// Checks the branch out, and refuses when it is not at the tip the control plane recorded.
+pub async fn prepare(
+    config: &GitTransport,
+    workstream_id: &str,
+    checkout: &WorkspaceCheckout,
+    secret_key: &str,
+    on_progress: &(dyn Fn(&str) + Sync),
+) -> Result<PathBuf, CheckoutRefusal> {
+    let prepared = check_out(config, workstream_id, checkout, secret_key, on_progress).await?;
+    let branch = branch_of(&checkout.git);
     let expected = checkout.expected_head.clone().or_else(|| match &checkout.git {
         LeaseGit::Mirror(mirror) => Some(mirror.head_sha.clone()),
         LeaseGit::Forge(_) => None,

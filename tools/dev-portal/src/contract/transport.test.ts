@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
+import { createVaultKey, sealVaultKeyForRecipient } from "./crypto";
 import { contract } from "./harness";
 import { connectWorker } from "./worker";
 
@@ -34,6 +35,18 @@ test("git transport and CI webhook answer as documented", async (t) => {
   assert.equal(advertised.headers.get("content-type"), "application/x-git-upload-pack-advertisement");
   const fetched = await git("post", "git-upload-pack", { body: "0000", token: leaseToken, headers: { "content-type": "application/x-git-upload-pack-request" } });
   assert.equal(fetched.status, 200);
+
+  const handoff = (method: string, options: { token?: string; headers?: Record<string, string>; body?: unknown } = {}) =>
+    api.call(method, "/api/worker/handoffs/{id}", { params: { id: "switch_unknown" }, ...options });
+  const packed = {
+    "content-type": "application/octet-stream",
+    "x-autopilot-package-sha256": "0".repeat(64),
+    "x-autopilot-package-keys": JSON.stringify({ rt_local: await sealVaultKeyForRecipient(await createVaultKey(), worker.publicKey) }),
+  };
+  assert.equal((await handoff("get")).status, 401);
+  assert.equal((await handoff("get", { token: leaseToken })).status, 401, "a lease reads only the work of its own workstream");
+  assert.equal((await handoff("put", { body: "sealed", headers: packed })).status, 401);
+  assert.equal((await handoff("delete", { body: { reason: "too large" }, token: leaseToken })).status, 401);
 
   // The CI webhook: GitHub signs the raw body, GitLab sends the secret itself.
   const hook = (body: string, headers: Record<string, string>) => api.call("post", "/api/hooks/ci", { body, headers });

@@ -146,13 +146,39 @@ const DEPENDENCY_CACHE_PATHSPECS: [&str; 5] = [
 
 /// An exclude pathspec naming an already-ignored path makes git fail, so the scratch directory is unstaged afterwards instead.
 pub async fn stage_worktree(worktree: &Path) -> Result<(), CommandError> {
-    git(worktree, &["add", "-A", "--", "."]).await?;
-    git(worktree, &["rm", "-r", "-f", "--cached", "--ignore-unmatch", "--quiet", "--", ".autopilot"]).await?;
+    stage_worktree_in(worktree, &[]).await
+}
+
+async fn stage_worktree_in(worktree: &Path, index: &[(String, String)]) -> Result<(), CommandError> {
+    git_with_env(worktree, index, &["add", "-A", "--", "."]).await?;
+    git_with_env(worktree, index, &["rm", "-r", "-f", "--cached", "--ignore-unmatch", "--quiet", "--", ".autopilot"]).await?;
     let mut args: Vec<String> = ["reset", "-q", "--"].map(str::to_owned).to_vec();
     args.extend(DEPENDENCY_CACHE_PATHSPECS.map(str::to_owned));
     args.extend(crate::project_files::recorded_project_files(worktree).await.iter().map(|file| format!(":(literal){}", file.path)));
-    git(worktree, &args).await?;
+    git_with_env(worktree, index, &args).await?;
     Ok(())
+}
+
+/// A commit of everything the worktree holds that `stage_worktree` would commit, on top of HEAD; HEAD itself when that is nothing.
+/// The worktree's own index, branch and files stay as they are.
+pub async fn snapshot(worktree: &Path) -> Result<String, CommandError> {
+    let git_dir = absolute_git_dir(worktree).await?;
+    let file = git_dir.join("autopilot-snapshot-index");
+    let _ = tokio::fs::copy(git_dir.join("index"), &file).await;
+    let index = [("GIT_INDEX_FILE".to_owned(), file.display().to_string())];
+    let taken = async {
+        stage_worktree_in(worktree, &index).await?;
+        unstage_generated_in(worktree, &index).await?;
+        let tree = git_with_env(worktree, &index, &["write-tree"]).await?;
+        let head = git(worktree, &["rev-parse", "HEAD"]).await?;
+        if git(worktree, &["rev-parse", "HEAD^{tree}"]).await? == tree {
+            return Ok(head);
+        }
+        git(worktree, &["commit-tree", &tree, "-p", &head, "-m", "Uncommitted work"]).await
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&file).await;
+    taken
 }
 
 pub fn max_commit_files() -> usize {
@@ -165,16 +191,16 @@ pub fn max_commit_files() -> usize {
         .unwrap_or(DEFAULT_MAX_COMMIT_FILES)
 }
 
-async fn staged_paths(worktree: &Path, filter: Option<&str>) -> Result<Vec<String>, CommandError> {
+async fn staged_paths(worktree: &Path, index: &[(String, String)], filter: Option<&str>) -> Result<Vec<String>, CommandError> {
     let mut args = vec!["diff", "--cached", "--name-only", "--no-renames", "-z"];
     if let Some(filter) = filter {
         args.push(filter);
     }
-    Ok(git(worktree, &args).await?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
+    Ok(git_with_env(worktree, index, &args).await?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
 }
 
 pub async fn assert_commit_size(worktree: &Path, limit: usize) -> anyhow::Result<()> {
-    let staged = staged_paths(worktree, None).await?;
+    let staged = staged_paths(worktree, &[], None).await?;
     if staged.len() <= limit {
         return Ok(());
     }
@@ -189,8 +215,12 @@ pub struct LeftOut {
 }
 
 pub async fn unstage_new_generated_directories(worktree: &Path) -> Result<Vec<LeftOut>, CommandError> {
+    unstage_generated_in(worktree, &[]).await
+}
+
+async fn unstage_generated_in(worktree: &Path, index: &[(String, String)]) -> Result<Vec<LeftOut>, CommandError> {
     let mut found: Vec<LeftOut> = Vec::new();
-    for path in staged_paths(worktree, Some("--diff-filter=A")).await? {
+    for path in staged_paths(worktree, index, Some("--diff-filter=A")).await? {
         let Some(directory) = generated_directory(&path) else { continue };
         match found.iter_mut().find(|entry| entry.directory == directory) {
             Some(entry) => entry.files += 1,
@@ -207,7 +237,7 @@ pub async fn unstage_new_generated_directories(worktree: &Path) -> Result<Vec<Le
     if !left_out.is_empty() {
         let mut args: Vec<String> = ["reset", "-q", "--"].map(str::to_owned).to_vec();
         args.extend(left_out.iter().map(|entry| format!(":(literal){}", entry.directory)));
-        git(worktree, &args).await?;
+        git_with_env(worktree, index, &args).await?;
     }
     left_out.sort_by_key(|entry| std::cmp::Reverse(entry.files));
     Ok(left_out)
@@ -405,7 +435,7 @@ pub async fn commit_worktree_changes_with(worktree: &Path, message: &str, limit_
             None => assert_commit_size(worktree, limit).await?,
             Some(approval_id) => {
                 let left_out = unstage_new_generated_directories(worktree).await?;
-                let files = staged_paths(worktree, None).await?.len();
+                let files = staged_paths(worktree, &[], None).await?.len();
                 if files > limit || !left_out.is_empty() {
                     override_note = Some(override_note_text(approval_id, files, &left_out));
                 }
@@ -464,7 +494,7 @@ pub async fn clear_commit_message(worktree: &Path) {
 }
 
 pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usize, fallback_summary: &str) -> anyhow::Result<AdapterResult> {
-    if ctx.is_scratch() || ctx.read_only_checkout {
+    if ctx.is_scratch() || ctx.read_only_checkout || ctx.sink.leaving() {
         let summary = if last_text.is_empty() { fallback_summary.to_owned() } else { last_text.to_owned() };
         return Ok(AdapterResult { summary, reply: Some(last_text.to_owned()) });
     }
@@ -543,6 +573,29 @@ mod tests {
         write(dir.path(), "shared.txt", "a\nb\nc\n");
         commit(dir.path(), "base").await;
         dir
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_holds_the_uncommitted_work_and_leaves_the_checkout_as_it_was() {
+        let dir = repo().await;
+        let at = dir.path();
+        let head = git(at, &["rev-parse", "HEAD"]).await.unwrap();
+        assert_eq!(snapshot(at).await.unwrap(), head, "nothing to hold");
+        write(at, "shared.txt", "a\nchanged\nc\n");
+        write(at, "new.txt", "new\n");
+        write(at, ".gitignore", "ignored.txt\n");
+        write(at, "ignored.txt", "secret\n");
+        for folder in ["node_modules/pkg", ".autopilot"] {
+            std::fs::create_dir_all(at.join(folder)).unwrap();
+            write(&at.join(folder), "file.js", "x\n");
+        }
+        git(at, &["add", "new.txt"]).await.unwrap();
+        let before = git(at, &["status", "--porcelain"]).await.unwrap();
+        let held = snapshot(at).await.unwrap();
+        assert_eq!(git(at, &["rev-parse", &format!("{held}^")]).await.unwrap(), head);
+        assert_eq!(git(at, &["diff", "--name-only", &head, &held]).await.unwrap(), ".gitignore\nnew.txt\nshared.txt");
+        assert_eq!(git(at, &["status", "--porcelain"]).await.unwrap(), before);
+        assert_eq!(git(at, &["rev-parse", "HEAD"]).await.unwrap(), head);
     }
 
     async fn diverged(conflicting: bool) -> tempfile::TempDir {

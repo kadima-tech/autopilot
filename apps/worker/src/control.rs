@@ -122,6 +122,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             checkout_on_demand: Some(true),
             investigate: Some(true),
             investigate_live: Some(true),
+            env_switch: Some(true),
             credential_files: Some(true),
             desktop: Some(true),
             desktop_kinds: Some(crate::desktop::startable_kinds(&scan.drivers)),
@@ -442,6 +443,15 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 });
             }
         }
+        "run.handoff" => {
+            if let Some(request) = parse::<autopilot_contracts::handoff::RunHandoff>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::handoff::agree(&shared, request).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
         "investigate.stop" => {
             if let Some(request) = parse::<autopilot_contracts::worker::InvestigateStop>(shared, &kind, message) {
                 crate::investigate::stop(&request.request_id);
@@ -502,8 +512,8 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 let lease_id = message.get("leaseId").and_then(Value::as_str);
                 let why = "abandoning a stale lease of";
                 match lease_id {
-                    Some(lease_id) => cancel_turns(shared, |id, run| id == lease_id && run.run_id == run_id, why),
-                    None => cancel_turns(shared, |_, run| run.run_id == run_id, why),
+                    Some(lease_id) => cancel_turns(shared, |id, run| id == lease_id && run.run_id == run_id && !crate::handoff::sending(shared, id), why),
+                    None => cancel_turns(shared, |id, run| run.run_id == run_id && !crate::handoff::sending(shared, id), why),
                 }
             }
         }
