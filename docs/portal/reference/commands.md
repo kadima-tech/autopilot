@@ -52,7 +52,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | `projectTaskId` | string |  |  | Spawn this execution from a planning task. Not empty. |
 | `investigation` | boolean |  | `false` | An investigation for a PM's question: no repository, branch, change request or planning task. |
 | `runtimeId` | string |  |  | Limit the workstream's runs to this computer. Not empty. |
-| `needs` | array of string |  |  | What the computer must have, such as `macos` or `xcode>=16`. The run waits for one that does, and its follow-ups keep the needs. At most 20 items. |
+| `needs` | array of string |  |  | What the computer must have, such as `macos` or `xcode>=16`. The run waits for one that does, and its follow-ups keep the needs. What the ticket and the playbook ask for is added, as is what Autopilot guesses. At most 20 items. |
 | `ticket` | boolean |  | `false` | Open a board ticket for this work and start it through the board's start, so the project's workflow decides it like any other ticket. Ignored when `projectTaskId` names one. |
 
 ### task.retry
@@ -605,6 +605,7 @@ Planning tasks live above workstreams. Creating one only records intent; it neve
 | `designContext.screens` | array of string |  | `[]` |  |
 | `designContext.patterns` | array of string |  | `[]` |  |
 | `designContext.evidence` | string |  | `""` |  |
+| `needs` | array of string |  |  | What the computer its runs get must have, such as `macos` or `xcode>=16`. At most 20 items. |
 | `externalSource` | string |  |  | Optional external tracker identity, for Linear/GitHub Issues sync. |
 | `externalId` | string |  |  |  |
 | `externalIdentifier` | string |  |  |  |
@@ -635,6 +636,7 @@ Planning tasks live above workstreams. Creating one only records intent; it neve
 | `designContext.screens` | array of string |  | `[]` |  |
 | `designContext.patterns` | array of string |  | `[]` |  |
 | `designContext.evidence` | string |  | `""` |  |
+| `needs` | array of string \| null |  |  | What the computer its next run gets must have. The user's list is the whole answer, also when it is empty; an agent's is added to what Autopilot works out. Null goes back to what Autopilot works out alone. |
 | `externalSource` | string |  |  |  |
 | `externalId` | string |  |  |  |
 | `externalIdentifier` | string |  |  |  |

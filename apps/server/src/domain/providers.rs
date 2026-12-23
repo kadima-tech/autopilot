@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use autopilot_contracts::views::ForgeInEffect;
 use regex::Regex;
+use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::domain::repo_manager::WriteError;
@@ -21,6 +22,12 @@ pub fn remote_host(remote_url: Option<&str>) -> Option<String> {
         Some(port) => format!("{host}:{port}"),
         None => host.to_string(),
     })
+}
+
+/// The paths of the files in a forge's answer about a repository's tree.
+pub fn file_paths(entries: &Value) -> Value {
+    let files = entries.as_array().into_iter().flatten().filter(|entry| entry.get("type").and_then(Value::as_str) == Some("blob"));
+    files.filter_map(|entry| entry.get("path").cloned()).collect()
 }
 
 pub fn parse_repo_slug(remote_url: Option<&str>) -> Option<String> {

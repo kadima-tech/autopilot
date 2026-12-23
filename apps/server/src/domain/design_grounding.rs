@@ -363,8 +363,8 @@ struct Inventory {
 async fn collect_inventory(repo: &Path, commit: &str, context: &Value) -> Inventory {
     let short = short_commit(commit);
     let mut inventory = Inventory { components: Vec::new(), tokens: Vec::new(), conventions: Vec::new(), missing: Vec::new(), notes: Vec::new() };
-    let tree = match crate::domain::repo_manager::git(&["-C", &repo.to_string_lossy(), "ls-tree", "-r", "--name-only", commit]).await {
-        Ok(out) => out.split('\n').map(js::trim).filter(|line| !line.is_empty()).map(str::to_string).collect::<Vec<_>>(),
+    let tree = match crate::domain::repo_manager::tree_files(repo, commit).await {
+        Ok(tree) => tree,
         Err(err) => {
             inventory.missing.push(json!({ "kind": "component", "detail": format!("The repository tree at {short} could not be read: {err}") }));
             inventory.missing.push(json!({ "kind": "token", "detail": format!("The repository tree at {short} could not be read, so tokens were not captured.") }));

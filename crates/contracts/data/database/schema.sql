@@ -62,6 +62,14 @@ create table if not exists repos (
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now()
 );
+-- What a repository's files say about it: its folders, and the files that name
+-- a toolchain. Read from the forge or the mirror when work starts.
+create table if not exists repository_layouts (
+  repo_id  text primary key references repos(id) on delete cascade,
+  layout   jsonb not null,
+  read_at  timestamptz not null default now()
+);
+
 -- Indexes that depend on migrated columns are created after the migrations run;
 -- see MIGRATIONS. Creating them here would fail on a database whose tables
 -- predate those columns, because "create table if not exists" does not alter.
@@ -362,6 +370,9 @@ create table if not exists project_tasks (
   worker_adapter    text,
   worker_model      text,
   worker_profile_id text,
+  -- What its runs need from their computer, as stated on the ticket. Null when
+  -- nothing was stated; an empty list says a person removed every guess.
+  needs             jsonb,
   -- Discovery, the first phase of an engineering run: what the agent inspected,
   -- what it could not, the risks, its recommendation, and the human decision on
   -- a split. One JSON record so the board, the ticket and the run read one state.
@@ -737,8 +748,10 @@ create table if not exists runs (
   broker_account_id text,
   waiting        text,
   -- What it needs from the computer it runs on, beyond what Autopilot adds
-  -- itself: [{need, strength: must|guess, origin}].
+  -- itself: [{need, strength: must|guess, origin, because}].
   needs          jsonb not null default '[]'::jsonb,
+  -- The folders it changed, for guessing what later work there needs.
+  touched        jsonb,
   created_at     timestamptz not null default now()
 );
 

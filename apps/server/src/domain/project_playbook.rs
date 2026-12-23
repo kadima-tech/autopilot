@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use autopilot_contracts::js;
+use autopilot_contracts::needs::parse_rules;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
@@ -27,6 +28,7 @@ const PM_FIELDS: &[&str] = &[
     "build",
     "test",
     "capture",
+    "needs",
     "rules",
 ];
 const HISTORY_KEY: &str = "history";
@@ -36,7 +38,7 @@ const MAX_HISTORY_BEFORE: usize = 500;
 const RECENT_CHANGES: usize = 5;
 const MAX_RECORDED_NOTE: usize = 1_000;
 const FIELDS: &[&str] = &[
-    "toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture", "captureFallback", "captureSurface", "captureRoute", "rules",
+    "toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture", "captureFallback", "captureSurface", "captureRoute", "needs", "rules",
     "release",
 ];
 const MAX_FIELD: usize = 20_000;
@@ -116,6 +118,10 @@ pub fn secret_problem(text: &str) -> Option<String> {
                 .then_some("a value assigned to a secret")
         })?;
     Some(format!("The playbook holds no credential values, and this looks like {found}. Name the variable or the credential store entry instead."))
+}
+
+fn entry_problem(field: &str, text: &str) -> Option<String> {
+    secret_problem(text).or_else(|| if field == "needs" { parse_rules(text).err() } else { None })
 }
 
 fn push_history(
@@ -231,7 +237,7 @@ fn pm_entries(entries: &Map<String, Value>) -> Result<Vec<(&'static str, String)
         if *field == "capture" && !text.contains("{out}") {
             return Err("A capture command must contain {out}, the PNG it writes ({route} is the screen to show).".into());
         }
-        if let Some(problem) = secret_problem(&text) {
+        if let Some(problem) = entry_problem(field, &text) {
             return Err(problem);
         }
         out.push((*field, text));
@@ -262,7 +268,7 @@ pub fn pm_overwrites(
         .collect())
 }
 
-pub fn changed_secret_problem(previous: &Value, next: &Map<String, Value>) -> Option<String> {
+pub fn changed_problem(previous: &Value, next: &Map<String, Value>) -> Option<String> {
     let before = as_object(as_object(Some(previous)).get(PLAYBOOK_KEY));
     let after = as_object(next.get(PLAYBOOK_KEY));
     FIELDS.iter().find_map(|field| {
@@ -270,7 +276,7 @@ pub fn changed_secret_problem(previous: &Value, next: &Map<String, Value>) -> Op
         if now == entry_text(&before, field) {
             return None;
         }
-        secret_problem(&now).map(|problem| format!("{field}: {problem}"))
+        entry_problem(field, &now).map(|problem| format!("{field}: {problem}"))
     })
 }
 
@@ -410,7 +416,7 @@ pub fn playbook_state(configuration: &Value, repositories: &[String]) -> Value {
     out
 }
 
-const MISSING_INSTRUCTION: &str = "This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start an investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.";
+const MISSING_INSTRUCTION: &str = "This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start an investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, needs, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.";
 const STALE_INSTRUCTION: &str = "The project changed since its playbook was written. Refresh the entries this affects with planning action save_playbook, then tell the user what changed. Entries the user wrote by hand are not replaced without their approval.";
 
 pub const LABELS: &[(&str, &str)] = &[
@@ -425,6 +431,7 @@ pub const LABELS: &[(&str, &str)] = &[
     ("captureFallback", "Take a screenshot without a repainting window"),
     ("captureSurface", "The surface a screenshot shows"),
     ("captureRoute", "The screen or route a screenshot shows"),
+    ("needs", "What the computer must have"),
     ("rules", "Rules for agents"),
 ];
 
@@ -805,7 +812,7 @@ mod tests {
     #[test]
     fn a_secret_pasted_into_the_settings_editor_is_refused() {
         let previous = json!({ "playbook": { "run": "pnpm dev", "rules": "export API_KEY=abcd1234efgh5678" } });
-        let save = |value: Value| changed_secret_problem(&previous, value.as_object().unwrap());
+        let save = |value: Value| changed_problem(&previous, value.as_object().unwrap());
         assert!(save(json!({ "playbook": { "run": "deploy --token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "rules": "export API_KEY=abcd1234efgh5678" } })).unwrap().starts_with("run:"));
         assert_eq!(save(json!({ "playbook": { "run": "pnpm dev", "rules": "export API_KEY=abcd1234efgh5678" } })), None);
         assert_eq!(save(json!({ "playbook": { "run": "pnpm start" } })), None);

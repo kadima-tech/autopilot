@@ -15,6 +15,7 @@ use autopilot_shared::design::ProjectTask;
 use autopilot_shared::harness::HarnessSelection;
 use autopilot_shared::present::now_seconds;
 use autopilot_shared::planning::task_detail::FollowUpKind;
+use autopilot_shared::planning::task_needs::TicketNeeds;
 use autopilot_shared::planning::board::{
     board_view, overlay_moves, BoardFilters, DropPosition, TaskMove,
 };
@@ -80,6 +81,11 @@ pub struct BoardState {
     worker: Option<(String, HarnessSelection)>,
     worker_busy: bool,
     worker_error: Option<String>,
+    needs: crate::Loaded<TicketNeeds>,
+    needs_open: bool,
+    needs_busy: bool,
+    needs_error: Option<String>,
+    needs_draft: Entity<TextInput>,
     brief: crate::Loaded<Option<String>>,
     brief_expanded: bool,
     follow_up: Option<(String, FollowUpKind)>,
@@ -162,6 +168,11 @@ impl BoardState {
             worker: None,
             worker_busy: false,
             worker_error: None,
+            needs: crate::Loaded::default(),
+            needs_open: false,
+            needs_busy: false,
+            needs_error: None,
+            needs_draft: field("macos, xcode>=16", cx),
             brief: crate::Loaded::default(),
             brief_expanded: false,
             follow_up: None,

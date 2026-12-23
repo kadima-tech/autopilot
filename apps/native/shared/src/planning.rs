@@ -13,6 +13,7 @@ pub mod board;
 pub mod discovery;
 pub mod investigation;
 pub mod task_detail;
+pub mod task_needs;
 pub mod task_worker;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

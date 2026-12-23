@@ -122,7 +122,7 @@ pub struct TaskCreate {
     #[contract(id)]
     pub runtime_id: Option<String>,
     /// What the computer must have, such as `macos` or `xcode>=16`. The run waits for one that does, and its
-    /// follow-ups keep the needs.
+    /// follow-ups keep the needs. What the ticket and the playbook ask for is added, as is what Autopilot guesses.
     #[contract(max = 20)]
     pub needs: Option<Vec<String>>,
     /// Open a board ticket for this work and start it through the board's
@@ -497,6 +497,9 @@ pub struct ProjectTaskCreate {
     pub design_count: Option<i64>,
     /// Facts used to pre-fill an iteration brief.
     pub design_context: Option<DesignContext>,
+    /// What the computer its runs get must have, such as `macos` or `xcode>=16`.
+    #[contract(max = 20)]
+    pub needs: Option<Vec<String>>,
     /// Optional external tracker identity, for Linear/GitHub Issues sync.
     pub external_source: Option<String>,
     pub external_id: Option<String>,
@@ -534,6 +537,10 @@ pub struct ProjectTaskUpdate {
     #[contract(trim, min = 1)]
     pub design_pack_id: Option<Option<String>>,
     pub design_context: Option<DesignContext>,
+    /// What the computer its next run gets must have. The user's list is the whole answer, also when it is empty; an
+    /// agent's is added to what Autopilot works out. Null goes back to what Autopilot works out alone.
+    #[contract(max = 20)]
+    pub needs: Option<Option<Vec<String>>>,
     pub external_source: Option<String>,
     pub external_id: Option<String>,
     pub external_identifier: Option<String>,

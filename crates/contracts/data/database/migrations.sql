@@ -1802,3 +1802,9 @@ update runtimes set host_id = 'host_' || id where host_id is null
 -- migration
 -- A run says what it needs from the computer it runs on.
 alter table runs add column if not exists needs jsonb not null default '[]'::jsonb
+
+-- migration
+-- A ticket says what its runs need from their computer, and a run remembers
+-- which folders it changed, so later work there can be placed by it.
+alter table project_tasks add column if not exists needs jsonb;
+alter table runs add column if not exists touched jsonb

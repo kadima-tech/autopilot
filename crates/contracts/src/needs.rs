@@ -13,7 +13,7 @@ pub enum NeedStrength {
     /// Never dropped: the job waits until a device has it.
     #[default]
     Must,
-    /// The platform inferred it: it counts as a must while a connected device has it, and is a preference otherwise.
+    /// The platform inferred it: it counts as a must while a device with a free slot has it, and is a preference otherwise.
     Guess,
 }
 
@@ -38,12 +38,44 @@ pub struct Need {
     pub need: String,
     pub strength: NeedStrength,
     pub origin: NeedOrigin,
+    /// What it was worked out from, such as `found ios/App.xcodeproj`; null when it was stated.
+    pub because: Option<String>,
 }
 
 impl Need {
     pub fn must(condition: &Condition, origin: NeedOrigin) -> Need {
-        Need { need: condition.to_string(), strength: NeedStrength::Must, origin }
+        Need { need: condition.to_string(), strength: NeedStrength::Must, origin, because: None }
     }
+
+    pub fn condition(&self) -> Option<Condition> {
+        Condition::parse(&self.need).ok()
+    }
+
+    /// The need in words and where it comes from: `Xcode (guessed: found ios/App.xcodeproj)`.
+    pub fn line(&self) -> String {
+        let words = self.condition().map_or_else(|| self.need.clone(), |condition| condition.words());
+        let said = match self.origin {
+            NeedOrigin::User | NeedOrigin::Platform => None,
+            NeedOrigin::Ticket => Some("on the ticket"),
+            NeedOrigin::Playbook => Some("in the playbook"),
+            NeedOrigin::Agent => Some("asked for by an agent"),
+            NeedOrigin::Detected | NeedOrigin::History => Some("worked out"),
+        };
+        let source = match (self.strength, self.because.as_deref()) {
+            (NeedStrength::Guess, Some(because)) => Some(format!("guessed: {because}")),
+            (NeedStrength::Guess, None) => Some("guessed".to_owned()),
+            (NeedStrength::Must, because) => because.or(said).map(str::to_owned),
+        };
+        source.map_or_else(|| words.clone(), |source| format!("{words} ({source})"))
+    }
+}
+
+/// What a ticket's next run needs from its computer.
+#[view(derive(Eq))]
+pub struct TicketNeeds {
+    /// A person wrote the list on the ticket, so nothing is guessed beside it.
+    pub edited: bool,
+    pub needs: Vec<Need>,
 }
 
 /// What placement made of one device for one job.
@@ -106,7 +138,7 @@ pub struct PlacementView {
     /// The device that ranking prefers, when it is not the one that got the job.
     pub preferred: Option<PreferredDevice>,
     pub needs: Vec<Need>,
-    /// Guessed needs no connected device has, so the job did not wait for them.
+    /// Guessed needs no device with a free slot has, so the job did not wait for them.
     pub dropped: Vec<String>,
     pub considered: Vec<ConsideredDevice>,
     pub created_at: String,
@@ -119,6 +151,18 @@ impl PlacementView {
             Some(device) => format!("Runs on {device}: {}", self.reason),
             None => self.reason.clone(),
         }
+    }
+
+    /// The needs that count, and the guesses that were given up.
+    pub fn need_groups(&self) -> (Vec<&Need>, Vec<&Need>) {
+        self.needs.iter().partition(|need| need.strength == NeedStrength::Must || !self.dropped.contains(&need.need))
+    }
+
+    /// The needs with their sources, one line a group.
+    pub fn need_lines(&self) -> Vec<String> {
+        let (held, dropped) = self.need_groups();
+        let line = |label: &str, needs: &[&Need]| (!needs.is_empty()).then(|| format!("{label}: {}", needs.iter().map(|need| need.line()).collect::<Vec<_>>().join(" · ")));
+        [line("Needs", &held), line("Did not wait for", &dropped)].into_iter().flatten().collect()
     }
 }
 
@@ -156,19 +200,17 @@ pub const MAX_NEEDS: usize = 20;
 
 static NEED_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$").expect("static pattern"));
 
+/// A short name, the fact it stands for, and the value it implies.
+const SHORT_NAMES: [(&str, &str, Option<&str>); 5] =
+    [("macos", "os", Some("macos")), ("windows", "os", Some("windows")), ("linux", "os", Some("linux")), ("docker", "docker.ready", None), ("gpu", "gpu.cuda", None)];
+
 fn full_key(short: &str) -> (String, Option<&'static str>) {
-    match short {
-        "macos" => ("os".into(), Some("macos")),
-        "windows" => ("os".into(), Some("windows")),
-        "linux" => ("os".into(), Some("linux")),
-        "docker" => ("docker.ready".into(), None),
-        "gpu" => ("gpu.cuda".into(), None),
-        _ => {
-            let toolchain = format!("toolchain.{short}");
-            let known = device_probes().iter().any(|probe| probe.key == toolchain);
-            (if known { toolchain } else { short.into() }, None)
-        }
+    if let Some((_, key, implied)) = SHORT_NAMES.iter().find(|(name, ..)| *name == short) {
+        return ((*key).into(), *implied);
     }
+    let toolchain = format!("toolchain.{short}");
+    let known = device_probes().iter().any(|probe| probe.key == toolchain);
+    (if known { toolchain } else { short.into() }, None)
 }
 
 fn version(text: &str) -> Option<Vec<u64>> {
@@ -258,6 +300,18 @@ impl Condition {
         Ok(Condition { key, wanted })
     }
 
+    /// The need as a person types it: `macos`, `xcode>=16`.
+    pub fn short(&self) -> String {
+        let is = |wanted: &str| matches!(&self.wanted, Some((Comparison::Is, value)) if value == wanted);
+        if let Some((name, ..)) = SHORT_NAMES.iter().find(|(_, key, implied)| *key == self.key && implied.is_some_and(is)) {
+            return (*name).to_owned();
+        }
+        let named = SHORT_NAMES.iter().find(|(_, key, implied)| *key == self.key && implied.is_none()).map(|(name, ..)| *name);
+        let toolchain = self.key.strip_prefix("toolchain.").filter(|name| full_key(name).0 == self.key);
+        let key = named.or(toolchain).unwrap_or(&self.key).to_owned();
+        Condition { key, wanted: self.wanted.clone() }.to_string()
+    }
+
     /// Why this device does not meet it; `None` when it does.
     pub fn shortfall(&self, device_id: &str, device_name: &str, facts: &[DeviceFactView]) -> Option<String> {
         if self.key == DEVICE_KEY {
@@ -342,6 +396,51 @@ pub fn parse_needs<'a>(texts: impl IntoIterator<Item = &'a str>) -> Result<Vec<C
     Ok(needs)
 }
 
+/// What work in one part of the repository needs, from one line of the playbook's `needs` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeedRule {
+    /// The folder or file it is about; `None` for all the project's work.
+    pub path: Option<String>,
+    pub needs: Vec<Condition>,
+}
+
+const RULE_ARROWS: [&str; 3] = ["\u{2192}", "=>", "->"];
+const MAX_RULES: usize = 40;
+
+fn rule_path(text: &str) -> Result<String, String> {
+    let path = text.trim().trim_matches('`').trim_start_matches("./");
+    let path = path.trim_end_matches("**").trim_end_matches('*').trim_end_matches('/');
+    if path.is_empty() || path.starts_with('/') || path.contains(['*', '?', '[', '{']) || path.contains(char::is_whitespace) {
+        return Err(format!("\"{}\" is not a folder. Start the line with one, such as apps/ios/** -> macos, xcode.", text.trim()));
+    }
+    Ok(path.to_owned())
+}
+
+/// The playbook's `needs` entry: one rule a line, `macos, xcode>=16` for all work or `apps/ios/** -> macos, xcode>=16`.
+pub fn parse_rules(text: &str) -> Result<Vec<NeedRule>, String> {
+    let rules = text
+        .lines()
+        .map(|line| line.trim().trim_start_matches("- "))
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let split = RULE_ARROWS.iter().find_map(|arrow| line.split_once(arrow));
+            let (path, needs) = match split {
+                Some((path, needs)) => (Some(rule_path(path)?), needs),
+                None => (None, line),
+            };
+            let needs = parse_needs([needs])?;
+            if needs.is_empty() {
+                return Err(format!("\"{line}\" names no need. Say what the computer must have, such as macos, xcode>=16."));
+            }
+            Ok(NeedRule { path, needs })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if rules.len() > MAX_RULES {
+        return Err(format!("The playbook can hold at most {MAX_RULES} need rules."));
+    }
+    Ok(rules)
+}
+
 /// What the device lacks of these needs, in words; empty when it meets them all.
 pub fn missing(needs: &[Condition], device: &DeviceView) -> Vec<String> {
     needs.iter().filter_map(|need| need.shortfall(&device.id, &device.name, &device.facts)).collect()
@@ -409,6 +508,53 @@ mod tests {
         assert_eq!(why("device:mac-studio", &[]), None);
         assert_eq!(why("device:rt_studio", &[]), None);
         assert!(why("device:laptop", &[]).is_some());
+    }
+
+    #[test]
+    fn a_need_says_where_it_comes_from() {
+        let need = |strength, origin, because: Option<&str>| Need { need: "toolchain.xcode>=16".into(), strength, origin, because: because.map(str::to_owned) };
+        assert_eq!(need(NeedStrength::Must, NeedOrigin::User, None).line(), "Xcode 16 or later");
+        assert_eq!(need(NeedStrength::Must, NeedOrigin::Ticket, None).line(), "Xcode 16 or later (on the ticket)");
+        assert_eq!(need(NeedStrength::Must, NeedOrigin::Playbook, Some("playbook rule for apps/ios")).line(), "Xcode 16 or later (playbook rule for apps/ios)");
+        assert_eq!(need(NeedStrength::Guess, NeedOrigin::Detected, Some("found ios/App.xcodeproj")).line(), "Xcode 16 or later (guessed: found ios/App.xcodeproj)");
+        let stored: Need = serde_json::from_str(r#"{ "need": "gui", "strength": "guess", "origin": "detected" }"#).unwrap();
+        assert_eq!(stored.line(), "screen session (guessed)", "a need stored before sources were kept still reads");
+        let placed: PlacementView = serde_json::from_value(serde_json::json!({
+            "jobId": "run_1", "jobKind": "workstream", "deviceId": "rt_box", "deviceName": "Box", "epoch": 1, "reason": "it was free", "preferred": null,
+            "needs": [stored, need(NeedStrength::Must, NeedOrigin::User, None)], "dropped": ["gui"], "considered": [], "createdAt": "2026-12-23T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(placed.need_lines(), ["Needs: Xcode 16 or later", "Did not wait for: screen session (guessed)"]);
+    }
+
+    #[test]
+    fn a_need_reads_back_from_its_short_form() {
+        let short = |need: &str| Condition::parse(need).unwrap().short();
+        assert_eq!(short("os=macos"), "macos");
+        assert_eq!(short("toolchain.xcode>=16"), "xcode>=16");
+        assert_eq!(short("docker.ready"), "docker");
+        for need in ["linux", "windows", "gpu", "gpu>=12", "node=24", "gui", "arch=arm64", "access:gcloud/my-project", "device:mac-studio", "toolchain.unheard-of"] {
+            assert_eq!(Condition::parse(&short(need)), Condition::parse(need), "{need}");
+        }
+    }
+
+    #[test]
+    fn playbook_rules_name_a_folder_or_all_work() {
+        let rules = parse_rules("docker\n\n- `apps/ios/**` \u{2192} macos, xcode>=16\napps/model/* -> gpu\n./tools/run.sh => linux").unwrap();
+        let read: Vec<(Option<&str>, String)> = rules.iter().map(|rule| (rule.path.as_deref(), rule.needs.iter().map(Condition::to_string).collect::<Vec<_>>().join(","))).collect();
+        assert_eq!(
+            read,
+            [
+                (None, "docker.ready".to_owned()),
+                (Some("apps/ios"), "os=macos,toolchain.xcode>=16".to_owned()),
+                (Some("apps/model"), "gpu.cuda".to_owned()),
+                (Some("tools/run.sh"), "os=linux".to_owned()),
+            ]
+        );
+        assert_eq!(parse_rules(" \n").unwrap(), []);
+        for wrong in ["Use a Mac for iOS", "** -> macos", "apps/*/ios -> macos", "/abs -> macos", "apps/ios ->", "apps/ios -> Not A Need"] {
+            assert!(parse_rules(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

@@ -288,7 +288,8 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     sqlx::query(
         "update runs set summary = $2, error = $3, finished_at = now(),
                 input_tokens = $4, output_tokens = $5, cost_usd = $6, duration_ms = $7,
-                usage_source = $8, usage_detail = $9, usage_recorded_at = now(), paused_until = $10
+                usage_source = $8, usage_detail = $9, usage_recorded_at = now(), paused_until = $10,
+                touched = coalesce($11, touched)
           where id = $1",
     )
     .bind(run_id)
@@ -301,6 +302,7 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     .bind(usage_source)
     .bind(&usage_detail)
     .bind(pause.as_ref().and_then(|pause| pause.paused_until))
+    .bind(changed_paths.as_deref().map(|paths| json!(crate::domain::need_guesses::touched(paths))))
     .execute(db)
     .await?;
 
@@ -602,6 +604,7 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
                 "title": text(ws, "title"),
                 "objective": repo_switch_objective(&objective, request),
                 "repoId": request.repo_id,
+                "needs": crate::domain::job_needs::stated_for(db, &workstream_id).await?,
             });
             for (key, column) in [("adapter", "adapter"), ("model", "model"), ("profileId", "profile_id")] {
                 if let Some(value) = run.get(column).filter(|value| js::truthy(Some(value))) {

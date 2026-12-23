@@ -227,7 +227,7 @@ paths:
                   reason: It is the only computer with a free slot that fits.
                   preferred: null
                   needs:
-                    - { need: "toolchain.xcode>=16", strength: must, origin: user }
+                    - { need: "toolchain.xcode>=16", strength: must, origin: user, because: null }
                   dropped: []
                   considered:
                     - { deviceId: rt_mac_studio, name: Mac Studio, verdict: chosen, reason: null }

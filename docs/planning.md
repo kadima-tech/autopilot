@@ -197,7 +197,7 @@ produce a decision focus event.
 
 Every project has a playbook in its settings. The planning context carries `project.playbook`: its `state` (`missing`, `stale` or `current`), the entries set, why it is stale (repositories linked or unlinked since the PM last wrote it) and the latest changes. A missing or stale playbook comes with an instruction to work it out, either by reading the repositories or by starting a read-only investigation with `start_investigation`, and to save it with the `save_playbook` action.
 
-`save_playbook` writes only the entries given (`toolchains`, `setup`, `run`, `runFake`, `runReal`, `build`, `test`, `capture`, `rules`). Each saved entry is marked as the PM's, and every change by the PM, an agent or the user is logged with its time in `playbook.history` (the last 20), which the playbook editor shows. An entry the user wrote by hand is never replaced silently: the proposal waits for approval and names those entries in `overwrites`. A value that looks like a credential (a token, a private key, a password in a URL, a secret assignment) is refused for the PM and for agents alike.
+`save_playbook` writes only the entries given (`toolchains`, `setup`, `run`, `runFake`, `runReal`, `build`, `test`, `capture`, `needs`, `rules`). Each saved entry is marked as the PM's, and every change by the PM, an agent or the user is logged with its time in `playbook.history` (the last 20), which the playbook editor shows. An entry the user wrote by hand is never replaced silently: the proposal waits for approval and names those entries in `overwrites`. A value that looks like a credential (a token, a private key, a password in a URL, a secret assignment) is refused for the PM and for agents alike.
 
 ## Client focus behavior
 

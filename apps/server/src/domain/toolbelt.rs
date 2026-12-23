@@ -79,7 +79,7 @@ async fn delegate(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result
     let project = project_of(p, client, input, "work:propose").await?;
     let Some(title) = text(input, "title") else { bail!(McpRefusal("delegate needs a title.".into())) };
     let payload = TaskCreate {
-        needs: None,
+        needs: text(input, "needs").map(|needs| vec![needs.to_string()]),
         project_id: project.clone(),
         repo_id: text(input, "repoId").map(str::to_string),
         title: title.to_string(),

@@ -3,7 +3,6 @@ use autopilot_contracts::commands::TaskCreate;
 use autopilot_contracts::harness::empty_harness_model_catalog;
 use autopilot_contracts::harnesses::harness_fallback_order;
 use autopilot_contracts::js;
-use autopilot_contracts::needs::{parse_needs, Need, NeedOrigin};
 use autopilot_contracts::routing::{routing_sample_from_task, RoutingTaskContext};
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::views::{project_allows_harness, project_harness_account, project_harness_policy, ProjectHarnessPolicy, WorkstreamKind};
@@ -25,7 +24,7 @@ use crate::domain::run_checkpoint::read_run_checkpoint;
 use crate::domain::slug::slugify;
 use crate::domain::store::append_workstream;
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker, task_worker_request, WorkerChoice, WorkerChoiceSource};
-use crate::domain::{accounts, applications};
+use crate::domain::{accounts, applications, job_needs};
 use crate::stream;
 
 const SUPERSEDED_PAUSE_REASON: &str = "Superseded by a later run on this workstream.";
@@ -202,7 +201,7 @@ fn present(value: Option<&str>) -> Option<String> {
     value.map(js::trim).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
-async fn repo_for(db: &PgPool, project_id: &str, repo_id: Option<&str>) -> sqlx::Result<Result<Map<String, Value>, String>> {
+pub(crate) async fn repo_for(db: &PgPool, project_id: &str, repo_id: Option<&str>) -> sqlx::Result<Result<Map<String, Value>, String>> {
     let repo: Option<Value> = match repo_id {
         Some(repo_id) => {
             sqlx::query_scalar("select to_jsonb(r) from repos r where id = $1 and project_id = $2").bind(repo_id).bind(project_id).fetch_optional(db).await?
@@ -255,9 +254,6 @@ pub struct Continuing {
     pub change: Option<Value>,
 }
 
-/// What the workstream's latest run that stated needs asked for; `$3` is the workstream.
-const INHERITED_NEEDS: &str = "coalesce((select needs from runs where workstream_id = $3 and needs <> '[]'::jsonb order by created_at desc limit 1), '[]'::jsonb)";
-
 pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     create_task_continuing(reach, payload, actor_id, None).await
 }
@@ -293,8 +289,8 @@ async fn create_workstream_task_as_owner(
     let mut objective = payload.objective.clone();
     let project_task_id = payload.project_task_id.clone().filter(|id| !id.is_empty());
     let investigation = payload.investigation;
-    let needs: Vec<Need> = match parse_needs(payload.needs.iter().flatten().map(String::as_str)) {
-        Ok(needs) => needs.iter().map(|need| Need::must(need, NeedOrigin::User)).collect(),
+    let stated = match job_needs::stated(payload.needs.as_deref(), actor_id) {
+        Ok(stated) => stated,
         Err(error) => return Ok(Err(error)),
     };
     if investigation && (project_task_id.is_some() || continuing.is_some()) {
@@ -402,6 +398,16 @@ async fn create_workstream_task_as_owner(
         }
     };
     let repo_id = Some(text(&repo, "id")).filter(|id| !id.is_empty());
+    let needs = {
+        let ticket = |key: &str| linked.as_ref().map(|ticket| text(ticket, key)).unwrap_or_default();
+        let work = job_needs::Work {
+            configuration: &configuration,
+            repo: repo_id.as_ref().map(|_| &repo),
+            text: [title.as_str(), &objective, &ticket("title"), &ticket("objective")].join("\n"),
+            stated: job_needs::with_ticket(linked.as_ref(), stated),
+        };
+        job_needs::anticipate(reach, &work).await
+    };
     let workstream_id = new_id("ws");
     let task_id = new_id("task");
     let run_id = new_id("run");
@@ -774,6 +780,7 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
     let task_id = new_id("task");
     let run_id = new_id("run");
 
+    let needs = job_needs::carried(db, workstream_id).await?;
     let mut tx = db.begin().await?;
     let task_routing = json!({
         "adapter": adapter, "model": model, "policy": policy_name, "reasons": reasons, "mode": routing.mode, "routedBy": routing.routed_by,
@@ -789,9 +796,7 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
         .bind(&task_routing)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(&format!(
-        "insert into runs (id, task_id, workstream_id, attempt, status, mode, adapter, model, profile_id, needs) values ($1,$2,$3,1,$4,$5,$6,$7,$8,{INHERITED_NEEDS})"
-    ))
+    sqlx::query("insert into runs (id, task_id, workstream_id, attempt, status, mode, adapter, model, profile_id, needs) values ($1,$2,$3,1,$4,$5,$6,$7,$8,$9)")
         .bind(&run_id)
         .bind(&task_id)
         .bind(workstream_id)
@@ -800,6 +805,7 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
         .bind(&adapter)
         .bind(&model)
         .bind(&account.profile_id)
+        .bind(json!(needs))
         .execute(&mut *tx)
         .await?;
     for attachment in attachments {
@@ -976,10 +982,11 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyho
     let risk = js::to_string(task.get("risk").filter(|risk| !risk.is_null())).unwrap_or_else(|| "low".into());
     let requires_approval = requires_execution_approval(&risk, task.get("requires_approval").and_then(Value::as_bool).filter(|gate| *gate));
 
+    let needs = job_needs::carried(db, &workstream_id).await?;
     let mut tx = db.begin().await?;
-    sqlx::query(&format!(
-        "insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, continues, needs) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,{INHERITED_NEEDS})"
-    ))
+    sqlx::query(
+        "insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, continues, needs) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+    )
     .bind(&next_run_id)
     .bind(&task_id)
     .bind(&workstream_id)
@@ -989,6 +996,7 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyho
     .bind(&retry_model)
     .bind(&retry_profile)
     .bind(continues as i32)
+    .bind(json!(needs))
     .execute(&mut *tx)
     .await?;
     let mut events: Vec<(&str, Value)> = vec![("attention.resolved", json!({ "dedupeKey": format!("run-failed:{run_id}"), "by": actor_id }))];

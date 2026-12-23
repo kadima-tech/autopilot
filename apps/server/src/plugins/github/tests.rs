@@ -148,6 +148,15 @@ async fn github_compares_a_branch_with_its_base_without_a_clone() {
 }
 
 #[tokio::test]
+async fn a_branchs_files_are_listed_without_its_folders() {
+    let github = FakeGitHub::always(200, json!({ "tree": [{ "type": "tree", "path": "ios" }, { "type": "blob", "path": "ios/Podfile" }, { "type": "commit", "path": "vendored" }], "truncated": false }));
+    assert_eq!(call(&github, "files", json!([REMOTE, "main"])).await.unwrap(), json!(["ios/Podfile"]));
+    assert_eq!(github.urls(), ["https://api.github.com/repos/acme/app/git/trees/main?recursive=1"]);
+    let empty = FakeGitHub::always(409, json!({ "message": "Git Repository is empty." }));
+    assert!(call(&empty, "files", json!([REMOTE, "main"])).await.unwrap_err().message.contains("Git Repository is empty."));
+}
+
+#[tokio::test]
 async fn a_comparison_is_partial_at_the_file_limit_or_when_a_patch_was_left_out() {
     let files: Vec<Value> = (0..300).map(|index| json!({ "filename": format!("f{index}.ts"), "status": "modified", "additions": 1, "deletions": 0, "changes": 1, "patch": "@@ -1 +1 @@\n+x" })).collect();
     let github = FakeGitHub::always(200, json!({ "ahead_by": 1, "files": files }));

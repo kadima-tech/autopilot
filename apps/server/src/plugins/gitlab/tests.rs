@@ -174,6 +174,19 @@ async fn a_comparison_that_timed_out_or_left_a_diff_out_is_partial() {
 }
 
 #[tokio::test]
+async fn a_branchs_files_are_listed_over_every_page() {
+    let gitlab = FakeGitLab::new(|path| {
+        let page: Vec<Value> = (0..100).map(|index| json!({ "type": "blob", "path": format!("src/{index}.ts") })).collect();
+        let last = json!([{ "type": "tree", "path": "ios" }, { "type": "blob", "path": "ios/Podfile" }]);
+        (200, if path.contains("&page=1&") { json!(page) } else { last })
+    });
+    let files = gitlab.api(GITLAB).call("files", &[json!("https://gitlab.com/acme/app.git"), json!("release/2")]).await.unwrap();
+    let files = files.as_array().unwrap();
+    assert_eq!((files.len(), files.last().unwrap()), (101, &json!("ios/Podfile")), "folders are not files");
+    assert_eq!(gitlab.urls()[1], "https://gitlab.com/api/v4/projects/acme%2Fapp/repository/tree?recursive=true&per_page=100&page=2&ref=release%2F2");
+}
+
+#[tokio::test]
 async fn a_merge_request_is_commented_on_without_closing_it() {
     let gitlab = FakeGitLab::always(200, json!({ "id": 1 }));
     let repo = json!({ "slug": "acme/app", "remoteUrl": "git@gitlab.com:acme/app.git" });

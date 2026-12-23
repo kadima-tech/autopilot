@@ -14,7 +14,7 @@ use super::account::{mark_needs_reauthorization, resolve_credential, text, Env};
 use super::api::{redact_secrets, rest_api, Http, LiveHttp, Reply, Request};
 use crate::auth::encode_uri_component;
 use crate::db::stored_object;
-use crate::domain::providers::{exec_tool, parse_repo_slug, push_branch, ref_path, unified_patch, ComparedFile};
+use crate::domain::providers::{exec_tool, file_paths, parse_repo_slug, push_branch, ref_path, unified_patch, ComparedFile};
 use crate::plugin_host::process::CallError;
 use crate::plugin_host::Forge;
 use crate::plugins::native::{no_such_method, NativeForge};
@@ -271,6 +271,7 @@ impl GitHub<'_> {
             "closeChangeRequest" => plain(self.close(arg(args, 0)).await),
             "compare" => self.compare(&arg_text(args, 0), &arg_text(args, 1), &arg_text(args, 2)).await,
             "changeRequestDiff" => plain(self.change_request_diff(&arg_text(args, 0), js::to_number(args.get(1))).await),
+            "files" => self.files(&arg_text(args, 0), &arg_text(args, 1)).await,
             "ci.defaultTarget" => Ok(Value::String(arg_text(args, 0))),
             "ci.head" => self.ci_head(&arg_text(args, 0), &arg_text(args, 1)).await,
             "ci.runs" => self.ci_runs(&arg_text(args, 0), &arg_text(args, 1)).await,
@@ -508,6 +509,16 @@ impl GitHub<'_> {
         let url = js::to_string(payload.get("html_url")).unwrap_or_else(|| format!("https://github.com/{slug}/compare/{range}"));
         let fields = json!({ "aheadBy": js::number_value(ahead_by), "behindBy": js::number_value(behind_by), "commits": listed, "truncated": partial(&files), "url": url });
         Ok(comparison(&files, fields.as_object().cloned().unwrap_or_default()))
+    }
+
+    async fn files(&self, remote_url: &str, branch: &str) -> Result<Value, CallError> {
+        let slug = parse_repo_slug(Some(remote_url)).ok_or_else(|| CallError::new(format!("Cannot parse the GitHub repository from \"{remote_url}\"")))?;
+        let reply = self.send("GET", &format!("/repos/{slug}/git/trees/{}?recursive=1", ref_path(branch)), None).await.map_err(CallError::new)?;
+        let payload = reply.json();
+        if !reply.ok() {
+            return Err(CallError::new(format!("GitHub could not list the files of {branch}: {}", refusal(&payload, reply.status))));
+        }
+        Ok(file_paths(&payload["tree"]))
     }
 
     async fn change_request_diff(&self, remote_url: &str, number: f64) -> Result<Value, String> {

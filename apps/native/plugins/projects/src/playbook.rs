@@ -130,7 +130,7 @@ impl Render for PlaybookEditor {
             .children(self.status.banners())
             .children(changes)
             .child(div().flex().flex_col().gap(px(12.)).children(entries))
-            .children(problem.map(Banner::error))
+            .children(problem.clone().map(Banner::error))
             .child(
                 div().flex().child(
                     Button::new("project-playbook-save", rules::SAVE)

@@ -488,6 +488,16 @@ pub fn base_ref_for(remote_url: Option<&str>, base_branch: &str) -> String {
     }
 }
 
+/// Where a mirror may hold the base branch: a fresh clone has it only under `refs/heads` until the first fetch.
+pub fn base_refs_for(remote_url: Option<&str>, base_branch: &str) -> [String; 2] {
+    [base_ref_for(remote_url, base_branch), format!("refs/heads/{base_branch}")]
+}
+
+pub async fn tree_files(repo: &Path, reference: &str) -> Result<Vec<String>, String> {
+    let listed = git(&at(repo, &["ls-tree", "-r", "--name-only", reference])).await?;
+    Ok(listed.split('\n').map(js_trim).filter(|line| !line.is_empty()).map(str::to_string).collect())
+}
+
 pub async fn delete_ref(repo: &Path, reference: &str) {
     drop(git(&at(repo, &["update-ref", "-d", reference])).await);
 }

@@ -1,3 +1,4 @@
+use autopilot_contracts::needs::parse_rules;
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8,7 +9,7 @@ pub struct Entry {
     pub prose: bool,
 }
 
-pub const ENTRIES: [Entry; 10] = [
+pub const ENTRIES: [Entry; 11] = [
     Entry {
         field: "setup",
         label: "Install dependencies",
@@ -27,6 +28,12 @@ pub const ENTRIES: [Entry; 10] = [
         prose: false,
     },
     Entry { field: "toolchains", label: "Toolchains", hint: "Compilers, package managers and system tools the project needs.", prose: true },
+    Entry {
+        field: "needs",
+        label: "What the computer must have",
+        hint: "One rule a line: docker for all work here, or apps/ios/** -> macos, xcode>=16 for work in one folder. Work waits for a computer that has it.",
+        prose: true,
+    },
     Entry { field: "rules", label: "Rules for agents", hint: "What every agent working in this project follows.", prose: true },
     Entry {
         field: "release",
@@ -165,14 +172,12 @@ pub fn dirty(configuration: &Map<String, Value>, drafts: &[String]) -> bool {
         .any(|(entry, draft)| draft.trim() != text(configuration, entry.field))
 }
 
-pub fn problem(drafts: &[String]) -> Option<&'static str> {
-    let capture = ENTRIES
-        .iter()
-        .zip(drafts)
-        .find(|(entry, _)| entry.field == "capture")
-        .map(|(_, draft)| draft.trim())?;
-    (!capture.is_empty() && !capture.contains("{out}"))
-        .then_some("The screenshot command must contain {out}, the PNG it writes.")
+pub fn problem(drafts: &[String]) -> Option<String> {
+    ENTRIES.iter().zip(drafts).find_map(|(entry, draft)| match entry.field {
+        "capture" if !draft.trim().is_empty() && !draft.contains("{out}") => Some("The screenshot command must contain {out}, the PNG it writes.".to_owned()),
+        "needs" => parse_rules(draft).err(),
+        _ => None,
+    })
 }
 
 pub fn save_payload(project_id: &str, configuration: &Map<String, Value>, drafts: &[String]) -> Value {
@@ -297,6 +302,15 @@ mod tests {
         assert!(problem(&edited).unwrap().contains("{out}"));
         set(&mut edited, "capture", "app --capture {out}");
         assert_eq!(problem(&edited), None);
+    }
+
+    #[test]
+    fn a_need_nobody_can_read_is_a_problem() {
+        let mut edited = drafts(&config(json!({})));
+        set(&mut edited, "needs", "docker\napps/ios/** -> macos, xcode>=16");
+        assert_eq!(problem(&edited), None);
+        set(&mut edited, "needs", "Use a Mac for iOS");
+        assert!(problem(&edited).unwrap().contains("is not a need"));
     }
 
     #[test]

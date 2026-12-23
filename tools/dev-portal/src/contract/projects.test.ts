@@ -93,6 +93,9 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/project-tasks", { query: { projectId: unknown.id, projectIds: `${project.id},proj_other` } })).body.tasks.length, 1);
   assert.equal((await api.call("get", "/api/project-tasks/{id}", { params: { id: taskId } })).body.task.objective, "Let a note be pinned.");
   assert.equal((await api.call("get", "/api/project-tasks/{id}", { params: { id: "ptask_missing" } })).status, 404);
+  assert.equal((await api.command("projectTask.update", { taskId, needs: ["macos", "xcode>=16"] })).status, 200);
+  assert.deepEqual((await api.call("get", "/api/project-tasks/{id}/needs", { params: { id: taskId } })).body.needs.needs.map((need: { need: string }) => need.need), ["os=macos", "toolchain.xcode>=16"]);
+  assert.equal((await api.call("get", "/api/project-tasks/{id}/needs", { params: { id: "ptask_missing" } })).status, 404);
 
   const note = await api.command("projectNote.create", { projectId: project.id, title: "Pinning", body: "Pin notes to the top." });
   const noteId: string = note.body.result.note.id;

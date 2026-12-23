@@ -12,12 +12,12 @@ use crate::domain::board_start::{auto_start, Overrides};
 use crate::domain::design_tickets::{clear_design_ticket, design_work_started, ensure_design_ticket, next_order, reenable_design_gate, request_design_ticket};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
-use crate::domain::{project_notes, project_tasks};
+use crate::domain::{job_needs, project_notes, project_tasks};
 use crate::stream;
 
-pub async fn execute(reach: &Reach<'_>, command: &CommandInput) -> Result<Result<Value, String>> {
+pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor: &str) -> Result<Result<Value, String>> {
     match command {
-        CommandInput::ProjectTaskCreate(input) => create_project_task(reach, input).await,
+        CommandInput::ProjectTaskCreate(input) => create_project_task(reach, input, actor).await,
         CommandInput::ProjectTaskReenableDesign(input) => reenable_design_gate(reach, &input.task_id).await,
         CommandInput::ProjectNoteRefineCreate(input) => refine_create(reach, input).await,
         CommandInput::ProjectNoteRefineUpdate(input) => refine_update(reach, input).await,
@@ -44,7 +44,7 @@ async fn hint(reach: &Reach<'_>, kinds: &[StreamHintKind], notes: Option<&str>) 
     Ok(())
 }
 
-pub(crate) async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTaskCreate) -> Result<Result<Value, String>> {
+pub(crate) async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTaskCreate, actor: &str) -> Result<Result<Value, String>> {
     let db = reach.db;
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&payload.project_id).fetch_optional(db).await?;
     let Some(configuration) = configuration else { return Ok(Err("Unknown project".into())) };
@@ -59,12 +59,16 @@ pub(crate) async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTask
             return Ok(Err(format!("\"{application}\" is not one of this project's applications.")));
         }
     }
+    let needs = match job_needs::rewritten(&Map::new(), payload.needs.as_deref(), actor) {
+        Ok(needs) => needs,
+        Err(error) => return Ok(Err(error)),
+    };
     let inserted = sqlx::query(
         "insert into project_tasks
            (id, project_id, title, objective, status, sort_order, kind, external_source, external_id,
             external_identifier, external_number, external_url,
-            assignee_id, assignee_name, assignee_email, application_id)
-         values ($1,$2,$3,$4,$5,$6,'feature',$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+            assignee_id, assignee_name, assignee_email, application_id, needs)
+         values ($1,$2,$3,$4,$5,$6,'feature',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
     )
     .bind(&task_id)
     .bind(&payload.project_id)
@@ -81,6 +85,7 @@ pub(crate) async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTask
     .bind(trimmed(&payload.assignee_name))
     .bind(trimmed(&payload.assignee_email))
     .bind(&payload.application_id)
+    .bind(needs)
     .execute(db)
     .await;
     if let Err(err) = inserted {
@@ -360,6 +365,14 @@ pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate,
         }
     }
 
+    let needs = match &payload.needs {
+        None => row.get("needs").filter(|needs| !needs.is_null()).cloned(),
+        Some(list) => match job_needs::rewritten(&row, list.as_deref(), actor) {
+            Ok(needs) => needs,
+            Err(error) => return Ok(Err(error)),
+        },
+    };
+
     let kind = column_text(&row, "kind").unwrap_or_else(|| "feature".into());
     let needs_design = row.get("needs_design") == Some(&Value::Bool(true));
     let next_needs_design = payload.needs_design.unwrap_or(needs_design);
@@ -433,7 +446,7 @@ pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate,
                 external_source = $7, external_id = $8, external_url = $9,
                 external_identifier = $10, external_number = $11,
                 assignee_id = $12, assignee_name = $13, assignee_email = $14,
-                needs_design = $15, application_id = $16, updated_at = now()
+                needs_design = $15, application_id = $16, needs = $17, updated_at = now()
           where id = $1",
     )
     .bind(&payload.task_id)
@@ -452,6 +465,7 @@ pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate,
     .bind(assignee_email)
     .bind(next_needs_design)
     .bind(application_id)
+    .bind(needs)
     .execute(db)
     .await;
     if let Err(err) = updated {

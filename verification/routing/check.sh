@@ -15,9 +15,11 @@ all='"any1", "any2", "xcode", "vm", "android", "gpu", "guess"'
 checks="
 safety|none|$all|safety|pass
 liveness-scarce|none|\"any1\", \"any2\", \"xcode\", \"gpu\", \"guess\"|live|pass
+liveness-guesses|none|\"any1\", \"xcode\", \"guess\", \"maybe\"|live|pass
 liveness-quota|none|\"any1\", \"xcode\", \"vm\", \"android\", \"guess\"|live|pass
 safety-phone|none|\"any1\", \"xcode\", \"vm\", \"android\", \"ios\"|safety|pass
 liveness-phone|none|\"any1\", \"xcode\", \"vm\", \"ios\"|live|pass
+safety-guesses|none|\"any1\", \"xcode\", \"vm\", \"guess\", \"maybe\"|safety|pass
 safety-turns|none|\"any1\", \"any2\", \"any3\", \"xcode\", \"guess\"|safety|pass
 liveness-turns|none|\"any1\", \"any2\", \"any3\", \"xcode\"|live|pass
 one_turn|one_turn|\"any1\", \"any2\", \"any3\", \"xcode\"|live|SatisfiableIsPlaced

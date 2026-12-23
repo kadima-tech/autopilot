@@ -16,7 +16,7 @@ verification/routing/check.sh --list          # the checks and what each must gi
 |---|---|
 | Static devices, needs (`Has`, `Place`) | yes: `placement.rs` `Fleet::mismatch`, `workstream_grant.rs` `refusal` and `clear` |
 | Oldest first within a kind, kinds in turn on each device (`Overtakes`, `ItsTurn`, `NextTurn`) | yes: `dispatch.rs` `claimant`, `worker_hub.rs` `turn` |
-| Guesses are dropped when nobody meets them (`DropGuess`) | yes: `Fleet::settle_guesses` |
+| Guesses are dropped when no free device meets them (`DropGuess`) | yes: `Fleet::settle_guesses` |
 | A job nothing can run is told so (`Tell`) | yes: `Fleet::waits_for`, `dispatch.rs` `explain` |
 | Made devices: quota, warm reuse, eviction (`Create`, `Evict`, `Destroyed`, `OwedRoom`) | **not yet**: no device is made for a job today |
 | The phone on a cable (`plugged`, `PhoneHost`) | **not yet**: no fact names a phone |
@@ -34,6 +34,7 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores:
 |---|---|---|
 | `safety` | nothing: seven runs, all needs | pass: 973,008 states, 29 s |
 | `liveness-scarce`, `liveness-quota` | nothing: a scarce device; a full host | pass: 1,212 and 12,954 states |
+| `safety-guesses`, `liveness-guesses` | nothing: one guess nobody meets, one only the Mac meets | pass: 16,776 and 256 states |
 | `safety-phone`, `liveness-phone` | nothing: an iPhone on the Mac, unplugged up to twice | pass: 45,648 and 5,856 states |
 | `safety-turns`, `liveness-turns` | nothing: runs and chat turns share two devices | pass: 1,334 and 152 states |
 | `one_turn` | the kinds take turns over all devices together, as dispatch did | breaks `SatisfiableIsPlaced` in 10 steps |
@@ -43,7 +44,7 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores:
 | `younger_takes_room` | a younger job keeps reusing the warm device whose room an older job needs | breaks `SatisfiableIsPlaced` in 7 steps |
 | `warm_blocks` | an idle warm device is never evicted | breaks `SatisfiableIsPlaced` in 10 steps |
 | `quota_counts_ready` | devices being made or destroyed do not count | breaks `QuotaRespected` in 3 steps |
-| `guesses_block` | a guess nobody meets blocks the job | breaks `GuessesNeverBlock` in 3 steps |
+| `guesses_block` | a guess no free device meets blocks the job | breaks `GuessesNeverBlock` in 3 steps |
 | `silent_wait` | a job nothing can run is not told so | breaks `UnplaceableIsSaid` in 3 steps |
 
 `one_turn` is why the turn is kept per device. With one shared turn, grants on
@@ -69,7 +70,7 @@ when it comes free, and the run that only the Mac can take waits for ever.
 - **One slot per device, two kinds of work.** The code has several slots and
   five kinds; they take turns the same way.
 - **A guess stays dropped.** The code decides afresh on every pass, so a guess
-  counts again when a computer that meets it connects.
+  counts again when a computer that meets it connects or has a free slot.
 - **Which device among several that fit** is left open: the model allows any,
   so it holds whether ranking decides (`AUTOPILOT_PLACEMENT=ranked`) or not.
 - **Left out:** leases, crashes and disconnects ([`../leases`](../leases/README.md)),

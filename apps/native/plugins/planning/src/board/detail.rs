@@ -6,7 +6,7 @@ use autopilot_kit::needs_action;
 use autopilot_shared::needs_action::{self as shared_needs_action, NeedsAction};
 use autopilot_ui::markdown::WorkstreamTarget;
 use autopilot_shared::harness::{PickerContext, PickerSpec};
-use autopilot_shared::planning::task_worker;
+use autopilot_shared::planning::{task_needs, task_worker};
 use autopilot_shared::planning::board::{
     can_skip_design, design_skipped_label, reenable_design_payload, skip_design_payload,
     REENABLE_DESIGN_FAILED, SKIP_DESIGN_FAILED,
@@ -68,8 +68,11 @@ impl PlanningScreen {
         self.board.brief_expanded = false;
         self.board.follow_up = None;
         if let Some(open) = self.board.open.clone() {
-            self.load_brief(open, cx);
+            self.load_brief(open.clone(), cx);
+            self.load_needs(open, cx);
         }
+        self.board.needs_open = false;
+        self.board.needs_error = None;
         self.board.skip_open = false;
         self.board.skip_error = None;
         set_text(&self.board.skip_reason, "", cx);
@@ -423,6 +426,111 @@ impl PlanningScreen {
             out = out.child(Banner::warning(blocking));
         }
         out.into_any_element()
+    }
+
+    fn load_needs(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.board.needs.key != id {
+            self.board.needs = crate::Loaded { key: id.clone(), ..Default::default() };
+        }
+        self.board.needs.loading = true;
+        self.board.needs.error = None;
+        let request = id.clone();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.project_task_needs(&request),
+            move |this, result, cx| {
+                if this.board.needs.key != id {
+                    return;
+                }
+                this.board.needs.loading = false;
+                match result {
+                    Ok(needs) => this.board.needs.value = Some(needs),
+                    Err(error) => this.board.needs.error = Some(error.panel_message("what this ticket needs")),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn save_needs(&mut self, id: String, automatic: bool, cx: &mut Context<Self>) {
+        if self.board.needs_busy {
+            return;
+        }
+        let payload = if automatic { Ok(task_needs::automatic_payload(&id)) } else { task_needs::payload(&id, &read(&self.board.needs_draft, cx)) };
+        cx.notify();
+        let payload = match payload {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.board.needs_error = Some(error);
+                return;
+            }
+        };
+        self.board.needs_busy = true;
+        self.board.needs_error = None;
+        self.board_command(
+            "projectTask.update",
+            payload,
+            task_needs::SAVE_FAILED,
+            move |this, outcome, cx| {
+                this.board.needs_busy = false;
+                match outcome {
+                    Ok(()) if this.board.needs.key == id => {
+                        this.board.needs_open = false;
+                        this.load_needs(id, cx);
+                    }
+                    Ok(()) => {}
+                    Err(error) => this.board.needs_error = Some(error),
+                }
+            },
+            cx,
+        );
+    }
+
+    fn render_task_needs(&self, task: &ProjectTask, cx: &mut Context<Self>) -> gpui::Div {
+        let state = &self.board.needs;
+        let busy = self.board.needs_busy;
+        let out = section(task_needs::TITLE).children(self.board.needs_error.clone().map(Banner::error));
+        let Some(needs) = state.value.as_ref().filter(|_| state.key == task.id) else {
+            return out.child(match &state.error {
+                Some(error) => EmptyNote::new(error.clone()),
+                None => EmptyNote::new("Working out what this ticket needs…"),
+            });
+        };
+        let button_id = task.id.clone();
+        let automatic = |label: &'static str| {
+            Button::new("task-needs-automatic", label)
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.save_needs(button_id.clone(), true, cx)))
+        };
+        let row = div().flex().flex_wrap().gap(px(6.));
+        if self.board.needs_open {
+            let id = task.id.clone();
+            return out.child(Field::new(task_needs::EDIT_LABEL, self.board.needs_draft.clone()).hint(task_needs::EDIT_HINT)).child(
+                row.child(
+                    Button::new("task-needs-save", "Save")
+                        .primary()
+                        .pending(busy)
+                        .pending_label("Saving…")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.save_needs(id.clone(), false, cx))),
+                )
+                .child(Button::new("task-needs-cancel", "Cancel").disabled(busy).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.board.needs_open = false;
+                    this.board.needs_error = None;
+                    cx.notify();
+                }))),
+            );
+        }
+        let draft = task_needs::draft(needs);
+        out.children(task_needs::lines(needs).into_iter().map(|line| div().text_size(text::small()).text_color(color(theme().base.text)).child(line)))
+            .child(
+                row.child(Button::new("task-needs-edit", "Edit").disabled(busy).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    set_text(&this.board.needs_draft, &draft, cx);
+                    this.board.needs_open = true;
+                    cx.notify();
+                })))
+                .children(needs.edited.then(|| automatic("Work it out again"))),
+            )
     }
 
     fn load_brief(&mut self, id: String, cx: &mut Context<Self>) {
@@ -880,6 +988,7 @@ impl PlanningScreen {
         block("Work on this ticket")
             .gap(px(18.))
             .children((task.kind == "feature").then(|| self.render_task_worker(task, cx)))
+            .children((task.kind == "feature").then(|| self.render_task_needs(task, cx)))
             .children(self.render_design_skip(task, cx))
             .children(checks)
             .child(self.render_detail_actions(task, detail, cx))

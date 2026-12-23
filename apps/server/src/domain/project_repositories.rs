@@ -171,7 +171,7 @@ pub async fn update_project(reach: &Reach<'_>, payload: &ProjectUpdate, actor_id
             .unwrap_or_else(|| "active".into()),
     };
     let previous = crate::db::stored_json(&stored);
-    if let Some(problem) = payload.configuration.as_ref().and_then(|next| crate::domain::project_playbook::changed_secret_problem(&previous, next)) {
+    if let Some(problem) = payload.configuration.as_ref().and_then(|next| crate::domain::project_playbook::changed_problem(&previous, next)) {
         return Ok(Err(problem));
     }
     let configuration = match &payload.configuration {

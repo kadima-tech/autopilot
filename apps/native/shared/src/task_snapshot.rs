@@ -1,7 +1,7 @@
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::de;
 use crate::images::AttachmentRef;
-pub use autopilot_contracts::needs::{Condition, DeviceVerdict, PlacementView};
+pub use autopilot_contracts::needs::{DeviceVerdict, PlacementView};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

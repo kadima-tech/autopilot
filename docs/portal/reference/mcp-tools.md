@@ -370,6 +370,7 @@ Takes no arguments.
 | `repoId` | string |  | Repository to work in; defaults to the project's first. |
 | `adapter` | string |  | Harness to run it with; defaults to the project's. |
 | `model` | string |  | Model to run it with; defaults to the project's. |
+| `needs` | string |  | What its computer must have, such as macos, xcode>=16; it waits for one that does. |
 
 ```json
 {

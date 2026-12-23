@@ -94,10 +94,15 @@ async fn a_run_token_reaches_its_own_project_and_run() {
     let made = tool(&server, "tok-tb-run", "create_project", json!({ "name": "Spun off" })).await.unwrap();
     assert_eq!(made["name"], "Spun off", "{made}");
 
-    let delegated = tool(&server, "tok-tb-run", "delegate", json!({ "title": "Write the docs", "objective": "Document the ap command" })).await.unwrap();
+    let delegated = tool(&server, "tok-tb-run", "delegate", json!({ "title": "Write the docs", "objective": "Document the ap command", "needs": "macos,xcode>=16" })).await.unwrap();
     let workstream = delegated["workstreamId"].as_str().unwrap();
     let project: String = sqlx::query_scalar("select project_id from workstreams where id = $1").bind(workstream).fetch_one(&db).await.unwrap();
     assert_eq!(project, "proj_tb");
+    let needs: Value = sqlx::query_scalar("select needs from runs where id = $1").bind(delegated["runId"].as_str().unwrap()).fetch_one(&db).await.unwrap();
+    let needs: Vec<_> = needs.as_array().unwrap().iter().map(|need| (need["need"].as_str().unwrap(), need["strength"].as_str().unwrap(), need["origin"].as_str().unwrap())).collect();
+    assert_eq!(needs, [("os=macos", "must", "agent"), ("toolchain.xcode>=16", "must", "agent")]);
+    let refused = tool(&server, "tok-tb-run", "delegate", json!({ "title": "Sign it", "needs": "a fast Mac" })).await.unwrap_err();
+    assert!(refused.contains("is not a need"), "{refused}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
