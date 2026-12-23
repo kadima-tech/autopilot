@@ -18,6 +18,7 @@ A repository registers its formal (TLA+) models in
 |---|---|
 | [`leases/`](leases/README.md) | Worker leasing as the code does it today: grant, fence, expiry, adopt, recover, interruption. |
 | [`runs/`](runs/README.md) | One run's lifecycle in the target design: approval, lease, push, PR, VMs, recovery. |
+| [`routing/`](routing/README.md) | Which computer a waiting job gets, as the code does it today, and the target design for computers made on demand. |
 | [`LeaseHolder.tla`](LeaseHolder.tla) | The reconnect rule every kind of lease holder keeps (below). |
 
 ## Run them locally

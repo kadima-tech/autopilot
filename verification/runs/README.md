@@ -78,8 +78,14 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `699cf43a`. Since the previous pin
-(`c20f046c`), #1044 made a grant open a lease only while the run has no active
+The pin in `verification/models.json` is `90b9e2e2`. Since the previous pin
+(`699cf43a`), only `workstream_grant.rs` changed: a run is checked against
+the one computer that would get it, and one that needs OpenShell waits for a
+computer that has it instead of failing or landing on one without. A run that
+waits is still `queued`, and a grant is still one insert that opens a lease
+only while the run has no active one, so the model is unchanged.
+
+At `699cf43a`, since `c20f046c`, #1044 made a grant open a lease only while the run has no active
 one and made an interruption end exactly one lease, which matches this
 model's atomic grant and interruption more closely than before; #1041 and
 #1050 changed which tool endpoints a lease names and let release and canvas
