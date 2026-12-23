@@ -345,7 +345,7 @@ pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
     if capabilities.get("supervisorChat") != Some(&Value::Bool(true)) {
         return Ok(None);
     }
-    for turn in turn_store::queued_turn_rows(db, &[SUPERVISOR], 30).await? {
+    for turn in turn_store::queued_turn_rows(db, &[SUPERVISOR]).await? {
         let adapter = text(&turn, "adapter").unwrap_or_default();
         if !slot.adapters.iter().any(|offered| offered.as_str() == Some(adapter.as_str())) {
             continue;

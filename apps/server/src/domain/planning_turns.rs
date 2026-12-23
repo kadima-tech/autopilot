@@ -821,7 +821,7 @@ enum Next {
 
 pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
     let db = hub.db();
-    for turn in turn_store::queued_turn_rows(db, SURFACES, 30).await? {
+    for turn in turn_store::queued_turn_rows(db, SURFACES).await? {
         let adapter = text(&turn, "adapter").unwrap_or_default();
         if !slot.adapters.iter().any(|offered| offered.as_str() == Some(adapter.as_str())) {
             continue;

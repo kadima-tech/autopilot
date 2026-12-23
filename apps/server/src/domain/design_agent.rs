@@ -76,7 +76,7 @@ async fn fail_now(db: &PgPool, turn_id: &str, reason: &str) -> Result<()> {
 }
 
 pub async fn lease(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, adapters: &[Value]) -> Result<Option<Value>> {
-    let queued = turn_store::queued_turns(db, DESIGN, 30).await?;
+    let queued = turn_store::queued_turns(db, DESIGN).await?;
     if queued.is_empty() {
         return Ok(None);
     }

@@ -124,7 +124,7 @@ pub struct Candidate {
 }
 
 pub async fn candidates(db: &PgPool) -> sqlx::Result<(Vec<Candidate>, HashSet<String>)> {
-    let rows = sqlx::query("select id, adapter, agent, workstream_id from node_turns where status = 'queued' order by created_at asc limit 20")
+    let rows = sqlx::query("select id, adapter, agent, workstream_id from node_turns where status = 'queued' order by created_at, id")
         .fetch_all(db)
         .await?;
     let mut queued = Vec::with_capacity(rows.len());

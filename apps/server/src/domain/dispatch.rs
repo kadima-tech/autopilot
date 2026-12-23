@@ -29,8 +29,7 @@ const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter, r.model
    join workstreams w on w.id = r.workstream_id
    join tasks t on t.id = r.task_id
   where r.status in ('queued','recovering')
-  order by r.created_at asc
-  limit 50";
+  order by r.created_at, r.id";
 
 struct Slot {
     conn: u64,
@@ -44,6 +43,7 @@ struct Slot {
     docker_problem: Option<String>,
     capabilities: Value,
     drained: bool,
+    refused: HashSet<String>,
 }
 
 struct Fleet {
@@ -102,6 +102,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
                 runtime_id,
                 incarnation,
                 drained: false,
+                refused: HashSet::new(),
             }
         })
         .collect();
@@ -180,7 +181,7 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
     Ok(granted)
 }
 
-async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Value> {
+async fn claim_fairly(hub: &WorkerHub, slot: &mut Slot, fleet: &Fleet) -> Option<Value> {
     let cursor = hub.cursor();
     for offset in 0..SOURCES.len() {
         let index = (cursor + offset) % SOURCES.len();
@@ -204,7 +205,7 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
     None
 }
 
-async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Option<Value>> {
+async fn claim_workstream(hub: &WorkerHub, slot: &mut Slot, fleet: &Fleet) -> Result<Option<Value>> {
     let db = hub.db();
     let candidates: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(CANDIDATES).fetch_all(db).await?;
     if candidates.is_empty() {
@@ -213,7 +214,7 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
     let busy: HashSet<String> =
         sqlx::query_scalar("select distinct workstream_id from runs where status in ('leased','running')").fetch_all(db).await?.into_iter().collect();
     for (run_id, workstream_id, adapter, model) in candidates {
-        if busy.contains(&workstream_id) {
+        if busy.contains(&workstream_id) || slot.refused.contains(&run_id) {
             continue;
         }
         if !slot.adapters.is_empty() && !adapter.as_ref().is_some_and(|adapter| slot.adapters.contains(&Value::String(adapter.clone()))) {
@@ -238,6 +239,7 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
         if let Some(lease) = profile_scope::for_owner(db, &run_id, workstream_grant::claim_run(hub, &options, &run_id)).await?? {
             return Ok(Some(lease));
         }
+        slot.refused.insert(run_id);
     }
     Ok(None)
 }
