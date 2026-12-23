@@ -78,6 +78,9 @@ when it comes free, and the run that only the Mac can take waits for ever.
 - **An Android phone may be used from another computer** when none with such a
   phone has the rest of what the job needs. The model has only the iPhone,
   which has no such way out.
+- **An emulator or simulator a computer can make counts as there**, up to the
+  limit of three. To this model it is a phone that is never unplugged; making it
+  and waiting for one are in [`../attached`](../attached/README.md).
 - **Left out:** leases, crashes and disconnects ([`../leases`](../leases/README.md)),
   computers that go offline, accounts, and workstreams tied to one computer
   (a need only that computer meets).
