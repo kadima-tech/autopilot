@@ -1,6 +1,9 @@
+#[cfg(all(test, unix))]
+pub(crate) mod fake_engine;
 mod guest;
 mod kept;
 pub(crate) mod linux;
+pub(crate) mod owner;
 mod prepare;
 mod rfb;
 mod tart;
@@ -21,6 +24,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
 
 use linux::Runtime;
+use owner::{Listed, Owner};
 use tart::Tart;
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
@@ -31,9 +35,13 @@ const LINUX_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub const NAME_PREFIX: &str = "autopilot-desktop-";
 
-pub fn desktop_name(run_id: &str) -> String {
+fn desktop_name(run_id: &str) -> String {
+    name_for(&kept::owner(), run_id)
+}
+
+fn name_for(owner: &Owner, run_id: &str) -> String {
     let safe: String = run_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
-    format!("{NAME_PREFIX}{safe}")
+    format!("{NAME_PREFIX}{}-{safe}", owner.short())
 }
 
 pub async fn drivers() -> Vec<HostDriver> {
@@ -150,22 +158,26 @@ async fn destroy(desktop: Desktop) {
 }
 
 pub fn restore(data_dir: &Path) {
-    kept::restore(data_dir.join(kept::STATE_FILE), Runtime::installed);
+    kept::restore(data_dir, Runtime::installed);
 }
 
-fn owned() -> Vec<String> {
+fn in_use() -> Vec<String> {
     let runs = runs().lock().unwrap_or_else(|p| p.into_inner());
     runs.keys().map(|run| desktop_name(run)).chain(kept::names()).collect()
+}
+
+fn left_behind(listed: impl Iterator<Item = Listed>) -> Vec<String> {
+    let in_use = in_use();
+    kept::owner().own("virtual desktops", listed.filter(|desktop| !in_use.contains(&desktop.name)))
 }
 
 pub async fn sweep() -> Vec<String> {
     let mut removed = Vec::new();
     if let Ok(tart) = Tart::find() {
         if let Ok(listed) = tart.list().await {
-            let owned = owned();
-            for vm in listed.into_iter().filter(|vm| vm.name.starts_with(NAME_PREFIX) && !owned.contains(&vm.name)) {
-                tart.destroy(&vm.name).await;
-                removed.push(vm.name);
+            for name in left_behind(listed.iter().filter(|vm| vm.name.starts_with(NAME_PREFIX)).map(|vm| Listed::named(&vm.name))) {
+                tart.destroy(&name).await;
+                removed.push(name);
             }
         }
     }
@@ -181,11 +193,9 @@ async fn sweep_linux(runtime: &Runtime) -> Vec<String> {
     let kept = kept::on(runtime.engine);
     let Some(listed) = runtime.list().await else { return Vec::new() };
     kept::settle(kept, &listed).await;
-    let owned = owned();
-    let mut removed = Vec::new();
-    for name in listed.into_iter().filter(|name| !owned.contains(name)) {
-        runtime.destroy(&name).await;
-        removed.push(name);
+    let removed = left_behind(listed.into_iter());
+    for name in &removed {
+        runtime.destroy(name).await;
     }
     removed
 }
@@ -424,7 +434,7 @@ async fn start_linux(name: &str, kind: DesktopKind, image: &str, worktree: Optio
     runtime.destroy(name).await;
     let password = linux::screen_password();
     let booted = async {
-        runtime.run(name, image, &password, worktree).await?;
+        runtime.run(name, &kept::owner(), image, &password, worktree).await?;
         let (vnc, host) = runtime.endpoint(name, &password).await?;
         runtime.wait_ready(name, &vnc, LINUX_BOOT_TIMEOUT).await?;
         Ok::<_, anyhow::Error>((vnc, host))
@@ -712,8 +722,9 @@ mod tests {
 
     #[test]
     fn names_a_desktop_after_its_run() {
-        assert_eq!(desktop_name("run_1a2b"), "autopilot-desktop-run_1a2b");
-        assert_eq!(desktop_name("run/../x"), "autopilot-desktop-run----x");
+        let owner = Owner::default();
+        assert_eq!(name_for(&owner, "run_1a2b"), format!("autopilot-desktop-{}-run_1a2b", owner.short()));
+        assert_eq!(name_for(&owner, "run/../x"), format!("autopilot-desktop-{}-run----x", owner.short()));
     }
 
     #[tokio::test]
@@ -789,8 +800,8 @@ mod tests {
         eprintln!("released: {released:?}");
         assert!(released.is_some());
         let name = desktop_name(run);
-        let left = match linux::Engine::for_kind(kind) {
-            Some(engine) => Runtime::installed(engine).unwrap().list().await.unwrap(),
+        let left: Vec<String> = match linux::Engine::for_kind(kind) {
+            Some(engine) => Runtime::installed(engine).unwrap().list().await.unwrap().into_iter().map(|desktop| desktop.name).collect(),
             None => Tart::find().unwrap().list().await.unwrap().into_iter().map(|vm| vm.name).collect(),
         };
         assert!(!left.contains(&name), "the desktop is deleted");

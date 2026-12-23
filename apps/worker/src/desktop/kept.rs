@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::linux::{self, Engine, Power, Runtime};
+use super::owner::{Listed, Owner};
 use super::{destroy, done, rfb, Desktop, Done, Guest, LINUX_BOOT_TIMEOUT};
 
-pub(super) const STATE_FILE: &str = "kept-desktops.json";
+const STATE_FILE: &str = "kept-desktops.json";
 
 const IDLE: Duration = Duration::from_secs(120);
 
@@ -53,6 +54,7 @@ impl Slot {
 
 #[derive(Default)]
 struct Shelf {
+    owner: Owner,
     file: Option<PathBuf>,
     slots: HashMap<String, Arc<Slot>>,
 }
@@ -80,10 +82,12 @@ fn shelf() -> MutexGuard<'static, Shelf> {
     SHELF.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
 }
 
-pub(super) fn restore(file: PathBuf, installed: impl Fn(Engine) -> Option<Runtime>) {
+pub(super) fn restore(data_dir: &Path, installed: impl Fn(Engine) -> Option<Runtime>) {
+    let file = data_dir.join(STATE_FILE);
     let records: Vec<Record> = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
     let mut shelf = shelf();
     shelf.file = Some(file);
+    shelf.owner = Owner::of(data_dir);
     for record in records {
         let Some(kind) = DesktopKind::parse(&record.kind) else { continue };
         let Some(runtime) = Engine::for_kind(kind).and_then(&installed) else { continue };
@@ -105,9 +109,9 @@ pub(super) fn on(engine: Engine) -> Vec<Arc<Slot>> {
 }
 
 /// A worker that died while a desktop was open left it running.
-pub(super) async fn settle(slots: Vec<Arc<Slot>>, listed: &[String]) {
+pub(super) async fn settle(slots: Vec<Arc<Slot>>, listed: &[Listed]) {
     for slot in slots {
-        if !listed.contains(&slot.record.name) {
+        if !listed.iter().any(|desktop| desktop.name == slot.record.name) {
             shelf().remove(&slot);
             continue;
         }
@@ -130,6 +134,10 @@ pub(super) fn reopen(workstream: &str) {
 
 fn slot(workstream: &str) -> Option<Arc<Slot>> {
     shelf().slots.get(workstream).cloned()
+}
+
+pub(super) fn owner() -> Owner {
+    shelf().owner.clone()
 }
 
 pub(super) fn names() -> Vec<String> {
@@ -386,6 +394,8 @@ async fn input(slot: &Slot, request: &DesktopExec) -> Result<Done> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use super::super::{desktop_name, fake_engine::FakeEngine, sweep_linux};
 
     fn request(op: &str, workstream: &str) -> DesktopExec {
         DesktopExec {
@@ -425,44 +435,27 @@ mod tests {
     }
 
     #[cfg(unix)]
-    struct FakeDocker {
-        dir: tempfile::TempDir,
+    static ONE_WORKER_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[cfg(unix)]
+    struct Computer {
+        fake: FakeEngine,
         runtime: Runtime,
+        _alone: tokio::sync::MutexGuard<'static, ()>,
     }
 
     #[cfg(unix)]
-    impl FakeDocker {
-        fn new() -> Self {
-            use std::os::unix::fs::PermissionsExt;
-            let dir = tempfile::tempdir().unwrap();
-            let bin = dir.path().join("docker");
-            let script = r#"#!/bin/sh
-cd "$(dirname "$0")" || exit 1
-[ -f down ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
-state() { [ -f "$1" ] || { echo "No such container: $1" >&2; exit 1; }; echo "$2" > "$1"; }
-case "$1" in
-  ps) ls | grep '^autopilot-desktop-'; exit 0 ;;
-  pause) state "$2" paused ;;
-  inspect)
-    case "$(cat "$2" 2>/dev/null)" in
-      paused) echo '[{"State":{"Running":true,"Paused":true}}]' ;;
-      running) echo '[{"State":{"Running":true,"Paused":false}}]' ;;
-      *) exit 1 ;;
-    esac ;;
-  rm) rm -f "$3" ;;
-esac
-"#;
-            std::fs::write(&bin, script).unwrap();
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-            // macOS checks a new executable the first time it runs, which can outlast a command's time limit.
-            assert!(std::process::Command::new(&bin).arg("ps").status().unwrap().success());
-            FakeDocker { runtime: Runtime::at(Engine::Docker, bin), dir }
+    impl Computer {
+        async fn new(engine: Engine) -> Self {
+            let fake = FakeEngine::new();
+            Computer { runtime: Runtime::at(engine, fake.bin()), fake, _alone: ONE_WORKER_AT_A_TIME.lock().await }
         }
 
-        fn run(&self, name: &str) -> Desktop {
-            self.set(name, "running");
+        async fn run(&self, run_id: &str) -> Desktop {
+            let name = desktop_name(run_id);
+            self.runtime.run(&name, &owner(), "img", "secret12", None).await.unwrap();
             Desktop {
-                name: name.to_owned(),
+                name,
                 kind: DesktopKind::Container,
                 image: "img".into(),
                 vnc: rfb::Endpoint { host: "127.0.0.1".into(), port: 1, password: "secret12".into() },
@@ -472,61 +465,83 @@ esac
             }
         }
 
-        fn set(&self, name: &str, state: &str) {
-            std::fs::write(self.dir.path().join(name), format!("{state}\n")).unwrap();
-        }
-
-        fn state(&self, name: &str) -> Option<String> {
-            std::fs::read_to_string(self.dir.path().join(name)).ok().map(|state| state.trim().to_owned())
-        }
-
-        fn start_worker(&self) {
+        fn start_worker(&self, data_dir: &str) {
             *shelf() = Shelf::default();
-            restore(self.dir.path().join(STATE_FILE), |engine| (engine == Engine::Docker).then(|| self.runtime.clone()));
+            restore(&self.fake.dir().join(data_dir), |engine| (engine == self.runtime.engine).then(|| self.runtime.clone()));
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Computer {
+        fn drop(&mut self) {
+            *shelf() = Shelf::default();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_workers_sweep_leaves_another_workers_desktops_alone() {
+        for engine in [Engine::Docker, Engine::AppleContainer] {
+            let computer = Computer::new(engine).await;
+            computer.start_worker("first");
+            let first = computer.run("run_first").await.name;
+            computer.start_worker("second");
+            let second = computer.run("run_second").await.name;
+            computer.fake.put("autopilot-desktop-run_old", "running", "dev.autopilot.desktop=1\n");
+
+            computer.start_worker("second");
+            assert_eq!(sweep_linux(&computer.runtime).await, [second], "{engine:?}: a worker deletes only its own");
+            assert_eq!(computer.fake.state(&first).as_deref(), Some("running"), "{engine:?}");
+
+            computer.start_worker("first");
+            assert_eq!(sweep_linux(&computer.runtime).await, [first], "{engine:?}: a restarted worker still knows its own");
+            assert_eq!(computer.fake.state("autopilot-desktop-run_old").as_deref(), Some("running"), "{engine:?}: nobody's is left alone");
         }
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn a_restarted_worker_keeps_the_kept_desktops_and_deletes_the_rest() {
-        use super::super::sweep_linux;
-        let docker = FakeDocker::new();
-        docker.start_worker();
+        let computer = Computer::new(Engine::Docker).await;
+        let (runtime, fake) = (&computer.runtime, &computer.fake);
+        let start_worker = || computer.start_worker("data");
+        start_worker();
+        let [a, b, crashed] = ["run_a", "run_b", "run_crashed"].map(desktop_name);
         for run in ["a", "b"] {
-            let note = keep(Some(&format!("ws_restart_{run}")), docker.run(&format!("autopilot-desktop-run_{run}"))).await;
+            let note = keep(Some(&format!("ws_restart_{run}")), computer.run(&format!("run_{run}")).await).await;
             assert!(note.starts_with("suspended"), "{note}");
         }
-        docker.run("autopilot-desktop-run_crashed");
+        computer.run("run_crashed").await;
 
-        docker.start_worker();
-        assert_eq!(sweep_linux(&docker.runtime).await, ["autopilot-desktop-run_crashed"], "only the desktop nothing keeps is deleted");
-        assert_eq!(docker.state("autopilot-desktop-run_a").as_deref(), Some("paused"));
+        start_worker();
+        assert_eq!(sweep_linux(runtime).await, [crashed], "only the desktop nothing keeps is deleted");
+        assert_eq!(fake.state(&a).as_deref(), Some("paused"));
         let state = handle(&request("state", "ws_restart_a")).await.unwrap();
         assert_eq!(state.output, r#"{"state":"suspended"}"#, "the workstream still has its desktop");
         assert_eq!(slot("ws_restart_a").unwrap().kept.lock().await.as_ref().unwrap().desktop.vnc.password, "secret12");
 
-        docker.set("autopilot-desktop-run_a", "running");
-        docker.start_worker();
-        assert!(sweep_linux(&docker.runtime).await.is_empty());
-        assert_eq!(docker.state("autopilot-desktop-run_a").as_deref(), Some("paused"), "one left open by a killed worker is suspended");
+        fake.set(&a, "running");
+        start_worker();
+        assert!(sweep_linux(runtime).await.is_empty());
+        assert_eq!(fake.state(&a).as_deref(), Some("paused"), "one left open by a killed worker is suspended");
 
-        docker.set("down", "");
-        docker.start_worker();
-        assert!(sweep_linux(&docker.runtime).await.is_empty());
+        let down = fake.dir().join("down");
+        std::fs::write(&down, "").unwrap();
+        start_worker();
+        assert!(sweep_linux(runtime).await.is_empty());
         let refused = handle(&request("resume", "ws_restart_a")).await.err().expect("Docker is down").to_string();
         assert!(refused.contains("cannot open yet"), "{refused}");
         assert!(slot("ws_restart_a").is_some(), "a desktop outlives an engine that does not answer");
-        std::fs::remove_file(docker.dir.path().join("down")).unwrap();
+        std::fs::remove_file(down).unwrap();
 
-        std::fs::remove_file(docker.dir.path().join("autopilot-desktop-run_b")).unwrap();
-        assert!(sweep_linux(&docker.runtime).await.is_empty());
+        runtime.destroy(&b).await;
+        assert!(sweep_linux(runtime).await.is_empty());
         assert!(slot("ws_restart_b").is_none(), "one deleted outside the worker is forgotten");
 
-        assert_eq!(release(&["ws_restart_a".to_owned()]).await, ["autopilot-desktop-run_a"]);
-        assert_eq!(docker.state("autopilot-desktop-run_a"), None);
-        docker.start_worker();
+        assert_eq!(release(&["ws_restart_a".to_owned()]).await, [a.as_str()]);
+        assert_eq!(fake.state(&a), None);
+        start_worker();
         assert!(names().is_empty(), "a released desktop is not kept again");
-        *shelf() = Shelf::default();
     }
 
     #[test]

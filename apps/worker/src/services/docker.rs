@@ -7,6 +7,7 @@ use indexmap::IndexMap;
 
 use super::engine::{volume_name, LABEL};
 use crate::desktop::linux::{inspect_running, last_line, parse_published, Engine as ContainerEngine, Runtime};
+use crate::desktop::owner::{list_format, Listed, Owner};
 
 pub const READY_LIMIT: Duration = Duration::from_secs(120);
 
@@ -15,6 +16,7 @@ pub type ReadyCheck<'a> = (&'a [String], &'a [(&'a str, &'a str)]);
 #[derive(Clone)]
 pub struct Docker {
     bin: PathBuf,
+    owner: Owner,
 }
 
 pub struct ContainerSpec<'a> {
@@ -30,11 +32,11 @@ pub struct ContainerSpec<'a> {
 impl Docker {
     pub async fn find() -> Result<Docker, String> {
         let runtime = Runtime::find(ContainerEngine::Docker).await.map_err(|error| error.replace("cannot start a Linux container desktop", "cannot run the project's services"))?;
-        Ok(Docker { bin: runtime.bin().to_path_buf() })
+        Ok(Docker { bin: runtime.bin().to_path_buf(), owner: super::owner() })
     }
 
     pub fn installed() -> Option<Docker> {
-        Runtime::installed(ContainerEngine::Docker).map(|runtime| Docker { bin: runtime.bin().to_path_buf() })
+        Runtime::installed(ContainerEngine::Docker).map(|runtime| Docker { bin: runtime.bin().to_path_buf(), owner: super::owner() })
     }
 
     async fn run(&self, args: &[String], env: Vec<(String, String)>, stdin: Option<&[u8]>, timeout: Duration) -> CommandOutput {
@@ -75,7 +77,7 @@ impl Docker {
         }
         let image = spec.service.image.as_deref().unwrap_or_default();
         self.ensure_image(image).await?;
-        let (args, env) = run_args(spec);
+        let (args, env) = run_args(spec, &self.owner);
         let out = self.run(&args, env, None, Duration::from_secs(120)).await;
         if out.ok() {
             Ok(())
@@ -106,7 +108,8 @@ impl Docker {
     }
 
     pub async fn run_throwaway(&self, name: &str, publish: &str, image: &str, command: &[&str]) -> Result<(), String> {
-        let mut args: Vec<&str> = vec!["run", "-d", "--rm", "--name", name, "--label", LABEL, "--publish", publish, image];
+        let owner = self.owner.label(LABEL);
+        let mut args: Vec<&str> = vec!["run", "-d", "--rm", "--name", name, "--label", LABEL, "--label", &owner, "--publish", publish, image];
         args.extend(command);
         let out = self.cli(&args).await;
         if out.ok() {
@@ -176,20 +179,30 @@ impl Docker {
         self.cli(&["start", name]).await.ok()
     }
 
-    pub async fn running_services(&self) -> Vec<String> {
+    pub async fn running_services(&self) -> Vec<Listed> {
         let filter = format!("label={LABEL}");
-        let out = self.cli(&["ps", "--filter", &filter, "--format", "{{.Names}}"]).await;
-        out.stdout.lines().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect()
+        let out = self.cli(&["ps", "--filter", &filter, "--format", &list_format(LABEL)]).await;
+        out.stdout.lines().filter_map(Listed::labelled).collect()
+    }
+
+    pub async fn stop_left_running(&self) -> Vec<String> {
+        let mut stopped = Vec::new();
+        for name in self.owner.own("project services", self.running_services().await) {
+            if self.stop(&name).await {
+                stopped.push(name);
+            }
+        }
+        stopped
     }
 }
 
-pub fn run_args(spec: &ContainerSpec<'_>) -> (Vec<String>, Vec<(String, String)>) {
+pub fn run_args(spec: &ContainerSpec<'_>, owner: &Owner) -> (Vec<String>, Vec<(String, String)>) {
     let service = spec.service;
     let mut args: Vec<String> = vec!["run".into(), "-d".into(), "--name".into(), spec.name.into(), "--network".into(), spec.network.into()];
     if let Some(alias) = spec.alias {
         args.extend(["--network-alias".into(), alias.into()]);
     }
-    args.extend(["--label".into(), LABEL.into(), "--label".into(), format!("{LABEL}.project={}", spec.project_id), "--label".into(), format!("{LABEL}.service={}", service.name)]);
+    args.extend(["--label".into(), LABEL.into(), "--label".into(), owner.label(LABEL), "--label".into(), format!("{LABEL}.project={}", spec.project_id), "--label".into(), format!("{LABEL}.service={}", service.name)]);
     if let Some(workstream) = spec.workstream {
         args.extend(["--label".into(), format!("{LABEL}.workstream={workstream}")]);
     }
@@ -221,6 +234,10 @@ pub fn run_args(spec: &ContainerSpec<'_>) -> (Vec<String>, Vec<(String, String)>
 
 #[cfg(test)]
 impl Docker {
+    pub fn of_another_worker(&self) -> Docker {
+        Docker { bin: self.bin.clone(), owner: Owner::default() }
+    }
+
     pub async fn cli_for_tests(&self, args: &[&str]) -> CommandOutput {
         self.cli(args).await
     }
@@ -254,8 +271,10 @@ mod tests {
             service: &services[0],
             environment: &environment,
         };
-        let (args, env) = run_args(&spec);
+        let owner = Owner::default();
+        let (args, env) = run_args(&spec, &owner);
         let line = args.join(" ");
+        assert!(line.contains(&format!("--label {}", owner.label(LABEL))), "{line}");
         assert!(line.contains("--network autopilot-svc-p --network-alias db"));
         assert!(line.contains("--publish 127.0.0.1::5432"), "loopback only, never the file's fixed host port: {line}");
         assert!(line.contains("--volume autopilot-svc-p-db-data:/var/lib/postgresql/data"));
@@ -263,5 +282,20 @@ mod tests {
         assert!(line.ends_with("postgres:17 postgres -c fsync=off"));
         assert!(!line.contains("s3cret-admin"), "{line}");
         assert_eq!(env, [("POSTGRES_PASSWORD".to_owned(), "s3cret-admin".to_owned())]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_workers_sweep_leaves_another_workers_services_running() {
+        let fake = crate::desktop::fake_engine::FakeEngine::new();
+        let worker = |data_dir: &str| Docker { bin: fake.bin(), owner: Owner::of(&fake.dir().join(data_dir)) };
+        worker("first").run_throwaway("autopilot-svc-p-first", "127.0.0.1::1", "img", &[]).await.unwrap();
+        worker("second").run_throwaway("autopilot-svc-p-second", "127.0.0.1::1", "img", &[]).await.unwrap();
+        fake.put("autopilot-svc-p-old", "running", "autopilot.services\n");
+
+        assert_eq!(worker("second").stop_left_running().await, ["autopilot-svc-p-second"], "a worker stops only its own");
+        assert_eq!(fake.state("autopilot-svc-p-first").as_deref(), Some("running"));
+        assert_eq!(worker("first").stop_left_running().await, ["autopilot-svc-p-first"], "a restarted worker still knows its own");
+        assert_eq!(fake.state("autopilot-svc-p-old").as_deref(), Some("running"), "nobody's is left alone");
     }
 }

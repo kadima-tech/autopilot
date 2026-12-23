@@ -8,6 +8,7 @@ use autopilot_worker_kit::command::{self, CommandOptions, CommandOutput};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::owner::{list_format, Listed, Owner};
 use super::{guest, prepare, rfb, NAME_PREFIX};
 
 pub const GUEST_SHARE: &str = "/workspace";
@@ -155,12 +156,13 @@ impl Runtime {
         prepare::forget_failed(&self.prepare_key(image))
     }
 
-    pub async fn run(&self, name: &str, image: &str, password: &str, share: Option<&Path>) -> Result<()> {
+    pub async fn run(&self, name: &str, owner: &Owner, image: &str, password: &str, share: Option<&Path>) -> Result<()> {
         let tag = image_tag(image);
         let label = format!("{LABEL}=1");
+        let owner = owner.label(LABEL);
         let env = format!("VNC_PASSWORD={password}");
         let mount = share.map(|share| format!("type=bind,source={},target={GUEST_SHARE},readonly", share.display()));
-        let mut args: Vec<&str> = vec!["run", "--detach", "--name", name, "--label", &label, "--cpus", CPUS, "--memory", MEMORY, "--env", &env];
+        let mut args: Vec<&str> = vec!["run", "--detach", "--name", name, "--label", &label, "--label", &owner, "--cpus", CPUS, "--memory", MEMORY, "--env", &env];
         if let Some(mount) = mount.as_deref() {
             args.extend(["--mount", mount]);
         }
@@ -252,15 +254,19 @@ impl Runtime {
     }
 
     /// None when the engine does not answer, which says nothing about its desktops.
-    pub async fn list(&self) -> Option<Vec<String>> {
+    pub async fn list(&self) -> Option<Vec<Listed>> {
         let out = match self.engine {
-            Engine::Docker => self.cli(&["ps", "--all", "--filter", &format!("label={LABEL}"), "--format", "{{.Names}}"], Duration::from_secs(20)).await,
+            Engine::Docker => self.cli(&["ps", "--all", "--filter", &format!("label={LABEL}"), "--format", &list_format(LABEL)], Duration::from_secs(20)).await,
             Engine::AppleContainer => self.cli(&["list", "--all", "--quiet"], Duration::from_secs(20)).await,
         };
         if !out.ok() {
             return None;
         }
-        Some(out.stdout.lines().map(str::trim).filter(|name| name.starts_with(NAME_PREFIX)).map(str::to_owned).collect())
+        let read = |line: &str| match self.engine {
+            Engine::Docker => Listed::labelled(line),
+            Engine::AppleContainer => Some(Listed::named(line.trim())),
+        };
+        Some(out.stdout.lines().filter_map(read).filter(|desktop| desktop.name.starts_with(NAME_PREFIX)).collect())
     }
 }
 

@@ -10,6 +10,7 @@ use std::time::Duration;
 use autopilot_contracts::project_services::{declaration, ComposeService, Engine, ProjectServicesView, ServiceState, COMPOSE_FILES, IDLE_STOP_SECONDS};
 use serde::{Deserialize, Serialize};
 
+use crate::desktop::owner::Owner;
 use docker::{ContainerSpec, Docker};
 use engine::{admin_environment, assignment_name, container_name, network_name, password, password_env, ready_command, run_env, scrub, sql_command, Assignment};
 
@@ -23,6 +24,7 @@ pub struct RunServices {
 type Report = Box<dyn Fn(ProjectServicesView) + Send + Sync>;
 
 struct Services {
+    owner: Owner,
     state_file: PathBuf,
     report: Report,
     stored: Mutex<Stored>,
@@ -75,12 +77,17 @@ pub fn init(data_dir: &Path, report: impl Fn(ProjectServicesView) + Send + Sync 
     let state_file = data_dir.join("services.json");
     let stored = std::fs::read(&state_file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
     let _ = SERVICES.set(Services {
+        owner: Owner::of(data_dir),
         state_file,
         report: Box::new(report),
         stored: Mutex::new(stored),
         projects: Mutex::default(),
         runs: Mutex::default(),
     });
+}
+
+fn owner() -> Owner {
+    services().map(|services| services.owner.clone()).unwrap_or_default()
 }
 
 fn services() -> Option<&'static Services> {
@@ -452,14 +459,10 @@ async fn start_stopped(docker: &Docker, name: &str, engine: Engine, container: &
 }
 
 pub async fn sweep() -> Vec<String> {
-    let Some(docker) = Docker::installed() else { return Vec::new() };
-    let mut stopped = Vec::new();
-    for name in docker.running_services().await {
-        if docker.stop(&name).await {
-            stopped.push(name);
-        }
+    match Docker::installed() {
+        Some(docker) => docker.stop_left_running().await,
+        None => Vec::new(),
     }
-    stopped
 }
 
 pub async fn report_all() {
@@ -506,7 +509,7 @@ mod tests {
         assert!(url_a.contains("/ap_ws_a") && url_b.contains("/ap_ws_b") && url_a != url_b, "{:?}", a.note);
         let docker = Docker::installed().unwrap();
         let container = container_name(&project, "postgres", None);
-        assert_eq!(docker.running_services().await.iter().filter(|name| name.contains(&docker::tests_project_part(&project))).count(), 1, "one container for both");
+        assert_eq!(docker.running_services().await.iter().filter(|service| service.name.contains(&docker::tests_project_part(&project))).count(), 1, "one container for both");
         let psql = |url: String, sql: &str| {
             let inside = url.rsplit_once('@').map(|(creds, rest)| format!("{creds}@127.0.0.1:5432/{}", rest.rsplit_once('/').unwrap().1)).unwrap();
             vec!["psql".to_owned(), inside, "-v".into(), "ON_ERROR_STOP=1".into(), "-c".into(), sql.to_owned()]
@@ -522,6 +525,8 @@ mod tests {
         for secret in a.secrets.iter().chain(&b.secrets) {
             assert!(!serialized.contains(secret.as_str()), "a report carries a credential");
         }
+        assert!(docker.of_another_worker().stop_left_running().await.is_empty(), "another worker's sweep stops nothing");
+        assert_eq!(docker.state(&container).await, Some(true));
         release_run("run_a").await;
         release_run("run_b").await;
         release_workstreams(&["ws_a".to_owned()]).await;
