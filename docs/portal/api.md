@@ -27,7 +27,7 @@ address without one (`assert_safe_bind` in `apps/server/src/auth.rs`).
 | Caller | Credential | Where it is checked |
 | --- | --- | --- |
 | A person, a script, the native app | The operator token as `Authorization: Bearer <token>`, or the `autopilot_session` cookie that `POST /api/auth/login` sets from it | Every route marked *Operator* in the route reference |
-| An agent run or chat turn | Its own lease token, given to the run with its tool URLs | The `/api/agent/tools/*`, planning and voice tool routes, `POST /api/broker/mint`, and git's `/api/git/*` |
+| An agent run or chat turn | Its own lease token, given to the run with its tool URLs | The `/api/agent/tools/*`, planning and voice tool routes, `POST /api/broker/mint`, git's `/api/git/*`, and the package of a run that moves (`/api/worker/handoffs/*`) |
 | An external MCP client | Its client token (`apmcp_…`), minted once and stored only as a hash | `POST /api/mcp` |
 | A worker | In its `hello`: the enrollment secret (`AUTOPILOT_WORKER_TOKEN`) when auth is on, else the runtime token it was given | The `/api/worker` WebSocket |
 | A forge webhook | A signature over the body | `POST /api/hooks/ci` |

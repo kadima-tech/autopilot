@@ -1026,6 +1026,42 @@ create table if not exists leases (
 );
 create index if not exists leases_run_idx on leases (run_id);
 
+-- A run moving to another computer (`ap env switch`). At most one is open per
+-- run. Until it is committed the run keeps the lease it has; committing ends
+-- that lease and opens the new one in the same transaction.
+create table if not exists env_switches (
+  id                  text primary key,
+  run_id              text not null,
+  workstream_id       text not null,
+  -- The lease that asked, and the computer that holds it.
+  lease_id            text not null,
+  from_runtime_id     text not null,
+  -- The computer it moves to, once chosen; it keeps a slot there.
+  to_runtime_id       text,
+  -- The worker process that was ready there.
+  to_incarnation      text,
+  -- What the agent asked for: [{need, strength, origin, because}].
+  needs               jsonb not null,
+  why                 text not null default '',
+  -- preparing | ready | committed | rolled_back
+  status              text not null default 'preparing',
+  -- Why it did not move, or what it waits for.
+  detail              text,
+  -- The agent was told how it ended.
+  told                boolean not null default false,
+  -- The encrypted work: its digest, and its key sealed to each computer.
+  package_sha256      text,
+  package_keys        jsonb,
+  ready_at            timestamptz,
+  committed_at        timestamptz,
+  -- The computer that last restored the package, and when its work was handed in.
+  landed_runtime_id   text,
+  settled_at          timestamptz,
+  created_at          timestamptz not null default now()
+);
+create unique index if not exists env_switches_open_idx on env_switches (run_id) where status in ('preparing', 'ready');
+create index if not exists env_switches_workstream_idx on env_switches (workstream_id, created_at desc);
+
 -- A durable recovery point for one run. It survives an API restart and a lost
 -- worker, and names the branch and worktree a resumed attempt must keep using.
 -- steps_done/safe_point are updated from the events the worker reports, so

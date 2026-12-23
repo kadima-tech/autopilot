@@ -4,8 +4,9 @@ tag:
   description: |
     Git smart HTTP on the control plane's mirrors, for workers that reach the
     control plane over the network (the `git` transport) and authorise with
-    their lease token, and the signed forge webhook that reports CI on
-    watched repositories' default branches. Neither takes the operator token.
+    their lease token; the package a run takes with it when it moves to
+    another computer; and the signed forge webhook that reports CI on
+    watched repositories' default branches. None takes the operator token.
 
 paths:
   /api/git/{repo}/{path}:
@@ -98,6 +99,111 @@ paths:
           $ref: "#/components/responses/TransportGitNotFound"
         "500":
           $ref: "#/components/responses/TransportGitFailed"
+
+  /api/worker/handoffs/{id}:
+    get:
+      summary: Fetch the work of a run that moved here
+      description: |
+        The encrypted package a run left its last computer with, for the
+        computer that holds the workstream now. Its lease's `handoff` names
+        this URL, the SHA-256 to check and the package's key, sealed to that
+        computer. The control plane cannot open the package.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/TransportSwitch"
+      responses:
+        "200":
+          description: "The package: a 24-byte nonce and the XChaCha20-Poly1305 ciphertext."
+          x-unverified: true
+          x-unverified-reason: Needs a run that moves between two connected workers, which apps/server/tests/env_switch.rs drives.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401":
+          $ref: "#/components/responses/TransportHandoffUnauthorized"
+    put:
+      summary: Hand a run's work over and move the run
+      description: |
+        Sent by the computer a run leaves, once its harness has stopped: the
+        branch, what was uncommitted and the conversation, encrypted. The
+        control plane stores it for seven days and then, in one transaction,
+        ends this lease and opens one on the computer that was made ready.
+        Until that transaction commits, nothing has changed for the run.
+
+        Sending it again is safe: the answer is what came of the switch. After
+        `moved: true` the token no longer works for anything else.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/TransportSwitch"
+        - name: x-autopilot-package-sha256
+          in: header
+          required: true
+          description: Hex SHA-256 of the body.
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+        - name: x-autopilot-package-keys
+          in: header
+          required: true
+          description: JSON object of runtime id to the package's key sealed to that runtime (a `SealedBoxEnvelope`), for every recipient `run.handoff` named.
+          schema: { type: string }
+      requestBody:
+        required: true
+        description: The encrypted package, at most 256 MiB.
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Whether the run moved. `moved` is null while an earlier request is still moving it; ask again.
+          x-unverified: true
+          x-unverified-reason: Needs a run that moves between two connected workers, which apps/server/tests/env_switch.rs drives.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HandoffAnswer" }
+              examples:
+                moved: { summary: The run moved, value: { moved: true, reason: null } }
+                stays: { summary: The run stays, value: { moved: false, reason: build-mac went offline before it could take over } }
+        "400":
+          description: The package does not match its digest, or its keys cannot be read. The switch stays open.
+          x-unverified: true
+          x-unverified-reason: Needs a run that moves between two connected workers, which apps/server/tests/env_switch.rs drives.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: The package does not match its digest. }
+        "401":
+          $ref: "#/components/responses/TransportHandoffUnauthorized"
+        "413":
+          description: The package is over 256 MiB, or its body was cut short. The run stays.
+          x-unverified: true
+          x-unverified-reason: Needs a run that moves between two connected workers, which apps/server/tests/env_switch.rs drives.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "The package is too large, or was cut short." }
+    delete:
+      summary: Decline to hand a run over
+      description: |
+        Sent by the computer that holds the run when it cannot pack the work:
+        the switch is rolled back and the run carries on there.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/TransportSwitch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HandoffDeclined" }
+            example: { reason: the work is larger than 256 MB }
+      responses:
+        "204":
+          description: The run stays. No body.
+          x-unverified: true
+          x-unverified-reason: Needs a run that moves between two connected workers, which apps/server/tests/env_switch.rs drives.
+        "401":
+          $ref: "#/components/responses/TransportHandoffUnauthorized"
 
   /api/hooks/ci:
     post:
@@ -210,7 +316,23 @@ components:
       description: The repository's id with `.git` appended (`<repoId>.git`). A name not of that form answers 404.
       schema: { type: string, pattern: "^[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.git$" }
       example: repo_notes.git
+    TransportSwitch:
+      name: id
+      in: path
+      required: true
+      description: The switch's id, from `run.handoff` or the lease's `handoff`.
+      schema: { type: string }
+      example: switch_4f1c2a9b
   responses:
+    TransportHandoffUnauthorized:
+      description: |
+        No token was sent, or it is not the right one: the lease that asked for
+        the switch hands the work over or declines, and only a current lease of
+        the moved workstream fetches it.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: This token does not give access to that switch's work. }
     TransportGitUnauthorized:
       description: No token was sent, or it is not a current lease's token for this repository.
       headers:

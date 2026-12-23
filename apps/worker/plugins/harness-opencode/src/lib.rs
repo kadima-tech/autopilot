@@ -3,10 +3,12 @@ mod local;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
 use autopilot_worker_kit::binaries::harness_binary;
+use autopilot_worker_kit::command::{output, CommandOptions};
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env};
@@ -14,6 +16,7 @@ use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, LiveProbe, ModelProbe};
 use autopilot_worker_kit::profile::apply_profile;
+use autopilot_worker_kit::sessions::SessionFile;
 use autopilot_worker_kit::run::{credential_env, harness_exit, run_harness, setting, HarnessExit, HarnessRun};
 use autopilot_worker_kit::tool_calls::{edit_from_diff, worktree_path, ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
@@ -33,6 +36,14 @@ impl WorkerHarness for OpenCode {
 
     async fn run(&self, ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         run(ctx).await
+    }
+
+    async fn export_session(&self, ctx: &AdapterContext, session_id: &str) -> anyhow::Result<Vec<SessionFile>> {
+        export_session(ctx, session_id).await
+    }
+
+    async fn import_session(&self, ctx: &AdapterContext, session_id: &str, _from: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
+        import_session(ctx, session_id, files).await
     }
 
     async fn models(&self, harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe) -> Option<anyhow::Result<HarnessModelCatalog>> {
@@ -80,6 +91,32 @@ fn run_model(ctx: &AdapterContext) -> anyhow::Result<(String, Option<local::Loca
     Ok((model, item))
 }
 
+const SESSION_FILE: &str = "session.json";
+const SESSION_LIMIT: Duration = Duration::from_secs(60);
+
+/// OpenCode keeps conversations in a database, which its own commands read and write for the folder they run in.
+async fn session_command(ctx: &AdapterContext, args: &[&str]) -> anyhow::Result<Option<String>> {
+    let env = merged(merged(process_env(), apply_profile(ctx).await?), credential_env(ctx, "opencode"));
+    let options = CommandOptions { cwd: Some(&ctx.worktree), full_env: Some(&env), timeout: Some(SESSION_LIMIT), ..Default::default() };
+    let done = output(&harness_binary("opencode", "opencode"), args, options).await;
+    Ok(done.ok().then_some(done.stdout))
+}
+
+async fn export_session(ctx: &AdapterContext, session_id: &str) -> anyhow::Result<Vec<SessionFile>> {
+    let exported = session_command(ctx, &["export", session_id]).await?;
+    let whole = exported.filter(|text| serde_json::from_str::<Value>(text).is_ok());
+    Ok(whole.map(|text| SessionFile { path: SESSION_FILE.into(), bytes: text.into_bytes() }).into_iter().collect())
+}
+
+async fn import_session(ctx: &AdapterContext, session_id: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
+    let Some(file) = files.iter().find(|file| file.path == SESSION_FILE) else { return Ok(false) };
+    let path = session_home(ctx, "opencode-moved").await?.join(format!("{session_id}.json"));
+    tokio::fs::write(&path, &file.bytes).await?;
+    let imported = session_command(ctx, &["import", &path.display().to_string()]).await?;
+    tokio::fs::remove_file(&path).await?;
+    Ok(imported.is_some())
+}
+
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("opencode", "opencode");
     let (model, server) = run_model(ctx)?;
@@ -87,10 +124,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         local::preflight(&LiveProbe, item).await.map_err(anyhow::Error::msg)?;
     }
     ctx.step(format!("Starting OpenCode ({model})"), 1, 3);
-    let profile_env = match ctx.profile.as_ref() {
-        Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
-        None => Default::default(),
-    };
+    let profile_env = apply_profile(ctx).await?;
     let imported_config = profile_env.get("XDG_CONFIG_HOME").cloned();
     let tool_env = agent_tool_env(ctx).await?;
     let mut env = merged(
@@ -247,6 +281,27 @@ mod tests {
         assert_eq!(stream.tools.count, 3);
         let progress: Vec<&Value> = events.iter().filter(|(k, _)| k == "run.progress").map(|(_, p)| &p["message"]).collect();
         assert_eq!(progress, [&json!("bash: run the tests")]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_moved_conversation_goes_through_opencodes_own_export_and_import() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("opencode");
+        let script = "#!/bin/sh\ncase \"$1 $2\" in\n'export ses_1') echo '{\"info\":{\"id\":\"ses_1\"}}' ;;\nexport*) echo 'Session not found' ;;\nimport*) cp \"$2\" \"$PWD/imported.json\" ;;\nesac\n";
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let found = json!([{ "id": "opencode", "name": "OpenCode", "installed": true, "status": "ready", "path": binary, "others": [], "version": null, "adapter": "opencode", "detail": "", "homepage": "", "checkedAt": "" }]);
+        autopilot_worker_kit::binaries::record_verified_binaries(&serde_json::from_value::<Vec<DetectedHarness>>(found).unwrap());
+
+        let ctx = autopilot_worker_kit::testing::context_with_own_home(dir.path(), "opencode", "OPENCODE_CONFIG_DIR");
+        let files = export_session(&ctx, "ses_1").await.unwrap();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(import_session(&ctx, "ses_1", &files).await.unwrap());
+        assert_eq!(std::fs::read(dir.path().join("imported.json")).unwrap(), files[0].bytes);
+        assert!(export_session(&ctx, "ses_2").await.unwrap().is_empty(), "words are not a conversation");
+        assert!(!import_session(&ctx, "ses_1", &[]).await.unwrap());
     }
 
     #[test]

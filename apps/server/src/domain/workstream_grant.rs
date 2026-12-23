@@ -30,7 +30,8 @@ use crate::domain::harness_resolver::{asks_for_open_shell, check_harness_access,
 use crate::domain::harness_session::resume_session_id;
 use crate::domain::ids::{new_id, random_uuid};
 use crate::domain::investigations::investigate_prompt;
-use crate::domain::lease_fence::{open_lease, park_run, NewLease};
+use crate::domain::env_switch;
+use crate::domain::lease_fence::{self, open_lease, park_run, NewLease};
 use crate::domain::memory::{get_or_create_injection, select_for_task, InjectionInput};
 use crate::domain::placement::{Computer, Stage, Tie, Unfit};
 use crate::domain::project_mcps::lease_project_mcp;
@@ -54,14 +55,13 @@ use crate::domain::worker_hub::{RunContext, WorkerHub};
 use crate::domain::workstream_brief::run_kickoff_brief;
 use crate::stream::publish;
 
-const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
+const CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
         w.repo_id as ws_repo_id, w.project_id as ws_project_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused, w.required_runtime_id,
         w.project_task_id as ws_project_task_id, t.title as task_title,
         t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
    from runs r
    join workstreams w on w.id = r.workstream_id
-   join tasks t on t.id = r.task_id
-  where r.status in ('queued','recovering')";
+   join tasks t on t.id = r.task_id";
 
 pub const PROJECT_VAULT_WAIT: &str =
     "This repository has project vault files, and no connected computer can open the vault yet. Approve the computer in Settings and rewrap the vault, and the run starts.";
@@ -80,6 +80,9 @@ pub struct QueuedRun {
     unpushed_on: Option<String>,
     push_refused: Option<String>,
     fixed_mode: Option<&'static str>,
+    workstream_id: String,
+    /// It takes its unpushed work and its earlier package along itself.
+    moving: bool,
 }
 
 impl QueuedRun {
@@ -97,7 +100,14 @@ impl QueuedRun {
             unpushed_on: id(run, "unpushed_runtime_id"),
             push_refused: id(run, "unpushed_refused"),
             fixed_mode: fixed_workspace_mode(text(run, "workspace_mode").as_deref(), run.get("repo_ready").and_then(Value::as_bool)),
+            workstream_id: text_or(run, "workstream_id", ""),
+            moving: false,
         }
+    }
+
+    /// The same run as it moves between computers: commits that were never pushed go along.
+    pub fn moving(self) -> QueuedRun {
+        QueuedRun { moving: true, unpushed_on: None, push_refused: None, ..self }
     }
 
     /// The computers this run's workstream names.
@@ -161,6 +171,13 @@ async fn clear(db: &PgPool, context: &RunContext, computer: &Computer, run: &Que
     if let Some(repo_id) = repo_id.filter(|_| computer.git) {
         if !can_open_project_files(db, &computer.runtime_id, repo_id).await? {
             return refused(Stage::Vault, "it cannot open the project's vault files", PROJECT_VAULT_WAIT.to_owned());
+        }
+    }
+    if !run.moving {
+        if let Some(moved) = env_switch::pending(db, &run.workstream_id, &computer.runtime_id).await? {
+            if let Err(waiting) = moved.can_land_on(computer) {
+                return refused(Stage::Workspace, "it cannot open the work that moved here", waiting);
+            }
         }
     }
     let (forge_provider, forge_credential) = match repo_id {
@@ -235,15 +252,49 @@ fn fail(message: impl Into<String>) -> GrantError {
     GrantError::Failed(message.into())
 }
 
+/// Runs one claim of a run at a time; `None` while another is going on.
+async fn alone<T>(run_id: &str, claim: impl std::future::Future<Output = T>) -> Option<T> {
+    if !IN_FLIGHT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(run_id.to_string()) {
+        return None;
+    }
+    let claimed = claim.await;
+    IN_FLIGHT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(run_id);
+    Some(claimed)
+}
+
+/// A switch whose package has arrived.
+pub struct Moving<'a> {
+    pub switch_id: &'a str,
+    pub needs: &'a Value,
+    /// The old computer works in the server's own checkout, which must stay as it is until the lease has moved.
+    pub from_shared: bool,
+}
+
+/// Leases a running run to the computer its switch made ready. After an error, the switch's status says whether the lease moved.
+pub async fn move_run(hub: &WorkerHub, computer: &Computer, run_id: &str, moving: &Moving<'_>) -> Result<Value, String> {
+    let db = hub.db();
+    let moved = async {
+        let Some(run) = row_of(db, &format!("{CANDIDATES} where r.status in ('leased','running') and r.id = $1"), run_id).await? else {
+            return Err(GrantError::Held);
+        };
+        let queued = QueuedRun::of(&run).moving();
+        match clear(db, hub.run_context(), computer, &queued).await? {
+            Ok(Clear { credential, mode }) => grant(hub, hub.run_context(), computer, &run, credential, mode, Some(moving)).await,
+            Err(unfit) => Err(fail(format!("{}: {}", computer.name, unfit.reason))),
+        }
+    };
+    match alone(run_id, moved).await {
+        Some(Ok(lease)) => Ok(lease),
+        Some(Err(GrantError::DesignMissing { message, .. } | GrantError::Failed(message))) => Err(message),
+        Some(Err(GrantError::Held)) | None => Err("the run no longer holds its computer".into()),
+    }
+}
+
 pub async fn claim_run(hub: &WorkerHub, computer: &Computer, run_id: &str) -> Result<Option<Value>> {
     let context = hub.run_context();
     let db = hub.db();
-    let Some(run) = row_of(db, &format!("{CLAIM_CANDIDATES} and r.id = $1"), run_id).await? else { return Ok(None) };
-    if !IN_FLIGHT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(run_id.to_string()) {
-        return Ok(None);
-    }
-    let claimed = claim_candidate(hub, context, computer, &run).await;
-    IN_FLIGHT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(run_id);
+    let Some(run) = row_of(db, &format!("{CANDIDATES} where r.status in ('queued','recovering') and r.id = $1"), run_id).await? else { return Ok(None) };
+    let Some(claimed) = alone(run_id, claim_candidate(hub, context, computer, &run)).await else { return Ok(None) };
     let lease = claimed?;
     if let Some(lease) = &lease {
         let workstream_id = lease["workstreamId"].as_str().unwrap_or_default();
@@ -272,7 +323,7 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, computer: &Compu
         }
         let Ok(Clear { credential, mode }) = clear(db, context, computer, &queued).await? else { return Ok(None) };
         if queued.question {
-            return grant(hub, context, computer, run, credential, mode).await.map(Some);
+            return grant(hub, context, computer, run, credential, mode, None).await.map(Some);
         }
         let mut tx = db.begin().await?;
         lock_workstream(&mut tx, &workstream_id).await?;
@@ -286,7 +337,7 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, computer: &Compu
             hub.prepare_workstream(&workstream_id);
             return Ok(None);
         }
-        grant(hub, context, computer, run, credential, mode).await.map(Some)
+        grant(hub, context, computer, run, credential, mode, None).await.map(Some)
     }
     .await;
     match outcome {
@@ -534,7 +585,15 @@ fn mirrors<'a>(hub: &'a WorkerHub, context: &'a RunContext) -> Mirrors<'a> {
     Mirrors { db: hub.db(), data_dir: &context.data_dir, hub: Some(hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS }
 }
 
-async fn grant(hub: &WorkerHub, context: &RunContext, computer: &Computer, run: &Row, credential: Value, mode: &str) -> Result<Value, GrantError> {
+async fn grant(
+    hub: &WorkerHub,
+    context: &RunContext,
+    computer: &Computer,
+    run: &Row,
+    credential: Value,
+    mode: &str,
+    moving: Option<&Moving<'_>>,
+) -> Result<Value, GrantError> {
     let db = hub.db();
     let runtime_id = computer.runtime_id.as_str();
     let base = context.public_url.as_str();
@@ -598,7 +657,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, computer: &Computer, run: 
                 }
                 run_base_sha = if recovered { id(run, "base_sha").or_else(|| base_sha.clone()) } else { base_sha.clone() };
                 let home = home_path(&context.data_dir, &ws_id);
-                mirrors(hub, context).reset_to(&repo_path, &home, &branch, keep.as_deref()).await.map_err(|err| fail(err.message()))?;
+                if !moving.is_some_and(|moving| moving.from_shared) {
+                    mirrors(hub, context).reset_to(&repo_path, &home, &branch, keep.as_deref()).await.map_err(|err| fail(err.message()))?;
+                }
                 head_sha = rev_parse(&repo_path, &branch).await.ok().or_else(|| base_sha.clone());
                 let home_text = home.display().to_string();
                 let existing: Option<String> =
@@ -886,18 +947,18 @@ async fn grant(hub: &WorkerHub, context: &RunContext, computer: &Computer, run: 
 
     let lease_id = new_id("lease");
     let stored_git = git_lease.as_ref().filter(|git| git.get("mode").and_then(Value::as_str) != Some("forge"));
-    let opened = open_lease(
-        db,
-        &NewLease {
-            lease_id: &lease_id,
-            run_id: &run_id,
-            runtime_id,
-            tool_token: agent_tools["token"].as_str(),
-            incarnation: computer.incarnation.as_deref(),
-            git: stored_git,
-        },
-    )
-    .await?;
+    let next = NewLease {
+        lease_id: &lease_id,
+        run_id: &run_id,
+        runtime_id,
+        tool_token: agent_tools["token"].as_str(),
+        incarnation: computer.incarnation.as_deref(),
+        git: stored_git,
+    };
+    let opened = match moving {
+        Some(moving) => lease_fence::move_lease(db, moving.switch_id, &next, moving.needs).await?,
+        None => open_lease(db, &next).await?,
+    };
     let Some(epoch) = opened else { return Err(GrantError::Held) };
     let broker = issue_broker_capability(db, &lease_id, &billing, &resolved_billing.account).await?;
     pin_lease_tools(db, &lease_id, &resolved_tools).await?;
@@ -1050,6 +1111,11 @@ async fn grant(hub: &WorkerHub, context: &RunContext, computer: &Computer, run: 
     }
     if let Some(git) = &git_lease {
         lease["git"] = git.clone();
+    }
+    if !question {
+        if let Some(moved) = env_switch::pending(db, &ws_id, runtime_id).await? {
+            lease["handoff"] = json!(moved.handoff(db, runtime_id).await?);
+        }
     }
     if !project_files.is_empty() {
         lease["projectFiles"] = json!(project_files);

@@ -19,6 +19,7 @@ A repository registers its formal (TLA+) models in
 | [`leases/`](leases/README.md) | Worker leasing as the code does it today: grant, fence, expiry, adopt, recover, interruption. |
 | [`runs/`](runs/README.md) | One run's lifecycle in the target design: approval, lease, push, PR, VMs, recovery. |
 | [`routing/`](routing/README.md) | Which computer a waiting job gets, as the code does it today, and the target design for computers made on demand. |
+| [`switch/`](switch/README.md) | A run moving to another computer while it works, as the code does it today, and the target design for computers made on demand. |
 | [`LeaseHolder.tla`](LeaseHolder.tla) | The reconnect rule every kind of lease holder keeps (below). |
 
 ## Run them locally
@@ -80,11 +81,12 @@ worker reconnect while its old process's lease was still live, and TLC broke
 `AdoptsOnlyItsOwnLease`. A model with lease holders:
 
 1. `EXTENDS LeaseHolder` and checks, as an invariant, the rule over its live
-   leases (`ReconnectKeepsOnlyOwnLease` in both models here);
+   leases (`ReconnectKeepsOnlyOwnLease` in the models here);
 2. records on each lease the incarnation it was granted to, and gives the
    holder a new incarnation on every restart;
 3. has a broken variant that keeps any lease on reconnect and must break the
-   rule (`M2_adopt_any-restart` in `leases/`, `adopt_any` in `runs/`).
+   rule (`M2_adopt_any-restart` in `leases/`, `adopt_any` in `runs/` and
+   `switch/`).
 
 A new holder kind in the code is added to a model this way before its code
 merges.

@@ -178,12 +178,12 @@ pub async fn plan(db: &PgPool, host: &PluginHost, request: &CheckoutRequest, run
     let (Some((repo_id, remote_url)), Some(mode)) = (&request.repo, request.mode) else {
         return refused("no_checkout", "This work has no checkout yet: no run has prepared its branch.".into());
     };
-    let Some(recorded_head) = &request.recorded_head else {
+    if request.recorded_head.is_none() {
         return refused(
             "no_checkout",
             format!("{} has no recorded commit on the remote yet, so no other computer can prepare it. Run Verify on the computer that ran the work.", request.branch),
         );
-    };
+    }
     let able: Vec<&VerifyRuntime> = runtimes.iter().filter(|runtime| runtime.git && (mode != "forge" || runtime.forge_workspace)).collect();
     if able.is_empty() {
         return refused("no_checkout", "None of the online computers keeps its own checkout, so none can prepare this work's branch.".into());
@@ -192,34 +192,60 @@ pub async fn plan(db: &PgPool, host: &PluginHost, request: &CheckoutRequest, run
         let holder = request.last_runtime_id.as_deref().map(name);
         return refused("unsupported", unsupported_worker_detail(&able[0].name, holder.as_deref()));
     };
-    let branch_ref = format!("refs/heads/{}", request.branch);
-    let read_refs: Vec<String> = std::iter::once(branch_ref).chain(request.mirror_base_ref.clone()).collect();
-    let (lease_id, token) = open_lease(db, &runtime.runtime_id, &request.workstream_id, repo_id, &read_refs, ttl_ms).await?;
-    let git = if mode == "forge" {
-        let url = remote_url.as_deref().map(str::trim).unwrap_or_default().to_string();
-        let access = if url.is_empty() { Value::Null } else { host.sealed_forge_access(&url, runtime.public_key.as_deref()).await };
-        if access.is_null() {
-            end_lease(db, &lease_id).await?;
-            let what = if url.is_empty() { "this repository" } else { url.as_str() };
-            return refused("credential_unavailable", credential_unavailable_detail(&runtime.name, what));
-        }
-        json!({
-            "mode": "forge", "repoId": repo_id, "branch": request.branch, "baseBranch": request.base_branch,
-            "expectedHead": recorded_head, "forge": { "url": url, "access": access },
-        })
-    } else {
-        json!({
-            "url": format!("/api/git/{repo_id}.git"), "repoId": repo_id, "branch": request.branch, "headSha": recorded_head,
-            "baseRef": request.mirror_base_ref, "pushRef": verify_push_ref(&lease_id), "token": token,
-        })
+    let (lease_id, checkout) = match provision(db, host, request, runtime, (repo_id, remote_url.as_deref()), mode, ttl_ms).await? {
+        Ok(provisioned) => provisioned,
+        Err(detail) => return refused("credential_unavailable", detail),
     };
     Ok(CheckoutPlan::Ready(Planned {
         runtime_id: runtime.runtime_id.clone(),
         runtime_name: runtime.name.clone(),
         workspace: None,
-        checkout: Some(json!({ "leaseId": lease_id, "ttlMs": ttl_ms, "baseBranch": request.base_branch, "expectedHead": recorded_head, "git": git })),
+        checkout: Some(checkout),
         lease_id: Some(lease_id),
     }))
+}
+
+/// Opens a read-only lease of this work's branch on one computer, with what its worker needs to check the branch out.
+async fn provision(
+    db: &PgPool,
+    host: &PluginHost,
+    request: &CheckoutRequest,
+    runtime: &VerifyRuntime,
+    (repo_id, remote_url): (&str, Option<&str>),
+    mode: &str,
+    ttl_ms: u64,
+) -> sqlx::Result<Result<(String, Value), String>> {
+    let head = &request.recorded_head;
+    let branch_ref = format!("refs/heads/{}", request.branch);
+    let read_refs: Vec<String> = std::iter::once(branch_ref).chain(request.mirror_base_ref.clone()).collect();
+    let (lease_id, token) = open_lease(db, &runtime.runtime_id, &request.workstream_id, repo_id, &read_refs, ttl_ms).await?;
+    let git = if mode == "forge" {
+        let url = remote_url.map(str::trim).unwrap_or_default().to_string();
+        let access = if url.is_empty() { Value::Null } else { host.sealed_forge_access(&url, runtime.public_key.as_deref()).await };
+        if access.is_null() {
+            end_lease(db, &lease_id).await?;
+            let what = if url.is_empty() { "this repository" } else { url.as_str() };
+            return Ok(Err(credential_unavailable_detail(&runtime.name, what)));
+        }
+        json!({
+            "mode": "forge", "repoId": repo_id, "branch": request.branch, "baseBranch": request.base_branch,
+            "expectedHead": head, "forge": { "url": url, "access": access },
+        })
+    } else {
+        json!({
+            "url": format!("/api/git/{repo_id}.git"), "repoId": repo_id, "branch": request.branch, "headSha": head,
+            "baseRef": request.mirror_base_ref, "pushRef": verify_push_ref(&lease_id), "token": token,
+        })
+    };
+    let checkout = json!({ "leaseId": lease_id, "ttlMs": ttl_ms, "baseBranch": request.base_branch, "expectedHead": head, "git": git });
+    Ok(Ok((lease_id, checkout)))
+}
+
+/// A checkout of a workstream's branch for the computer that is about to take the work over.
+pub async fn provision_for(db: &PgPool, host: &PluginHost, data_dir: &Path, workstream_id: &str, runtime: &VerifyRuntime, ttl_ms: u64) -> sqlx::Result<Result<(String, Value), String>> {
+    let Some(request) = load_checkout_request(db, data_dir, workstream_id).await? else { return Ok(Err("the workstream is gone".into())) };
+    let (Some((repo_id, remote_url)), Some(mode)) = (&request.repo, request.mode) else { return Ok(Err("the work has no repository checkout".into())) };
+    provision(db, host, &request, runtime, (repo_id, remote_url.as_deref()), mode, ttl_ms).await
 }
 
 pub async fn load_checkout_request(db: &PgPool, data_dir: &Path, workstream_id: &str) -> sqlx::Result<Option<CheckoutRequest>> {

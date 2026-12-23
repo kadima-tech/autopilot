@@ -1,16 +1,16 @@
 
-use std::path::Path;
-
 use anyhow::bail;
 use autopilot_contracts::harness_credentials::{looks_like_refresh_token_login, refresh_token_login_file, REFRESH_TOKEN_REFUSAL};
-use autopilot_contracts::worker::LeaseProfile;
 
+use crate::context::AdapterContext;
 use crate::env::Env;
 use crate::git::normalize;
 use crate::homes::run_dir;
 
-pub async fn apply_profile(worktree: &Path, profile: &LeaseProfile, scratch: bool) -> anyhow::Result<Env> {
-    let root = run_dir(worktree, scratch).await?.join("autopilot").join("harness-config");
+/// Writes the run's profile, if it has one, and gives the environment that points the harness at it.
+pub async fn apply_profile(ctx: &AdapterContext) -> anyhow::Result<Env> {
+    let Some(profile) = ctx.profile.as_ref() else { return Ok(Env::new()) };
+    let root = run_dir(&ctx.worktree, ctx.is_scratch()).await?.join("autopilot").join("harness-config");
     let dir = match profile.subdir.as_deref() {
         Some(subdir) if !subdir.is_empty() => root.join(subdir),
         _ => root.clone(),

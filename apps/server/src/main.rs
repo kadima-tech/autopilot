@@ -99,6 +99,7 @@ async fn run() -> Result<()> {
     autopilot_server::domain::signals::start_dispatch(core);
     tokio::spawn(hub.clone().run_bridge(database.url.clone()));
     tokio::spawn(hub.clone().run_dispatch());
+    tokio::spawn(autopilot_server::domain::env_switch::run(hub.clone()));
     hub.wake();
 
     let terminals = Arc::new(TerminalManager::default());

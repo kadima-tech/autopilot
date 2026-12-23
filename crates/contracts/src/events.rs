@@ -342,6 +342,8 @@ pub struct RunProgress {
     pub message: String,
     pub step: Option<f64>,
     pub total: Option<f64>,
+    /// The computer switch whose work the worker has restored.
+    pub landed: Option<String>,
 }
 
 /// Harness reasoning, kept apart from the user-facing answer.
@@ -649,6 +651,8 @@ pub struct UnpushedRefused {
 pub enum UnpushedCleared {
     Pushed,
     Discarded,
+    /// The run that has them moved to another computer, and they went along.
+    Moved,
 }
 
 #[contract]

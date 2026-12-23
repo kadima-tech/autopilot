@@ -2,7 +2,7 @@ use anyhow::Result;
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgExecutor, PgPool, Row};
 
 use crate::domain::projector::lock_workstream;
 use crate::domain::run_checkpoint::{
@@ -48,7 +48,7 @@ pub struct NewLease<'a> {
     pub git: Option<&'a Value>,
 }
 
-pub async fn open_lease(db: &PgPool, lease: &NewLease<'_>) -> sqlx::Result<Option<i32>> {
+pub async fn open_lease(db: impl PgExecutor<'_>, lease: &NewLease<'_>) -> sqlx::Result<Option<i32>> {
     sqlx::query_scalar(&format!(
         "insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token, runtime_incarnation, git)
          select $1, $2, $3, coalesce(max(epoch), 0) + 1, now() + interval '{LEASE_TTL}', $4, $5, $6::jsonb from leases where run_id = $2
@@ -63,6 +63,64 @@ pub async fn open_lease(db: &PgPool, lease: &NewLease<'_>) -> sqlx::Result<Optio
     .bind(lease.git)
     .fetch_optional(db)
     .await
+}
+
+/// Ends the lease that asked for a switch and opens the next one on the computer that was made ready, all at once: the
+/// run is never without a holder and never has two. `None` when the switch or the lease ended first; nothing changed then.
+pub async fn move_lease(db: &PgPool, switch_id: &str, next: &NewLease<'_>, needs: &Value) -> Result<Option<i32>> {
+    let mut tx = db.begin().await?;
+    let workstream_id: Option<String> = sqlx::query_scalar("select workstream_id from runs where id = $1").bind(next.run_id).fetch_optional(&mut *tx).await?;
+    let Some(workstream_id) = workstream_id else { return Ok(None) };
+    lock_workstream(&mut tx, &workstream_id).await?;
+    let ended: Option<String> = sqlx::query_scalar(
+        "with switch as (
+           update env_switches set status = 'committed', committed_at = now(), detail = null
+            where id = $1 and run_id = $2 and to_runtime_id = $3 and to_incarnation = $4 and package_sha256 is not null
+              and status in ('preparing', 'ready')
+           returning lease_id)
+         update leases l set status = 'moved' from switch
+          where l.id = switch.lease_id and l.run_id = $2 and l.status = 'active' and l.expires_at > now()
+         returning l.runtime_id",
+    )
+    .bind(switch_id)
+    .bind(next.run_id)
+    .bind(next.runtime_id)
+    .bind(next.incarnation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(from) = ended else { return Ok(None) };
+    let running: Option<String> = sqlx::query_scalar("update runs set runtime_id = $2, needs = $3 where id = $1 and status in ('leased','running') returning id")
+        .bind(next.run_id)
+        .bind(next.runtime_id)
+        .bind(needs)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if running.is_none() {
+        return Ok(None);
+    }
+    let Some(epoch) = open_lease(&mut *tx, next).await? else { return Ok(None) };
+    let held: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("select rt.name, w.unpushed_sha from workstreams w left join runtimes rt on rt.id = w.unpushed_runtime_id where w.id = $1 and w.unpushed_runtime_id = $2")
+            .bind(&workstream_id)
+            .bind(&from)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some((name, sha)) = held {
+        let payload = json!({ "reason": "moved", "runtimeName": name.unwrap_or(from), "sha": sha.unwrap_or_default() });
+        append_workstream(&mut tx, &workstream_id, &[("workstream.unpushed.cleared", payload)], SYSTEM).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(epoch))
+}
+
+/// Ends the lease of a run that could not start, so the run is recovered like any other that lost its computer.
+pub async fn give_up(db: &PgPool, run_id: &str, reason: &str) -> Result<()> {
+    let row = sqlx::query(&format!("select {RUN_COLUMNS}, l.id as lease_id from leases l join runs r on r.id = l.run_id where l.run_id = $1 and l.status = 'active'"))
+        .bind(run_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(row) = row else { return Ok(()) };
+    interrupt_lease(db, row.try_get("lease_id")?, &to_run(&row)?.identity, reason).await
 }
 
 pub struct Fence<'a> {

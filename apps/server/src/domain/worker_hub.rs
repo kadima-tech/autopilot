@@ -4,9 +4,11 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 use autopilot_contracts::devices::{device_report, known_desktop_kinds, HostDriver};
+use autopilot_contracts::handoff::RunHandoff;
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
 use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_NOTIFY_CHANNEL};
+use autopilot_contracts::worker::ControlToWorker;
 use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, WORKER_PROTOCOL_VERSION};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
@@ -39,6 +41,7 @@ const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const CREDENTIAL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
+const HANDOFF_TIMEOUT: Duration = Duration::from_secs(30);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -171,6 +174,7 @@ pub struct WorkerHub {
     access: OnceLock<WorkspaceAccess>,
     me: std::sync::Weak<WorkerHub>,
     preparing: Mutex<std::collections::HashSet<String>>,
+    pub(crate) switches: crate::domain::env_switch::Switches,
 }
 
 pub struct RunContext {
@@ -338,6 +342,7 @@ impl WorkerHub {
             access: OnceLock::new(),
             me: me.clone(),
             preparing: Mutex::default(),
+            switches: Default::default(),
         })
     }
 
@@ -524,7 +529,7 @@ impl WorkerHub {
         }
     }
 
-    fn released(&self, frame: Value) {
+    pub(crate) fn released(&self, frame: Value) {
         let workstream_id = frame["workstreamId"].as_str().unwrap_or_default().to_string();
         if !workstream_id.is_empty() {
             let surface = frame["surface"].as_str().unwrap_or("workstream").to_string();
@@ -887,6 +892,9 @@ impl WorkerHub {
         };
         let reach = Reach { db: &self.db, data_dir: &context.data_dir, host: &context.plugin_host, hub: Some(self) };
         let finished = run_completion::complete_run(self, &reach, lease, run_completion::Finished::of(message, refused)).await;
+        if let Err(err) = crate::domain::env_switch::settle(self, lease).await {
+            eprintln!("[server] could not settle the computer switches of run {}: {err:#}", lease.run_id);
+        }
         let mut conn = self.db.acquire().await?;
         crate::stream::publish_hint(&mut conn, autopilot_contracts::stream::StreamHintKind::Runtime).await?;
         self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": lease.workstream_id }));
@@ -1476,6 +1484,15 @@ impl WorkerHub {
             "The computer did not finish installing the harness within 10 minutes. Check its worker log.",
             |request_id| json!({ "type": "harness.install", "requestId": request_id, "harnessId": harness_id }),
         )
+        .await
+    }
+
+    /// Asks the worker that holds a run to stop its harness and send its work; it answers before it does.
+    pub(crate) async fn hand_over(&self, runtime_id: &str, handoff: RunHandoff) -> ExecAnswer {
+        let detail = "Its worker did not answer.";
+        self.request_machine(Some(runtime_id), "handing the run over", "", HANDOFF_TIMEOUT, detail, |request_id| {
+            json!(ControlToWorker::RunHandoff(RunHandoff { request_id: request_id.to_owned(), ..handoff }))
+        })
         .await
     }
 

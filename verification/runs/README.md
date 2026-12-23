@@ -78,8 +78,13 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `a3b789dc`. Since the previous pin
-(`90b9e2e2`), a completed run also stores which folders it changed, and the
+The pin in `verification/models.json` is `eb1f65d3`. Since the previous pin
+(`a3b789dc`), a running run can move to another computer: its lease ends and
+the next epoch's opens in one transaction (`lease_fence.rs` `move_lease`). This
+model leaves moves out; [`../switch`](../switch/README.md) has them, with the
+same rules for the lease's holder and its writes. No step here changed.
+
+At `a3b789dc`, since `90b9e2e2`, a completed run also stores which folders it changed, and the
 grant reads the base branch's refs from a shared list; no state or step of the
 model changed.
 

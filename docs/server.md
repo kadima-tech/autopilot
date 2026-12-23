@@ -347,7 +347,8 @@ A pass (`domain/dispatch.rs`, as `WorkerHub.dispatch` did it):
    `AUTOPILOT_MAX_CONCURRENT_RUNS`; its adapters are the offered ones
    (`offered_capabilities`). Connections are visited in the order their
    runtime id first connected.
-2. **What is held.** A slot counts the runtime's active `leases` rows plus
+2. **What is held.** A slot counts the runtime's active `leases` rows, the
+   runs on their way to it (`env_switches` that are open), plus
    the `running` rows of its planning, breakout, canvas, design and
    supervisor `chat_turns` and its `node_turns`, counted afresh each pass.
 3. **Which job goes where.** The pass reads every queued run, node turn and
@@ -425,6 +426,62 @@ dispatch: two computers of different capacity, a design turn holding the
 only slot of the computer that runs its harness, runs granted oldest first
 past one the grant refuses and one whose harness no computer offers, a full
 computer skipped, and completions freeing slots.
+
+### Moving a run to another computer
+
+An agent that finds it is on the wrong computer asks for another one
+(`ap env switch --needs …`, the `switch_computer` tool). `domain/env_switch.rs`
+makes the other computer ready first and moves the run last, so until one
+transaction commits the run is untouched where it is. The switch is a row in
+`env_switches`, so a server restart picks it up where it was
+(`verification/switch` is the model).
+
+1. **Asked.** The needs replace what the agent asked for before and stand
+   beside what the ticket and the playbook state. When this computer has them
+   already, or no connected or offline computer does, the tool says so and
+   nothing starts. A run moves at most five times.
+2. **Prepared** (`preparing`). The best free computer is picked as dispatch
+   would (`dispatch::elsewhere`), and one of its slots is kept
+   (`expected_on`). Over the git transport it checks the branch out
+   (`workspace.exec`, `prepare`). This may take 15 minutes; the tool answers
+   `waiting` meanwhile and the agent can keep working.
+3. **Ready.** The run's own worker gets `run.handoff` and agrees, and the tool
+   tells the agent to end its turn. The worker stops a harness that has not
+   ended after 60 seconds.
+4. **Handed over.** The worker packs the commits since the base, a snapshot of
+   what is uncommitted (without generated and ignored files) and the harness's
+   session files, encrypts them, seals the key to every approved computer and
+   sends the package to `PUT /api/worker/handoffs/{id}`
+   (`apps/worker/src/handoff.rs`). The server keeps it in
+   `DATA_DIR/handoffs` for seven days and cannot open it.
+5. **Moved.** `workstream_grant::move_run` builds the new lease as a grant
+   does, and `lease_fence::move_lease` commits it: the old lease ends as
+   `moved`, the new one opens with the next epoch, and the run's needs change,
+   together. The old computer's token stops working in that instant.
+6. **Landed.** The lease's `handoff` tells the new computer where the package
+   is. It checks the digest, restores the commits, the uncommitted changes and
+   the session, and continues the conversation with a note on what moved and
+   what did not. Its `run.progress` with `landed` records that.
+
+A harness continues its own conversation where its adapter can carry the
+session (`export_session` and `import_session`: Claude Code, Codex, OpenCode).
+Any other starts a new session with the conversation so far in
+`.autopilot/moved-conversation.txt`.
+
+What goes wrong before step 5 rolls the switch back: the run carries on in the
+same session and the agent is told why. That covers a computer that goes away
+or restarts, a checkout that fails, a package over 256 MiB, and a deadline.
+What goes wrong after it is an ordinary interruption, and every later lease of
+the workstream carries the package until a computer that restored it finishes a
+run, so the work is never behind the branch. Only a computer that was approved
+when the run moved can open the package; the run waits for one.
+
+Two runs that moved for the same needs, working in the same folders, make the
+Project Lead propose a playbook `needs` rule for those folders
+(`domain/need_rule_proposals.rs`), once.
+
+`tests/env_switch.rs` drives two workers through a move, a refusal, a decline,
+a cancelled run, a server restart in the middle and the proposal.
 
 ### A workstream run's lifecycle
 
@@ -680,6 +737,7 @@ every race:
 | Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s); the insert is skipped while the run still has an `active` row, so a run holds one active lease at a time | `lease_fence::open_lease` |
 | Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | `lease_fence.rs` |
 | Complete | the same fence, also setting `completed`, before the pushed ref is read | `fence_lease_ending` |
+| Move | in one transaction, `update … set status = 'moved' where id matches and it is active and unexpired`, then insert the next epoch's row on the other computer; no row updated means the run stays | `lease_fence::move_lease` |
 | Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | `lease_fence.rs` |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it: `update … set status = 'expired' where id matches and it is active`, and only the caller whose update moved the row interrupts the run | `lease_fence.rs` |
 | Slots | count `active` rows per runtime | dispatch |

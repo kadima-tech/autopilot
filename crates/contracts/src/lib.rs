@@ -40,6 +40,7 @@ pub mod events;
 pub mod follow_ups;
 pub mod git_access;
 pub mod github_access;
+pub mod handoff;
 pub mod harness;
 pub mod harness_credentials;
 pub mod harness_settings;

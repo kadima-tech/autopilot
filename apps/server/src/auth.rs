@@ -142,6 +142,7 @@ pub fn is_public_route(method: &Method, uri: &str) -> bool {
         || pathname == "/api/mcp"
         || (pathname == "/api/mcp-oauth/callback" && method == Method::GET)
         || pathname.starts_with("/api/git/")
+        || pathname.starts_with("/api/worker/handoffs/")
         || (pathname == "/api/hooks/ci" && method == Method::POST)
 }
 

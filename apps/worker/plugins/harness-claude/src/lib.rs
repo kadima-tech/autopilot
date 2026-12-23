@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessInstance, HarnessModelCatalog, HarnessUsage};
 use autopilot_worker_kit::harness::definitions_from_json;
 use autopilot_worker_kit::models::ModelProbe;
+use autopilot_worker_kit::sessions::SessionFile;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, Env, WorkerHarness, WorkerPlugin};
 
 pub use approvals::{base_settings, claude_run_settings};
@@ -28,6 +29,14 @@ impl WorkerHarness for Claude {
 
     async fn run(&self, ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         adapter::run(ctx).await
+    }
+
+    async fn export_session(&self, ctx: &AdapterContext, session_id: &str) -> anyhow::Result<Vec<SessionFile>> {
+        adapter::export_session(ctx, session_id).await
+    }
+
+    async fn import_session(&self, ctx: &AdapterContext, session_id: &str, _from: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
+        adapter::import_session(ctx, session_id, files).await
     }
 
     fn config_env(&self, config_path: &Path) -> Env {

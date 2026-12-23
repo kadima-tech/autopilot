@@ -110,13 +110,14 @@ pub(super) const USAGE: &str = "  ap projects
   ap playbook show [--project ID]
   ap test | ap app run | ap app capture   [--project ID]
   ap device list [--needs \"macos,xcode>=16\"] [--json]
+  ap env switch --needs \"macos,xcode>=16\" [--why \"...\"]
   ap vault list [--project ID]
   ap vault read <path> [--repo ID] [--project ID] [--out FILE]
   ap status|pr open|image add … --run <runId>   (with a device or user token)
   ap mcp";
 
 pub(super) fn is_platform_verb(words: &[&str]) -> bool {
-    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["vault", ..] | ["mcp", ..])
+    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..] | ["mcp", ..])
 }
 
 struct Flags {
@@ -218,6 +219,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
     let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
         ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
         ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),
+        ["env", _] => (&words[2..], &["--needs", "--why"]),
         _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo", "--needs"]),
     };
     let flags = match flags(rest, known) {
@@ -272,6 +274,11 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         ["app", "run"] => return run_playbook(&platform, "run", &flags).await,
         ["app", "capture"] => return run_playbook(&platform, "capture", &flags).await,
         ["device", "list"] => called("list_devices", flags.get("--needs").map_or(json!({}), |needs| json!({ "needs": needs }))).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(device_lines(&value)) }),
+        ["env", "switch"] => {
+            let Some(needs) = flags.get("--needs") else { return ToolOutcome::usage("env switch needs --needs, such as --needs \"macos,xcode>=16\"") };
+            let arguments = json!({ "needs": needs, "why": flags.get("--why").unwrap_or_default() });
+            called("switch_computer", arguments).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(vec![super::json_text(&value, "message")]) })
+        }
         ["vault", "list"] => called("list_vault_files", with_project(json!({}), &flags)).await.map(|value| if flags.json { pretty(&value) } else { rows(&value, "files", &["path", "repoName", "updatedAt"]) }),
         ["vault", "read"] => return read_vault_file(&platform, &flags).await,
         _ => return ToolOutcome::usage("unknown command"),
@@ -442,6 +449,19 @@ mod tests {
         assert_eq!(outcome.stdout, ["Delegated as workstream ws_1 (run run_1)."]);
         let requests = server.join().unwrap();
         assert!(requests[0].contains(r#""needs":"macos,xcode>=16""#), "{}", requests[0]);
+    }
+
+    #[tokio::test]
+    async fn a_switch_says_what_is_needed_and_prints_what_to_do_next() {
+        let answer = json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": { "status": "ready", "message": "Mac Studio is ready. End your turn now." }, "isError": false } }).to_string();
+        let (url, server) = serving("", vec![answer]);
+        let words = ["env", "switch", "--needs", "macos,xcode>=16", "--why", "sign the build"].map(str::to_owned);
+        assert!(is_platform_verb(&["env", "switch"]));
+        let outcome = run(&words, Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(outcome.stdout, ["Mac Studio is ready. End your turn now."]);
+        let requests = server.join().unwrap();
+        assert!(requests[0].contains(r#""name":"switch_computer""#) && requests[0].contains(r#""needs":"macos,xcode>=16""#) && requests[0].contains("sign the build"), "{}", requests[0]);
+        assert_ne!(run(&words[..2], Some(platform_at(&url)), &mut std::io::empty()).await.code, 0);
     }
 
     #[tokio::test]

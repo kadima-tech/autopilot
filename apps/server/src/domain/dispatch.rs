@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use autopilot_contracts::computers::agents_per_computer;
-use autopilot_contracts::needs::{Condition, PreferredDevice};
+use autopilot_contracts::needs::{Condition, ConsideredDevice, Need, PreferredDevice};
 use autopilot_contracts::project_services::docker_readiness;
 use autopilot_contracts::stream::chat_hint;
 use autopilot_contracts::voice::VOICE_CHAT_ID;
@@ -11,6 +11,7 @@ use sqlx::{PgPool, Row};
 
 use crate::domain::design_agent::{self, DesignLeaseContext, DESIGN};
 use crate::domain::devices;
+use crate::domain::env_switch;
 use crate::domain::node_turns;
 use crate::domain::placement::{self, Computer, Fleet, Job, Placed, Stage, Unfit};
 use crate::domain::planning_turns;
@@ -29,15 +30,16 @@ const PLANNING: &str = "planning";
 /// The kinds of work a computer's free slots alternate between.
 pub const SOURCES: [&str; 5] = [WORKSTREAM, NODE, PLANNING, DESIGN, SUPERVISOR];
 
-const QUEUED_RUNS: &str = "select to_jsonb(x) from (
+const RUN_JOBS: &str = "select to_jsonb(x) from (
   select r.id, r.workstream_id, r.adapter, r.model, r.profile_id, r.mode, r.waiting, r.needs, w.project_id as ws_project_id, w.repo_id as ws_repo_id,
          w.required_runtime_id, w.unpushed_runtime_id, w.unpushed_refused, w.workspace_mode, w.repo_ready, extract(epoch from r.created_at)::float8 as queued_at
     from runs r
     join workstreams w on w.id = r.workstream_id
     join tasks t on t.id = r.task_id
-   where r.status in ('queued','recovering')
-     and not exists (select 1 from runs b where b.workstream_id = r.workstream_id and b.status in ('leased','running'))) x
-  order by (x.queued_at), x.id";
+   where ";
+
+const QUEUED: &str = "r.status in ('queued','recovering')
+     and not exists (select 1 from runs b where b.workstream_id = r.workstream_id and b.status in ('leased','running'))";
 
 const QUEUED_NODES: &str = "select id, adapter, agent, workstream_id, waiting, extract(epoch from created_at)::float8 as queued_at
    from node_turns n
@@ -75,6 +77,7 @@ async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
     .into_iter()
     .collect();
     let nodes: HashMap<String, i64> = node_turns::running_on(db, &ids).await?;
+    let expected: HashMap<String, i64> = env_switch::expected_on(db, &ids).await?;
     let turns: HashMap<String, i64> = running_per_runtime(db, &chat_surfaces()).await?.into_iter().collect();
     let deployment_default = std::env::var("AUTOPILOT_MAX_CONCURRENT_RUNS").ok().map(Value::String);
 
@@ -88,7 +91,7 @@ async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
             let held = |counts: &HashMap<String, i64>| counts.get(&runtime_id).copied().unwrap_or(0);
             Computer {
                 max: agents_per_computer(setting.map(Value::from).as_ref(), Some(&capabilities), deployment_default.as_ref()),
-                active: held(&leases) + held(&turns) + held(&nodes),
+                active: held(&leases) + held(&turns) + held(&nodes) + held(&expected),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
                 docker_problem: docker_readiness(&capabilities).err(),
@@ -147,9 +150,13 @@ fn job(kind: &'static str, id: String, chat: String, adapter: String, queued_at:
 }
 
 async fn queued_runs(db: &PgPool) -> Result<Vec<Job>> {
-    let rows: Vec<Value> = sqlx::query_scalar(QUEUED_RUNS).fetch_all(db).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("{RUN_JOBS} {QUEUED}) x order by (x.queued_at), x.id")).fetch_all(db).await?;
+    run_jobs(db, rows, |run| run).await
+}
+
+async fn run_jobs(db: &PgPool, rows: Vec<Value>, seen_as: impl Fn(QueuedRun) -> QueuedRun) -> Result<Vec<Job>> {
     let rows: Vec<Map<String, Value>> = rows.into_iter().filter_map(|row| row.as_object().cloned()).collect();
-    let runs: Vec<QueuedRun> = rows.iter().map(QueuedRun::of).collect();
+    let runs: Vec<QueuedRun> = rows.iter().map(|row| seen_as(QueuedRun::of(row))).collect();
     let mut named: Vec<String> = runs.iter().flat_map(QueuedRun::named).cloned().collect();
     named.sort();
     named.dedup();
@@ -203,6 +210,50 @@ async fn queued(hub: &WorkerHub) -> Result<Vec<Job>> {
 /// Whether ranking decides, or only records what it would have chosen while each free slot takes its job in turn.
 fn ranking_decides() -> bool {
     std::env::var("AUTOPILOT_PLACEMENT").is_ok_and(|mode| mode.trim() == "ranked")
+}
+
+/// Where a run that is already going could continue instead.
+pub struct Elsewhere {
+    pub fleet: Fleet,
+    pub job: Job,
+    /// Why each connected computer cannot take it over, in the fleet's order.
+    pub unfit: Vec<Option<Unfit>>,
+}
+
+impl Elsewhere {
+    /// The best computer with a free slot, and why it is the best.
+    pub fn best(&self) -> Option<(usize, String)> {
+        let free: Vec<usize> = (0..self.unfit.len()).filter(|ix| self.unfit[*ix].is_none() && self.fleet.computers[*ix].has_room()).collect();
+        (!free.is_empty()).then(|| self.fleet.best(&self.job, &free, None))
+    }
+
+    pub fn considered(&self, chosen: Option<usize>) -> Vec<ConsideredDevice> {
+        self.fleet.considered(&self.job, &self.unfit, chosen)
+    }
+}
+
+pub async fn elsewhere(hub: &WorkerHub, run_id: &str, needs: &[Need], from: &str) -> Result<Option<Elsewhere>> {
+    let db = hub.db();
+    let fleet = fleet(hub).await?;
+    let mut rows: Vec<Value> = sqlx::query_scalar(&format!("{RUN_JOBS} r.id = $1) x")).bind(run_id).fetch_all(db).await?;
+    for row in &mut rows {
+        row["needs"] = json!(needs);
+    }
+    let Some(job) = run_jobs(db, rows, QueuedRun::moving).await?.pop() else { return Ok(None) };
+    let mut unfit = Vec::with_capacity(fleet.computers.len());
+    for computer in &fleet.computers {
+        let old = || Unfit::new(Stage::Harness, "its worker is too old to take over a run", None);
+        let known = if computer.runtime_id == from {
+            Some(Unfit::new(Stage::Tied, "the run is on it now", None))
+        } else {
+            fleet.mismatch(&job, computer, &[]).or_else(|| (!computer.can(env_switch::CAPABILITY)).then(old))
+        };
+        unfit.push(match (known, &job.run) {
+            (None, Some(run)) => workstream_grant::refusal(hub, computer, run).await,
+            (known, _) => known,
+        });
+    }
+    Ok(Some(Elsewhere { fleet, job, unfit }))
 }
 
 struct Pass<'a> {

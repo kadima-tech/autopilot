@@ -12,8 +12,9 @@ use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::process::fits_command_line;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, setting, vault_credential, HarnessRun};
+use autopilot_worker_kit::sessions::{read_below, write_below, SessionFile};
 use autopilot_worker_kit::tools::agent_tool_env;
-use autopilot_worker_kit::{AdapterContext, AdapterResult};
+use autopilot_worker_kit::{AdapterContext, AdapterResult, Env};
 use autopilot_contracts::events::LineRange;
 use autopilot_worker_kit::tool_calls::{edit_from_hunks, edit_from_strings, worktree_path, PatchHunk, ToolCallRef, ToolCallResult, ToolCalls};
 use regex::Regex;
@@ -104,17 +105,8 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     args.extend(extra_args(ctx));
 
     let using_vault = vault_credential(ctx);
-    let ambient = ambient_config_dir();
-    let profile_source = ctx.profile_source().map(|source| config_dir(Path::new(source)));
-    let credential_source: PathBuf = match profile_source {
-        Some(source) if source.exists() => source,
-        _ => ambient,
-    };
     let run_files = session_home(ctx, "claude-run").await?;
-    let profile_env = match ctx.profile.as_ref() {
-        Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
-        None => Default::default(),
-    };
+    let profile_env = apply_profile(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
     let settings = if openshell_enabled(ctx) { base_settings() } else { claude_run_settings(ctx) };
     let settings_file = run_files.join("autopilot-settings.json");
@@ -133,23 +125,10 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
             args[at + 1] = prompt_file.display().to_string();
         }
     }
-    let config_home = match profile_env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from) {
-        Some(config_home) => {
-            let mut credentials = Vec::new();
-            if !using_vault {
-                credentials.push(Link::file(app_state_file(&credential_source)));
-                if ctx.profile_source().is_none() {
-                    credentials.push(Link::file(credential_source.join("settings.json")));
-                }
-            }
-            let linked = link_into(&config_home, &credentials).await?;
-            if !linked.is_empty() {
-                ctx.progress(format!("Claude credentials linked: {}", linked.join(", ")));
-            }
-            config_home
-        }
-        None => harness_home(ctx, "claude-home", &credential_source, SIGN_IN_FILES, using_vault).await?,
-    };
+    let Homes { config: config_home, sign_in: credential_source, linked } = homes(ctx, &profile_env).await?;
+    if !linked.is_empty() {
+        ctx.progress(format!("Claude credentials linked: {}", linked.join(", ")));
+    }
     if let Some(credential) = ctx.credential.as_ref() {
         ctx.progress(format!("Using the profile credential {}; no local Claude sign-in is read.", credential.env_var));
     }
@@ -192,6 +171,64 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Claude Code finished without file changes.").await
+}
+
+struct Homes {
+    config: PathBuf,
+    sign_in: PathBuf,
+    linked: Vec<String>,
+}
+
+async fn homes(ctx: &AdapterContext, profile_env: &Env) -> anyhow::Result<Homes> {
+    let using_vault = vault_credential(ctx);
+    let sign_in = match ctx.profile_source().map(|source| config_dir(Path::new(source))) {
+        Some(source) if source.exists() => source,
+        _ => ambient_config_dir(),
+    };
+    let Some(config) = profile_env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from) else {
+        let config = harness_home(ctx, "claude-home", &sign_in, SIGN_IN_FILES, using_vault).await?;
+        return Ok(Homes { config, sign_in, linked: Vec::new() });
+    };
+    let mut credentials = Vec::new();
+    if !using_vault {
+        credentials.push(Link::file(app_state_file(&sign_in)));
+        if ctx.profile_source().is_none() {
+            credentials.push(Link::file(sign_in.join("settings.json")));
+        }
+    }
+    let linked = link_into(&config, &credentials).await?;
+    Ok(Homes { config, sign_in, linked })
+}
+
+/// Claude Code cuts a longer folder name and adds a hash; it looks a session up in every folder, so the hash is not needed.
+const PROJECT_NAME_CHARS: usize = 200;
+
+async fn projects_dir(ctx: &AdapterContext) -> anyhow::Result<PathBuf> {
+    Ok(homes(ctx, &apply_profile(ctx).await?).await?.config.join("projects"))
+}
+
+fn transcript(session_id: &str) -> String {
+    format!("{session_id}.jsonl")
+}
+
+pub(crate) async fn export_session(ctx: &AdapterContext, session_id: &str) -> anyhow::Result<Vec<SessionFile>> {
+    let Ok(projects) = std::fs::read_dir(projects_dir(ctx).await?) else { return Ok(Vec::new()) };
+    let held = projects.flatten().map(|entry| entry.path()).filter_map(|dir| Some((std::fs::metadata(dir.join(transcript(session_id))).ok()?.modified().ok()?, dir)));
+    let Some((_, dir)) = held.max() else { return Ok(Vec::new()) };
+    let mut files = read_below(&dir, Path::new(&transcript(session_id)))?;
+    files.extend(read_below(&dir, Path::new(session_id))?);
+    Ok(files)
+}
+
+/// The transcript is kept as it is: Claude Code reads the folder from its own process, and thinking blocks are signed.
+pub(crate) async fn import_session(ctx: &AdapterContext, session_id: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
+    if !files.iter().any(|file| file.path == transcript(session_id)) {
+        return Ok(false);
+    }
+    let checkout = tokio::fs::canonicalize(&ctx.worktree).await?.display().to_string();
+    let name: String = checkout.chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' }).take(PROJECT_NAME_CHARS).collect();
+    write_below(&projects_dir(ctx).await?.join(name), files)?;
+    Ok(true)
 }
 
 static EXIT_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Exit code (\d+)").unwrap());
@@ -312,6 +349,31 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
             stream.last_error = message.map(|value| str_of(Some(value))).unwrap_or_else(|| "unknown error".into());
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use autopilot_worker_kit::testing::context_with_own_home;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_moved_conversation_is_found_under_the_new_checkout_with_its_folder() {
+        let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let [old, new] = [&there, &here].map(|dir| context_with_own_home(dir.path(), "claude", "CLAUDE_CONFIG_DIR"));
+        let left = projects_dir(&old).await.unwrap().join("-old-checkout");
+        std::fs::create_dir_all(left.join("s-1/subagents")).unwrap();
+        std::fs::write(left.join("s-1.jsonl"), "talk").unwrap();
+        std::fs::write(left.join("s-1/subagents/a.jsonl"), "aside").unwrap();
+        std::fs::write(left.join("s-2.jsonl"), "other").unwrap();
+
+        let files = export_session(&old, "s-1").await.unwrap();
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert!(import_session(&new, "s-1", &files).await.unwrap());
+        assert_eq!(export_session(&new, "s-1").await.unwrap(), files);
+        assert!(export_session(&new, "s-2").await.unwrap().is_empty());
+        assert!(!import_session(&new, "s-3", &files).await.unwrap(), "another conversation's files are not this one's");
     }
 }
 

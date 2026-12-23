@@ -1358,6 +1358,45 @@
         "requiredScopes": [
           "project:read"
         ]
+      },
+      {
+        "name": "switch_computer",
+        "title": "Move a run to another computer",
+        "description": "Move the run to a computer that has what the work needs. Its commits, uncommitted changes and conversation go along; ignored files, installed dependencies, build output and running servers do not. The run stays where it is until the other computer is ready, and if anything fails it carries on there. Answers `waiting` while the other computer is prepared (call it again with the same needs), `ready` when the run should end its turn, or `here` when this computer already fits.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            },
+            "needs": {
+              "type": "string",
+              "description": "What the computer must have, separated by commas, such as macos,xcode>=16 or docker. They are added to what the work already must have."
+            },
+            "why": {
+              "type": "string",
+              "description": "Why the work needs it, in one sentence. The user sees it."
+            }
+          },
+          "required": [
+            "needs"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
       }
     ],
     "scopes": [
@@ -11702,6 +11741,67 @@
       ],
       "description": "An intercepted command, as a tool approval carries it (`handling` is never `allow`)."
     },
+    "HandoffAnswer": {
+      "type": "object",
+      "properties": {
+        "moved": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null while the control plane is still moving the lease: ask again."
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the run did not move."
+        }
+      },
+      "required": [
+        "moved",
+        "reason"
+      ],
+      "description": "What came of handing a run over."
+    },
+    "HandoffDeclined": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "description": "The run stays on the computer it is on, because its work could not be packed."
+    },
+    "HandoffRecipient": {
+      "type": "object",
+      "properties": {
+        "runtimeId": {
+          "type": "string"
+        },
+        "publicKey": {
+          "type": "string",
+          "description": "Canonical `x25519:` public key."
+        }
+      },
+      "required": [
+        "runtimeId",
+        "publicKey"
+      ],
+      "description": "A computer that may open a run's package."
+    },
     "HarnessAllowanceKind": {
       "type": "string",
       "enum": [
@@ -15293,6 +15393,14 @@
           "type": "string",
           "description": "The playbook's command that installs dependencies in a fresh checkout; without it the worker works one out from the lockfile."
         },
+        "handoff": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/LeaseHandoff"
+            }
+          ],
+          "description": "Work that moved with this workstream and that this computer does not have yet; the worker restores it before the turn."
+        },
         "workspace": {
           "$ref": "#/components/schemas/LeaseWorkspace"
         }
@@ -15742,6 +15850,55 @@
         "forge"
       ],
       "description": "Where a workstream's branch lives for a `git` transport lease."
+    },
+    "LeaseHandoff": {
+      "type": "object",
+      "properties": {
+        "switchId": {
+          "type": "string"
+        },
+        "packageUrl": {
+          "type": "string"
+        },
+        "key": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/SealedBoxEnvelope"
+            }
+          ],
+          "description": "The package's key, sealed to this computer."
+        },
+        "sha256": {
+          "type": "string",
+          "description": "Hex SHA-256 of the encrypted package."
+        },
+        "from": {
+          "type": "string",
+          "description": "The name of the computer it comes from."
+        },
+        "needs": {
+          "type": "string",
+          "description": "What the agent asked for, in words."
+        },
+        "why": {
+          "type": "string"
+        },
+        "history": {
+          "type": "string",
+          "description": "The conversation as the control plane has it, for a harness that cannot continue the original."
+        }
+      },
+      "required": [
+        "switchId",
+        "packageUrl",
+        "key",
+        "sha256",
+        "from",
+        "needs",
+        "why",
+        "history"
+      ],
+      "description": "The work of a run that moved here, or that no computer has finished since it moved."
     },
     "LeaseHeartbeat": {
       "type": "object",
@@ -27556,6 +27713,52 @@
         "error"
       ]
     },
+    "RunHandoff": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "leaseId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "switchId": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string",
+          "description": "The name of the computer the run moves to."
+        },
+        "packageUrl": {
+          "type": "string",
+          "description": "Where the package is sent, with the run's own token."
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/HandoffRecipient"
+          }
+        },
+        "graceMs": {
+          "type": "integer",
+          "description": "How long the harness may take to end its turn before it is stopped."
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "runId",
+        "switchId",
+        "to",
+        "packageUrl",
+        "recipients",
+        "graceMs"
+      ],
+      "description": "Asks the computer that holds a run to stop its harness and pack the work for another computer; answered by `workspace.exec.result` once it agrees. The run's lease does not change until the control plane has the package."
+    },
     "RunInterrupted": {
       "type": "object",
       "properties": {
@@ -27727,6 +27930,10 @@
         },
         "total": {
           "type": "number"
+        },
+        "landed": {
+          "type": "string",
+          "description": "The computer switch whose work the worker has restored."
         }
       },
       "required": [
@@ -30778,7 +30985,8 @@
       "type": "string",
       "enum": [
         "pushed",
-        "discarded"
+        "discarded",
+        "moved"
       ]
     },
     "UnpushedRefused": {
@@ -32863,6 +33071,10 @@
           "type": "boolean",
           "description": "Writes an approved credential into a run's checkout (`credential.file.write`); an older worker must not be sent one."
         },
+        "envSwitch": {
+          "type": "boolean",
+          "description": "Hands a run over to another computer and takes one over (`run.handoff`, a lease's `handoff`); an older worker must not be sent one."
+        },
         "desktop": {
           "type": "boolean",
           "description": "Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one."
@@ -33122,7 +33334,7 @@
               "type": "null"
             }
           ],
-          "description": "The branch tip the control plane recorded; the prepared checkout must hold exactly this commit, or nothing runs."
+          "description": "The branch tip the control plane recorded; the prepared checkout must hold exactly this commit, or nothing runs. Not checked for the `prepare` action, which runs nothing."
         },
         "git": {
           "anyOf": [

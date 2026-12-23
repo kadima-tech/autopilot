@@ -73,6 +73,8 @@ when it comes free, and the run that only the Mac can take waits for ever.
   counts again when a computer that meets it connects or has a free slot.
 - **Which device among several that fit** is left open: the model allows any,
   so it holds whether ranking decides (`AUTOPILOT_PLACEMENT=ranked`) or not.
+- **A run that is moving to a device** ([`../switch`](../switch/README.md))
+  holds a slot there from the moment it is picked. Here that is a placed job.
 - **Left out:** leases, crashes and disconnects ([`../leases`](../leases/README.md)),
   computers that go offline, accounts, and workstreams tied to one computer
   (a need only that computer meets).

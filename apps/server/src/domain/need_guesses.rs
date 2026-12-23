@@ -105,6 +105,18 @@ pub fn touched(paths: &[String]) -> Vec<String> {
     paths.iter().filter_map(|path| folder_of(path, FOLDER_DEPTH)).collect::<BTreeSet<_>>().into_iter().take(MAX_TOUCHED).collect()
 }
 
+/// The innermost folder that holds all of both runs' changes, or else a folder both changed. A folder that only groups
+/// others, such as `apps`, is no part of its own.
+pub fn shared_part(one: &[String], other: &[String]) -> Option<String> {
+    let all: Vec<Vec<&str>> = one.iter().chain(other).map(|folder| folder.split('/').collect()).collect();
+    let first = all.first().filter(|_| !one.is_empty() && !other.is_empty())?;
+    let common = (0..first.len()).take_while(|at| all.iter().all(|folder| folder.get(*at) == first.get(*at))).count();
+    if first[..common].last().is_some_and(|name| !MANIFEST.plain_folders.contains(*name)) {
+        return Some(first[..common].join("/"));
+    }
+    one.iter().find(|folder| other.contains(folder)).cloned()
+}
+
 /// A part of the repository the ticket is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Part {
@@ -284,6 +296,16 @@ mod tests {
 
     fn paths(list: &[&str]) -> Vec<String> {
         list.iter().map(|path| (*path).to_owned()).collect()
+    }
+
+    #[test]
+    fn two_runs_share_the_innermost_folder_around_their_changes() {
+        let shared = |one: &[&str], other: &[&str]| shared_part(&paths(one), &paths(other));
+        assert_eq!(shared(&["apps/ios/Shop", "apps/ios/Tests"], &["apps/ios/Shop"]).as_deref(), Some("apps/ios"));
+        assert_eq!(shared(&["apps/ios/Shop", "docs"], &["apps/ios/Shop"]).as_deref(), Some("apps/ios/Shop"));
+        assert_eq!(shared(&["apps/ios"], &["services/api"]), None);
+        assert_eq!(shared(&["apps/ios"], &["apps/web"]), None);
+        assert_eq!(shared(&[], &["apps/ios"]), None);
     }
 
     fn monorepo() -> Layout {

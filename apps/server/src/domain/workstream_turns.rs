@@ -41,6 +41,9 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
         }
     }
     if kind == "run.progress" {
+        if let Some(switch_id) = reported_payload.get("landed").and_then(Value::as_str) {
+            crate::domain::env_switch::landed(db, lease, switch_id).await?;
+        }
         if let Some(reports) = mcp_reports_from(&reported_payload) {
             let project: Option<Option<String>> =
                 sqlx::query_scalar("select project_id from workstreams where id = $1").bind(&lease.workstream_id).fetch_optional(db).await?;
