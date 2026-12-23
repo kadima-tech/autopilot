@@ -476,11 +476,12 @@ pub async fn claimed(db: &PgPool, switch_id: &str) -> sqlx::Result<Vec<String>> 
     sqlx::query_scalar("select d.name from device_holds h join attached_devices d on d.id = h.device_id where h.switch_id = $1 and h.state = 'claimed' order by d.name").bind(switch_id).fetch_all(db).await
 }
 
+/// Every hold on a computer's phones, also on one that is away for a moment: a hold left out is over.
 async fn orders(tx: &mut PgConnection, runtime_id: &str) -> sqlx::Result<PhonesHolds> {
     let rows = sqlx::query(
         "select h.id, d.platform, d.hardware_id, h.lease_id, h.state = 'held' as open, h.installed
            from device_holds h join attached_devices d on d.id = h.device_id
-          where d.parent_id = $1 and d.state <> 'absent' and h.state <> 'claimed' order by h.id",
+          where d.parent_id = $1 and h.state <> 'claimed' order by h.id",
     )
     .bind(runtime_id)
     .fetch_all(tx)

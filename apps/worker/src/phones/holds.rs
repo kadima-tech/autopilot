@@ -202,14 +202,17 @@ impl Phones {
     pub async fn follow_orders(self: &Arc<Self>) {
         let _turn = self.holds.turn.lock().await;
         let Some(orders) = lock(&self.holds.orders).take() else { return };
-        let over: Vec<String> = lock(&self.holds.accesses)
+        let over: Vec<(String, bool)> = lock(&self.holds.accesses)
             .iter()
-            .filter(|(id, access)| !orders.iter().any(|order| &order.hold_id == *id) && (access.state == AccessState::Cleaned || self.address(access.platform, &access.hardware_id).is_some()))
-            .map(|(id, _)| id.clone())
+            .filter(|(id, _)| !orders.iter().any(|order| &order.hold_id == *id))
+            .map(|(id, access)| (id.clone(), access.state == AccessState::Cleaned || self.address(access.platform, &access.hardware_id).is_some()))
             .collect();
-        for hold_id in over {
+        for (hold_id, done) in over {
             lock(&self.holds.accesses).remove(&hold_id);
-            let _ = tokio::fs::remove_file(self.holds.file(&hold_id)).await;
+            // A phone that went to another computer may come back with what the run installed here.
+            if done {
+                let _ = tokio::fs::remove_file(self.holds.file(&hold_id)).await;
+            }
         }
         for order in orders {
             let Some(address) = self.address(order.platform, &order.hardware_id) else { continue };
@@ -420,7 +423,9 @@ impl Watching for Keeper {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Connected;
     use super::*;
+    use autopilot_contracts::phones::PhoneReport;
 
     #[test]
     fn what_a_run_installs_is_told_from_what_was_there() {
@@ -462,5 +467,34 @@ mod tests {
         restarted.enter_closed(&order(false)).await;
         let report = restarted.holds.report(PhonePlatform::Android, "SERIAL1").unwrap();
         assert_eq!((report.state, report.installed), (AccessState::Closed, vec!["com.new".to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn a_run_reaches_its_phone_again_when_the_cable_is_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let phones = Arc::new(Phones::new(dir.path().into()));
+        let report = PhoneReport { hardware_id: "SERIAL1".into(), platform: PhonePlatform::Android, physical: true, name: None, attention: None, facts: Vec::new(), access: None };
+        let there = || vec![Connected { address: "SERIAL1".into(), report: report.clone() }];
+        let told = |orders: Vec<PhoneOrder>| {
+            phones.take_orders(orders);
+            phones.follow_orders()
+        };
+        phones.see(&phones.android, there());
+        phones.enter(&order(true), Ledger::default(), AccessState::Open);
+        phones.holds.write("hold_1").await;
+
+        phones.see(&phones.android, Vec::new());
+        told(vec![order(true)]).await;
+        assert!(phones.opened("hold_1").is_none());
+        phones.see(&phones.android, there());
+        told(vec![order(true)]).await;
+        assert!(phones.opened("hold_1").is_some());
+
+        phones.see(&phones.android, Vec::new());
+        told(Vec::new()).await;
+        assert!(phones.holds.file("hold_1").exists(), "it is on another computer, with this run's apps");
+        phones.see(&phones.android, there());
+        told(vec![order(true)]).await;
+        assert!(phones.opened("hold_1").is_some());
     }
 }

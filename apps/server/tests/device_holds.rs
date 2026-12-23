@@ -154,6 +154,9 @@ async fn a_run_loses_a_phone_that_stays_away_or_that_it_does_not_use_while_anoth
 
     bench.mac.send(json!({ "type": "phones.report", "phones": [] })).await;
     bench.has("device_holds where state = 'held' and absent_since is not null").await;
+    bench.mac.received.clear();
+    let kept = bench.order(true).await;
+    assert_eq!(kept["holdId"], order["holdId"], "a phone that is away for a moment stays open for its run");
     execute(&bench.db, "update device_holds set absent_since = now() - interval '4 minutes', rebooting = true").await;
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     bench.has("device_holds where state = 'held'").await;
