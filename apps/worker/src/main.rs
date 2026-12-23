@@ -14,6 +14,7 @@ mod instance_lock;
 mod instances;
 mod lease;
 mod logfile;
+mod private_file;
 mod profile_usage;
 mod project_files;
 mod registry;
@@ -260,6 +261,7 @@ async fn serve() -> i32 {
             reporting.send(value);
         }
     });
+    desktop::restore(&shared.config.data_dir);
     let sweeping = shared.clone();
     tokio::spawn(async move {
         for name in desktop::sweep().await {

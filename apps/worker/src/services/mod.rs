@@ -95,7 +95,7 @@ impl Services {
     fn with_stored<T>(&self, change: impl FnOnce(&mut Stored) -> T) -> T {
         let mut stored = self.stored.lock().unwrap_or_else(|p| p.into_inner());
         let result = change(&mut stored);
-        if let Err(error) = write_private(&self.state_file, &serde_json::to_vec_pretty(&*stored).unwrap_or_default()) {
+        if let Err(error) = crate::private_file::write(&self.state_file, &serde_json::to_vec_pretty(&*stored).unwrap_or_default()) {
             eprintln!("[worker] could not save the services' state in {}: {error}", self.state_file.display());
         }
         result
@@ -140,23 +140,6 @@ fn state_rank(state: ServiceState) -> u8 {
         ServiceState::Stopped => 1,
         ServiceState::Unused => 0,
     }
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let partial = path.with_extension("json.partial");
-    {
-        use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&partial)?;
-        file.write_all(bytes)?;
-    }
-    std::fs::rename(partial, path)
 }
 
 pub fn compose_file(worktree: &Path) -> Option<(&'static str, String)> {
@@ -499,19 +482,6 @@ mod tests {
         assert!(text.contains("DATABASE_URL") && !text.contains("secretpw"));
         let failed = note("compose.yaml", &[], &["- `db`: Docker is not running".into()], "Mac");
         assert!(failed.contains("never resolves") && failed.contains("do not fall back"));
-    }
-
-    #[test]
-    fn the_secrets_file_is_private() {
-        let dir = std::env::temp_dir().join(format!("autopilot-services-test-{}", std::process::id()));
-        let path = dir.join("services.json");
-        write_private(&path, b"{}").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
