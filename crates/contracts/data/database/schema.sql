@@ -920,8 +920,25 @@ create table if not exists tool_approval_rules (
   primary key (project_id, rule)
 );
 
+-- A machine that offers devices. Each worker's machine is one, and offers
+-- itself as a device: its runtimes row.
+create table if not exists hosts (
+  id          text primary key,
+  name        text not null,
+  machine_id  text,
+  -- What it can make devices with, as last checked: [{driver, ready, problem}].
+  drivers     jsonb not null default '[]'::jsonb,
+  last_seen   timestamptz,
+  created_at  timestamptz not null default now()
+);
+
+-- A device: where a harness runs. Its id is what leases, tokens and approval name.
 create table if not exists runtimes (
   id                text primary key,
+  -- The machine that offers it; null until its worker has connected once.
+  host_id           text references hosts(id),
+  -- physical | container | vm | microvm
+  kind              text not null default 'physical',
   name              text not null,
   host              text,
   os                text,
@@ -946,6 +963,18 @@ create table if not exists runtimes (
   max_concurrent    integer,
   last_seen         timestamptz,
   created_at        timestamptz not null default now()
+);
+
+-- What a device has. device_id is a runtimes id; it is no foreign key, so a
+-- device that is attached to another one can keep its facts here too.
+create table if not exists device_facts (
+  device_id   text not null,
+  key         text not null,
+  -- probed (measured on the device) | declared (a person says so) | template
+  source      text not null,
+  value       text not null,
+  checked_at  timestamptz not null default now(),
+  primary key (device_id, key, source)
 );
 
 -- A lease is the only thing that authorises a worker to write for a run.

@@ -3,7 +3,7 @@ use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_kit::screen::{self, section_head, ScreenEvent};
-use autopilot_shared::api::{command_outcome, AccountView, ApiClient, ApiError, ApiResult, Harness, Runtime};
+use autopilot_shared::api::{command_outcome, AccountView, ApiClient, ApiError, ApiResult, DeviceView, Harness, Runtime};
 use autopilot_shared::broker::{
     broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
 };
@@ -20,7 +20,7 @@ use autopilot_shared::harness_credentials::{
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, computer_unavailable_heading, computer_work_line, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
+    computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, typed_fact, DECLARE_FACT_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -31,7 +31,7 @@ use autopilot_shared::runtime_identity::RuntimeApprovalState;
 use autopilot_shared::vault_store::{self, VaultState};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
-    hint_text, mono, Banner, Button, Dialog, DotTone, EmptyNote, Field, Panel, Select, StatusDot, Tag,
+    hint_text, mono, Banner, Button, Dialog, DotTone, EmptyNote, Field, InputEvent, Panel, Select, StatusDot, Tag,
     TextInput,
 };
 use gpui::{
@@ -43,6 +43,9 @@ use zeroize::Zeroize;
 pub struct SettingsScreen {
     client: ApiClient,
     runtimes: Vec<Runtime>,
+    devices: Vec<DeviceView>,
+    fact_input: Entity<TextInput>,
+    declaring: Option<String>,
     harnesses: Vec<Harness>,
     loading: bool,
     error: Option<String>,
@@ -144,7 +147,14 @@ impl SettingsScreen {
         let broker_account_input = cx.new(|cx| TextInput::new("The vendor account id", cx));
         let broker_plan_input = cx.new(|cx| TextInput::new("plus, pro, business…", cx));
         let broker_token_input = cx.new(|cx| TextInput::new("Paste the refresh token", cx).secret());
+        let fact_input = cx.new(|cx| TextInput::new("access.gcloud=my-project", cx));
         let inputs = vec![
+            cx.subscribe(&fact_input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Submit { .. }) {
+                    this.declare_fact(cx);
+                }
+            }),
+            cx.observe(&fact_input, |_, _, cx| cx.notify()),
             cx.observe(&credential_input, |_, _, cx| cx.notify()),
             cx.observe(&recovery_input, |_, _, cx| cx.notify()),
             cx.observe(&broker_name_input, |_, _, cx| cx.notify()),
@@ -177,6 +187,9 @@ impl SettingsScreen {
             _voice_events: voice_events,
             client,
             runtimes,
+            devices: Vec::new(),
+            fact_input,
+            declaring: None,
             harnesses,
             loading: false,
             error: None,
@@ -265,12 +278,13 @@ impl SettingsScreen {
         screen::fetch(
             &self.client,
             cx,
-            |client| client.runtimes(),
+            |client| Ok((client.runtimes()?, client.devices().unwrap_or_default())),
             |this, result, cx| {
                 this.loading = false;
                 match result {
-                    Ok(runtimes) => {
+                    Ok((runtimes, devices)) => {
                         this.runtimes = runtimes;
+                        this.devices = devices;
                         this.error = None;
                     }
                     Err(error) => this.error = Some(error.panel_message("runtimes")),
@@ -2135,6 +2149,102 @@ impl SettingsScreen {
         );
     }
 
+    fn change_facts(&mut self, change: impl FnOnce(ApiClient) -> ApiResult<()> + Send + 'static, cx: &mut Context<Self>) {
+        self.error = None;
+        screen::fetch(&self.client, cx, change, |this, result, cx| {
+            match result {
+                Ok(()) => {
+                    this.declaring = None;
+                    this.fact_input.update(cx, |input, cx| input.clear(cx));
+                    this.refresh(cx);
+                }
+                Err(error) => this.error = Some(error.message()),
+            }
+            cx.notify();
+        });
+    }
+
+    fn declare_fact(&mut self, cx: &mut Context<Self>) {
+        let Some(device_id) = self.declaring.clone() else { return };
+        let (key, value) = typed_fact(self.fact_input.read(cx).text());
+        if !key.is_empty() {
+            self.change_facts(move |client| client.declare_fact(&device_id, &key, value.as_deref()), cx);
+        }
+    }
+
+    fn open_declare(&mut self, device_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.declaring = Some(device_id);
+        self.fact_input.update(cx, |input, cx| input.clear(cx));
+        window.focus(&self.fact_input.focus_handle(cx));
+        cx.notify();
+    }
+
+    fn device_facts(&self, device: &DeviceView, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let id = device.id.clone();
+        let label = |text: &'static str| div().text_size(text::small()).text_color(color(base.faint)).child(text);
+        let row = || div().flex().flex_wrap().items_center().gap(px(6.));
+        let declare = if self.declaring.as_deref() == Some(id.as_str()) {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().w(px(260.)).child(self.fact_input.clone()))
+                        .child(
+                            Button::new(SharedString::from(format!("fact-add-{id}")), "Add")
+                                .primary()
+                                .disabled(self.fact_input.read(cx).text().trim().is_empty())
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.declare_fact(cx))),
+                        )
+                        .child(Button::new(SharedString::from(format!("fact-cancel-{id}")), "Cancel").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.declaring = None;
+                                cx.notify();
+                            },
+                        ))),
+                )
+                .child(hint_text(DECLARE_FACT_HINT))
+                .into_any_element()
+        } else {
+            let target = id.clone();
+            Button::new(SharedString::from(format!("fact-declare-{id}")), "Declare…")
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.open_declare(target.clone(), window, cx)))
+                .into_any_element()
+        };
+        let declared = declared_facts(device);
+        let measured = measured_facts(device);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(label("Measured on this computer"))
+            .child(if measured.is_empty() {
+                label("Nothing yet: it is measured when its worker connects.").into_any_element()
+            } else {
+                row().children(measured.into_iter().map(Tag::new)).into_any_element()
+            })
+            .child(label("Declared by you"))
+            .child(
+                row()
+                    .children(declared.into_iter().map(|(key, shown)| {
+                        let device_id = id.clone();
+                        Button::new(SharedString::from(format!("fact-remove-{id}-{key}")), format!("{shown} ×")).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                let (device_id, key) = (device_id.clone(), key.clone());
+                                this.change_facts(move |client| client.retract_fact(&device_id, &key), cx)
+                            },
+                        ))
+                    }))
+                    .child(declare),
+            )
+            .into_any_element()
+    }
+
     fn computer_worker(&self, computer: &ComputerView) -> Option<&Runtime> {
         self.runtimes
             .iter()
@@ -2411,6 +2521,8 @@ impl SettingsScreen {
             );
         }
         if expanded {
+            let devices = self.devices.iter().filter(|device| computer.keys.iter().any(|key| key.id == device.id));
+            card = card.children(devices.map(|device| self.device_facts(device, cx)).collect::<Vec<_>>());
             card = card.child(
                 div()
                     .flex()

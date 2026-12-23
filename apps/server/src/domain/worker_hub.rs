@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
+use autopilot_contracts::devices::{device_report, known_desktop_kinds, HostDriver};
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
 use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_NOTIFY_CHANNEL};
@@ -17,7 +18,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use crate::auth::{worker_authorized, AuthConfig};
 use crate::domain::credential_broker::{self, broker_usage_profiles};
 use crate::domain::design_agent;
-use crate::domain::{dispatch, node_turns};
+use crate::domain::{devices, dispatch, node_turns};
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
 use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
@@ -300,9 +301,12 @@ pub struct DesktopRequest<'a> {
     pub timeout_ms: u64,
 }
 
-fn advertised_desktop_kinds(capabilities: Option<&Value>) -> Vec<String> {
+fn advertised_desktop_kinds(capabilities: Option<&Value>, drivers: &[HostDriver]) -> Vec<String> {
     if capabilities.and_then(|caps| caps.get("desktop")) != Some(&Value::Bool(true)) {
         return Vec::new();
+    }
+    if !drivers.is_empty() {
+        return known_desktop_kinds(drivers).into_iter().map(|kind| kind.as_str().to_string()).collect();
     }
     match capabilities.and_then(|caps| caps.get("desktopKinds")).and_then(Value::as_array) {
         None => vec!["macos".into()],
@@ -1054,6 +1058,10 @@ impl WorkerHub {
         .bind(machine_id)
         .execute(&self.db)
         .await?;
+        let report = device_report(message);
+        if let Err(err) = devices::record_report(&self.db, id, &report).await {
+            eprintln!("[server] could not record what runtime {id} has: {err}");
+        }
 
         let advertised = message.get("capabilities");
         let heartbeat_ms = {
@@ -1072,7 +1080,7 @@ impl WorkerHub {
                     approved: identity.approved,
                     incarnation: incoming.or(kept),
                     since,
-                    desktop_kinds: advertised_desktop_kinds(advertised),
+                    desktop_kinds: advertised_desktop_kinds(advertised, &report.drivers),
                     mode,
                     transports: advertised_transports(advertised),
                     forge_workspace: flag("forgeWorkspace"),

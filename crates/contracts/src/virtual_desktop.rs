@@ -41,6 +41,15 @@ impl DesktopKind {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 
+    /// The host driver that starts it.
+    pub fn driver(self) -> &'static str {
+        match self {
+            DesktopKind::Container => "docker",
+            DesktopKind::MicroVm => "apple-container",
+            DesktopKind::MacOs => "tart",
+        }
+    }
+
     pub fn is_linux(self) -> bool {
         self != DesktopKind::MacOs
     }

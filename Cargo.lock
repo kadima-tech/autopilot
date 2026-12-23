@@ -1005,6 +1005,7 @@ dependencies = [
  "autopilot-contracts",
  "autopilot-platform",
  "base64 0.22.1",
+ "futures",
  "getrandom 0.2.17",
  "image",
  "indexmap",

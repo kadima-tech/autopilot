@@ -77,7 +77,7 @@ pub struct WorkerCapabilities {
     /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
     #[contract(optional)]
     pub desktop: Option<bool>,
-    /// The kinds of virtual desktop it can start; absent with `desktop` means only `macos`.
+    /// The kinds of virtual desktop this computer can start now; absent with `desktop` means only `macos`.
     #[contract(optional)]
     pub desktop_kinds: Option<Vec<String>>,
     /// Docker on this computer: whether it is installed, runs and publishes a loopback port a run can reach. Project services need it.
@@ -115,6 +115,12 @@ pub struct WorkerHello {
     /// Lease ids this process is actually executing; exact where `active_runs` is not, since an old turn can run beside a newer lease.
     #[contract(optional)]
     pub active_leases: Option<Vec<String>>,
+    /// What the probe manifest found on this computer; absent for a worker that does not probe.
+    #[contract(optional)]
+    pub facts: Option<Vec<crate::devices::DeviceFact>>,
+    /// What this host can make devices with, and why not where it cannot.
+    #[contract(optional)]
+    pub drivers: Option<Vec<crate::devices::HostDriver>>,
     pub capabilities: WorkerCapabilities,
 }
 

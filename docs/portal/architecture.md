@@ -86,6 +86,7 @@ step:
 | --- | --- |
 | What happened (messages, runs, approvals, results) | The `events` table, append-only. Workstream views are rebuilt from it. |
 | Current rows (projects, tickets, runs, leases, accounts) | The database the Rust server owns, which applies the schema at start (`db::apply_schema`). |
+| What each computer has | `hosts` and `device_facts`: measured by the worker at each hello, or declared by a person ([The worker hub](../server.md#the-worker-hub)). |
 | Repositories and worktrees | The control plane's `DATA_DIR` (mirrors), and each worker's encrypted workspace. |
 | Which plugins are installed and how the app is laid out | The control plane (`plugins` and `workspace_layouts` tables), so every client opens with the same setup. |
 | A window's selection, open tab, scroll | The native app's local state file. Never domain data. |

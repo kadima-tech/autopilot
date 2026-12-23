@@ -13,7 +13,7 @@ use crate::domain::harness_credentials::vault_envelope_for_runtime;
 use crate::domain::mcp_access::{self, Holder, McpClient, McpRefusal};
 use crate::domain::planning_actions::Planning;
 use crate::domain::workstream_lifecycle::{request_change, ChangeRequestInput};
-use crate::domain::{project_playbook, project_vault, routing, tasks};
+use crate::domain::{devices, project_playbook, project_vault, routing, tasks};
 
 fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
@@ -67,6 +67,10 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
             Ok(json!({ "projectId": project, "files": files }))
         }
         "read_vault_file" => read_vault_file(p, client, input).await,
+        "list_devices" => {
+            mcp_access::require_any_project(db, client, "project:read").await?;
+            Ok(json!({ "devices": devices::approved(db).await? }))
+        }
         _ => bail!(McpRefusal("Unknown tool.".into())),
     }
 }

@@ -4,6 +4,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use autopilot_contracts::devices::{fact_text, DeviceView, FactSource};
 use autopilot_contracts::harness_credentials::{open_sealed_vault_key, CredentialCiphertext, SealedBoxEnvelope};
 use autopilot_contracts::project_vault::{decrypt_project_vault_file, ProjectVaultFileRef};
 use base64::Engine;
@@ -106,13 +107,14 @@ pub(super) const USAGE: &str = "  ap projects
   ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--repo ID] [--project ID]
   ap playbook show [--project ID]
   ap test | ap app run | ap app capture   [--project ID]
+  ap device list [--json]
   ap vault list [--project ID]
   ap vault read <path> [--repo ID] [--project ID] [--out FILE]
   ap status|pr open|image add … --run <runId>   (with a device or user token)
   ap mcp";
 
 pub(super) fn is_platform_verb(words: &[&str]) -> bool {
-    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["vault", ..] | ["mcp", ..])
+    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["vault", ..] | ["mcp", ..])
 }
 
 struct Flags {
@@ -168,6 +170,35 @@ fn rows(value: &Value, key: &str, columns: &[&str]) -> ToolOutcome {
     ToolOutcome::print(lines)
 }
 
+fn device_lines(answer: &Value) -> Vec<String> {
+    let devices: Vec<DeviceView> = answer["devices"].as_array().into_iter().flatten().filter_map(|device| serde_json::from_value(device.clone()).ok()).collect();
+    if devices.is_empty() {
+        return vec!["No approved computer yet.".to_owned()];
+    }
+    devices.iter().flat_map(device_text).collect()
+}
+
+fn device_text(device: &DeviceView) -> Vec<String> {
+    let state = if device.online { "online" } else { "offline" };
+    let mut lines = vec![format!("{}  {}  {}  {state}", device.id, device.name, device.kind.as_str())];
+    let from = |declared: bool| {
+        let facts = device.facts.iter().filter(|fact| (fact.source == FactSource::Declared) == declared);
+        facts.map(|fact| fact_text(&fact.key, &fact.value)).collect::<Vec<_>>().join("  ")
+    };
+    for (label, facts) in [("has", from(false)), ("declared", from(true))] {
+        if !facts.is_empty() {
+            lines.push(format!("  {label}: {facts}"));
+        }
+    }
+    for driver in device.host.iter().flat_map(|host| &host.drivers) {
+        lines.push(match &driver.problem {
+            Some(problem) => format!("  cannot use {}: {problem}", driver.driver),
+            None => format!("  can start desktops with {}", driver.driver),
+        });
+    }
+    lines
+}
+
 pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let Some(platform) = platform else {
         return ToolOutcome::usage(&format!(
@@ -177,7 +208,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
     let verb: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
     let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
         ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
-        ["playbook", "show"] | ["app", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out"]),
+        ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out"]),
         _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo"]),
     };
     let flags = match flags(rest, known) {
@@ -229,6 +260,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         ["test", ..] => return run_playbook(&platform, "test", &flags).await,
         ["app", "run"] => return run_playbook(&platform, "run", &flags).await,
         ["app", "capture"] => return run_playbook(&platform, "capture", &flags).await,
+        ["device", "list"] => called("list_devices", json!({})).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(device_lines(&value)) }),
         ["vault", "list"] => called("list_vault_files", with_project(json!({}), &flags)).await.map(|value| if flags.json { pretty(&value) } else { rows(&value, "files", &["path", "repoName", "updatedAt"]) }),
         ["vault", "read"] => return read_vault_file(&platform, &flags).await,
         _ => return ToolOutcome::usage("unknown command"),
@@ -388,6 +420,33 @@ mod tests {
         assert!(requests[0].contains("POST /api/mcp"), "{}", requests[0]);
         assert!(requests[0].to_lowercase().contains("authorization: bearer apdev_test"), "{}", requests[0]);
         assert!(requests[1].contains(r#""name":"list_tickets""#), "{}", requests[1]);
+    }
+
+    #[tokio::test]
+    async fn devices_are_listed_with_what_was_measured_apart_from_what_was_declared() {
+        let fact = |key: &str, value: &str, source: &str| json!({ "key": key, "value": value, "source": source, "checkedAt": "2026-12-23T00:00:00.000Z" });
+        let device = json!({
+            "id": "rt_studio", "name": "Mac Studio", "kind": "physical", "online": true, "lastSeen": null, "approvalState": "approved",
+            "host": { "id": "host_rt_studio", "name": "Mac Studio", "drivers": [
+                { "driver": "docker", "ready": true, "problem": null }, { "driver": "tart", "ready": false, "problem": "Tart is not installed" }] },
+            "facts": [fact("access.gcloud", "proj-x", "declared"), fact("docker.ready", "true", "probed"), fact("os", "macos", "probed")],
+        });
+        let answer = json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": { "devices": [device] }, "isError": false } });
+        let (url, server) = serving("", vec![answer.to_string()]);
+        let words = ["device", "list"].map(str::to_owned);
+        let outcome = run(&words, Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(
+            outcome.stdout,
+            [
+                "rt_studio  Mac Studio  physical  online",
+                "  has: docker.ready  os=macos",
+                "  declared: access.gcloud=proj-x",
+                "  can start desktops with docker",
+                "  cannot use tart: Tart is not installed",
+            ]
+        );
+        assert!(server.join().unwrap()[0].contains(r#""name":"list_devices""#));
+        assert!(device_lines(&json!({ "devices": [] }))[0].contains("No approved computer"));
     }
 
     #[tokio::test]

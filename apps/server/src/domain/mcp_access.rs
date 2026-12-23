@@ -407,6 +407,21 @@ pub async fn require_mcp_scope(db: &PgPool, client: &McpClient, project_id: &str
 }
 
 
+pub async fn require_any_project(db: &PgPool, client: &McpClient, scope: &str) -> Result<()> {
+    if !matches!(client.holder, Holder::Client) {
+        return Ok(());
+    }
+    let granted: bool = sqlx::query_scalar("select exists (select 1 from mcp_grants where client_id = $1 and revoked_at is null and scopes ? $2)")
+        .bind(&client.id)
+        .bind(scope)
+        .fetch_one(db)
+        .await?;
+    if !granted {
+        bail!(McpRefusal(format!("This MCP client does not have the {scope} permission for any project.")));
+    }
+    Ok(())
+}
+
 pub async fn record_mcp_call(db: &PgPool, client: &McpClient, project_id: Option<&str>, tool: &str, request_key: Option<&str>, outcome: &str, detail: Value) {
     let _ = sqlx::query(
         "insert into mcp_calls (id, client_id, client_name, project_id, tool, request_key, outcome, detail) values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)",

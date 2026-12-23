@@ -666,6 +666,29 @@
               },
               "name": "read_vault_file",
               "title": "Read a vault file"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "project:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. Requires the project:read scope on any project.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "list_devices",
+              "title": "List devices"
             }
           ]
         }

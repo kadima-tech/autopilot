@@ -170,7 +170,7 @@ fn request_key_of(input: &Value) -> Option<String> {
 
 async fn project_for_call(p: &Planning<'_>, name: &str, input: &Value) -> Result<Option<String>> {
     Ok(match name {
-        "list_projects" | "create_project" => None,
+        "list_projects" | "create_project" | "list_devices" => None,
         "read_ticket" | "propose_work" => match input.get("taskId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
             Some(task) => sqlx::query_scalar("select project_id from project_tasks where id = $1").bind(task).fetch_optional(p.db()).await?,
             None => None,
@@ -184,6 +184,7 @@ fn audit_detail(name: &str, result: &Value) -> Value {
     let at = |pointer: &str| result.pointer(pointer).cloned().unwrap_or(Value::Null);
     match name {
         "list_projects" => json!({ "count": count("projects") }),
+        "list_devices" => json!({ "count": count("devices") }),
         "read_project" | "list_tickets" => {
             let project = match result.get("projectId").filter(|id| !id.is_null()) {
                 Some(id) => id.clone(),

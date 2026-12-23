@@ -127,6 +127,106 @@ paths:
         "404":
           $ref: "#/components/responses/ComputersUnknownDevice"
 
+  /api/devices:
+    get:
+      summary: List devices
+      description: |
+        Every place work can run, oldest first. A device is a runtime seen
+        for what it has: its id is the runtime's, and its host is the machine
+        that offers it. Facts are what its worker measured (its system,
+        toolchains, Docker and harnesses, checked again every ten minutes)
+        and what a person declared; a measured fact wins over a declared one
+        with the same key. Removed runtimes are left out.
+      responses:
+        "200":
+          description: The devices.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  devices: { type: array, items: { $ref: "#/components/schemas/DeviceView" } }
+                required: [devices]
+              example:
+                devices:
+                  - &workDevice
+                    id: rt_mac_studio
+                    name: Mac Studio
+                    kind: physical
+                    online: true
+                    lastSeen: "2026-12-23T10:00:00.000Z"
+                    approvalState: approved
+                    host:
+                      id: host_rt_mac_studio
+                      name: Mac Studio
+                      drivers:
+                        - { driver: docker, ready: true, problem: null }
+                        - { driver: tart, ready: false, problem: Tart is not installed on this computer. }
+                    facts:
+                      - { key: access.gcloud, value: my-project, source: declared, checkedAt: "2026-12-23T09:00:00.000Z" }
+                      - { key: os, value: macos, source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
+                      - { key: toolchain.xcode, value: "16.2", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
+
+  /api/devices/{id}/facts:
+    post:
+      summary: Declare what a device has
+      description: |
+        Records something Autopilot cannot measure itself, such as access to
+        a cloud project or a VPN. It says the access exists and grants
+        nothing. Declaring a key again replaces its value.
+      parameters:
+        - $ref: "#/components/parameters/ComputersWorkDeviceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key: { type: string, maxLength: 80, description: "A name in lowercase words joined by dots, dashes or underscores." }
+                value: { type: [string, "null"], maxLength: 200, description: "One line; `true` when absent, for something that is only there or not." }
+              required: [key]
+            example: { key: access.gcloud, value: my-project }
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersWorkDevicesChanged"
+        "400":
+          description: The key or value is not a fact, or looks like a secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "That looks like a secret. Say only that the access exists, for example access.gcloud=my-project; keep the secret in the vault." }
+        "404":
+          $ref: "#/components/responses/ComputersUnknownWorkDevice"
+        "409":
+          description: The device's worker measures this fact itself.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Autopilot measures os on this computer itself and found macos, so there is nothing to declare." }
+
+  /api/devices/{id}/facts/{key}:
+    delete:
+      summary: Take back a declared fact
+      description: Removes what a person declared. A measured fact cannot be removed.
+      parameters:
+        - $ref: "#/components/parameters/ComputersWorkDeviceId"
+        - name: key
+          in: path
+          required: true
+          description: The declared fact's key.
+          schema: { type: string }
+          example: access.gcloud
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersWorkDevicesChanged"
+        "404":
+          description: Nobody declared that key for this device.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Nobody declared that for this device }
+
   /api/forges/repository-owners:
     get:
       summary: List where repositories can be created
@@ -336,6 +436,13 @@ components:
       description: The runtime's id.
       schema: { type: string }
       example: rt_local
+    ComputersWorkDeviceId:
+      name: id
+      in: path
+      required: true
+      description: The device's id, which is its runtime's id.
+      schema: { type: string }
+      example: rt_mac_studio
     ComputersDeviceId:
       name: id
       in: path
@@ -358,6 +465,25 @@ components:
           example:
             ok: true
             runtimes: [*runtime]
+    ComputersWorkDevicesChanged:
+      description: Done; every device as it is now.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              devices: { type: array, items: { $ref: "#/components/schemas/DeviceView" } }
+            required: [ok, devices]
+          example:
+            ok: true
+            devices: [*workDevice]
+    ComputersUnknownWorkDevice:
+      description: No device has that id.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Unknown device }
     ComputersUnknownRuntime:
       description: No runtime has that id.
       content:

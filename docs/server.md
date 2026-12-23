@@ -238,6 +238,21 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   commit (approve sends `plugins.update` and admits the socket to dispatch;
   reject and remove close it with 4003 or 4004; a vault or account change
   sends every approved socket a fresh `vault.update`).
+- **What each computer has.** A `runtimes` row is a device: a place work can
+  run. Every device sits on a host (`hosts`, the machine that offers it, with
+  the desktop drivers it has and whether each is ready); a worker's own
+  computer is one host with one device, and `runtimes.kind` says what the
+  device is (`physical`, or a VM or container the worker found itself in).
+  Each hello replaces the device's **measured** facts in `device_facts`
+  (`domain/devices.rs`, over `autopilot_contracts::devices::device_report`):
+  its system, Docker and harnesses, which every worker reports, and the
+  results of the probes in `crates/contracts/data/device-probes.json`, which
+  the worker runs at hello and every ten minutes (`apps/worker/kit/src/probes.rs`).
+  A person **declares** what cannot be measured (Settings → Computers, or
+  `POST /api/devices/{id}/facts`). When both name a key, the measured one
+  counts. Facts say what exists and never hold a secret. `GET /api/devices`
+  and the `list_devices` tool (`ap device list`) read them; nothing chooses a
+  computer by them yet.
 - **The workspace mode.** `hello.ok` names the hub's probe
   (`DATA_DIR/install-id`), and the worker's `workspace.probe` is answered
   here (`WorkerHub::on_probe`, a port of `mode_for`): `shared` when it read
@@ -266,7 +281,8 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   `…/suspend`, `…/input`) and the agent's `POST /api/agent/tools/desktop/:op`
   are answered here (`domain/virtual_desktop.rs`): the hub sends
   `desktop.exec` to the connection holding the run's computer, only if its
-  hello advertised that kind of desktop, and takes the worker's
+  worker knows that kind of desktop (`drivers` in its hello; the worker
+  answers with the reason when its driver is not ready), and takes the worker's
   `workspace.exec.result` for that request id. A request still waiting when
   the socket closes is answered as the TypeScript hub answered it.
 - **What a worker says about its computer.** The commands that ask a worker

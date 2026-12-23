@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { contract } from "./harness";
+import { connectWorker } from "./worker";
 
 test("computers, harnesses and accounts routes answer as documented", async (t) => {
   const api = await contract(t, ["computers"]);
@@ -19,6 +20,22 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   assert.equal((await runtime("limit")).status, 200);
   assert.equal((await runtime("limit", { body: { maxConcurrent: 0 } })).status, 400);
   assert.equal((await runtime("limit", { body: { maxConcurrent: 1.5 } })).status, 400);
+
+  const listed = await api.call("get", "/api/devices");
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.devices[0].id, id);
+  const declare = (body: unknown, device = id) => api.call("post", "/api/devices/{id}/facts", { params: { id: device }, body });
+  const declared = await declare({ key: "access.gcloud", value: "my-project" });
+  assert.equal(declared.status, 200);
+  assert.deepEqual(declared.body.devices[0].facts.map((fact: { key: string; source: string }) => [fact.key, fact.source]), [["access.gcloud", "declared"]]);
+  assert.equal((await declare({ key: "Not A Key" })).status, 400);
+  assert.equal((await declare({ key: "net.vpn" }, "rt_nope")).status, 404);
+  const retract = () => api.call("delete", "/api/devices/{id}/facts/{key}", { params: { id, key: "access.gcloud" } });
+  assert.equal((await retract()).status, 200);
+  assert.equal((await retract()).status, 404);
+  await connectWorker(t, api, { capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], protocol: 2 }, approve: false });
+  assert.equal((await declare({ key: "os", value: "macos" })).status, 409);
+
   assert.equal((await runtime("reject")).status, 200);
   assert.equal((await runtime("remove")).status, 200);
   for (const action of ["approve", "limit", "reject", "remove"]) {
