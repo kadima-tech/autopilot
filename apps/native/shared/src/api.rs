@@ -7,6 +7,7 @@ use crate::harness_credentials::{
 };
 use crate::routing;
 pub use autopilot_contracts::devices::DeviceView;
+pub use autopilot_contracts::phones::{AttachedDeviceView, PhonePermission, PhoneState};
 use autopilot_contracts::workstream_permissions::WorkstreamPermissions;
 pub use autopilot_contracts::project_vault::{
     ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, RepositoryOwnersForge,
@@ -1612,6 +1613,16 @@ impl ApiClient {
             "DELETE",
             &format!("/api/devices/{}/facts/{}", encode(device_id), encode(key)),
             serde_json::json!({}),
+        )
+        .map(|_| ())
+    }
+
+    /// Says whether agents may use a phone, for every computer it is ever connected to.
+    pub fn permit_phone(&self, phone_id: &str, allowed: PhonePermission) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            &format!("/api/attached-devices/{}/permission", encode(phone_id)),
+            serde_json::json!({ "allowed": allowed }),
         )
         .map(|_| ())
     }

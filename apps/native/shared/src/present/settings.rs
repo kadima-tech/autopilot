@@ -4,6 +4,7 @@ use crate::harness_credentials::{
 use crate::present::{plural, relative_time};
 use autopilot_contracts::computers::os_label;
 use autopilot_contracts::devices::{fact_text, DeviceView, FactSource};
+use autopilot_contracts::phones::{AttachedDeviceView, PhonePermission, PhoneState};
 use crate::runtime_identity::RuntimeApprovalState;
 
 pub fn profiles_label(profiles: &[crate::harness_credentials::CredentialProfileRef]) -> String {
@@ -203,6 +204,29 @@ pub fn computer_unavailable_heading(computer: &ComputerView) -> Option<String> {
     })
 }
 
+pub const PHONE_HINT: &str =
+    "Agents install apps on it, start them and take screenshots. Use a test phone without personal accounts or a passcode.";
+
+/// What a phone's row says under its name.
+pub fn phone_line(phone: &AttachedDeviceView, now: i64) -> String {
+    match (phone.allowed, phone.state) {
+        (_, PhoneState::Absent) => format!("Not connected; last seen {}.", relative_time(&phone.seen_at, now)),
+        (PhonePermission::No, _) => "Connected. Agents leave it alone.".to_owned(),
+        (_, PhoneState::Attention) => phone.attention.clone().unwrap_or_else(|| "It needs you.".to_owned()),
+        (PhonePermission::Ask, _) => "Connected. Agents leave it alone until you allow it.".to_owned(),
+        (PhonePermission::Yes, _) => "Ready for agents.".to_owned(),
+    }
+}
+
+/// What a person still has to do about a connected phone; `None` when nothing is asked.
+pub fn phone_needs_you(phone: &AttachedDeviceView, computer: &str) -> Option<String> {
+    match (phone.allowed, phone.state) {
+        (_, PhoneState::Absent) | (PhonePermission::No, _) | (PhonePermission::Yes, PhoneState::Ready) => None,
+        (PhonePermission::Ask, _) => Some(format!("{} is connected to {computer}. Say whether agents may use it.", phone.name)),
+        (PhonePermission::Yes, PhoneState::Attention) => Some(format!("{} on {computer}: {}", phone.name, phone.attention.as_deref().unwrap_or("it needs you."))),
+    }
+}
+
 pub const DECLARE_FACT_HINT: &str =
     "What Autopilot cannot check itself, such as access.gcloud=my-project or net.vpn. Say that the access exists; never paste a secret.";
 
@@ -335,6 +359,29 @@ pub fn audit_actor(entry: &VaultAuditEntry) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_phone_asks_once_and_then_only_when_it_needs_something() {
+        use autopilot_contracts::phones::{example_phone, PhonePlatform};
+        let phone = |allowed, state, attention: Option<&str>| AttachedDeviceView {
+            allowed,
+            state,
+            attention: attention.map(str::to_owned),
+            seen_at: "2026-12-23T10:00:00.000Z".into(),
+            ..example_phone(PhonePlatform::Android, "Pixel 9a", &[])
+        };
+        let now = 1_798_020_000 + 7_200;
+        let fresh = phone(PhonePermission::Ask, PhoneState::Ready, None);
+        assert!(phone_line(&fresh, now).contains("until you allow it"));
+        assert_eq!(phone_needs_you(&fresh, "Mac Studio").unwrap(), "Pixel 9a is connected to Mac Studio. Say whether agents may use it.");
+        let locked = phone(PhonePermission::Yes, PhoneState::Attention, Some("Unlock the phone."));
+        assert_eq!(phone_line(&locked, now), "Unlock the phone.");
+        assert_eq!(phone_needs_you(&locked, "Mac Studio").unwrap(), "Pixel 9a on Mac Studio: Unlock the phone.");
+        for quiet in [phone(PhonePermission::Yes, PhoneState::Ready, None), phone(PhonePermission::No, PhoneState::Attention, None), phone(PhonePermission::Ask, PhoneState::Absent, None)] {
+            assert_eq!(phone_needs_you(&quiet, "Mac Studio"), None);
+        }
+        assert!(phone_line(&phone(PhonePermission::Yes, PhoneState::Absent, None), now).starts_with("Not connected; last seen "));
+    }
+
     #[test]
     fn a_worker_says_which_build_it_runs_and_why_it_stays_there() {
         let caps = |value: serde_json::Value| value.as_object().cloned().unwrap();

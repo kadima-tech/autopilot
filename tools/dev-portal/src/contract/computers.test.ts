@@ -38,8 +38,21 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   const retract = () => api.call("delete", "/api/devices/{id}/facts/{key}", { params: { id, key: "access.gcloud" } });
   assert.equal((await retract()).status, 200);
   assert.equal((await retract()).status, 404);
-  await connectWorker(t, api, { capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], protocol: 2 }, approve: false });
+  const worker = await connectWorker(t, api, { capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], protocol: 2 }, approve: false });
   assert.equal((await declare({ key: "os", value: "macos" })).status, 409);
+  assert.equal((await runtime("approve")).status, 200);
+  worker.send({
+    type: "phones.report",
+    phones: [{ hardwareId: "SERIAL1", platform: "android", physical: true, name: "Pixel 9a", attention: null, facts: [{ key: "os.version", value: "17" }] }],
+  });
+  const phones = async () => (await api.call("get", "/api/devices")).body.devices[0].attached;
+  for (let tries = 0; (await phones()).length === 0 && tries < 100; tries += 1) await setTimeout(100);
+  const [phone] = await phones();
+  assert.equal(phone.allowed, "ask");
+  const permit = (phoneId: string, allowed: string) => api.call("post", "/api/attached-devices/{id}/permission", { params: { id: phoneId }, body: { allowed } });
+  assert.equal((await permit(phone.id, "yes")).body.devices[0].attached[0].allowed, "yes");
+  assert.equal((await permit(phone.id, "perhaps")).status, 400);
+  assert.equal((await permit("phone_nope", "yes")).status, 404);
 
   const run: string = (await api.run("task.create", { projectId: "proj_notes", title: "Train it", needs: ["gpu"] })).runId;
   const placement = (jobId: string) => api.call("get", "/api/placements/{jobId}", { params: { jobId } });

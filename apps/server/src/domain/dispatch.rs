@@ -88,6 +88,7 @@ async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
             let capabilities = crate::db::stored_json(&reported);
             let offered = offered_capabilities(&capabilities);
             let device = devices.iter().position(|device| device.id == runtime_id).map(|at| devices.remove(at));
+            let (facts, phones) = device.as_ref().map(|device| (device.facts.clone(), device.attached.clone())).unwrap_or_default();
             let held = |counts: &HashMap<String, i64>| counts.get(&runtime_id).copied().unwrap_or(0);
             Computer {
                 max: agents_per_computer(setting.map(Value::from).as_ref(), Some(&capabilities), deployment_default.as_ref()),
@@ -96,7 +97,8 @@ async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
                 docker_problem: docker_readiness(&capabilities).err(),
                 name: device.as_ref().map(|device| device.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| runtime_id.clone()),
-                facts: device.map(|device| device.facts).unwrap_or_default(),
+                facts,
+                phones,
                 capabilities,
                 git,
                 conn,

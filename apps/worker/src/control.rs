@@ -63,7 +63,7 @@ struct Session {
     plugins_noted: AtomicBool,
 }
 
-fn send(shared: &Shared, message: WorkerToControl) {
+pub fn send(shared: &Shared, message: WorkerToControl) {
     if let Ok(value) = serde_json::to_value(message) {
         shared.send(value);
     }
@@ -345,6 +345,7 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             shared.protocol.store(protocol, Ordering::Relaxed);
             shared.log(&format!("registered as {} (worker protocol v{protocol})", ok.runtime_id));
             tokio::spawn(crate::services::report_all());
+            send(shared, shared.phones.report());
             if let Some(approval) = ok.approval.as_ref() {
                 let fingerprint = approval.fingerprint.clone().unwrap_or_else(|| shared.identity.fingerprint.clone());
                 shared.log(&match approval.state {

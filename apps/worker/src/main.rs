@@ -15,6 +15,7 @@ mod instance_lock;
 mod instances;
 mod lease;
 mod logfile;
+mod phones;
 mod private_file;
 mod profile_usage;
 mod project_files;
@@ -272,6 +273,7 @@ async fn serve() -> i32 {
             sweeping.log(&format!("stopped the project service {name}, left running by an earlier worker"));
         }
     });
+    phones::watch(shared.clone());
     control::run(shared).await;
     std::future::pending().await
 }

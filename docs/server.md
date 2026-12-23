@@ -427,6 +427,39 @@ only slot of the computer that runs its harness, runs granted oldest first
 past one the grant refuses and one whose harness no computer offers, a full
 computer skipped, and completions freeing slots.
 
+### Phones on USB
+
+A phone is an **attached device**: no harness runs on it, an agent drives it
+from the computer its cable is in. `attached_devices` holds one row per phone,
+found again by its own serial number or UDID, so its name and permission stay
+with it on every computer. The API never shows that number.
+
+**Found by the worker** (`apps/worker/src/phones`). Android phones come from
+`adb track-devices`, which tells each change at once. iPhones and iPads come
+from `devicectl list devices` every 10 seconds, on a Mac with Xcode selected.
+The worker sends everything it sees as `phones.report` when that changes, after
+each hello and once a minute. Emulators and simulators are left out.
+
+| `state` | Means |
+|---|---|
+| `ready` | It can be used. |
+| `attention` | A person must do something on it first: allow USB debugging, tap Trust, turn on Developer Mode, unlock it. `attention` says which. |
+| `absent` | It is not connected, or its computer is offline. |
+
+**Allowed once.** A new phone is `ask`: agents leave it alone until someone
+says yes in Settings under Computers (`POST /api/attached-devices/{id}/permission`).
+
+**A need for a phone** names the system and then what else that one phone must
+have: `android-device`, `ios>=18,physical`, `android-device,form=tablet`. It is
+stored as one need (`ios>=18+physical`). Two of them take two phones.
+
+**Placement** (`Fleet::lacks`) sends such a job to the computer a fitting phone
+is connected to. Only when no computer with such an Android phone has the rest
+of what the job needs may another computer take it, and use the phone from
+there; an iPhone is only used from its own Mac. A phone that is there but busy
+counts. When none can be used, the wait says what the person can do: connect
+it, allow it or unlock it.
+
 ### Moving a run to another computer
 
 An agent that finds it is on the wrong computer asks for another one

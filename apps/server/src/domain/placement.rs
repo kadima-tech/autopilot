@@ -1,7 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::devices::{DeviceFactView, DeviceView};
-use autopilot_contracts::needs::{listed, Condition, ConsideredDevice, DeviceVerdict, Need, NeedOrigin, NeedStrength, PlacementView, PreferredDevice};
+use autopilot_contracts::needs::{
+    listed, shortfalls, Condition, ConsideredDevice, DeviceVerdict, Need, NeedOrigin, NeedStrength, Offer, PlacementView, PreferredDevice,
+};
+use autopilot_contracts::phones::{AttachedDeviceView, PhonePermission, PhonePlatform, PhoneState};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row as _};
@@ -26,9 +29,15 @@ pub struct Computer {
     pub docker_problem: Option<String>,
     pub capabilities: Value,
     pub facts: Vec<DeviceFactView>,
+    /// The phones last connected to it, usable or not.
+    pub phones: Vec<AttachedDeviceView>,
 }
 
 impl Computer {
+    pub fn offer(&self) -> Offer<'_> {
+        Offer { device_id: &self.runtime_id, name: &self.name, facts: &self.facts, phones: &self.phones }
+    }
+
     pub fn has_room(&self) -> bool {
         self.active < self.max
     }
@@ -144,9 +153,50 @@ impl Fleet {
                 return Some(Unfit::new(Stage::Harness, format!("it does not offer the model {model}"), None));
             }
         }
-        let lacks: Vec<String> =
-            job.musts.iter().chain(guesses).filter_map(|need| need.shortfall(&computer.runtime_id, &computer.name, &computer.facts)).collect();
+        let lacks = self.lacks(job, computer, guesses);
         (!lacks.is_empty()).then(|| Unfit::new(Stage::Needs, listed(&lacks), None))
+    }
+
+    fn lacks(&self, job: &Job, computer: &Computer, guesses: &[Condition]) -> Vec<String> {
+        let needs = || job.musts.iter().chain(guesses);
+        let lacks = shortfalls(needs(), computer.offer());
+        if lacks.is_empty() || !self.uses_a_far_phone(job) {
+            return lacks;
+        }
+        let others = self.computers.iter().filter(|other| other.runtime_id != computer.runtime_id).flat_map(|other| &other.phones);
+        let phones: Vec<AttachedDeviceView> = computer.phones.iter().chain(others.filter(|phone| phone.platform == PhonePlatform::Android)).cloned().collect();
+        shortfalls(needs(), Offer { phones: &phones, ..computer.offer() })
+    }
+
+    /// Whether the job must use an Android phone from another computer, because none with a fitting phone has the rest.
+    fn uses_a_far_phone(&self, job: &Job) -> bool {
+        let takes = |computer: &Computer| computer.offers(&job.adapter) && job.tie.as_ref().is_none_or(|tie| tie.runtime_id == computer.runtime_id);
+        job.musts.iter().any(|need| need.platform() == Some(PhonePlatform::Android))
+            && !self.computers.iter().any(|computer| takes(computer) && shortfalls(&job.musts, computer.offer()).is_empty())
+    }
+
+    /// What the user can do about a phone the job needs and no computer can use now.
+    fn phone_wait(&self, job: &Job) -> Option<String> {
+        let connected = self.computers.iter().flat_map(|computer| computer.phones.iter().map(|phone| (computer.name.as_str(), phone)));
+        let known: Vec<(&str, &AttachedDeviceView)> =
+            connected.chain(self.away.iter().flat_map(|device| device.attached.iter().map(|phone| (device.name.as_str(), phone)))).collect();
+        job.musts.iter().filter(|need| need.platform().is_some()).find_map(|need| {
+            let fitting = || known.iter().filter(|(_, phone)| need.describes(phone));
+            if fitting().any(|(_, phone)| phone.problem().is_none()) {
+                return None;
+            }
+            let rank = |phone: &AttachedDeviceView| (phone.allowed == PhonePermission::No, phone.state == PhoneState::Absent);
+            let words = need.words();
+            Some(match fitting().min_by_key(|(_, phone)| rank(phone)) {
+                None => format!("Waiting for {words}: none is connected to your computers. Connect one with a cable, or change what the work needs."),
+                Some((on, phone)) => match (phone.allowed, phone.state) {
+                    (PhonePermission::No, _) => format!("Waiting for {words}: you do not let agents use {}. Allow it in Settings under Computers, or connect another.", phone.name),
+                    (_, PhoneState::Absent) => format!("Waiting for {words}: connect {}, last seen on {on}.", phone.name),
+                    (PhonePermission::Ask, _) => format!("Waiting for {words}: allow agents to use {} on {on}, in Settings under Computers.", phone.name),
+                    _ => format!("Waiting for {} on {on}. {}", phone.name, phone.attention.as_deref().unwrap_or("It needs you.")),
+                },
+            })
+        })
     }
 
     /// Splits the guesses into those a computer with a free slot that could take the job has, all at once, and those
@@ -189,10 +239,13 @@ impl Fleet {
     }
 
     fn wanted(&self, job: &Job, harness_missing: bool) -> String {
+        if let Some(waiting) = self.phone_wait(job).filter(|_| !harness_missing) {
+            return waiting;
+        }
         let harness = (job.adapter != SCRIPTED).then(|| Condition::has(format!("harness.{}", job.adapter)));
         let all: Vec<&Condition> = harness.iter().chain(&job.musts).collect();
         let shown: Vec<String> = all.iter().filter(|need| harness_missing || job.musts.contains(need)).map(|need| need.words()).collect();
-        let has_all = |device: &&DeviceView| all.iter().all(|need| need.shortfall(&device.id, &device.name, &device.facts).is_none());
+        let has_all = |device: &&DeviceView| all.iter().filter(|need| need.platform().is_none()).all(|need| need.shortfall((*device).into()).is_none());
         let away: Vec<&str> = self.away.iter().filter(has_all).map(|device| device.name.as_str()).collect();
         let what = if shown.is_empty() { job.adapter.clone() } else { listed(&shown) };
         if !away.is_empty() {
@@ -215,7 +268,7 @@ impl Fleet {
             ConsideredDevice { device_id: computer.runtime_id.clone(), name: computer.name.clone(), verdict, reason: unfit.as_ref().map(|unfit| unfit.reason.clone()) }
         });
         let away = self.away.iter().map(|device| {
-            let lacks: Vec<String> = job.musts.iter().filter_map(|need| need.shortfall(&device.id, &device.name, &device.facts)).collect();
+            let lacks = shortfalls(&job.musts, device.into());
             ConsideredDevice { device_id: device.id.clone(), name: device.name.clone(), verdict: DeviceVerdict::Offline, reason: (!lacks.is_empty()).then(|| listed(&lacks)) }
         });
         connected.chain(away).collect()
@@ -223,8 +276,8 @@ impl Fleet {
 
     /// How many abilities only this computer has among the connected ones.
     fn special(&self, computer: &Computer) -> usize {
-        let others: HashSet<String> = self.computers.iter().filter(|other| other.runtime_id != computer.runtime_id).flat_map(|other| abilities(&other.facts)).collect();
-        abilities(&computer.facts).filter(|ability| !others.contains(ability)).count()
+        let others: HashSet<String> = self.computers.iter().filter(|other| other.runtime_id != computer.runtime_id).flat_map(abilities).collect();
+        abilities(computer).filter(|ability| !others.contains(ability)).count()
     }
 
     /// The best of these computers for the job, and why.
@@ -235,20 +288,25 @@ impl Fleet {
                 let computer = &self.computers[*ix];
                 Contender {
                     home: home == Some(computer.runtime_id.as_str()),
-                    guesses: job.guesses.iter().filter(|need| need.shortfall(&computer.runtime_id, &computer.name, &computer.facts).is_none()).count(),
+                    guesses: job.guesses.iter().filter(|need| need.shortfall(computer.offer()).is_none()).count(),
                     special: self.special(computer),
                     active: computer.active,
                     max: computer.max,
                 }
             })
             .collect();
-        let (first, reason) = rank(&contenders);
+        let (first, mut reason) = rank(&contenders);
+        if self.uses_a_far_phone(job) {
+            reason.push_str(" No computer with a fitting phone has the rest of what it needs, so it uses the phone from there with `ap device`.");
+        }
         (among[first], reason)
     }
 }
 
-fn abilities(facts: &[DeviceFactView]) -> impl Iterator<Item = String> + '_ {
-    facts.iter().filter(|fact| !matches!(fact.key.as_str(), "arch" | "os.version" | "os.distro")).map(|fact| if fact.key == "os" { fact.value.clone() } else { fact.key.clone() })
+fn abilities(computer: &Computer) -> impl Iterator<Item = String> + '_ {
+    let phones = computer.phones.iter().filter(|phone| phone.state != PhoneState::Absent).map(|phone| format!("phone.{}", phone.platform.as_str()));
+    let facts = computer.facts.iter().filter(|fact| !matches!(fact.key.as_str(), "arch" | "os.version" | "os.distro")).map(|fact| if fact.key == "os" { fact.value.clone() } else { fact.key.clone() });
+    facts.chain(phones)
 }
 
 struct Contender {
@@ -397,6 +455,7 @@ pub async fn names(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, 
 mod tests {
     use super::*;
     use autopilot_contracts::devices::{DeviceKind, FactSource};
+    use autopilot_contracts::phones::example_phone;
     use autopilot_contracts::runtime_identity::RuntimeApprovalState;
 
     fn facts(pairs: &[(&str, &str)]) -> Vec<DeviceFactView> {
@@ -417,6 +476,7 @@ mod tests {
             docker_problem: None,
             capabilities: Value::Null,
             facts: facts(pairs),
+            phones: Vec::new(),
         }
     }
 
@@ -430,6 +490,7 @@ mod tests {
             approval_state: RuntimeApprovalState::Approved,
             host: None,
             facts: facts(pairs),
+            attached: Vec::new(),
         }
     }
 
@@ -460,6 +521,54 @@ mod tests {
 
     fn unfit(fleet: &Fleet, job: &Job, guesses: &[Condition]) -> Vec<Option<Unfit>> {
         fleet.computers.iter().map(|computer| fleet.mismatch(job, computer, guesses)).collect()
+    }
+
+    fn with_phone(computer: Computer, phone: AttachedDeviceView) -> Computer {
+        Computer { phones: vec![phone], ..computer }
+    }
+
+    fn pixel() -> AttachedDeviceView {
+        example_phone(PhonePlatform::Android, "Pixel 9a", &[("os.version", "17"), ("form", "phone")])
+    }
+
+    #[test]
+    fn a_job_that_needs_a_phone_runs_on_the_computer_the_phone_is_connected_to() {
+        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 1, MAC), pixel())], away: Vec::new() };
+        let fits = |musts: &[&str]| unfit(&fleet, &job(musts, &[]), &[]).iter().map(Option::is_none).collect::<Vec<_>>();
+        assert_eq!(fits(&["android>=14+physical"]), [false, true]);
+        assert_eq!(fits(&["android", "node"]), [false, true]);
+        assert_eq!(fits(&["android>=18"]), [false, false]);
+        assert_eq!(fleet.best(&job(&[], &[]), &[0, 1], None).0, 0, "work without a phone leaves the one with a phone free");
+        let guessing = job(&[], &["android"]);
+        assert_eq!(fleet.settle_guesses(&guessing, |_| false).1, [], "a guessed phone counts while its computer has room");
+    }
+
+    #[test]
+    fn an_android_phone_is_used_from_afar_only_when_its_own_computer_lacks_the_rest() {
+        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 0, MAC), pixel())], away: Vec::new() };
+        let both = job(&["linux", "android"], &[]);
+        assert_eq!(unfit(&fleet, &both, &[]).iter().map(Option::is_none).collect::<Vec<_>>(), [true, false]);
+        assert!(fleet.best(&both, &[0], None).1.contains("uses the phone from there"));
+        let iphone = AttachedDeviceView { platform: PhonePlatform::Ios, ..pixel() };
+        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 0, MAC), iphone)], away: Vec::new() };
+        assert!(unfit(&fleet, &job(&["linux", "ios"], &[]), &[]).iter().all(Option::is_some), "an iPhone is only reached on its own Mac");
+    }
+
+    #[test]
+    fn a_wait_for_a_phone_says_what_the_user_can_do() {
+        let waits = |phone: Option<AttachedDeviceView>| {
+            let mac = computer("mac", 0, MAC);
+            let fleet = Fleet { computers: vec![match phone { Some(phone) => with_phone(mac, phone), None => mac }], away: Vec::new() };
+            let job = job(&["android>=14"], &[]);
+            fleet.waits_for(&job, &unfit(&fleet, &job, &[])).1
+        };
+        assert_eq!(waits(None), "Waiting for an Android device with Android 14 or later: none is connected to your computers. Connect one with a cable, or change what the work needs.");
+        let asked = AttachedDeviceView { allowed: PhonePermission::Ask, ..pixel() };
+        assert_eq!(waits(Some(asked)), "Waiting for an Android device with Android 14 or later: allow agents to use Pixel 9a on mac, in Settings under Computers.");
+        let locked = AttachedDeviceView { state: PhoneState::Attention, attention: Some("Unlock the phone.".into()), ..pixel() };
+        assert_eq!(waits(Some(locked)), "Waiting for Pixel 9a on mac. Unlock the phone.");
+        let gone = AttachedDeviceView { state: PhoneState::Absent, ..pixel() };
+        assert_eq!(waits(Some(gone)), "Waiting for an Android device with Android 14 or later: connect Pixel 9a, last seen on mac.");
     }
 
     #[test]

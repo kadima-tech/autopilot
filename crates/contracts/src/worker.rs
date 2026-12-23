@@ -336,6 +336,8 @@ pub enum WorkerToControl {
     WorkspaceExecProgress(WorkspaceExecProgress),
     #[serde(rename = "services.report")]
     ServicesReport(crate::project_services::ProjectServicesView),
+    #[serde(rename = "phones.report")]
+    PhonesReport(crate::phones::PhonesReport),
 }
 
 /// The encrypted material an approved runtime receives on connect and when the vault changes.

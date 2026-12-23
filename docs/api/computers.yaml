@@ -136,7 +136,8 @@ paths:
         that offers it. Facts are what its worker measured (its system,
         toolchains, Docker and harnesses, checked again every ten minutes)
         and what a person declared; a measured fact wins over a declared one
-        with the same key. Removed runtimes are left out.
+        with the same key. Removed runtimes are left out. `attached` lists the
+        phones and tablets connected to it, or last seen on it.
 
         With `needs`, the answer also says how each device compares with them.
       parameters:
@@ -146,7 +147,9 @@ paths:
             What a device must have, separated by commas: a fact, or a fact
             compared with a value (`=`, `>=`, `<=`, `>`, `<`). `macos`,
             `windows`, `linux`, `docker`, `gpu` and a toolchain's own name are
-            short for their facts.
+            short for their facts. `android-device` and `ios` ask for a phone
+            connected to the device, and what follows describes that phone:
+            `ios>=18,physical` or `android-device,form=tablet`.
           schema: { type: string }
           example: "macos,xcode>=16"
       responses:
@@ -190,6 +193,18 @@ paths:
                       - { key: access.gcloud, value: my-project, source: declared, checkedAt: "2026-12-23T09:00:00.000Z" }
                       - { key: os, value: macos, source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
                       - { key: toolchain.xcode, value: "16.2", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
+                    attached:
+                      - id: phone_7d0c1f2a9b
+                        name: Pixel 9a
+                        platform: android
+                        physical: true
+                        allowed: ask
+                        state: ready
+                        attention: null
+                        seenAt: "2026-12-23T10:00:00.000Z"
+                        facts:
+                          - { key: os.version, value: "17", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
+                          - { key: physical, value: "true", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
 
   /api/placements/{jobId}:
     get:
@@ -299,6 +314,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
               example: { ok: false, error: Nobody declared that for this device }
+
+  /api/attached-devices/{id}/permission:
+    post:
+      summary: Say whether agents may use a phone
+      description: |
+        A phone is left alone until a person allows it. The answer belongs to
+        the phone and holds on every computer it is connected to.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The phone's id, from `attached` in the list of devices.
+          schema: { type: string }
+          example: phone_7d0c1f2a9b
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                allowed: { $ref: "#/components/schemas/PhonePermission" }
+              required: [allowed]
+            example: { allowed: "yes" }
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersWorkDevicesChanged"
+        "400":
+          description: The answer is not `yes`, `no` or `ask`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Say whether agents may use it: allowed is yes, no or ask" }
+        "404":
+          description: No phone has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown phone }
 
   /api/forges/repository-owners:
     get:

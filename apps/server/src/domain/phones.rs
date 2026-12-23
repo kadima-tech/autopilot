@@ -1,0 +1,97 @@
+use std::collections::HashMap;
+
+use autopilot_contracts::phones::{accepted, AttachedDeviceView, PhonePermission, PhonePlatform, PhoneState, PhonesReport};
+use autopilot_contracts::stream::StreamHintKind;
+use sqlx::{PgPool, Row};
+
+use crate::db::iso;
+use crate::domain::devices::{facts_of, record_facts};
+use crate::domain::ids::new_id;
+
+/// Stores the phones connected to a computer, and says whether anything changed. A phone two workers see stays with the
+/// one that had it first, for as long as that one is connected and sees it.
+pub async fn record_report(db: &PgPool, parent_id: &str, report: PhonesReport) -> sqlx::Result<bool> {
+    let mut tx = db.begin().await?;
+    let mut changed = false;
+    let mut here: Vec<String> = Vec::new();
+    for phone in accepted(report) {
+        let state = if phone.attention.is_some() { PhoneState::Attention } else { PhoneState::Ready };
+        let row: Option<(String, bool)> = sqlx::query_as(
+            "with before as (select * from attached_devices where platform = $3 and hardware_id = $5)
+             insert into attached_devices as d (id, parent_id, platform, physical, hardware_id, name, state, attention) values ($1, $2, $3, $4, $5, coalesce($6, $9), $7, $8)
+             on conflict (platform, hardware_id) do update
+                set parent_id = excluded.parent_id, name = coalesce($6, d.name), state = excluded.state, attention = excluded.attention, seen_at = now()
+              where d.parent_id = excluded.parent_id or d.state = 'absent' or not exists (select 1 from runtimes where id = d.parent_id and status = 'online')
+             returning id, not exists (select 1 from before b where (b.parent_id, b.name, b.state) = ($2, coalesce($6, b.name), $7) and b.attention is not distinct from $8)",
+        )
+        .bind(new_id("phone"))
+        .bind(parent_id)
+        .bind(phone.platform.as_str())
+        .bind(phone.physical)
+        .bind(&phone.hardware_id)
+        .bind(&phone.name)
+        .bind(state.as_str())
+        .bind(&phone.attention)
+        .bind(format!("{} phone", phone.platform.label()))
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((id, differs)) = row else { continue };
+        changed |= differs;
+        if phone.name.is_some() {
+            changed |= record_facts(&mut tx, &id, &phone.facts).await?;
+        }
+        here.push(id);
+    }
+    let gone = sqlx::query("update attached_devices set state = 'absent', attention = null where parent_id = $1 and state <> 'absent' and id <> all($2)")
+        .bind(parent_id)
+        .bind(&here)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    changed |= gone > 0;
+    if changed {
+        crate::stream::publish_hint(&mut tx, StreamHintKind::Runtime).await?;
+    }
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// Every known phone, under the computer it is connected to or was last.
+pub async fn by_parent(db: &PgPool) -> sqlx::Result<HashMap<String, Vec<AttachedDeviceView>>> {
+    let rows = sqlx::query(
+        "select d.*, rt.status = 'online' as reachable from attached_devices d join runtimes rt on rt.id = d.parent_id order by d.created_at, d.id",
+    )
+    .fetch_all(db)
+    .await?;
+    let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
+    let mut facts = facts_of(db, &ids).await?;
+    let mut phones: HashMap<String, Vec<AttachedDeviceView>> = HashMap::new();
+    for (row, id) in rows.iter().zip(ids) {
+        let text = |column: &str| row.try_get::<String, _>(column);
+        let Some(platform) = PhonePlatform::from_wire(&text("platform")?) else { continue };
+        let state = PhoneState::from_wire(&text("state")?).filter(|_| row.try_get("reachable").unwrap_or(false)).unwrap_or(PhoneState::Absent);
+        phones.entry(text("parent_id")?).or_default().push(AttachedDeviceView {
+            facts: facts.remove(&id).unwrap_or_default(),
+            id,
+            name: text("name")?,
+            platform,
+            physical: row.try_get("physical")?,
+            allowed: PhonePermission::from_wire(&text("allowed")?).unwrap_or_default(),
+            state,
+            attention: row.try_get::<Option<String>, _>("attention")?.filter(|_| state == PhoneState::Attention),
+            seen_at: iso(row.try_get("seen_at")?),
+        });
+    }
+    Ok(phones)
+}
+
+/// Keeps what a person answered about a phone; false when there is no such phone.
+pub async fn permit(db: &PgPool, id: &str, allowed: PhonePermission) -> sqlx::Result<bool> {
+    let mut tx = db.begin().await?;
+    let known = sqlx::query("update attached_devices set allowed = $2 where id = $1").bind(id).bind(allowed.as_str()).execute(&mut *tx).await?.rows_affected() > 0;
+    if known {
+        crate::stream::publish_hint(&mut tx, StreamHintKind::Runtime).await?;
+    }
+    tx.commit().await?;
+    Ok(known)
+}

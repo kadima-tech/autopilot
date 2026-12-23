@@ -200,6 +200,11 @@ fn device_text(device: &DeviceView) -> Vec<String> {
             lines.push(format!("  {label}: {facts}"));
         }
     }
+    for phone in &device.attached {
+        let facts = phone.facts.iter().filter(|fact| fact.key != "os.version").map(|fact| fact_text(&fact.key, &fact.value)).collect::<Vec<_>>().join("  ");
+        let state = phone.problem().map_or_else(|| "ready".to_owned(), |problem| format!("not usable: {problem}"));
+        lines.push(format!("  phone: {}  {}  {facts}  {state}", phone.id, phone.title()));
+    }
     for driver in device.host.iter().flat_map(|host| &host.drivers) {
         lines.push(match &driver.problem {
             Some(problem) => format!("  cannot use {}: {problem}", driver.driver),

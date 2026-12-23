@@ -9,6 +9,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::{iso, iso_opt};
+use crate::domain::phones;
 
 pub fn host_id(device_id: &str) -> String {
     format!("host_{device_id}")
@@ -28,13 +29,21 @@ pub async fn record_report(db: &PgPool, device_id: &str, report: &DeviceReport) 
     .execute(&mut *tx)
     .await?;
     sqlx::query("update runtimes set host_id = $2, kind = $3 where id = $1").bind(device_id).bind(&host).bind(report.kind.as_str()).execute(&mut *tx).await?;
-    let keys: Vec<&str> = report.facts.iter().map(|fact| fact.key.as_str()).collect();
-    let values: Vec<&str> = report.facts.iter().map(|fact| fact.value.as_str()).collect();
+    if record_facts(&mut tx, device_id, &report.facts).await? {
+        crate::stream::publish_hint(&mut tx, StreamHintKind::Runtime).await?;
+    }
+    tx.commit().await
+}
+
+/// Replaces what was measured on a device, and says whether that changed anything.
+pub async fn record_facts(db: &mut PgConnection, device_id: &str, facts: &[DeviceFact]) -> sqlx::Result<bool> {
+    let keys: Vec<&str> = facts.iter().map(|fact| fact.key.as_str()).collect();
+    let values: Vec<&str> = facts.iter().map(|fact| fact.value.as_str()).collect();
     let gone = sqlx::query("delete from device_facts where device_id = $1 and source = $2 and key <> all($3)")
         .bind(device_id)
         .bind(FactSource::Probed.as_str())
         .bind(&keys)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?
         .rows_affected();
     let changed: i64 = sqlx::query_scalar(
@@ -49,12 +58,9 @@ pub async fn record_report(db: &PgPool, device_id: &str, report: &DeviceReport) 
     .bind(FactSource::Probed.as_str())
     .bind(&keys)
     .bind(&values)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *db)
     .await?;
-    if gone > 0 || changed > 0 {
-        crate::stream::publish_hint(&mut tx, StreamHintKind::Runtime).await?;
-    }
-    tx.commit().await
+    Ok(gone > 0 || changed > 0)
 }
 
 /// The devices, and with needs such as `macos,xcode>=16` also how each one compares.
@@ -69,7 +75,7 @@ const FACTS: &str = "select distinct on (device_id, key) device_id, key, value, 
      where device_id = any($1)
      order by device_id, key, case source when 'probed' then 0 when 'declared' then 1 else 2 end";
 
-async fn facts_of(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, Vec<DeviceFactView>>> {
+pub async fn facts_of(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, Vec<DeviceFactView>>> {
     let mut facts: HashMap<String, Vec<DeviceFactView>> = HashMap::new();
     for row in sqlx::query(FACTS).bind(ids).fetch_all(db).await? {
         let source: String = row.try_get("source")?;
@@ -101,6 +107,7 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
     .await?;
     let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
     let mut facts = facts_of(db, &ids).await?;
+    let mut attached = phones::by_parent(db).await?;
     rows.iter()
         .zip(&ids)
         .map(|(row, id)| {
@@ -116,6 +123,7 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
                 approval_state: approval.as_deref().and_then(RuntimeApprovalState::parse).unwrap_or_default(),
                 host: host_view(row)?,
                 facts: facts.remove(id).unwrap_or_default(),
+                attached: attached.remove(id).unwrap_or_default(),
             })
         })
         .collect()

@@ -54,6 +54,7 @@ pub mod note_text;
 pub mod mentions;
 pub mod needs_action;
 pub mod payloads;
+pub mod phones;
 pub mod planning;
 pub mod pm_reports;
 pub mod profiles;
