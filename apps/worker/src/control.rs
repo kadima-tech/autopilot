@@ -425,6 +425,20 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 });
             }
         }
+        "phones.holds" => {
+            if let Some(orders) = parse::<autopilot_contracts::phones::PhonesHolds>(shared, &kind, message) {
+                crate::phones::follow(shared, orders);
+            }
+        }
+        "phone.exec" => {
+            if let Some(request) = parse::<autopilot_contracts::phones::PhoneExec>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::phones::handle(shared.clone(), request).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
         "credential.file.write" => {
             if let Some(request) = parse::<autopilot_contracts::worker::CredentialFileWrite>(shared, &kind, message) {
                 let shared = shared.clone();

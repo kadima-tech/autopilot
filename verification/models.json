@@ -88,6 +88,30 @@
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes a few minutes.",
       "assumptions": "verification/switch/README.md",
       "pin": "3f50d669b746d613bcdbeeb855306050d86fcb63"
+    },
+    {
+      "id": "attached-devices",
+      "title": "Phones on USB",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/device_holds.rs",
+        "apps/server/src/domain/phones.rs",
+        "apps/server/src/domain/env_switch.rs",
+        "apps/server/src/domain/lease_fence.rs",
+        "apps/worker/src/phones/mod.rs",
+        "apps/worker/src/phones/holds.rs",
+        "apps/worker/src/phones/relay.rs",
+        "apps/worker/src/phones/verbs.rs",
+        "crates/contracts/src/phones.rs"
+      ],
+      "files": [
+        "verification/attached/**",
+        "verification/tlc.sh"
+      ],
+      "check": "verification/attached/check.sh",
+      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes about fifteen minutes.",
+      "assumptions": "verification/attached/README.md",
+      "pin": "3f50d669b746d613bcdbeeb855306050d86fcb63"
     }
   ]
 }

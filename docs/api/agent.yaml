@@ -461,6 +461,77 @@ paths:
         "401":
           $ref: "#/components/responses/AgentRunTokenRefused"
 
+  /api/agent/tools/device-files/{id}:
+    put:
+      summary: Hand over a file for or from a phone
+      description: |
+        Stores one file that passes between a run and a phone on another
+        computer: an app to install, a screenshot or a recording. The token is
+        the one made for this file, not the run's. The file is kept for an hour
+        at most, and not at all after a server restart.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/AgentDeviceFileId"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "204":
+          x-unverified: true
+          x-unverified-reason: Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.
+          description: Stored.
+        "400":
+          x-unverified: true
+          x-unverified-reason: Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.
+          description: The file was cut short.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: The token is not this file's, or the file's hour is over.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This token does not give access to that file. }
+        "413":
+          x-unverified: true
+          x-unverified-reason: Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.
+          description: The file is larger than 2 GiB.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    get:
+      summary: Fetch a file for or from a phone
+      description: Answers with the file that was handed over under this id, to whoever has its token.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/AgentDeviceFileId"
+      responses:
+        "200":
+          x-unverified: true
+          x-unverified-reason: Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401":
+          description: The token is not this file's, or the file's hour is over.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This token does not give access to that file. }
+        "404":
+          x-unverified: true
+          x-unverified-reason: Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.
+          description: Nothing was handed over yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/agent/tools/access/write/{id}/authorize:
     post:
       summary: Authorize an approved environment write
@@ -1697,6 +1768,13 @@ components:
       description: The request's approval id, from `POST /api/agent/tools/credential-file`.
       schema: { type: string }
       example: apv_4c1e09b2aa
+    AgentDeviceFileId:
+      name: id
+      in: path
+      required: true
+      description: The file's id, from the `use_device` tool.
+      schema: { type: string }
+      example: file_2b7e4c91d0
     AgentWriteApprovalId:
       name: id
       in: path

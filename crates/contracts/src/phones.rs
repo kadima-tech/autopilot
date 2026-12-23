@@ -50,6 +50,98 @@ pub struct PhoneReport {
     pub attention: Option<String>,
     /// What it has: `os.version`, `model`, `form`, `abi`, `link`.
     pub facts: Vec<DeviceFact>,
+    /// The access a run has, or had, to this phone through this worker; null when there is none.
+    #[contract(default)]
+    pub access: Option<PhoneAccess>,
+}
+
+/// How far a worker is with the access of one hold on a phone.
+#[crate::contract]
+pub enum AccessState {
+    /// The run can use the phone.
+    Open,
+    /// Nothing of the run reaches the phone any more; what it installed is still there.
+    Closed,
+    /// It is closed, and what the run installed is gone.
+    Cleaned,
+}
+
+/// What a worker knows about one hold on a phone.
+#[view(derive(Eq))]
+pub struct PhoneAccess {
+    pub hold_id: String,
+    pub state: AccessState,
+    /// The apps the run installed, by package name or bundle id.
+    pub installed: Vec<String>,
+    /// Apps that were there already and that the run replaced; they are left alone.
+    pub updated: Vec<String>,
+    /// How long ago the run last used the phone.
+    pub idle_seconds: i64,
+    /// The run asked the phone to restart, so it is expected to go away for a while.
+    pub rebooting: bool,
+    /// Failed attempts at removing what the run installed.
+    pub failures: i64,
+    /// Why the last attempt failed.
+    pub problem: Option<String>,
+}
+
+/// What the server wants for the holds on the phones of one computer. The worker closes any access that is not listed.
+#[view(derive(Eq))]
+pub struct PhonesHolds {
+    pub holds: Vec<PhoneOrder>,
+}
+
+#[view(derive(Eq))]
+pub struct PhoneOrder {
+    pub hold_id: String,
+    pub platform: PhonePlatform,
+    pub hardware_id: String,
+    /// The lease whose run holds the phone.
+    pub lease_id: String,
+    /// True while the run may use the phone; false when its access must be closed and its apps removed.
+    pub open: bool,
+    /// What the server knows the run installed, also through another computer.
+    pub installed: Vec<String>,
+}
+
+/// One `ap device` command for a phone a run holds, carried out by the worker the phone is connected to.
+#[view(derive(Eq))]
+pub struct PhoneExec {
+    pub request_id: String,
+    pub hold_id: String,
+    pub op: PhoneOp,
+    /// The app `install` puts on the phone: a file on this computer, or where to download it.
+    pub source: Option<PhoneFile>,
+    /// Where `screenshot` and `record` leave their file.
+    pub target: Option<PhoneFile>,
+    /// The package or bundle id for `launch` and `logs`.
+    pub app: Option<String>,
+    /// How long `record` runs.
+    pub seconds: Option<i64>,
+    /// `logs`: only what was written after this moment, as an earlier answer gave it.
+    pub since: Option<String>,
+}
+
+/// The exit code of a `phone.exec` whose app is not on the worker's computer under the path the run gave, as in a sandbox.
+pub const PHONE_FILE_MISSING: i64 = 66;
+
+/// A file of an `ap device` command: an app on the worker's computer, or a path on the control plane with the token for it.
+#[view(derive(Eq))]
+pub struct PhoneFile {
+    pub path: Option<String>,
+    pub url: Option<String>,
+    pub token: Option<String>,
+    /// Its name, which tells what kind of app it is.
+    pub name: String,
+}
+
+#[crate::contract]
+pub enum PhoneOp {
+    Install,
+    Launch,
+    Screenshot,
+    Record,
+    Logs,
 }
 
 /// Every phone connected to a worker's computer; one that is not listed is not connected.
@@ -72,6 +164,18 @@ pub struct AttachedDeviceView {
     pub attention: Option<String>,
     pub seen_at: String,
     pub facts: Vec<DeviceFactView>,
+    /// The run that has it now; null when it is free.
+    #[contract(default)]
+    pub holder: Option<PhoneHolder>,
+}
+
+/// Who has a phone now.
+#[view(derive(Eq))]
+pub struct PhoneHolder {
+    pub run_id: String,
+    pub workstream_id: String,
+    /// The workstream's title.
+    pub title: String,
 }
 
 impl AttachedDeviceView {
@@ -140,6 +244,7 @@ pub fn example_phone(platform: PhonePlatform, name: &str, facts: &[(&str, &str)]
         attention: None,
         seen_at: String::new(),
         facts: facts.iter().chain(&[(PHYSICAL, PRESENT)]).map(fact).collect(),
+        holder: None,
     }
 }
 
@@ -148,7 +253,7 @@ mod tests {
     use super::*;
 
     fn phone(hardware_id: &str) -> PhoneReport {
-        PhoneReport { hardware_id: hardware_id.into(), platform: PhonePlatform::Android, physical: true, name: Some(" Pixel 9a\n".into()), attention: None, facts: Vec::new() }
+        PhoneReport { hardware_id: hardware_id.into(), platform: PhonePlatform::Android, physical: true, name: Some(" Pixel 9a\n".into()), attention: None, facts: Vec::new(), access: None }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::time::Duration;
 use autopilot_contracts::devices::{device_report, known_desktop_kinds, HostDriver};
 use autopilot_contracts::handoff::RunHandoff;
 use autopilot_contracts::js;
+use autopilot_contracts::phones::{PhoneExec, PhonesReport};
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
 use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_NOTIFY_CHANNEL};
 use autopilot_contracts::worker::ControlToWorker;
@@ -175,6 +176,7 @@ pub struct WorkerHub {
     me: std::sync::Weak<WorkerHub>,
     preparing: Mutex<std::collections::HashSet<String>>,
     pub(crate) switches: crate::domain::env_switch::Switches,
+    pub(crate) holds: crate::domain::device_holds::Holds,
 }
 
 pub struct RunContext {
@@ -343,6 +345,7 @@ impl WorkerHub {
             me: me.clone(),
             preparing: Mutex::default(),
             switches: Default::default(),
+            holds: Default::default(),
         })
     }
 
@@ -1668,7 +1671,7 @@ impl WorkerHub {
             }
             "phones.report" => {
                 let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
-                if approved { self.phones_reported(runtime_id, message).await } else { Ok(()) }
+                if approved { self.phones_reported(runtime_id, conn, message).await } else { Ok(()) }
             }
             _ => return false,
         };
@@ -1678,11 +1681,28 @@ impl WorkerHub {
         true
     }
 
-    async fn phones_reported(&self, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
-        if crate::domain::phones::record_report(&self.db, runtime_id, serde_json::from_value(message.clone())?).await? {
+    async fn phones_reported(&self, runtime_id: &str, conn: u64, message: &Value) -> anyhow::Result<()> {
+        let report: PhonesReport = serde_json::from_value(message.clone())?;
+        if crate::domain::phones::record_report(&self.db, runtime_id, report.clone()).await? {
             self.wake();
         }
-        Ok(())
+        crate::domain::device_holds::reported(self, runtime_id, conn, &report.phones).await
+    }
+
+    pub fn device_files(&self) -> &crate::domain::device_files::DeviceFiles {
+        &self.holds.files
+    }
+
+    pub async fn phone_exec(&self, runtime_id: &str, exec: PhoneExec, limit: Duration) -> ExecAnswer {
+        let target = self.state().open(runtime_id);
+        let Some((_, conn)) = target else { return ExecAnswer::failed("The computer the phone is connected to is offline.".into()) };
+        let timeout_detail = format!("The phone did not finish {} within {} seconds.", exec.op.as_str(), limit.as_secs());
+        let message = |request_id: &str| {
+            let mut message = serde_json::to_value(PhoneExec { request_id: request_id.into(), ..exec }).unwrap_or_default();
+            message["type"] = json!("phone.exec");
+            message
+        };
+        self.request_runtime(conn, runtime_id, "using a phone", limit, timeout_detail, message).await
     }
 
     async fn store_result(&self, kind: &str, runtime_id: &str, message: &Value) -> anyhow::Result<()> {

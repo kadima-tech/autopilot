@@ -1211,6 +1211,17 @@
             "items": {
               "$ref": "#/components/schemas/DeviceFactView"
             }
+          },
+          "holder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhoneHolder"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run that has it now; null when it is free."
           }
         },
         "required": [
@@ -1222,7 +1233,8 @@
           "state",
           "attention",
           "seenAt",
-          "facts"
+          "facts",
+          "holder"
         ],
         "description": "A phone or tablet connected to a device. No harness runs on it; an agent drives it from the device it is connected to.",
         "x-generated": "rust"
@@ -14889,6 +14901,28 @@
         "description": "What an area allows when it has no setting of its own: `allow` is a deny-list, `deny` an allow-list.",
         "x-generated": "rust"
       },
+      "PhoneHolder": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "workstreamId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "The workstream's title."
+          }
+        },
+        "required": [
+          "runId",
+          "workstreamId",
+          "title"
+        ],
+        "description": "Who has a phone now.",
+        "x-generated": "rust"
+      },
       "PhonePermission": {
         "type": "string",
         "enum": [
@@ -27492,6 +27526,7 @@
                       "state": "ready",
                       "attention": null,
                       "seenAt": "2026-12-23T10:00:00.000Z",
+                      "holder": null,
                       "facts": [
                         {
                           "key": "os.version",
@@ -28359,6 +28394,16 @@
           "type": "string"
         },
         "example": "apv_4c1e09b2aa"
+      },
+      "AgentDeviceFileId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The file's id, from the `use_device` tool.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "file_2b7e4c91d0"
       },
       "AgentWriteApprovalId": {
         "name": "id",
@@ -30874,6 +30919,143 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
+    "/api/agent/tools/device-files/{id}": {
+      "get": {
+        "summary": "Fetch a file for or from a phone",
+        "description": "Answers with the file that was handed over under this id, to whoever has its token.",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentDeviceFileId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "x-unverified": true,
+            "x-unverified-reason": "Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.",
+            "description": "The file.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is not this file's, or the file's hour is over.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "This token does not give access to that file."
+                }
+              }
+            }
+          },
+          "404": {
+            "x-unverified": true,
+            "x-unverified-reason": "Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.",
+            "description": "Nothing was handed over yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/device_files.rs"
+      },
+      "put": {
+        "summary": "Hand over a file for or from a phone",
+        "description": "Stores one file that passes between a run and a phone on another\ncomputer: an app to install, a screenshot or a recording. The token is\nthe one made for this file, not the run's. The file is kept for an hour\nat most, and not at all after a server restart.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentDeviceFileId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "x-unverified": true,
+            "x-unverified-reason": "Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.",
+            "description": "Stored."
+          },
+          "400": {
+            "x-unverified": true,
+            "x-unverified-reason": "Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.",
+            "description": "The file was cut short.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is not this file's, or the file's hour is over.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "This token does not give access to that file."
+                }
+              }
+            }
+          },
+          "413": {
+            "x-unverified": true,
+            "x-unverified-reason": "Needs a run that uses a phone on another computer, which apps/server/tests/device_holds.rs drives.",
+            "description": "The file is larger than 2 GiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/device_files.rs"
       }
     },
     "/api/agent/tools/discovery": {
@@ -36243,6 +36425,7 @@
                           "state": "ready",
                           "attention": null,
                           "seenAt": "2026-12-23T10:00:00.000Z",
+                          "holder": null,
                           "facts": [
                             {
                               "key": "os.version",

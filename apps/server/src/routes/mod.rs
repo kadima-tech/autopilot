@@ -12,6 +12,7 @@ mod conductor;
 mod debug;
 mod design;
 mod desktop;
+mod device_files;
 mod devices;
 mod diffs;
 mod env_switches;
@@ -74,6 +75,7 @@ pub fn router() -> Router<AppState> {
         .merge(desktop::routes())
         .merge(devices::routes())
         .merge(diffs::routes())
+        .merge(device_files::routes())
         .merge(env_switches::routes())
         .merge(git::routes())
         .merge(github::routes())

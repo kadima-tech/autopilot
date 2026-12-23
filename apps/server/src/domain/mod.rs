@@ -37,6 +37,8 @@ pub mod design_review;
 pub mod design_stage;
 pub mod design_tickets;
 pub mod commit_limit;
+pub mod device_files;
+pub mod device_holds;
 pub mod devices;
 pub mod diffs;
 pub mod discovery;

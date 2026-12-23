@@ -75,9 +75,9 @@ const FACTS: &str = "select distinct on (device_id, key) device_id, key, value, 
      where device_id = any($1)
      order by device_id, key, case source when 'probed' then 0 when 'declared' then 1 else 2 end";
 
-pub async fn facts_of(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, Vec<DeviceFactView>>> {
+pub async fn facts_of(db: &mut PgConnection, ids: &[String]) -> sqlx::Result<HashMap<String, Vec<DeviceFactView>>> {
     let mut facts: HashMap<String, Vec<DeviceFactView>> = HashMap::new();
-    for row in sqlx::query(FACTS).bind(ids).fetch_all(db).await? {
+    for row in sqlx::query(FACTS).bind(ids).fetch_all(&mut *db).await? {
         let source: String = row.try_get("source")?;
         let Some(source) = FactSource::from_wire(&source) else { continue };
         facts.entry(row.try_get("device_id")?).or_default().push(DeviceFactView {
@@ -106,8 +106,10 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
     .fetch_all(db)
     .await?;
     let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
-    let mut facts = facts_of(db, &ids).await?;
-    let mut attached = phones::by_parent(db).await?;
+    let mut conn = db.acquire().await?;
+    let mut facts = facts_of(&mut conn, &ids).await?;
+    let mut attached = phones::by_parent(&mut conn).await?;
+    drop(conn);
     rows.iter()
         .zip(&ids)
         .map(|(row, id)| {

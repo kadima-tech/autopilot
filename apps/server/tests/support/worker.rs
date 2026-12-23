@@ -234,6 +234,22 @@ impl Transcript {
     }
 }
 
+/// Calls a platform tool the way the agent of a run does.
+pub async fn run_tool(server: &Server, token: &str, name: &str, arguments: Value) -> Result<Value, String> {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
+    let answer = server.http.post(format!("{}/api/mcp", server.base)).bearer_auth(token).json(&body).send().await.unwrap();
+    let answer: Value = answer.json().await.unwrap();
+    let result = &answer["result"];
+    if result["isError"] == true {
+        return Err(result["structuredContent"]["error"].as_str().unwrap_or_default().to_owned());
+    }
+    Ok(result["structuredContent"].clone())
+}
+
+pub fn lease_token(lease: &Value) -> &str {
+    lease["tools"]["token"].as_str().unwrap()
+}
+
 pub fn fence(lease: &Value) -> Value {
     json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": "workstream" })
 }

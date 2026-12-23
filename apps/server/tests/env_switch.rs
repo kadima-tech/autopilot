@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::git::{commit, git};
-use support::worker::{admit_with, answer_probe, complete, execute, fence, gets_no_lease, next_lease, wait_for, wake, with, Worker, RUNTIME, SETTLE};
+use support::worker::{admit_with, answer_probe, complete, execute, fence, gets_no_lease, lease_token as token, next_lease, run_tool, wait_for, wake, with, Worker, RUNTIME, SETTLE};
 use support::{start, Database, Server};
 
 const MAC: &str = "rt_mac";
@@ -82,26 +82,22 @@ impl Bench {
     }
 
     async fn switch(&self, lease: &Value, needs: &str) -> Result<Value, String> {
-        let params = json!({ "name": "switch_computer", "arguments": { "needs": needs, "why": "sign the build" } });
-        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
-        let answer = self.server.http.post(format!("{}/api/mcp", self.server.base)).bearer_auth(token(lease)).json(&body).send().await.unwrap();
-        let answer: Value = answer.json().await.unwrap();
-        let result = &answer["result"];
-        if result["isError"] == true {
-            return Err(result["structuredContent"]["error"].as_str().unwrap_or_default().to_owned());
-        }
-        Ok(result["structuredContent"].clone())
+        run_tool(&self.server, token(lease), "switch_computer", json!({ "needs": needs, "why": "sign the build" })).await
     }
 
     /// Asks to move while the computer that holds the run agrees. Gives the request that computer got.
     async fn ready(&self, holder: &mut Worker, lease: &Value) -> Value {
+        self.ready_for(holder, lease, NEEDS).await
+    }
+
+    async fn ready_for(&self, holder: &mut Worker, lease: &Value, needs: &str) -> Value {
         holder.received.clear();
         let agreeing = async {
             let request = holder.until(Some("run.handoff")).await;
             holder.send(json!({ "type": "workspace.exec.result", "requestId": request["requestId"], "ok": true, "detail": "" })).await;
             request
         };
-        let (answer, request) = tokio::join!(self.switch(lease, NEEDS), agreeing);
+        let (answer, request) = tokio::join!(self.switch(lease, needs), agreeing);
         let answer = answer.unwrap();
         assert_eq!((answer["status"].as_str(), answer["computer"].as_str()), (Some("ready"), Some(MAC)), "{answer}");
         assert_eq!((&request["leaseId"], &request["switchId"]), (&lease["leaseId"], &answer["switchId"]));
@@ -146,10 +142,6 @@ impl Bench {
         self.db.close().await;
         self.database.close().await;
     }
-}
-
-fn token(lease: &Value) -> &str {
-    lease["tools"]["token"].as_str().unwrap()
 }
 
 async fn landed(worker: &mut Worker, lease: &Value) {
@@ -304,5 +296,39 @@ async fn two_runs_that_moved_for_the_same_reason_teach_the_project_a_rule() {
             assert_eq!((&action["kind"], &action["needs"]), (&json!("save_playbook"), &json!("apps/ios/** -> macos, xcode>=16")), "{action}");
         }
     }
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_moves_to_an_iphone_finds_it_kept_or_stays() {
+    let Some(bench) = Bench::open().await else { return };
+    let mut linux = bench.connect(RUNTIME).await;
+    let (stays, moves) = (bench.run_on(&mut linux, "run_a").await, bench.run_on(&mut linux, "run_b").await);
+    let mut mac = bench.connect(MAC).await;
+    let iphone = json!({ "hardwareId": "UDID1", "platform": "ios", "physical": true, "name": "Test iPhone", "attention": null, "facts": [{ "key": "os.version", "value": "18.6" }] });
+    let connected = json!({ "type": "phones.report", "phones": [iphone] });
+    mac.send(connected.clone()).await;
+    wait_for(&bench.db, "select exists (select 1 from attached_devices where state = 'ready')").await;
+    execute(&bench.db, "update attached_devices set allowed = 'yes'").await;
+
+    let far = run_tool(&bench.server, token(&stays), "attach_device", json!({ "needs": "ios" })).await.unwrap_err();
+    assert!(far.contains("Test iPhone (iOS 18.6) is connected to rt_mac") && far.contains("env switch --needs ios"), "{far}");
+
+    let request = bench.ready_for(&mut linux, &stays, "ios>=18").await;
+    wait_for(&bench.db, "select exists (select 1 from device_holds where state = 'claimed' and run_id = 'run_a')").await;
+    mac.send(json!({ "type": "phones.report", "phones": [] })).await;
+    wait_for(&bench.db, "select exists (select 1 from attached_devices where state = 'absent')").await;
+    let kept = bench.send(&request, token(&stays), &bench.sealed(&request)).await.1;
+    assert_eq!(kept["moved"], false, "{kept}");
+    assert_eq!(bench.leases("run_a").await, ["rt_parity:active"]);
+    wait_for(&bench.db, "select not exists (select 1 from device_holds)").await;
+
+    mac.send(connected).await;
+    wait_for(&bench.db, "select exists (select 1 from attached_devices where state = 'ready')").await;
+    let request = bench.ready_for(&mut linux, &moves, "ios>=18").await;
+    mac.received.clear();
+    assert_eq!(bench.send(&request, token(&moves), &bench.sealed(&request)).await.1["moved"], true);
+    let new = mac.until(Some("lease")).await;
+    wait_for(&bench.db, &format!("select exists (select 1 from device_holds where state = 'held' and lease_id = '{}')", new["leaseId"].as_str().unwrap())).await;
     bench.close().await;
 }

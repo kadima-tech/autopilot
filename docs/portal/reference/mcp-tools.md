@@ -513,3 +513,85 @@ Takes no arguments.
   }
 }
 ```
+
+## attach_device
+
+**Attach a phone.** Give the run a connected phone that the user lets agents use, for as long as it needs it. One run has a phone at a time: answers `waiting` with who has it while the run is in line (call it again to keep its place), and `attached` with the phone's serial number and how to reach it. When the run gives the phone up or ends, the apps it installed are removed.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `needs` | string |  | The phones it needs, separated by commas, such as android-device, ios>=18 or android-device,form=tablet. A run that needs several asks for all of them at once. By default, the phone the work was said to need. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "attach_device",
+    "arguments": {}
+  }
+}
+```
+
+## detach_device
+
+**Give a phone back.** Give back the phones the run holds, or its place in line for them. The apps the run installed are removed.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "detach_device",
+    "arguments": {}
+  }
+}
+```
+
+## use_device
+
+**Use an attached phone.** One step on a phone the run holds, carried out by the computer it is connected to: install an app, launch it, take a screenshot, record the screen or read the logs. `ap device` calls this and moves the files: an app the phone's computer cannot see is uploaded first, and a screenshot or recording is fetched from the `url` in the answer.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | no | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `op` | "install" \| "launch" \| "screenshot" \| "record" \| "logs" | yes | The step. |
+| `device` | string |  | Which phone, by id or name, when the run holds more than one. |
+| `path` | string |  | `install`: the .apk, .app or .ipa, as an absolute path on the computer of the run. |
+| `fileId` | string |  | `install`: the id an answer with status `upload` gave, once the app is uploaded. |
+| `app` | string |  | `launch` and `logs`: the package name or bundle id. |
+| `seconds` | integer |  | `record`: how long, 180 seconds at most. |
+| `since` | string |  | `logs`: only what came after this moment, as an earlier answer gave it. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "use_device",
+    "arguments": {
+      "op": "<op>"
+    }
+  }
+}
+```

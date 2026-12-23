@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -11,6 +11,8 @@ use autopilot_worker_kit::probes::probe_program;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::process::Command;
 
+use super::holds::Ledger;
+use super::verbs::Done;
 use super::{Connected, Phones};
 
 const LOOK_FOR_ADB: Duration = Duration::from_secs(300);
@@ -18,6 +20,125 @@ const RESTART: Duration = Duration::from_secs(2);
 const LOOK_AGAIN: Duration = Duration::from_secs(15);
 const SHELL_LIMIT: Duration = Duration::from_secs(10);
 const MAX_LIST: usize = 0xffff;
+
+const INSTALL_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// As much of a log as an agent can use at once.
+const MAX_LOG: usize = 60_000;
+const LOG_LINES: &str = "300";
+const STORE: &str = "com.android.vending";
+
+pub(super) fn program() -> Option<PathBuf> {
+    probe_program("toolchain.android-sdk")
+}
+
+/// Runs adb for one phone, on its own server and not through a run's relay.
+async fn adb(phone: &str, args: &[&str], limit: Duration) -> Result<String, String> {
+    let program = program().ok_or("adb is not installed here")?;
+    let args: Vec<&str> = ["-s", phone].into_iter().chain(args.iter().copied()).collect();
+    let out = command::output(&program.display().to_string(), &args, CommandOptions { timeout: Some(limit), ..Default::default() }).await;
+    if out.timed_out {
+        return Err(format!("the phone did not answer within {} seconds", limit.as_secs()));
+    }
+    let said = [&out.stderr, &out.stdout].into_iter().map(|text| text.trim()).find(|text| !text.is_empty()).unwrap_or("adb failed");
+    if out.ok() { Ok(out.stdout) } else { Err(said.lines().last().unwrap_or(said).to_owned()) }
+}
+
+/// The apps in `pm list packages -3 -f -i` with where their files are, which changes at every install. The store installs on
+/// its own account.
+fn listed_apps(list: &str) -> BTreeMap<String, String> {
+    list.lines()
+        .filter(|line| !line.contains(&format!("installer={STORE}")))
+        .filter_map(|line| line.trim().strip_prefix("package:")?.split_whitespace().next()?.rsplit_once('='))
+        .map(|(files, app)| (app.to_owned(), files.to_owned()))
+        .collect()
+}
+
+pub(super) async fn apps(phone: &str) -> Option<BTreeMap<String, String>> {
+    adb(phone, &["shell", "pm list packages -3 -f -i"], SHELL_LIMIT).await.ok().map(|list| listed_apps(&list))
+}
+
+/// Ports forwarded to and from this phone, as the arguments that remove them.
+pub(super) async fn forwards(phone: &str) -> Vec<String> {
+    let there = adb(phone, &["forward", "--list"], SHELL_LIMIT).await.unwrap_or_default();
+    let back = adb(phone, &["reverse", "--list"], SHELL_LIMIT).await.unwrap_or_default();
+    let port = |line: &str| line.split_whitespace().nth(1).map(str::to_owned);
+    let there = there.lines().filter(|line| line.split_whitespace().next() == Some(phone)).filter_map(port).map(|port| format!("forward {port}"));
+    there.chain(back.lines().filter_map(port).map(|port| format!("reverse {port}"))).collect()
+}
+
+/// Removes the apps a run installed and the ports it forwarded.
+pub(super) async fn clean(phone: &str, ledger: &Ledger) -> Result<(), String> {
+    for forward in forwards(phone).await.iter().filter(|forward| !ledger.forwards.contains(forward)) {
+        let Some((way, port)) = forward.split_once(' ') else { continue };
+        adb(phone, &[way, "--remove", port], SHELL_LIMIT).await?;
+    }
+    if ledger.installed.is_empty() {
+        return Ok(());
+    }
+    let there = apps(phone).await.ok_or("the phone did not say which apps it has")?;
+    for app in ledger.installed.iter().filter(|app| there.contains_key(*app)) {
+        adb(phone, &["uninstall", app], INSTALL_LIMIT).await.map_err(|problem| format!("Could not remove {app}: {problem}. Remove it on the phone."))?;
+    }
+    Ok(())
+}
+
+pub(super) async fn install(phone: &str, file: &Path) -> Done {
+    if file.extension().is_none_or(|extension| extension != "apk") {
+        return Err("an Android phone takes an .apk file".into());
+    }
+    adb(phone, &["install", "-r", "-t", &file.display().to_string()], INSTALL_LIMIT).await?;
+    Ok(("Installed. It is removed again when this run gives the phone back.".into(), None))
+}
+
+pub(super) async fn launch(phone: &str, app: &str) -> Done {
+    let component = if app.contains('/') {
+        app.to_owned()
+    } else {
+        let found = adb(phone, &["shell", &format!("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {app}")], SHELL_LIMIT).await?;
+        found.lines().last().map(str::trim).filter(|line| line.contains('/')).ok_or_else(|| format!("{app} is not installed, or has nothing to launch"))?.to_owned()
+    };
+    let said = adb(phone, &["shell", &format!("am start -W -n '{component}'")], LOOK_AGAIN).await?;
+    match said.lines().find(|line| line.starts_with("Error")) {
+        Some(problem) => Err(problem.to_owned()),
+        None => Ok((format!("Launched {component}."), None)),
+    }
+}
+
+/// Saves a screenshot, or a recording of so many seconds.
+pub(super) async fn capture(phone: &str, seconds: Option<i64>, to: &Path) -> Result<(), String> {
+    let there = format!("/data/local/tmp/ap-{}.{}", std::process::id(), if seconds.is_some() { "mp4" } else { "png" });
+    let (line, limit) = match seconds {
+        Some(seconds) => (format!("screenrecord --time-limit {seconds} {there}"), Duration::from_secs(seconds as u64 + 30)),
+        None => (format!("screencap -p {there}"), SHELL_LIMIT * 3),
+    };
+    let taken = match adb(phone, &["shell", &line], limit).await {
+        Ok(_) => adb(phone, &["pull", &there, &to.display().to_string()], INSTALL_LIMIT).await,
+        Err(problem) => Err(problem),
+    };
+    let _ = adb(phone, &["shell", &format!("rm -f {there}")], SHELL_LIMIT).await;
+    taken.map(drop)
+}
+
+/// The first line of the output is the moment to continue from.
+pub(super) async fn logs(phone: &str, app: Option<&str>, since: Option<&str>) -> Done {
+    let now = adb(phone, &["shell", "date +%s.%N"], SHELL_LIMIT).await?;
+    let now: String = now.trim().chars().take_while(|letter| letter.is_ascii_digit() || *letter == '.').take(14).collect();
+    let since = since.filter(|since| since.chars().all(|letter| letter.is_ascii_digit() || letter == '.')).unwrap_or(LOG_LINES);
+    let of_app = app.map(|app| format!(" --pid=$(pidof -s {app})")).unwrap_or_default();
+    let text = adb(phone, &["shell", &format!("logcat -d -v time -T {since}{of_app}")], LOOK_AGAIN).await.map_err(|problem| match app {
+        Some(app) => format!("{app} is not running, or its log could not be read: {problem}"),
+        None => problem,
+    })?;
+    Ok(("Read the log.".into(), Some(format!("{now}\n{}", last_part(&text)))))
+}
+
+pub(super) fn last_part(text: &str) -> &str {
+    let mut from = text.len().saturating_sub(MAX_LOG);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
+}
 
 /// One line of `adb track-devices -l`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +243,7 @@ impl Adb {
                 name,
                 attention: attention.map(str::to_owned),
                 facts,
+                access: None,
             };
             let report = if let Some(attention) = waiting_for(&phone.state).filter(|_| phone.usb) {
                 report(&phone.serial, None, Some(attention), Vec::new())
@@ -149,6 +271,10 @@ impl Adb {
         found
     }
 
+    fn emulators(&self) -> HashSet<String> {
+        self.told.iter().filter(|(_, told)| told.emulated).map(|((serial, _), _)| serial.clone()).collect()
+    }
+
     /// Follows the list until adb's server stops.
     async fn follow(&mut self, phones: &Phones) -> std::io::Result<()> {
         let mut tracking =
@@ -172,6 +298,7 @@ impl Adb {
                 Err(_) => {}
             }
             let found = self.look(&list).await;
+            *phones.emulators.lock().unwrap_or_else(|p| p.into_inner()) = self.emulators();
             phones.see(&phones.android, found);
         }
         reading.abort();
@@ -181,7 +308,7 @@ impl Adb {
 
 pub(super) async fn watch(phones: Arc<Phones>) {
     loop {
-        let Some(program) = probe_program("toolchain.android-sdk") else {
+        let Some(program) = program() else {
             phones.see(&phones.android, Vec::new());
             tokio::time::sleep(LOOK_FOR_ADB).await;
             continue;

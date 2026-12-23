@@ -8,6 +8,8 @@ use autopilot_worker_kit::binaries::which_all;
 use autopilot_worker_kit::command::{self, CommandOptions};
 use serde_json::Value;
 
+use super::holds::Ledger;
+use super::verbs::Done;
 use super::{Connected, Phones};
 
 const LOOK_FOR_XCODE: Duration = Duration::from_secs(300);
@@ -60,11 +62,12 @@ fn connected(device: &Value) -> Option<Connected> {
             name: Some(text(device, "name").unwrap_or(model).into()),
             attention: attention.map(str::to_owned),
             facts: facts.into_iter().filter_map(|(key, value)| Some(DeviceFact { key: key.into(), value: value?.into() })).collect(),
+            access: None,
         },
     })
 }
 
-struct Devicectl {
+pub(super) struct Devicectl {
     xcrun: PathBuf,
 }
 
@@ -80,13 +83,21 @@ impl Devicectl {
 
     /// Runs one `devicectl` command and returns its `result`.
     async fn ask(&self, command: &[&str]) -> Option<Value> {
-        let answer = tempfile::Builder::new().prefix("autopilot-devicectl-").suffix(".json").tempfile().ok()?;
+        self.run(command, COMMAND_LIMIT).await.ok()
+    }
+
+    async fn run(&self, command: &[&str], limit: Duration) -> Result<Value, String> {
+        let answer = tempfile::Builder::new().prefix("autopilot-devicectl-").suffix(".json").tempfile().map_err(|err| err.to_string())?;
         let path = answer.path().display().to_string();
         let args: Vec<&str> = ["devicectl"].into_iter().chain(command.iter().copied()).chain(["--quiet", "--json-output", &path]).collect();
-        let options = CommandOptions { timeout: Some(COMMAND_LIMIT), ..Default::default() };
+        let options = CommandOptions { timeout: Some(limit), ..Default::default() };
         let out = command::output(&self.xcrun.display().to_string(), &args, options).await;
-        let mut answered: Value = serde_json::from_str(&read(answer.path()).await?).ok()?;
-        out.ok().then(|| answered["result"].take())
+        let mut answered: Value = read(answer.path()).await.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+        if out.ok() && !answered.is_null() {
+            return Ok(answered["result"].take());
+        }
+        let said = answered["error"]["userInfo"]["NSLocalizedDescription"]["string"].as_str().map(str::to_owned);
+        Err(said.unwrap_or_else(|| out.stderr.trim().lines().next().filter(|line| !line.is_empty()).unwrap_or("devicectl failed").to_owned()))
     }
 
     async fn look(&self) -> Option<Vec<Connected>> {
@@ -100,6 +111,90 @@ impl Devicectl {
         }
         Some(found)
     }
+}
+
+const INSTALL_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// `idevicesyslog` prints until it is stopped.
+const LISTEN: Duration = Duration::from_secs(5);
+
+impl Devicectl {
+    pub(super) async fn here() -> Result<Devicectl, String> {
+        Devicectl::find().await.ok_or_else(|| "Xcode's devicectl is not on this Mac".into())
+    }
+
+    async fn on(&self, phone: &str, command: &[&str], limit: Duration) -> Result<Value, String> {
+        self.run(&[command, &["--device", phone]].concat(), limit).await
+    }
+
+    async fn has(&self, phone: &str, app: &str) -> Result<bool, String> {
+        let found = self.on(phone, &["device", "info", "apps", "--bundle-id", app], COMMAND_LIMIT).await?;
+        Ok(found["apps"].as_array().is_some_and(|apps| apps.iter().any(|one| one["bundleIdentifier"] == app)))
+    }
+
+    /// Installs an app signed with what is on this Mac, and notes it before it is on the phone.
+    pub(super) async fn install(&self, phones: &Phones, hold_id: &str, phone: &str, file: &Path) -> Done {
+        let app = bundle_id(file).await?;
+        let was_there = self.has(phone, &app).await?;
+        phones.installed(hold_id, &app, was_there).await;
+        self.on(phone, &["device", "install", "app", &file.display().to_string()], INSTALL_LIMIT).await.map_err(|problem| {
+            format!("{problem} If it is about signing: use a certificate and profile that are on this Mac already, and ask the user before registering a phone or creating a certificate.")
+        })?;
+        Ok((format!("Installed {app}.{}", if was_there { "" } else { " It is removed again when this run gives the phone back." }), None))
+    }
+
+    pub(super) async fn clean(&self, phone: &str, ledger: &Ledger) -> Result<(), String> {
+        for app in &ledger.installed {
+            if self.has(phone, app).await? {
+                let removed = self.on(phone, &["device", "uninstall", "app", app], INSTALL_LIMIT).await;
+                removed.map_err(|problem| format!("Could not remove {app}: {problem} Remove it on the phone."))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn launch(&self, phone: &str, app: &str) -> Done {
+        self.on(phone, &["device", "process", "launch", "--terminate-existing", app], COMMAND_LIMIT).await?;
+        Ok((format!("Launched {app}."), None))
+    }
+
+    pub(super) async fn capture(&self, phone: &str, seconds: Option<i64>, to: &Path) -> Result<(), String> {
+        let to = to.display().to_string();
+        let taken = match seconds {
+            Some(seconds) => {
+                let length = seconds.to_string();
+                self.on(phone, &["device", "capture", "screen-record", "--duration", &length, "--destination", &to], Duration::from_secs(seconds as u64 + 60)).await
+            }
+            None => self.on(phone, &["device", "capture", "screenshot", "--destination", &to], COMMAND_LIMIT).await,
+        };
+        taken.map(drop)
+    }
+}
+
+/// The bundle id of an `.app` or `.ipa`.
+async fn bundle_id(file: &Path) -> Result<String, String> {
+    let options = || CommandOptions { timeout: Some(COMMAND_LIMIT), ..Default::default() };
+    let unreadable = || format!("{} has no Info.plist with a bundle id", file.display());
+    let folder = tempfile::tempdir().map_err(|err| err.to_string())?;
+    let plist = if file.is_dir() {
+        file.join("Info.plist")
+    } else {
+        let (from, to) = (file.display().to_string(), folder.path().display().to_string());
+        command::output("/usr/bin/unzip", &["-q", "-j", &from, "Payload/*.app/Info.plist", "-d", &to], options()).await;
+        folder.path().join("Info.plist")
+    };
+    let out = command::output("/usr/bin/plutil", &["-extract", "CFBundleIdentifier", "raw", &plist.display().to_string()], options()).await;
+    Some(out.stdout.trim().to_owned()).filter(|id| out.ok() && !id.is_empty()).ok_or_else(unreadable)
+}
+
+pub(super) async fn logs(phone: &str, app: Option<&str>) -> Done {
+    let Some(program) = which_all("idevicesyslog", &[]).into_iter().next() else {
+        return Err("Reading an iPhone's log needs idevicesyslog on its Mac: brew install libimobiledevice".into());
+    };
+    let options = CommandOptions { timeout: Some(LISTEN), ..Default::default() };
+    let out = command::output(&program.display().to_string(), &["-u", phone], options).await;
+    let name = app.and_then(|app| app.rsplit('.').next());
+    let lines: Vec<&str> = out.stdout.lines().filter(|line| name.is_none_or(|name| line.contains(name))).collect();
+    Ok(("Read the log.".into(), Some(format!("\n{}", super::android::last_part(&lines.join("\n"))))))
 }
 
 async fn read(path: &Path) -> Option<String> {
@@ -172,17 +267,49 @@ mod tests {
         assert_eq!(connected(&newer), connected(&iphone(json!("wired"), "paired")));
     }
 
+    /// Stands in for `xcrun devicectl`: answers from files and writes down what it was told. No iPhone was at hand.
+    fn stand_in(dir: &Path, cases: &str) -> Devicectl {
+        let xcrun = dir.join("xcrun");
+        let here = dir.display();
+        std::fs::write(&xcrun, format!("#!/bin/sh\nfor last; do :; done\necho \"$*\" | sed 's/ --quiet.*//' >> '{here}/told'\nanswer() {{ echo \"$1\" > \"$last\"; }}\ncase \"$2 $3 $4\" in\n{cases}\n*) exit 1;;\nesac\n")).unwrap();
+        std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Devicectl { xcrun }
+    }
+
     #[tokio::test]
     async fn a_locked_iphone_needs_its_owner() {
         let dir = tempfile::tempdir().unwrap();
-        let xcrun = dir.path().join("xcrun");
         let list = json!({ "result": { "devices": [iphone(json!("wired"), "paired")] } });
-        let script = format!(
-            "#!/bin/sh\nfor last; do :; done\ncase \"$2 $3 $4\" in\n'list devices '*) echo '{list}' > \"$last\";;\n'device info lockState') echo '{{\"result\":{{\"passcodeRequired\":true}}}}' > \"$last\";;\n*) exit 1;;\nesac\n"
-        );
-        std::fs::write(&xcrun, script).unwrap();
-        std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let found = Devicectl { xcrun }.look().await.unwrap();
+        std::fs::write(dir.path().join("list"), list.to_string()).unwrap();
+        let cases = format!("'list devices '*) answer \"$(cat '{}/list')\";;\n'device info lockState') answer '{{\"result\":{{\"passcodeRequired\":true}}}}';;", dir.path().display());
+        let found = stand_in(dir.path(), &cases).look().await.unwrap();
         assert_eq!(found[0].report.attention.as_deref(), Some("Unlock the phone."));
+    }
+
+    #[tokio::test]
+    async fn an_app_a_run_puts_on_an_iphone_is_noted_first_and_is_all_that_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let there = r#"answer "{\"result\":{\"apps\":[{\"bundleIdentifier\":\"$6\"}]}}""#;
+        let cases = format!(
+            "'device info apps') if [ -e '{0}/there' ]; then {there}; else answer '{{\"result\":{{\"apps\":[]}}}}'; fi;;\n\
+             'device install app') answer '{{\"error\":{{\"userInfo\":{{\"NSLocalizedDescription\":{{\"string\":\"No profile.\"}}}}}}}}'; exit 1;;\n\
+             'device uninstall app') answer '{{\"result\":{{}}}}';;",
+            dir.path().display()
+        );
+        let devicectl = stand_in(dir.path(), &cases);
+        let app = dir.path().join("Test.app");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::write(app.join("Info.plist"), r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.test</string></dict></plist>"#).unwrap();
+        if !Path::new("/usr/bin/plutil").exists() {
+            return;
+        }
+        let refused = devicectl.install(&Phones::default(), "hold", "UDID-1", &app).await.unwrap_err();
+        assert!(refused.starts_with("No profile.") && refused.contains("ask the user before registering a phone"), "{refused}");
+
+        std::fs::write(dir.path().join("there"), "").unwrap();
+        let ledger = Ledger { installed: ["com.example.test".into()].into(), updated: ["com.example.kept".into()].into(), ..Default::default() };
+        devicectl.clean("UDID-1", &ledger).await.unwrap();
+        let told = std::fs::read_to_string(dir.path().join("told")).unwrap();
+        assert!(told.contains("devicectl device uninstall app com.example.test --device UDID-1") && !told.contains("kept"), "{told}");
     }
 }

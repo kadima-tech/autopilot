@@ -17,6 +17,7 @@ pub mod ap;
 mod credential;
 mod desktop;
 mod investigate;
+mod phone;
 
 const CONFIG_FILE: &str = "autopilot-tool.json";
 

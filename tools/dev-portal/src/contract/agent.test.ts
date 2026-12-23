@@ -108,6 +108,9 @@ test("agent endpoints answer as documented", async (t) => {
   for (const route of ["status", "write"]) {
     assert.equal((await api.call("post", `/api/agent/tools/credential-file/{id}/${route}`, { params: { id: "apv_unknown" }, body: {} })).status, 401);
   }
+  const phoneFile = { params: { id: "file_unknown" }, token: "not-a-file-token" };
+  assert.equal((await api.call("get", "/api/agent/tools/device-files/{id}", phoneFile)).status, 401);
+  assert.equal((await api.call("put", "/api/agent/tools/device-files/{id}", { ...phoneFile, body: "app", headers: { "content-type": "application/octet-stream" } })).status, 401);
   assert.equal((await api.call("post", "/api/agent/tools/investigate/{op}", { params: { op: "targets" }, body: {} })).status, 401);
   assert.equal((await api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "status" }, body: {} })).status, 401);
   assert.equal((await api.call("get", "/api/agent/tools/approval/{id}", { params: { id: "apv_unknown" } })).status, 401);
