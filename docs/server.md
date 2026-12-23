@@ -336,12 +336,16 @@ A pass (`domain/dispatch.rs`, as `WorkerHub.dispatch` did it):
    (workstream, planning, design, node, supervisor) are taken round-robin
    from a cursor kept across passes (`claim_fairly`); one grant per
    connection per round, rounds until nothing more is granted, and at most
-   ten passes per wake. For `workstream` the candidates are the 50 oldest
-   `queued` or `recovering` runs, minus those whose workstream has a run in
-   flight and those whose adapter the computer does not offer, tried one at
-   a time; the grant can refuse a candidate, recording why it waits
-   (another computer holds its unpushed commits, the vault, the workspace
-   mode, a mirror still cloning) or failing it, and dispatch moves on.
+   ten passes per wake. For `workstream` the candidates are every
+   `queued` or `recovering` run, oldest first, minus those whose workstream
+   has a run in flight and those whose adapter the computer does not offer,
+   tried one at a time; the grant can refuse a candidate, recording why it
+   waits (another computer holds its unpushed commits, the vault, the
+   workspace mode, a mirror still cloning) or failing it, and dispatch moves
+   on without offering it to that computer again in the same pass. A slot so
+   goes to the oldest run it can take: runs nothing can take never block the
+   queue, and a younger run passes an older one only on a computer the older
+   one cannot use. The other sources read their whole queue the same way.
 4. **When.** The hub listens on the stream for `run.queued` and the `board`,
    `planning` and `design` hints (`WorkerHub::run_bridge`), and dispatches
    on a hello, an approval, every lease it ends and a five-second sweep. A

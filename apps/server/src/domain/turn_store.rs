@@ -90,10 +90,9 @@ pub async fn finish_turn(conn: &mut PgConnection, turn_id: &str, finish: &Finish
     Ok(turn)
 }
 
-pub async fn queued_turns(db: impl PgExecutor<'_>, surface: &str, limit: i64) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar("select id from chat_turns where status = 'queued' and surface = $1 order by created_at, id limit $2")
+pub async fn queued_turns(db: impl PgExecutor<'_>, surface: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("select id from chat_turns where status = 'queued' and surface = $1 order by created_at, id")
         .bind(surface)
-        .bind(limit)
         .fetch_all(db)
         .await
 }
@@ -162,12 +161,11 @@ pub async fn row(db: impl PgExecutor<'_>, sql: &str, bind: &str) -> sqlx::Result
     row_of(db, sql, &[Some(bind)]).await
 }
 
-pub async fn queued_turn_rows(db: impl PgExecutor<'_>, surfaces: &[&str], limit: i64) -> sqlx::Result<Vec<TurnRow>> {
+pub async fn queued_turn_rows(db: impl PgExecutor<'_>, surfaces: &[&str]) -> sqlx::Result<Vec<TurnRow>> {
     let rows: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(t) from chat_turns t where status = 'queued' and surface = any($1::text[]) order by created_at, id limit $2",
+        "select to_jsonb(t) from chat_turns t where status = 'queued' and surface = any($1::text[]) order by created_at, id",
     )
     .bind(surfaces)
-    .bind(limit)
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().filter_map(|row| row.as_object().cloned()).collect())
