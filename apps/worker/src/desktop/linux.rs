@@ -68,7 +68,7 @@ impl Runtime {
         which_all(engine.program(), &[]).into_iter().next().map(|bin| Runtime { engine, bin })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn at(engine: Engine, bin: PathBuf) -> Self {
         Runtime { engine, bin }
     }
