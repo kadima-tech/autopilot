@@ -47,6 +47,10 @@ pub fn assignment_name(workstream_id: &str) -> String {
 }
 
 pub fn password() -> String {
+    random_id()
+}
+
+pub fn random_id() -> String {
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     let mut bytes = [0u8; 28];
     if getrandom::getrandom(&mut bytes).is_err() {

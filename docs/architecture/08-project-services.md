@@ -86,7 +86,12 @@ database engine, a service with only `build:`, one that publishes no port.
   container for that if it is stopped) and removes the workstream's own
   containers and their volumes.
 - A worker that starts or stops stops every service container it left
-  running; none is held by a run then.
+  running; none is held by a run then. It knows its own by the label
+  `autopilot.services.owner`, a random id kept in `owner-id` in the worker's
+  data directory, so workers with separate data directories leave each
+  other's containers running. A container made before that label existed is
+  left alone at start and stop, and the worker's log names it; it still stops
+  when its last run ends.
 
 ## Docker is a requirement, and it is checked
 
