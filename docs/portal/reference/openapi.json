@@ -5542,6 +5542,39 @@
         "description": "One Conductor workspace (a git worktree on its own branch) captured while reading the catalog. Only the open/unarchived rows become Autopilot workstreams at import time.",
         "x-generated": "rust"
       },
+      "ConsideredDevice": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/DeviceVerdict"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it does not fit; null when it does."
+          }
+        },
+        "required": [
+          "deviceId",
+          "name",
+          "verdict",
+          "reason"
+        ],
+        "description": "One device placement looked at for a job.",
+        "x-generated": "rust"
+      },
       "CoreCommandRefusal": {
         "type": "object",
         "description": "A command that did not run, or ran and refused.",
@@ -8739,6 +8772,39 @@
           "microvm"
         ],
         "description": "What a device is made of.",
+        "x-generated": "rust"
+      },
+      "DeviceMatch": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it lacks, in words; empty when it fits."
+          }
+        },
+        "required": [
+          "deviceId",
+          "missing"
+        ],
+        "description": "How one device compares with the needs a caller asked about.",
+        "x-generated": "rust"
+      },
+      "DeviceVerdict": {
+        "type": "string",
+        "enum": [
+          "chosen",
+          "fits",
+          "busy",
+          "offline",
+          "unfit"
+        ],
+        "description": "What placement made of one device for one job.",
         "x-generated": "rust"
       },
       "DeviceView": {
@@ -13416,6 +13482,51 @@
         "description": "Reply in one of the project's workstreams, delivered like a typed message. It never resolves a tool approval.",
         "x-generated": "rust"
       },
+      "Need": {
+        "type": "object",
+        "properties": {
+          "need": {
+            "type": "string",
+            "description": "A fact, with an optional comparison: `os=macos`, `toolchain.xcode>=16`, `docker.ready`, `device=rt_studio`."
+          },
+          "strength": {
+            "$ref": "#/components/schemas/NeedStrength"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/NeedOrigin"
+          }
+        },
+        "required": [
+          "need",
+          "strength",
+          "origin"
+        ],
+        "description": "One thing a job needs from the device it runs on.",
+        "x-generated": "rust"
+      },
+      "NeedOrigin": {
+        "type": "string",
+        "enum": [
+          "user",
+          "ticket",
+          "playbook",
+          "agent",
+          "platform",
+          "detected",
+          "history"
+        ],
+        "description": "Who says a job needs something.",
+        "x-generated": "rust"
+      },
+      "NeedStrength": {
+        "type": "string",
+        "enum": [
+          "must",
+          "guess"
+        ],
+        "description": "Whether a job waits for a need or only prefers it.",
+        "x-generated": "rust"
+      },
       "NoteCaptureStatus": {
         "type": "string",
         "enum": [
@@ -14638,6 +14749,102 @@
           "deny"
         ],
         "description": "What an area allows when it has no setting of its own: `allow` is a deny-list, `deny` an allow-list.",
+        "x-generated": "rust"
+      },
+      "PlacementView": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "The run or turn."
+          },
+          "jobKind": {
+            "type": "string",
+            "description": "`workstream`, `node`, `planning`, `design` or `supervisor`."
+          },
+          "deviceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The device that got the job; null while it waits."
+          },
+          "deviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "epoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lease or turn epoch this placement led to; null while it waits."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "preferred": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreferredDevice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The device that ranking prefers, when it is not the one that got the job."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Need"
+            }
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Guessed needs no connected device has, so the job did not wait for them."
+          },
+          "considered": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsideredDevice"
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "jobKind",
+          "deviceId",
+          "deviceName",
+          "epoch",
+          "reason",
+          "preferred",
+          "needs",
+          "dropped",
+          "considered",
+          "createdAt"
+        ],
+        "description": "Why a job runs where it runs, or why it still waits.",
         "x-generated": "rust"
       },
       "PlanningAction": {
@@ -16251,6 +16458,27 @@
           "operation",
           "label"
         ],
+        "x-generated": "rust"
+      },
+      "PreferredDevice": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "deviceName",
+          "reason"
+        ],
+        "description": "The device ranking would have picked, and why.",
         "x-generated": "rust"
       },
       "PresentationTone": {
@@ -26351,6 +26579,17 @@
             ],
             "description": "What the run was given; null when it predates capture."
           },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlacementView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the run is on its computer, or why it still waits; null when nothing is recorded."
+          },
           "designMissing": {
             "anyOf": [
               {
@@ -26374,6 +26613,7 @@
           "current",
           "changed",
           "context",
+          "placement",
           "designMissing",
           "contextState"
         ],
@@ -31626,7 +31866,7 @@
     "/api/agent/tools/status": {
       "post": {
         "summary": "Read the run's workstream state",
-        "description": "The run's own workstream as the platform recorded it (`autopilot\nstatus`): the same state its brief was built from, with the lines the\nbrief shows, so an agent checks rather than assumes.\n",
+        "description": "The run's own workstream as the platform recorded it (`autopilot\nstatus`): the same state its brief was built from, with the lines the\nbrief shows, so an agent checks rather than assumes. `placement` says\nwhy the run is on the computer it is on.\n",
         "security": [
           {
             "leaseToken": []
@@ -31664,11 +31904,23 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "placement": {
+                          "description": "Why the run is on its computer; null when nothing was recorded.",
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/PlacementView"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
                         "state",
-                        "lines"
+                        "lines",
+                        "placement"
                       ]
                     }
                   },
@@ -31706,7 +31958,8 @@
                     "lines": [
                       "State: Working.",
                       "No pull request is open yet."
-                    ]
+                    ],
+                    "placement": null
                   }
                 }
               }
@@ -35551,7 +35804,18 @@
     "/api/devices": {
       "get": {
         "summary": "List devices",
-        "description": "Every place work can run, oldest first. A device is a runtime seen\nfor what it has: its id is the runtime's, and its host is the machine\nthat offers it. Facts are what its worker measured (its system,\ntoolchains, Docker and harnesses, checked again every ten minutes)\nand what a person declared; a measured fact wins over a declared one\nwith the same key. Removed runtimes are left out.\n",
+        "description": "Every place work can run, oldest first. A device is a runtime seen\nfor what it has: its id is the runtime's, and its host is the machine\nthat offers it. Facts are what its worker measured (its system,\ntoolchains, Docker and harnesses, checked again every ten minutes)\nand what a person declared; a measured fact wins over a declared one\nwith the same key. Removed runtimes are left out.\n\nWith `needs`, the answer also says how each device compares with them.\n",
+        "parameters": [
+          {
+            "name": "needs",
+            "in": "query",
+            "description": "What a device must have, separated by commas: a fact, or a fact\ncompared with a value (`=`, `>=`, `<=`, `>`, `<`). `macos`,\n`windows`, `linux`, `docker`, `gpu` and a toolchain's own name are\nshort for their facts.\n",
+            "schema": {
+              "type": "string"
+            },
+            "example": "macos,xcode>=16"
+          }
+        ],
         "responses": {
           "200": {
             "description": "The devices.",
@@ -35565,6 +35829,13 @@
                       "items": {
                         "$ref": "#/components/schemas/DeviceView"
                       }
+                    },
+                    "matches": {
+                      "description": "One per device, only when the call has `needs`.",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeviceMatch"
+                      }
                     }
                   },
                   "required": [
@@ -35572,6 +35843,12 @@
                   ]
                 },
                 "example": {
+                  "matches": [
+                    {
+                      "deviceId": "rt_mac_studio",
+                      "missing": []
+                    }
+                  ],
                   "devices": [
                     {
                       "id": "rt_mac_studio",
@@ -35618,6 +35895,20 @@
                       ]
                     }
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A need cannot be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "\"Not A Need\" is not a need. Name what the computer must have, such as macos, xcode>=16, docker or access:gcloud/my-project."
                 }
               }
             }
@@ -37921,6 +38212,109 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/note_captures.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/placements/{jobId}": {
+      "get": {
+        "summary": "Get why a run is on its computer",
+        "description": "Why a run or turn runs where it runs, or why it still waits: the\nreason, what it needs, the guessed needs that were dropped, and what\ncame of every other device. `preferred` names the device that ranking\nwould have picked, when that is another one. The answer is about its\nlatest placement.\n",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "The run, node turn or chat turn.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "run_c54549f17c"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The placement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "placement": {
+                      "$ref": "#/components/schemas/PlacementView"
+                    }
+                  },
+                  "required": [
+                    "placement"
+                  ]
+                },
+                "example": {
+                  "placement": {
+                    "jobId": "run_c54549f17c",
+                    "jobKind": "workstream",
+                    "deviceId": "rt_mac_studio",
+                    "deviceName": "Mac Studio",
+                    "epoch": 1,
+                    "reason": "It is the only computer with a free slot that fits.",
+                    "preferred": null,
+                    "needs": [
+                      {
+                        "need": "toolchain.xcode>=16",
+                        "strength": "must",
+                        "origin": "user"
+                      }
+                    ],
+                    "dropped": [],
+                    "considered": [
+                      {
+                        "deviceId": "rt_mac_studio",
+                        "name": "Mac Studio",
+                        "verdict": "chosen",
+                        "reason": null
+                      },
+                      {
+                        "deviceId": "rt_box",
+                        "name": "Box",
+                        "verdict": "unfit",
+                        "reason": "it has no Xcode"
+                      }
+                    ],
+                    "createdAt": "2026-12-23T10:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "Nothing is recorded for that id; a job is recorded when dispatch first looks at it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "No placement is recorded for that run or turn"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
         "security": [
           {
             "operatorToken": []
@@ -48247,7 +48641,7 @@
     "/api/workstreams/{id}/task-snapshot": {
       "get": {
         "summary": "Get what the latest run was given",
-        "description": "The ticket and starting context captured for the workstream's latest\nrun, read-only, with whether the live ticket has changed since. A run\nthat has not been leased yet reports `contextState: pending`; one that\npredates capture reports `missing` rather than today's settings.\n",
+        "description": "The ticket and starting context captured for the workstream's latest\nrun, read-only, with whether the live ticket has changed since. A run\nthat has not been leased yet reports `contextState: pending`, and\n`placement` says why it waits or why it is on its computer; one that\npredates capture reports `missing` rather than today's settings.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/WorkstreamsId"
@@ -48287,6 +48681,7 @@
                   "current": null,
                   "changed": false,
                   "context": null,
+                  "placement": null,
                   "designMissing": null,
                   "contextState": "pending"
                 }

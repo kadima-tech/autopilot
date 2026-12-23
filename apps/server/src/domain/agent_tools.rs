@@ -5,13 +5,14 @@ use autopilot_contracts::attachments::MAX_RUN_IMAGES;
 use autopilot_contracts::discovery::{discovery_waiting, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DISCOVERY_RECORD_COMMAND};
 use autopilot_contracts::investigate::investigation_declined_message;
 use autopilot_contracts::js;
+use autopilot_contracts::needs::PlacementView;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::visual_evidence::MAX_CAPTURE_NOTE;
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::node_row;
-use crate::domain::{access_grants, attachments, discovery, project_playbook, repo_switch, tools, workstream_brief};
+use crate::domain::{access_grants, attachments, discovery, placement, project_playbook, repo_switch, tools, workstream_brief};
 use crate::domain::store::append_workstream;
 use crate::stream;
 
@@ -143,8 +144,10 @@ pub async fn workstream_status(db: &PgPool, token: &str) -> Result<ToolAnswer> {
     let Some(state) = workstream_brief::load_workstream_state(db, &run.workstream_id, &run.run_id).await? else {
         return Ok(Err(Refusal::new("Unknown workstream")));
     };
-    let lines = workstream_brief::workstream_state_lines(&state);
-    Ok(Ok(json!({ "state": state, "lines": lines })))
+    let mut lines = workstream_brief::workstream_state_lines(&state);
+    let placement = placement::latest(db, &run.run_id).await?;
+    lines.extend(placement.as_ref().map(PlacementView::line));
+    Ok(Ok(json!({ "state": state, "lines": lines, "placement": placement })))
 }
 
 pub async fn switch_repo(db: &PgPool, token: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {

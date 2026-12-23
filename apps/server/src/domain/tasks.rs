@@ -3,6 +3,7 @@ use autopilot_contracts::commands::TaskCreate;
 use autopilot_contracts::harness::empty_harness_model_catalog;
 use autopilot_contracts::harnesses::harness_fallback_order;
 use autopilot_contracts::js;
+use autopilot_contracts::needs::{parse_needs, Need, NeedOrigin};
 use autopilot_contracts::routing::{routing_sample_from_task, RoutingTaskContext};
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::views::{project_allows_harness, project_harness_account, project_harness_policy, ProjectHarnessPolicy, WorkstreamKind};
@@ -254,6 +255,9 @@ pub struct Continuing {
     pub change: Option<Value>,
 }
 
+/// What the workstream's latest run that stated needs asked for; `$3` is the workstream.
+const INHERITED_NEEDS: &str = "coalesce((select needs from runs where workstream_id = $3 and needs <> '[]'::jsonb order by created_at desc limit 1), '[]'::jsonb)";
+
 pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     create_task_continuing(reach, payload, actor_id, None).await
 }
@@ -289,6 +293,10 @@ async fn create_workstream_task_as_owner(
     let mut objective = payload.objective.clone();
     let project_task_id = payload.project_task_id.clone().filter(|id| !id.is_empty());
     let investigation = payload.investigation;
+    let needs: Vec<Need> = match parse_needs(payload.needs.iter().flatten().map(String::as_str)) {
+        Ok(needs) => needs.iter().map(|need| Need::must(need, NeedOrigin::User)).collect(),
+        Err(error) => return Ok(Err(error)),
+    };
     if investigation && (project_task_id.is_some() || continuing.is_some()) {
         return Ok(Err("An investigation answers a question; it is not tied to a ticket or another workstream's branch.".into()));
     }
@@ -563,7 +571,7 @@ async fn create_workstream_task_as_owner(
         .bind(Value::Object(record.clone()))
         .execute(&mut *tx)
         .await?;
-    sqlx::query("insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id) values ($1,$2,$3,1,$4,$5,$6,$7)")
+    sqlx::query("insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, needs) values ($1,$2,$3,1,$4,$5,$6,$7,$8)")
         .bind(&run_id)
         .bind(&task_id)
         .bind(&workstream_id)
@@ -571,6 +579,7 @@ async fn create_workstream_task_as_owner(
         .bind(&adapter)
         .bind(&model)
         .bind(&profile_id)
+        .bind(json!(needs))
         .execute(&mut *tx)
         .await?;
     if let Some(ticket_id) = &project_task_id {
@@ -780,7 +789,9 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
         .bind(&task_routing)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("insert into runs (id, task_id, workstream_id, attempt, status, mode, adapter, model, profile_id) values ($1,$2,$3,1,$4,$5,$6,$7,$8)")
+    sqlx::query(&format!(
+        "insert into runs (id, task_id, workstream_id, attempt, status, mode, adapter, model, profile_id, needs) values ($1,$2,$3,1,$4,$5,$6,$7,$8,{INHERITED_NEEDS})"
+    ))
         .bind(&run_id)
         .bind(&task_id)
         .bind(workstream_id)
@@ -966,9 +977,9 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyho
     let requires_approval = requires_execution_approval(&risk, task.get("requires_approval").and_then(Value::as_bool).filter(|gate| *gate));
 
     let mut tx = db.begin().await?;
-    sqlx::query(
-        "insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, continues) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    )
+    sqlx::query(&format!(
+        "insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, continues, needs) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,{INHERITED_NEEDS})"
+    ))
     .bind(&next_run_id)
     .bind(&task_id)
     .bind(&workstream_id)

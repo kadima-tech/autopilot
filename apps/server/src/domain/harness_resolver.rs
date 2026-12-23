@@ -263,6 +263,16 @@ async fn load_profile(db: &PgPool, profile_id: &str) -> sqlx::Result<Option<Prof
     }))
 }
 
+fn requests_sandbox(profile: &ProfileLike) -> bool {
+    let openshell = profile.settings.get("openshell");
+    openshell == Some(&Value::Bool(true)) || js::to_string(openshell).as_deref() == Some("true")
+}
+
+pub async fn asks_for_open_shell(db: &PgPool, profile_id: Option<&str>) -> sqlx::Result<bool> {
+    let Some(profile_id) = profile_id else { return Ok(false) };
+    Ok(load_profile(db, profile_id).await?.is_some_and(|profile| requests_sandbox(&profile)))
+}
+
 pub struct HarnessAccount {
     pub profile_id: Option<String>,
     pub sandbox_requested: bool,
@@ -343,8 +353,7 @@ pub async fn resolve_harness_account_for(
     if adapter != "scripted" && !configured.contains(&profile_id) {
         return Ok(Err(account_not_configured(adapter)));
     }
-    let openshell = profile.settings.get("openshell");
-    let sandbox_requested = openshell == Some(&Value::Bool(true)) || js::to_string(openshell).as_deref() == Some("true");
+    let sandbox_requested = requests_sandbox(&profile);
     if let (true, Some(refused)) = (sandbox_requested, messages.open_shell_refused) {
         return Ok(Err(refused.into()));
     }

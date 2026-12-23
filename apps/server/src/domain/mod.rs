@@ -72,6 +72,7 @@ pub mod node_turns;
 pub mod note_capture;
 pub mod note_refinement;
 pub mod note_routing;
+pub mod placement;
 pub mod planning;
 pub mod planning_actions;
 pub mod planning_playbook;

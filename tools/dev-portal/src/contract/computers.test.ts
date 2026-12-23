@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { contract } from "./harness";
 import { connectWorker } from "./worker";
 
@@ -24,6 +25,10 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   const listed = await api.call("get", "/api/devices");
   assert.equal(listed.status, 200);
   assert.equal(listed.body.devices[0].id, id);
+  const compared = await api.call("get", "/api/devices", { query: { needs: "macos,xcode>=16" } });
+  assert.equal(compared.status, 200);
+  assert.deepEqual(compared.body.matches, [{ deviceId: id, missing: ["it has no known system", "it has no Xcode"] }]);
+  assert.equal((await api.call("get", "/api/devices", { query: { needs: "Not A Need" } })).status, 400);
   const declare = (body: unknown, device = id) => api.call("post", "/api/devices/{id}/facts", { params: { id: device }, body });
   const declared = await declare({ key: "access.gcloud", value: "my-project" });
   assert.equal(declared.status, 200);
@@ -35,6 +40,17 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   assert.equal((await retract()).status, 404);
   await connectWorker(t, api, { capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], protocol: 2 }, approve: false });
   assert.equal((await declare({ key: "os", value: "macos" })).status, 409);
+
+  const run: string = (await api.run("task.create", { projectId: "proj_notes", title: "Train it", needs: ["gpu"] })).runId;
+  const placement = (jobId: string) => api.call("get", "/api/placements/{jobId}", { params: { jobId } });
+  let placed = await placement(run);
+  for (let tries = 0; placed.status === 404 && tries < 100; tries += 1) {
+    await setTimeout(100);
+    placed = await placement(run);
+  }
+  assert.equal(placed.status, 200);
+  assert.match(placed.body.placement.reason, /^Waiting for a computer with CUDA GPU/);
+  assert.equal((await placement("run_nope")).status, 404);
 
   assert.equal((await runtime("reject")).status, 200);
   assert.equal((await runtime("remove")).status, 200);

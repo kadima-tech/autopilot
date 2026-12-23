@@ -75,40 +75,25 @@ async fn fail_now(db: &PgPool, turn_id: &str, reason: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn lease(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, adapters: &[Value]) -> Result<Option<Value>> {
-    let queued = turn_store::queued_turns(db, DESIGN).await?;
-    if queued.is_empty() {
+pub async fn lease(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, turn_id: &str) -> Result<Option<Value>> {
+    let job = turn_store::row(
+        db,
+        "select t.*, t.chat_id as review_id, t.adapter as harness, t.data->>'stage' as stage, t.data->'request' as request,
+                r.project_id, r.grounding, pt.status as ticket_status
+           from chat_turns t
+           join design_reviews r on r.id = t.chat_id
+           left join project_tasks pt on pt.id = r.project_task_id
+          where t.id = $1 and t.status = 'queued'",
+        turn_id,
+    )
+    .await?;
+    let Some(job) = job else { return Ok(None) };
+    if matches!(job.get("ticket_status").and_then(Value::as_str), Some("cancelled" | "done")) {
+        fail_now(db, turn_id, "The design ticket was closed before this stage started.").await?;
         return Ok(None);
     }
-    let jobs: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(x) from (
-           select t.*, t.chat_id as review_id, t.adapter as harness, t.data->>'stage' as stage, t.data->'request' as request,
-                  r.project_id, r.grounding, pt.status as ticket_status
-             from chat_turns t
-             join design_reviews r on r.id = t.chat_id
-             left join project_tasks pt on pt.id = r.project_task_id
-            where t.id = any($1) order by t.created_at, t.id) x",
-    )
-    .bind(&queued)
-    .fetch_all(db)
-    .await?;
-    for job in jobs {
-        let Value::Object(job) = job else { continue };
-        let harness = text(&job, "harness");
-        if !adapters.iter().any(|adapter| adapter.as_str() == Some(harness.as_str())) {
-            continue;
-        }
-        let turn_id = text(&job, "id");
-        if matches!(job.get("ticket_status").and_then(Value::as_str), Some("cancelled" | "done")) {
-            fail_now(db, &turn_id, "The design ticket was closed before this stage started.").await?;
-            continue;
-        }
-        let review_id = text(&job, "review_id");
-        if let Some(lease) = crate::profile_scope::for_owner(db, &review_id, claim(db, context, runtime_id, &job, &harness, &turn_id)).await?? {
-            return Ok(Some(lease));
-        }
-    }
-    Ok(None)
+    let (review_id, harness) = (text(&job, "review_id"), text(&job, "harness"));
+    crate::profile_scope::for_owner(db, &review_id, claim(db, context, runtime_id, &job, &harness, turn_id)).await?
 }
 
 async fn claim(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, job: &TurnRow, harness: &str, turn_id: &str) -> Result<Option<Value>> {

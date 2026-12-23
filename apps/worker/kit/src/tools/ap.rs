@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use autopilot_contracts::devices::{fact_text, DeviceView, FactSource};
+use autopilot_contracts::needs::{listed, DeviceMatch};
 use autopilot_contracts::harness_credentials::{open_sealed_vault_key, CredentialCiphertext, SealedBoxEnvelope};
 use autopilot_contracts::project_vault::{decrypt_project_vault_file, ProjectVaultFileRef};
 use base64::Engine;
@@ -107,7 +108,7 @@ pub(super) const USAGE: &str = "  ap projects
   ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--repo ID] [--project ID]
   ap playbook show [--project ID]
   ap test | ap app run | ap app capture   [--project ID]
-  ap device list [--json]
+  ap device list [--needs \"macos,xcode>=16\"] [--json]
   ap vault list [--project ID]
   ap vault read <path> [--repo ID] [--project ID] [--out FILE]
   ap status|pr open|image add … --run <runId>   (with a device or user token)
@@ -175,7 +176,14 @@ fn device_lines(answer: &Value) -> Vec<String> {
     if devices.is_empty() {
         return vec!["No approved computer yet.".to_owned()];
     }
-    devices.iter().flat_map(device_text).collect()
+    let matches: Vec<DeviceMatch> = serde_json::from_value(answer["matches"].clone()).unwrap_or_default();
+    let compared = |device: &DeviceView| matches.iter().find(|compared| compared.device_id == device.id);
+    let mut lines = Vec::new();
+    for device in &devices {
+        lines.extend(device_text(device));
+        lines.extend(compared(device).map(|compared| if compared.missing.is_empty() { "  fits".to_owned() } else { format!("  does not fit: {}", listed(&compared.missing)) }));
+    }
+    lines
 }
 
 fn device_text(device: &DeviceView) -> Vec<String> {
@@ -208,7 +216,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
     let verb: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
     let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
         ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
-        ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out"]),
+        ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),
         _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo"]),
     };
     let flags = match flags(rest, known) {
@@ -260,7 +268,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         ["test", ..] => return run_playbook(&platform, "test", &flags).await,
         ["app", "run"] => return run_playbook(&platform, "run", &flags).await,
         ["app", "capture"] => return run_playbook(&platform, "capture", &flags).await,
-        ["device", "list"] => called("list_devices", json!({})).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(device_lines(&value)) }),
+        ["device", "list"] => called("list_devices", flags.get("--needs").map_or(json!({}), |needs| json!({ "needs": needs }))).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(device_lines(&value)) }),
         ["vault", "list"] => called("list_vault_files", with_project(json!({}), &flags)).await.map(|value| if flags.json { pretty(&value) } else { rows(&value, "files", &["path", "repoName", "updatedAt"]) }),
         ["vault", "read"] => return read_vault_file(&platform, &flags).await,
         _ => return ToolOutcome::usage("unknown command"),
@@ -431,10 +439,11 @@ mod tests {
                 { "driver": "docker", "ready": true, "problem": null }, { "driver": "tart", "ready": false, "problem": "Tart is not installed" }] },
             "facts": [fact("access.gcloud", "proj-x", "declared"), fact("docker.ready", "true", "probed"), fact("os", "macos", "probed")],
         });
-        let answer = json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": { "devices": [device] }, "isError": false } });
-        let (url, server) = serving("", vec![answer.to_string()]);
-        let words = ["device", "list"].map(str::to_owned);
-        let outcome = run(&words, Some(platform_at(&url)), &mut std::io::empty()).await;
+        let answer = |content: Value| json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": content, "isError": false } }).to_string();
+        let matches = |missing: Value| json!({ "devices": [device], "matches": [{ "deviceId": "rt_studio", "missing": missing }] });
+        let (url, server) = serving("", vec![answer(json!({ "devices": [device] })), answer(matches(json!([]))), answer(matches(json!(["it has no Xcode", "it runs macOS"])))]);
+        let words = ["device", "list", "--needs", "xcode>=16"].map(str::to_owned);
+        let outcome = run(&words[..2], Some(platform_at(&url)), &mut std::io::empty()).await;
         assert_eq!(
             outcome.stdout,
             [
@@ -445,7 +454,13 @@ mod tests {
                 "  cannot use tart: Tart is not installed",
             ]
         );
-        assert!(server.join().unwrap()[0].contains(r#""name":"list_devices""#));
+        for last in ["  fits", "  does not fit: it has no Xcode and it runs macOS"] {
+            let compared = run(&words, Some(platform_at(&url)), &mut std::io::empty()).await;
+            assert_eq!(compared.stdout.last().unwrap(), last);
+        }
+        let requests = server.join().unwrap();
+        assert!(requests[0].contains(r#""name":"list_devices""#));
+        assert!(requests[1].contains(r#""needs":"xcode>=16""#), "{}", requests[1]);
         assert!(device_lines(&json!({ "devices": [] }))[0].contains("No approved computer"));
     }
 

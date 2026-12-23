@@ -121,6 +121,10 @@ pub struct TaskCreate {
     /// Limit the workstream's runs to this computer.
     #[contract(id)]
     pub runtime_id: Option<String>,
+    /// What the computer must have, such as `macos` or `xcode>=16`. The run waits for one that does, and its
+    /// follow-ups keep the needs.
+    #[contract(max = 20)]
+    pub needs: Option<Vec<String>>,
     /// Open a board ticket for this work and start it through the board's
     /// start, so the project's workflow decides it like any other ticket.
     /// Ignored when `projectTaskId` names one.

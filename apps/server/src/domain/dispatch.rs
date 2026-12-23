@@ -2,65 +2,63 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use autopilot_contracts::computers::agents_per_computer;
+use autopilot_contracts::needs::{Condition, PreferredDevice};
 use autopilot_contracts::project_services::docker_readiness;
-use serde_json::{json, Value};
-use sqlx::Row;
+use autopilot_contracts::stream::chat_hint;
+use autopilot_contracts::voice::VOICE_CHAT_ID;
+use serde_json::{json, Map, Value};
+use sqlx::{PgPool, Row};
 
-use crate::domain::node_turns;
-use crate::domain::project_task_start::{agent_capacity_refusal, Computer};
 use crate::domain::design_agent::{self, DesignLeaseContext, DESIGN};
-use crate::domain::model_selection::runtime_offers_model;
+use crate::domain::devices;
+use crate::domain::node_turns;
+use crate::domain::placement::{self, Computer, Fleet, Job, Placed, Stage, Unfit};
+use crate::domain::planning_turns;
+use crate::domain::project_task_start::{self, agent_capacity_refusal};
 use crate::domain::runtime_capabilities::offered_capabilities;
+use crate::domain::supervisor_turns::{self, SUPERVISOR};
 use crate::domain::turn_store::running_per_runtime;
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::workstream_grant::{self, ClaimOptions};
-use crate::domain::planning_turns;
-use crate::domain::supervisor_turns::{self, SUPERVISOR};
+use crate::domain::workstream_grant::{self, QueuedRun};
 use crate::profile_scope;
 
 pub const PASSES_PER_WAKE: usize = 10;
 const WORKSTREAM: &str = "workstream";
 const NODE: &str = "node";
 const PLANNING: &str = "planning";
+/// The kinds of work a computer's free slots alternate between.
 pub const SOURCES: [&str; 5] = [WORKSTREAM, NODE, PLANNING, DESIGN, SUPERVISOR];
 
-const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter, r.model
-   from runs r
-   join workstreams w on w.id = r.workstream_id
-   join tasks t on t.id = r.task_id
-  where r.status in ('queued','recovering')
-  order by r.created_at, r.id";
+const QUEUED_RUNS: &str = "select to_jsonb(x) from (
+  select r.id, r.workstream_id, r.adapter, r.model, r.profile_id, r.mode, r.waiting, r.needs, w.project_id as ws_project_id, w.repo_id as ws_repo_id,
+         w.required_runtime_id, w.unpushed_runtime_id, w.unpushed_refused, w.workspace_mode, w.repo_ready, extract(epoch from r.created_at)::float8 as queued_at
+    from runs r
+    join workstreams w on w.id = r.workstream_id
+    join tasks t on t.id = r.task_id
+   where r.status in ('queued','recovering')
+     and not exists (select 1 from runs b where b.workstream_id = r.workstream_id and b.status in ('leased','running'))) x
+  order by (x.queued_at), x.id";
 
-struct Slot {
-    conn: u64,
-    runtime_id: String,
-    incarnation: Option<String>,
-    git: bool,
-    forge_workspace: bool,
-    max: i64,
-    active: i64,
-    adapters: Vec<Value>,
-    docker_problem: Option<String>,
-    capabilities: Value,
-    drained: bool,
-    refused: HashSet<String>,
+const QUEUED_NODES: &str = "select id, adapter, agent, workstream_id, waiting, extract(epoch from created_at)::float8 as queued_at
+   from node_turns n
+  where status = 'queued'
+    and not exists (select 1 from node_turns b where b.workstream_id = n.workstream_id and b.status in ('leased','running'))
+  order by created_at, id";
+
+const QUEUED_CHATS: &str = "select id, surface, chat_id, adapter, waiting, extract(epoch from created_at)::float8 as queued_at
+   from chat_turns where status = 'queued' and surface = any($1) order by created_at, id";
+
+fn chat_surfaces() -> Vec<&'static str> {
+    [DESIGN, SUPERVISOR].into_iter().chain(planning_turns::SURFACES.iter().copied()).collect()
 }
 
-struct Fleet {
-    forge: bool,
-    mirror: bool,
-    docker: bool,
-    capabilities: Vec<Value>,
-}
-
-async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
-    let connections: Vec<(u64, String, Option<String>, bool, i64)> =
-        hub.leasing_connections().into_iter().map(|(conn, runtime_id, incarnation, git)| (conn, runtime_id, incarnation, git, 0)).collect();
-    if connections.is_empty() {
-        return Ok((Vec::new(), Fleet { forge: false, mirror: false, docker: false, capabilities: Vec::new() }));
-    }
-
+async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
+    let connections = hub.leasing_connections();
     let db = hub.db();
+    let mut devices = devices::approved(db).await?;
+    if connections.is_empty() {
+        return Ok(Fleet { computers: Vec::new(), away: devices });
+    }
     crate::plugins::refresh_harness_registry(db).await?;
     let ids: Vec<&str> = connections.iter().map(|(_, id, ..)| id.as_str()).collect();
     let rows = sqlx::query("select id, max_concurrent, capabilities from runtimes where id = any($1)").bind(&ids).fetch_all(db).await?;
@@ -77,56 +75,43 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     .into_iter()
     .collect();
     let nodes: HashMap<String, i64> = node_turns::running_on(db, &ids).await?;
-    let surfaces: Vec<&str> = [DESIGN, SUPERVISOR].into_iter().chain(planning_turns::SURFACES.iter().copied()).collect();
-    let turns_here: HashMap<String, i64> = running_per_runtime(db, &surfaces).await?.into_iter().collect();
+    let turns: HashMap<String, i64> = running_per_runtime(db, &chat_surfaces()).await?.into_iter().collect();
     let deployment_default = std::env::var("AUTOPILOT_MAX_CONCURRENT_RUNS").ok().map(Value::String);
 
-    let slots: Vec<Slot> = connections
+    let computers = connections
         .into_iter()
-        .map(|(conn, runtime_id, incarnation, git, turns)| {
+        .map(|(conn, runtime_id, incarnation, git)| {
             let (setting, reported) = runtimes.get(&runtime_id).cloned().unwrap_or((None, Value::Null));
             let capabilities = crate::db::stored_json(&reported);
             let offered = offered_capabilities(&capabilities);
-            Slot {
+            let device = devices.iter().position(|device| device.id == runtime_id).map(|at| devices.remove(at));
+            let held = |counts: &HashMap<String, i64>| counts.get(&runtime_id).copied().unwrap_or(0);
+            Computer {
                 max: agents_per_computer(setting.map(Value::from).as_ref(), Some(&capabilities), deployment_default.as_ref()),
-                active: leases.get(&runtime_id).copied().unwrap_or(0)
-                    + turns
-                    + turns_here.get(&runtime_id).copied().unwrap_or(0)
-                    + nodes.get(&runtime_id).copied().unwrap_or(0),
+                active: held(&leases) + held(&turns) + held(&nodes),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
                 docker_problem: docker_readiness(&capabilities).err(),
+                name: device.as_ref().map(|device| device.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| runtime_id.clone()),
+                facts: device.map(|device| device.facts).unwrap_or_default(),
                 capabilities,
                 git,
                 conn,
                 runtime_id,
                 incarnation,
-                drained: false,
-                refused: HashSet::new(),
             }
         })
         .collect();
-    let pushes_to_forge = |slot: &Slot| slot.git && slot.forge_workspace;
-    let fleet = Fleet {
-        forge: slots.iter().any(pushes_to_forge),
-        mirror: slots.iter().any(|slot| !pushes_to_forge(slot)),
-        docker: slots.iter().any(|slot| slot.docker_problem.is_none()),
-        capabilities: slots.iter().map(|slot| slot.capabilities.clone()).collect(),
-    };
-    Ok((slots, fleet))
+    Ok(Fleet { computers, away: devices })
 }
 
 pub async fn capacity_refusal(hub: &WorkerHub) -> Result<Option<String>> {
-    let (slots, _) = leasing_slots(hub).await?;
-    if slots.is_empty() {
+    let computers = fleet(hub).await?.computers;
+    if computers.is_empty() {
         return Ok(None);
     }
-    let db = hub.db();
-    let ids: Vec<&str> = slots.iter().map(|slot| slot.runtime_id.as_str()).collect();
-    let names: HashMap<String, Option<String>> =
-        sqlx::query_as("select id, name from runtimes where id = any($1)").bind(&ids).fetch_all(db).await?.into_iter().collect();
     let mut adapters: Vec<&str> = Vec::new();
-    for adapter in slots.iter().flat_map(|slot| slot.adapters.iter().filter_map(Value::as_str)) {
+    for adapter in computers.iter().flat_map(|computer| computer.adapters.iter().filter_map(Value::as_str)) {
         if !adapters.contains(&adapter) {
             adapters.push(adapter);
         }
@@ -136,169 +121,307 @@ pub async fn capacity_refusal(hub: &WorkerHub) -> Result<Option<String>> {
               + (select count(*) from chat_turns where status = 'queued' and waiting is null and adapter = any($1::text[]))::bigint",
     )
     .bind(&adapters)
-    .fetch_one(db)
+    .fetch_one(hub.db())
     .await?;
-    let computers: Vec<Computer> = slots
-        .iter()
-        .map(|slot| Computer {
-            name: names.get(&slot.runtime_id).cloned().flatten().filter(|name| !name.is_empty()).unwrap_or_else(|| slot.runtime_id.clone()),
-            max: slot.max,
-            active: slot.active,
-        })
-        .collect();
+    let computers: Vec<project_task_start::Computer> =
+        computers.into_iter().map(|computer| project_task_start::Computer { name: computer.name, max: computer.max, active: computer.active }).collect();
     Ok(agent_capacity_refusal(&computers, queued))
 }
 
-pub async fn pass(hub: &WorkerHub) -> Result<bool> {
-    let (mut slots, fleet) = leasing_slots(hub).await?;
-    slots.retain(|slot| slot.active < slot.max);
-    if slots.is_empty() {
-        return Ok(false);
+fn job(kind: &'static str, id: String, chat: String, adapter: String, queued_at: f64, waiting: Option<String>) -> Job {
+    Job {
+        kind,
+        id,
+        chat,
+        surface: kind.to_owned(),
+        adapter,
+        capabilities: Vec::new(),
+        needs: Vec::new(),
+        musts: Vec::new(),
+        guesses: Vec::new(),
+        tie: None,
+        queued_at,
+        waiting,
+        run: None,
     }
-
-    let mut granted = false;
-    let mut progress = true;
-    while progress {
-        progress = false;
-        for slot in slots.iter_mut() {
-            if slot.drained || slot.active >= slot.max {
-                continue;
-            }
-            match claim_fairly(hub, slot, &fleet).await {
-                Some(lease) => {
-                    hub.send_text(slot.conn, lease.to_string());
-                    if lease["purpose"] == DESIGN {
-                        design_agent::announce_lease(hub.db(), &lease).await?;
-                    }
-                    slot.active += 1;
-                    granted = true;
-                    progress = true;
-                }
-                None => slot.drained = true,
-            }
-        }
-    }
-    Ok(granted)
 }
 
-async fn claim_fairly(hub: &WorkerHub, slot: &mut Slot, fleet: &Fleet) -> Option<Value> {
-    let cursor = hub.cursor();
-    for offset in 0..SOURCES.len() {
-        let index = (cursor + offset) % SOURCES.len();
-        let source = SOURCES[index];
-        let claimed = match source {
-            WORKSTREAM => claim_workstream(hub, slot, fleet).await,
-            DESIGN => claim_design(hub, slot, hub.run_context()).await,
-            NODE => claim_node(hub, slot).await,
-            PLANNING => claim_planning(hub, slot).await,
-            _ => claim_supervisor(hub, slot).await,
-        };
-        match claimed {
-            Ok(Some(lease)) => {
-                hub.set_cursor((index + 1) % SOURCES.len());
-                return Some(lease);
-            }
-            Ok(None) => {}
-            Err(err) => eprintln!("[server] could not lease a {source} turn: {err:#}"),
-        }
-    }
-    None
+async fn queued_runs(db: &PgPool) -> Result<Vec<Job>> {
+    let rows: Vec<Value> = sqlx::query_scalar(QUEUED_RUNS).fetch_all(db).await?;
+    let rows: Vec<Map<String, Value>> = rows.into_iter().filter_map(|row| row.as_object().cloned()).collect();
+    let runs: Vec<QueuedRun> = rows.iter().map(QueuedRun::of).collect();
+    let mut named: Vec<String> = runs.iter().flat_map(QueuedRun::named).cloned().collect();
+    named.sort();
+    named.dedup();
+    let names = placement::names(db, &named).await?;
+    let text = |row: &Map<String, Value>, key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
+    Ok(rows
+        .iter()
+        .zip(runs)
+        .map(|(row, run)| {
+            let at = row.get("queued_at").and_then(Value::as_f64).unwrap_or_default();
+            let field = |key: &str| text(row, key).unwrap_or_default();
+            let mut job = job(WORKSTREAM, field("id"), field("workstream_id"), field("adapter"), at, text(row, "waiting"));
+            job.tie = run.tie(&names);
+            job.require(&run.needs);
+            job.run = Some(run);
+            job
+        })
+        .collect())
 }
 
-async fn claim_workstream(hub: &WorkerHub, slot: &mut Slot, fleet: &Fleet) -> Result<Option<Value>> {
+type NodeRow = (String, String, String, Option<String>, Option<String>, f64);
+type ChatRow = (String, String, Option<String>, Option<String>, Option<String>, f64);
+
+async fn queued(hub: &WorkerHub) -> Result<Vec<Job>> {
     let db = hub.db();
-    let candidates: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(CANDIDATES).fetch_all(db).await?;
-    if candidates.is_empty() {
-        return Ok(None);
+    let mut jobs = queued_runs(db).await?;
+    let nodes: Vec<NodeRow> = sqlx::query_as(QUEUED_NODES).fetch_all(db).await?;
+    let host = &hub.run_context().plugin_host;
+    for (id, adapter, agent, workstream_id, waiting, queued_at) in nodes {
+        if host.handles_turns(&agent) {
+            jobs.push(job(NODE, id, workstream_id.unwrap_or_default(), adapter, queued_at, waiting));
+        }
     }
-    let busy: HashSet<String> =
-        sqlx::query_scalar("select distinct workstream_id from runs where status in ('leased','running')").fetch_all(db).await?.into_iter().collect();
-    for (run_id, workstream_id, adapter, model) in candidates {
-        if busy.contains(&workstream_id) || slot.refused.contains(&run_id) {
-            continue;
+    let chats: Vec<ChatRow> = sqlx::query_as(QUEUED_CHATS).bind(chat_surfaces()).fetch_all(db).await?;
+    for (id, surface, chat_id, adapter, waiting, queued_at) in chats {
+        let kind = SOURCES.into_iter().find(|source| *source == surface).unwrap_or(PLANNING);
+        let mut job = job(kind, id, chat_id.unwrap_or_default(), adapter.unwrap_or_default(), queued_at, waiting);
+        if kind == SUPERVISOR {
+            job.capabilities.push("supervisorChat");
+            job.capabilities.extend((job.chat == VOICE_CHAT_ID).then_some("voiceChat"));
         }
-        if !slot.adapters.is_empty() && !adapter.as_ref().is_some_and(|adapter| slot.adapters.contains(&Value::String(adapter.clone()))) {
-            continue;
+        job.surface = surface;
+        jobs.push(job);
+    }
+    for job in jobs.iter_mut().filter(|job| job.run.is_none()) {
+        job.require(&[]);
+    }
+    Ok(jobs)
+}
+
+/// Whether ranking decides, or only records what it would have chosen while each free slot takes its job in turn.
+fn ranking_decides() -> bool {
+    std::env::var("AUTOPILOT_PLACEMENT").is_ok_and(|mode| mode.trim() == "ranked")
+}
+
+struct Pass<'a> {
+    hub: &'a WorkerHub,
+    fleet: Fleet,
+    jobs: Vec<Job>,
+    /// What looking closer at a job on a computer gave; nothing is asked twice in one pass.
+    checked: HashMap<(usize, usize), Option<Unfit>>,
+    /// Jobs that left the queue in this pass.
+    placed: HashSet<usize>,
+    granted: Vec<usize>,
+}
+
+impl Pass<'_> {
+    fn guesses(&self, job: usize) -> (Vec<Condition>, Vec<Condition>) {
+        self.fleet.settle_guesses(&self.jobs[job], |computer| matches!(self.checked.get(&(job, computer)), Some(Some(_))))
+    }
+
+    fn known(&self, job: usize, computer: usize, guesses: &[Condition]) -> Option<Unfit> {
+        self.fleet.mismatch(&self.jobs[job], &self.fleet.computers[computer], guesses).or_else(|| self.checked.get(&(job, computer)).cloned().flatten())
+    }
+
+    async fn unfit(&mut self, job: usize, computer: usize) -> Option<Unfit> {
+        let (guesses, _) = self.guesses(job);
+        if let Some(unfit) = self.known(job, computer, &guesses) {
+            return Some(unfit);
         }
-        if let Some(adapter) = adapter.as_deref() {
-            let offers = |capabilities: &Value| runtime_offers_model(capabilities, adapter, model.as_deref());
-            if !offers(&slot.capabilities) && fleet.capabilities.iter().any(offers) {
+        if let Some(checked) = self.checked.get(&(job, computer)) {
+            return checked.clone();
+        }
+        let (wanted, on) = (&self.jobs[job], &self.fleet.computers[computer]);
+        let found = match &wanted.run {
+            Some(run) => profile_scope::for_owner(self.hub.db(), &wanted.id, workstream_grant::refusal(self.hub, on, run)).await.ok().flatten(),
+            None => None,
+        };
+        self.checked.insert((job, computer), found.clone());
+        found
+    }
+
+    /// Whether a job of this kind is already being worked on for the same workstream.
+    fn overlaps(&self, job: usize) -> bool {
+        let wanted = &self.jobs[job];
+        let shared = matches!(wanted.kind, WORKSTREAM | NODE) && !wanted.chat.is_empty();
+        shared && self.placed.iter().any(|other| self.jobs[*other].kind == wanted.kind && self.jobs[*other].chat == wanted.chat)
+    }
+
+    /// The job a computer's next slot is for: the oldest it fits, of the first kind in its turn that has one.
+    async fn claimant(&mut self, computer: usize) -> Option<usize> {
+        let turn = self.hub.turn(&self.fleet.computers[computer].runtime_id);
+        for offset in 0..SOURCES.len() {
+            let kind = SOURCES[(turn + offset) % SOURCES.len()];
+            for job in 0..self.jobs.len() {
+                if self.jobs[job].kind == kind && !self.placed.contains(&job) && !self.overlaps(job) && self.unfit(job, computer).await.is_none() {
+                    return Some(job);
+                }
+            }
+        }
+        None
+    }
+
+    async fn grant_one(&mut self, ranked: bool) -> Result<Option<bool>> {
+        let mut claims: Vec<(usize, usize)> = Vec::new();
+        for computer in 0..self.fleet.computers.len() {
+            if self.fleet.computers[computer].has_room() {
+                claims.extend(self.claimant(computer).await.map(|job| (computer, job)));
+            }
+        }
+        let next = if ranked {
+            claims.iter().min_by(|(_, a), (_, b)| self.jobs[*a].queued_at.total_cmp(&self.jobs[*b].queued_at))
+        } else {
+            claims.iter().min_by_key(|(computer, _)| (self.granted[*computer], *computer))
+        };
+        let Some((next_free, job)) = next.copied() else { return Ok(None) };
+        let takers: Vec<usize> = claims.iter().filter(|(_, claimed)| *claimed == job).map(|(computer, _)| *computer).collect();
+        let home = if takers.len() > 1 { last_computer(self.hub.db(), &self.jobs[job]).await? } else { None };
+        let (best, why) = self.fleet.best(&self.jobs[job], &takers, home.as_deref());
+        let chosen = if ranked { best } else { next_free };
+        let preferred = (best != chosen).then(|| PreferredDevice {
+            device_id: self.fleet.computers[best].runtime_id.clone(),
+            device_name: self.fleet.computers[best].name.clone(),
+            reason: why.clone(),
+        });
+        let reason = if best == chosen { why } else { format!("It was the next of the {} that fit to have a free slot.", takers.len()) };
+        let mut unfit = Vec::with_capacity(self.fleet.computers.len());
+        for computer in 0..self.fleet.computers.len() {
+            unfit.push(if self.fleet.computers[computer].has_room() { self.unfit(job, computer).await } else { self.known(job, computer, &self.guesses(job).0) });
+        }
+        let considered = self.fleet.considered(&self.jobs[job], &unfit, Some(chosen));
+        let (_, dropped) = self.guesses(job);
+
+        let claimed = claim(self.hub, &self.jobs[job], &self.fleet.computers[chosen]).await.unwrap_or_else(|err| {
+            eprintln!("[server] could not lease a {} turn: {err:#}", self.jobs[job].kind);
+            None
+        });
+        let Some(lease) = claimed else {
+            let Some(waiting) = still_queued(self.hub.db(), &self.jobs[job]).await? else {
+                self.placed.insert(job);
+                return Ok(Some(true));
+            };
+            self.jobs[job].waiting = waiting.clone();
+            let waiting = waiting.filter(|_| self.jobs[job].run.is_none());
+            self.checked.insert((job, chosen), Some(Unfit::new(Stage::Claim, "it could not start it yet", waiting)));
+            return Ok(Some(false));
+        };
+        self.hub.send_text(self.fleet.computers[chosen].conn, lease.to_string());
+        self.placed.insert(job);
+        self.granted[chosen] += 1;
+        self.fleet.computers[chosen].active += 1;
+        let source = SOURCES.iter().position(|source| *source == self.jobs[job].kind).unwrap_or(0);
+        let runtime_id = self.fleet.computers[chosen].runtime_id.clone();
+        self.hub.set_turn(&runtime_id, (source + 1) % SOURCES.len());
+        let placed = Placed { device_id: &runtime_id, epoch: lease["epoch"].as_i64(), reason: &reason, preferred, dropped: &dropped, considered: &considered };
+        if let Err(err) = placement::record_placed(self.hub.db(), &self.jobs[job], &placed).await {
+            eprintln!("[server] could not record why {} runs on {runtime_id}: {err:#}", self.jobs[job].id);
+        }
+        if self.jobs[job].kind == DESIGN {
+            design_agent::announce_lease(self.hub.db(), &lease).await?;
+        }
+        Ok(Some(true))
+    }
+
+    /// Says of every job that still waits what it waits for.
+    async fn explain(&mut self) -> Result<()> {
+        let mut rows = Vec::new();
+        for ix in 0..self.jobs.len() {
+            if self.placed.contains(&ix) || self.overlaps(ix) {
                 continue;
             }
+            let (guesses, dropped) = self.guesses(ix);
+            let unfit: Vec<Option<Unfit>> = (0..self.fleet.computers.len()).map(|computer| self.known(ix, computer, &guesses)).collect();
+            let job = &self.jobs[ix];
+            let (shown, reason) = self.fleet.waits_for(job, &unfit);
+            if shown != job.waiting {
+                note_waiting(self.hub.db(), job, shown.as_deref()).await?;
+            }
+            rows.push(placement::waiting_row(job, &reason, &dropped, &self.fleet.considered(job, &unfit, None)));
         }
-        let options = ClaimOptions {
-            runtime_id: &slot.runtime_id,
-            git: slot.git,
-            forge_workspace: slot.forge_workspace,
-            fleet_forge: fleet.forge,
-            fleet_mirror: fleet.mirror,
-            docker_problem: slot.docker_problem.as_deref(),
-            fleet_docker: fleet.docker,
-            incarnation: slot.incarnation.as_deref(),
-        };
-        if let Some(lease) = profile_scope::for_owner(db, &run_id, workstream_grant::claim_run(hub, &options, &run_id)).await?? {
-            return Ok(Some(lease));
-        }
-        slot.refused.insert(run_id);
+        Ok(placement::record_waiting(self.hub.db(), &rows).await?)
     }
-    Ok(None)
 }
 
-async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
+pub async fn pass(hub: &WorkerHub) -> Result<bool> {
+    let fleet = fleet(hub).await?;
+    let mut jobs = queued(hub).await?;
+    if fleet.computers.is_empty() {
+        jobs.retain(|job| !job.musts.is_empty());
+    }
+    let granted = vec![0; fleet.computers.len()];
+    let mut pass = Pass { hub, fleet, jobs, checked: HashMap::new(), placed: HashSet::new(), granted };
+    let ranked = ranking_decides();
+    let mut any = false;
+    while let Some(granted) = pass.grant_one(ranked).await? {
+        any |= granted;
+    }
+    pass.explain().await?;
+    Ok(any)
+}
+
+/// The computer that last worked on the same workstream or chat, which has its checkout and session.
+async fn last_computer(db: &PgPool, job: &Job) -> sqlx::Result<Option<String>> {
+    let last = match job.kind {
+        WORKSTREAM => "select runtime_id from runs where workstream_id = $1 and $2 <> '' and runtime_id is not null order by created_at desc limit 1",
+        NODE => "select runtime_id from node_turns where workstream_id = $1 and $2 <> '' and runtime_id is not null order by created_at desc limit 1",
+        _ => "select runtime_id from chat_turns where chat_id = $1 and surface = $2 and runtime_id is not null order by created_at desc limit 1",
+    };
+    sqlx::query_scalar(last).bind(&job.chat).bind(&job.surface).fetch_optional(db).await
+}
+
+fn table_of(job: &Job) -> &'static str {
+    match job.kind {
+        WORKSTREAM => "runs",
+        NODE => "node_turns",
+        _ => "chat_turns",
+    }
+}
+
+/// What a job that is still queued says it waits for; `None` once it left the queue.
+async fn still_queued(db: &PgPool, job: &Job) -> sqlx::Result<Option<Option<String>>> {
+    let sql = format!("select waiting from {} where id = $1 and status in ('queued','recovering')", table_of(job));
+    sqlx::query_scalar(&sql).bind(&job.id).fetch_optional(db).await
+}
+
+async fn note_waiting(db: &PgPool, job: &Job, reason: Option<&str>) -> Result<()> {
+    let sql = format!("update {} set waiting = $2 where id = $1 and status = 'queued' and waiting is distinct from $2 returning id", table_of(job));
+    let mut tx = db.begin().await?;
+    let changed: Option<String> = sqlx::query_scalar(&sql).bind(&job.id).bind(reason).fetch_optional(&mut *tx).await?;
+    if changed.is_some() && job.kind != NODE {
+        crate::stream::publish(&mut tx, &chat_hint(&job.surface, &job.chat)).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn claim(hub: &WorkerHub, job: &Job, computer: &Computer) -> Result<Option<Value>> {
+    let db = hub.db();
     let context = hub.run_context();
-    let (candidates, mut busy) = node_turns::candidates(hub.db()).await?;
-    for turn in candidates {
-        if !slot.adapters.contains(&Value::String(turn.adapter.clone())) || !context.plugin_host.handles_turns(&turn.agent) {
-            continue;
+    let slot = planning_turns::Slot { runtime_id: &computer.runtime_id, git: computer.git, forge_workspace: computer.forge_workspace };
+    let claimed = match job.kind {
+        WORKSTREAM => return profile_scope::for_owner(db, &job.id, workstream_grant::claim_run(hub, computer, &job.id)).await?,
+        NODE => {
+            let reaches = node_turns::Reaches { git: computer.git, forge_workspace: computer.forge_workspace };
+            let claimed = node_turns::claim_turn(db, &context.plugin_host, (&context.data_dir, &context.public_url), &computer.runtime_id, reaches, &job.id);
+            profile_scope::for_owner(db, &job.id, claimed).await??
         }
-        if turn.workstream_id.as_ref().is_some_and(|id| busy.contains(id)) {
-            continue;
+        DESIGN => {
+            let lease_context = DesignLeaseContext { data_dir: &context.data_dir, public_url: &context.public_url };
+            design_agent::lease(db, &lease_context, &computer.runtime_id, &job.id).await?
         }
-        let reaches = node_turns::Reaches { git: slot.git, forge_workspace: slot.forge_workspace };
-        let claimed = node_turns::claim_turn(hub.db(), &context.plugin_host, (&context.data_dir, &context.public_url), &slot.runtime_id, reaches, &turn.id);
-        if let Some(mut lease) = profile_scope::for_owner(hub.db(), &turn.id, claimed).await?? {
-            if slot.git {
-                lease["workspace"]["transport"] = json!("git");
-            }
-            return Ok(Some(lease));
-        }
-        if let Some(id) = turn.workstream_id {
-            if node_turns::was_claimed(hub.db(), &turn.id).await? {
-                busy.insert(id);
-            }
-        }
-    }
-    Ok(None)
-}
-
-async fn claim_planning(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
-    let planning = planning_turns::Slot { runtime_id: &slot.runtime_id, adapters: &slot.adapters, git: slot.git, forge_workspace: slot.forge_workspace };
-    let Some(mut lease) = planning_turns::claim(hub, &planning).await? else { return Ok(None) };
-    if slot.git {
+        SUPERVISOR => supervisor_turns::claim(hub, &slot, &job.id).await?,
+        _ => planning_turns::claim(hub, &slot, &job.id).await?,
+    };
+    let Some(mut lease) = claimed else { return Ok(None) };
+    if computer.git {
         lease["workspace"]["transport"] = json!("git");
     }
-    let surface = lease.pointer("/chat/surface").and_then(Value::as_str).unwrap_or("planning").to_string();
-    let chat = lease["workstreamId"].as_str().unwrap_or_default().to_string();
-    hub.chat_turn_leased(&surface, &chat).await;
+    if !matches!(job.kind, NODE | DESIGN) {
+        let surface = lease.pointer("/chat/surface").and_then(Value::as_str).unwrap_or(&job.surface).to_string();
+        let chat = lease["workstreamId"].as_str().unwrap_or_default().to_string();
+        hub.chat_turn_leased(&surface, &chat).await;
+    }
     Ok(Some(lease))
-}
-
-async fn claim_supervisor(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
-    let supervisor = planning_turns::Slot { runtime_id: &slot.runtime_id, adapters: &slot.adapters, git: slot.git, forge_workspace: slot.forge_workspace };
-    let Some(mut lease) = supervisor_turns::claim(hub, &supervisor).await? else { return Ok(None) };
-    if slot.git {
-        lease["workspace"]["transport"] = json!("git");
-    }
-    let chat = lease["workstreamId"].as_str().unwrap_or_default().to_string();
-    hub.chat_turn_leased(SUPERVISOR, &chat).await;
-    Ok(Some(lease))
-}
-
-async fn claim_design(hub: &WorkerHub, slot: &Slot, context: &crate::domain::worker_hub::RunContext) -> Result<Option<Value>> {
-    let lease_context = DesignLeaseContext { data_dir: &context.data_dir, public_url: &context.public_url };
-    let mut lease = design_agent::lease(hub.db(), &lease_context, &slot.runtime_id, &slot.adapters).await?;
-    if let (Some(lease), true) = (&mut lease, slot.git) {
-        lease["workspace"]["transport"] = json!("git");
-    }
-    Ok(lease)
 }

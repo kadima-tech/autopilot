@@ -31,6 +31,7 @@ pub mod credential_broker;
 pub mod credential_files;
 pub mod design_review;
 pub mod devices;
+pub mod needs;
 pub mod stategraph;
 pub mod discovery;
 pub mod domain;

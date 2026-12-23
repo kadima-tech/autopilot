@@ -14,7 +14,7 @@ use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::terminal::TerminalScope;
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
-    ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
+    Condition, ContextAbsent, DeviceVerdict, PlacementView, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
 };
 use autopilot_plugin::{intents, Intent};
 use autopilot_ui::images::{self, thumbnail};
@@ -822,6 +822,9 @@ impl EngineeringScreen {
                 )),
         );
 
+        if let Some(placement) = &snapshot.placement {
+            body = body.children(self.render_placement(placement));
+        }
         body = match context {
             Ok(context) => {
                 let mut body = body;
@@ -1334,6 +1337,31 @@ impl EngineeringScreen {
             }
         }));
         out.into_any_element()
+    }
+
+    fn render_placement(&self, placement: &PlacementView) -> Vec<AnyElement> {
+        let line = |text: String| div().child(text).into_any_element();
+        let mut out = vec![
+            section_head(if placement.device_id.is_some() { "Why this computer" } else { "Why it waits" }, None).into_any_element(),
+            fact("Reason", line(placement.line())),
+        ];
+        if let Some(preferred) = &placement.preferred {
+            out.push(fact("A better fit", line(format!("{}: {}", preferred.device_name, preferred.reason))));
+        }
+        let needs: Vec<String> = placement
+            .needs
+            .iter()
+            .map(|need| Condition::parse(&need.need).map_or_else(|_| need.need.clone(), |condition| condition.words()))
+            .collect();
+        if !needs.is_empty() {
+            out.push(fact("Needs", line(needs.join(" · "))));
+        }
+        out.extend(placement.considered.iter().filter(|device| device.verdict != DeviceVerdict::Chosen).map(|device| {
+            let verdict = device.verdict.label();
+            let said = device.reason.as_ref().map_or_else(|| verdict.to_owned(), |reason| format!("{verdict}: {reason}"));
+            fact(device.name.clone(), line(said))
+        }));
+        out
     }
 
     fn render_context_harness(&self, context: &RunContextSnapshot) -> Vec<AnyElement> {

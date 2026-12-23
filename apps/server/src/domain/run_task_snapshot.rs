@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 
+use crate::domain::placement;
 use crate::domain::project_tasks::get_project_task_view;
 
 const DESIGN_MISSING: &str = "design_missing";
@@ -44,6 +45,10 @@ pub async fn workstream_task_snapshot(db: &PgPool, workstream_id: &str) -> anyho
     };
     let run_id = text("id")?;
     let status = text("status")?;
+    let placement = match &run_id {
+        Some(run_id) => placement::latest(db, run_id).await?,
+        None => None,
+    };
     let changed = !snapshot.is_null() && current.as_ref().is_none_or(|current| snapshot.get("fingerprint") != Some(&Value::String(fingerprint(current))));
     let context_state = if !context.is_null() {
         "captured"
@@ -63,6 +68,7 @@ pub async fn workstream_task_snapshot(db: &PgPool, workstream_id: &str) -> anyho
         "current": current.map(|current| json!({ "id": current["id"], "projectId": current["projectId"], "title": current["title"] })),
         "changed": changed,
         "context": context,
+        "placement": placement,
         "designMissing": design_missing,
         "contextState": context_state,
     }))

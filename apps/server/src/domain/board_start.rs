@@ -427,6 +427,7 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
             ..request
         },
         None => TaskCreate {
+            needs: None,
             project_id: project_id.clone(),
             repo_id: overrides.repo_id.clone(),
             title: js::to_string(row.get("title").filter(|value| !value.is_null())).unwrap_or_default(),

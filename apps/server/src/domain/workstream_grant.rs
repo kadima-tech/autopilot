@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
 use anyhow::Result;
 use autopilot_contracts::credential_files::CREDENTIAL_FILE_TOOL;
 use autopilot_contracts::credential_broker::{profile_billing_mode, project_billing_mode};
+use autopilot_contracts::needs::Need;
 use autopilot_contracts::project_mcps::project_mcp_agent;
 use autopilot_contracts::stream::chat_hint;
 use autopilot_contracts::views::{project_harness_policy, WorkstreamKind};
@@ -20,17 +21,18 @@ use crate::domain::credential_broker::{issue_broker_capability, resolve_billing,
 use crate::domain::design_handoff::build_worker_kickoff_task;
 use crate::domain::discovery::prepare_discovery_run;
 use crate::domain::forge_workspace::{
-    decide_unpushed_claim, decide_workspace_claim, fixed_workspace_mode, unpushed_refused_wait_reason, unpushed_wait_reason,
+    decide_workspace_claim, fixed_workspace_mode, unpushed_refused_wait_reason, unpushed_wait_reason,
     workspace_wait_reason, WorkspaceClaim, WorkspaceClaimInput, FORGE_ACCESS_PATH,
 };
-use crate::domain::harness_credentials::{lease_credential_for, runtime_vault_access_ok};
+use crate::domain::harness_credentials::{credential_unavailable_reason, lease_credential_for, runtime_vault_access_ok};
 use crate::domain::harness_profiles::profile_payload;
-use crate::domain::harness_resolver::{check_harness_access, open_shell_available, queued_without_account, OPENSHELL_UNAVAILABLE};
+use crate::domain::harness_resolver::{asks_for_open_shell, check_harness_access, open_shell_available, queued_without_account};
 use crate::domain::harness_session::resume_session_id;
 use crate::domain::ids::{new_id, random_uuid};
 use crate::domain::investigations::investigate_prompt;
 use crate::domain::lease_fence::{open_lease, park_run, NewLease};
 use crate::domain::memory::{get_or_create_injection, select_for_task, InjectionInput};
+use crate::domain::placement::{Computer, Stage, Tie, Unfit};
 use crate::domain::project_mcps::lease_project_mcp;
 use crate::domain::project_services;
 use crate::domain::project_playbook::{playbook_prompt, playbook_record_prompt, playbook_records, project_playbook};
@@ -64,20 +66,128 @@ const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch
 pub const PROJECT_VAULT_WAIT: &str =
     "This repository has project vault files, and no connected computer can open the vault yet. Approve the computer in Settings and rewrap the vault, and the run starts.";
 
-pub struct ClaimOptions<'a> {
-    pub runtime_id: &'a str,
-    pub git: bool,
-    pub forge_workspace: bool,
-    pub fleet_forge: bool,
-    pub fleet_mirror: bool,
-    pub docker_problem: Option<&'a str>,
-    pub fleet_docker: bool,
-    pub incarnation: Option<&'a str>,
+const OPENSHELL_WAIT: &str = "Waiting for a computer with a usable OpenShell gateway, which this run's account asks for. Install it from the harness panel's OpenShell row, or turn the setting off.";
+
+/// What placement knows about a queued run without claiming it.
+pub struct QueuedRun {
+    pub model: Option<String>,
+    pub question: bool,
+    pub needs: Vec<Need>,
+    profile_id: Option<String>,
+    project_id: String,
+    repo_id: Option<String>,
+    tied_to: Option<String>,
+    unpushed_on: Option<String>,
+    push_refused: Option<String>,
+    fixed_mode: Option<&'static str>,
+}
+
+impl QueuedRun {
+    pub fn of(run: &Row) -> QueuedRun {
+        let question = text(run, "mode").as_deref() == Some(QUESTION_RUN_MODE);
+        let needs = run.get("needs").map(crate::db::stored_json).unwrap_or(Value::Null);
+        QueuedRun {
+            model: text(run, "model"),
+            question,
+            needs: if question { Vec::new() } else { serde_json::from_value(needs).unwrap_or_default() },
+            profile_id: id(run, "profile_id"),
+            project_id: text_or(run, "ws_project_id", ""),
+            repo_id: id(run, "ws_repo_id"),
+            tied_to: id(run, "required_runtime_id"),
+            unpushed_on: id(run, "unpushed_runtime_id"),
+            push_refused: id(run, "unpushed_refused"),
+            fixed_mode: fixed_workspace_mode(text(run, "workspace_mode").as_deref(), run.get("repo_ready").and_then(Value::as_bool)),
+        }
+    }
+
+    /// The computers this run's workstream names.
+    pub fn named(&self) -> impl Iterator<Item = &String> {
+        self.unpushed_on.iter().chain(&self.tied_to)
+    }
+
+    /// The one computer that can take it: the one with its unpushed commits, or the one its workstream asked for.
+    pub fn tie(&self, names: &HashMap<String, (String, bool)>) -> Option<Tie> {
+        if self.question {
+            return None;
+        }
+        let known = |id: &String| names.get(id).cloned().unwrap_or_else(|| (id.clone(), false));
+        if let Some(holder) = &self.unpushed_on {
+            let (name, online) = known(holder);
+            let elsewhere = self.tied_to.as_ref().filter(|tied| *tied != holder);
+            let waiting = match (&self.push_refused, elsewhere) {
+                (Some(kind), _) => unpushed_refused_wait_reason(&name, kind),
+                (None, Some(tied)) => pinned_wait_reason(&known(tied).0),
+                (None, None) => unpushed_wait_reason(&name, online),
+            };
+            return Some(Tie { runtime_id: holder.clone(), waiting, blocked: self.push_refused.is_some() || elsewhere.is_some() });
+        }
+        self.tied_to.as_ref().map(|tied| Tie { runtime_id: tied.clone(), waiting: pinned_wait_reason(&known(tied).0), blocked: false })
+    }
+
+    fn may_run_on(&self, runtime_id: &str) -> bool {
+        self.question || (self.push_refused.is_none() || self.unpushed_on.is_none()) && self.named().all(|named| named == runtime_id)
+    }
+}
+
+fn pinned_wait_reason(computer: &str) -> String {
+    format!("Waiting for {computer}: this workstream needs something only that computer has")
+}
+
+struct Clear {
+    credential: Value,
+    mode: &'static str,
+}
+
+/// Checks this computer, and no other, against what the run needs from it.
+async fn clear(db: &PgPool, context: &RunContext, computer: &Computer, run: &QueuedRun) -> Result<std::result::Result<Clear, Unfit>, GrantError> {
+    let refused = |stage: Stage, reason: &str, waiting: String| Ok(Err(Unfit::new(stage, reason, Some(waiting))));
+    let repo_id = run.repo_id.as_deref().filter(|_| !run.question);
+    if let (Some(problem), Some(_)) = (&computer.docker_problem, repo_id) {
+        if project_services::declares_services(db, &run.project_id).await? {
+            return refused(Stage::Services, &format!("the project's services need Docker: {problem}"), docker_wait_reason(&computer.name, problem));
+        }
+    }
+    if asks_for_open_shell(db, run.profile_id.as_deref()).await? && !open_shell_available(std::slice::from_ref(&computer.capabilities)) {
+        return refused(Stage::Sandbox, "it has no usable OpenShell gateway", OPENSHELL_WAIT.to_owned());
+    }
+    let resolved = lease_credential_for(db, &computer.runtime_id, run.profile_id.as_deref()).await?;
+    if !resolved.ok {
+        return refused(Stage::Account, "it cannot open this account's credential", credential_unavailable_reason(&resolved.error.unwrap_or_default()));
+    }
+    let credential = resolved.credential;
+    if run.question {
+        return Ok(Ok(Clear { credential, mode: "scratch" }));
+    }
+    if let Some(repo_id) = repo_id.filter(|_| computer.git) {
+        if !can_open_project_files(db, &computer.runtime_id, repo_id).await? {
+            return refused(Stage::Vault, "it cannot open the project's vault files", PROJECT_VAULT_WAIT.to_owned());
+        }
+    }
+    let (forge_provider, forge_credential) = match repo_id {
+        Some(repo_id) => forge_access(db, context, computer, repo_id).await?,
+        None => (false, false),
+    };
+    let claim = decide_workspace_claim(&WorkspaceClaimInput {
+        fixed: run.fixed_mode,
+        git_transport: computer.git,
+        forge_workspace: computer.forge_workspace,
+        forge_provider,
+        forge_credential,
+    });
+    match claim {
+        WorkspaceClaim::Skip(skip) => refused(Stage::Workspace, "it cannot continue this workstream's checkout", workspace_wait_reason(skip).to_owned()),
+        WorkspaceClaim::Mode(mode) => Ok(Ok(Clear { credential, mode })),
+    }
+}
+
+/// Why this computer cannot take the run, without claiming it. An error is left for the claim, which fails the run with it.
+pub async fn refusal(hub: &WorkerHub, computer: &Computer, run: &QueuedRun) -> Option<Unfit> {
+    clear(hub.db(), hub.run_context(), computer, run).await.ok().and_then(Result::err)
 }
 
 static IN_FLIGHT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
-type Row = Map<String, Value>;
+pub type Row = Map<String, Value>;
 
 fn text(row: &Row, key: &str) -> Option<String> {
     match row.get(key)? {
@@ -125,14 +235,14 @@ fn fail(message: impl Into<String>) -> GrantError {
     GrantError::Failed(message.into())
 }
 
-pub async fn claim_run(hub: &WorkerHub, options: &ClaimOptions<'_>, run_id: &str) -> Result<Option<Value>> {
+pub async fn claim_run(hub: &WorkerHub, computer: &Computer, run_id: &str) -> Result<Option<Value>> {
     let context = hub.run_context();
     let db = hub.db();
     let Some(run) = row_of(db, &format!("{CLAIM_CANDIDATES} and r.id = $1"), run_id).await? else { return Ok(None) };
     if !IN_FLIGHT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(run_id.to_string()) {
         return Ok(None);
     }
-    let claimed = claim_candidate(hub, context, options, &run).await;
+    let claimed = claim_candidate(hub, context, computer, &run).await;
     IN_FLIGHT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(run_id);
     let lease = claimed?;
     if let Some(lease) = &lease {
@@ -142,7 +252,7 @@ pub async fn claim_run(hub: &WorkerHub, options: &ClaimOptions<'_>, run_id: &str
     Ok(lease)
 }
 
-async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>, run: &Row) -> Result<Option<Value>> {
+async fn claim_candidate(hub: &WorkerHub, context: &RunContext, computer: &Computer, run: &Row) -> Result<Option<Value>> {
     let db = hub.db();
     let run_id = text_or(run, "id", "");
     let workstream_id = text_or(run, "workstream_id", "");
@@ -156,65 +266,14 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
         }
     }
     let outcome = async {
-        if text(run, "mode").as_deref() == Some(QUESTION_RUN_MODE) {
-            let resolved = lease_credential_for(db, options.runtime_id, id(run, "profile_id").as_deref()).await?;
-            if !resolved.ok {
-                return Ok(None);
-            }
-            return grant(hub, context, options, run, resolved.credential.clone(), "scratch").await.map(Some);
-        }
-        let holder = id(run, "unpushed_runtime_id");
-        if !decide_unpushed_claim(holder.as_deref(), options.runtime_id) {
-            let computer = sqlx::query("select name, status from runtimes where id = $1").bind(&holder).fetch_optional(db).await?;
-            let name = computer.as_ref().and_then(|row| row.try_get::<Option<String>, _>("name").ok().flatten());
-            let online = computer.as_ref().and_then(|row| row.try_get::<Option<String>, _>("status").ok().flatten()).as_deref() == Some("online");
-            note_waiting(db, run, Some(&unpushed_wait_reason(&name.unwrap_or_else(|| holder.clone().unwrap_or_default()), online))).await?;
+        let queued = QueuedRun::of(run);
+        if !queued.may_run_on(&computer.runtime_id) {
             return Ok(None);
         }
-        if let (Some(holder), Some(refused)) = (&holder, id(run, "unpushed_refused")) {
-            let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(holder).fetch_optional(db).await?;
-            note_waiting(db, run, Some(&unpushed_refused_wait_reason(&name.flatten().unwrap_or_else(|| holder.clone()), &refused))).await?;
-            return Ok(None);
+        let Ok(Clear { credential, mode }) = clear(db, context, computer, &queued).await? else { return Ok(None) };
+        if queued.question {
+            return grant(hub, context, computer, run, credential, mode).await.map(Some);
         }
-        if let Some(required) = id(run, "required_runtime_id").filter(|required| required != options.runtime_id) {
-            let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(&required).fetch_optional(db).await?;
-            note_waiting(db, run, Some(&format!("Waiting for {}: this workstream needs something only that computer has", name.flatten().unwrap_or(required)))).await?;
-            return Ok(None);
-        }
-        if let Some(problem) = options.docker_problem.filter(|_| id(run, "ws_repo_id").is_some()) {
-            if project_services::declares_services(db, &id(run, "ws_project_id").unwrap_or_default()).await? {
-                let reason = if options.fleet_docker { None } else { Some(docker_wait_reason(&runtime_name(db, options.runtime_id).await?, problem)) };
-                note_waiting(db, run, reason.as_deref()).await?;
-                return Ok(None);
-            }
-        }
-        let profile_id = id(run, "profile_id");
-        let resolved = lease_credential_for(db, options.runtime_id, profile_id.as_deref()).await?;
-        if !resolved.ok {
-            return Ok(None);
-        }
-        let repo_id = id(run, "ws_repo_id").unwrap_or_default();
-        if !repo_id.is_empty() && options.git && !can_open_project_files(db, options.runtime_id, &repo_id).await? {
-            note_waiting(db, run, Some(PROJECT_VAULT_WAIT)).await?;
-            return Ok(None);
-        }
-        let (forge_provider, forge_credential) =
-            if repo_id.is_empty() { (false, false) } else { forge_access(db, context, options, &repo_id).await? };
-        let claim = decide_workspace_claim(&WorkspaceClaimInput {
-            fixed: fixed_workspace_mode(text(run, "workspace_mode").as_deref(), run.get("repo_ready").and_then(Value::as_bool)),
-            git_transport: options.git,
-            forge_workspace: options.forge_workspace,
-            forge_provider,
-            forge_credential,
-        });
-        let mode = match claim {
-            WorkspaceClaim::Skip(skip) => {
-                let fleet_has = if skip == "forge" { options.fleet_forge } else { options.fleet_mirror };
-                note_waiting(db, run, if fleet_has { None } else { Some(workspace_wait_reason(skip)) }).await?;
-                return Ok(None);
-            }
-            WorkspaceClaim::Mode(mode) => mode,
-        };
         let mut tx = db.begin().await?;
         lock_workstream(&mut tx, &workstream_id).await?;
         let current: Option<Option<String>> =
@@ -227,7 +286,7 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
             hub.prepare_workstream(&workstream_id);
             return Ok(None);
         }
-        grant(hub, context, options, run, resolved.credential.clone(), mode).await.map(Some)
+        grant(hub, context, computer, run, credential, mode).await.map(Some)
     }
     .await;
     match outcome {
@@ -280,37 +339,17 @@ pub fn docker_wait_reason(computer: &str, problem: &str) -> String {
     format!("Waiting for a computer with working Docker: this project's services run in it. {computer}: {problem}")
 }
 
-async fn runtime_name(db: &PgPool, runtime_id: &str) -> Result<String, GrantError> {
-    let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
-    Ok(name.flatten().filter(|name| !name.is_empty()).unwrap_or_else(|| runtime_id.to_owned()))
-}
-
-async fn note_waiting(db: &PgPool, run: &Row, reason: Option<&str>) -> Result<(), GrantError> {
-    let mut tx = db.begin().await?;
-    let changed: Option<String> =
-        sqlx::query_scalar("update runs set waiting = $2 where id = $1 and status = 'queued' and waiting is distinct from $2 returning id")
-            .bind(text_or(run, "id", ""))
-            .bind(reason)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if changed.is_some() {
-        publish(&mut tx, &chat_hint("workstream", &text_or(run, "workstream_id", ""))).await?;
-    }
-    tx.commit().await?;
-    Ok(())
-}
-
 async fn can_open_project_files(db: &PgPool, runtime_id: &str, repo_id: &str) -> Result<bool, GrantError> {
     let stored: Option<i32> = sqlx::query_scalar("select 1 from project_vault_files where repo_id = $1 limit 1").bind(repo_id).fetch_optional(db).await?;
     Ok(stored.is_none() || runtime_vault_access_ok(db, runtime_id).await?)
 }
 
-async fn forge_access(db: &PgPool, context: &RunContext, options: &ClaimOptions<'_>, repo_id: &str) -> Result<(bool, bool), GrantError> {
-    if !options.git || !options.forge_workspace {
+async fn forge_access(db: &PgPool, context: &RunContext, computer: &Computer, repo_id: &str) -> Result<(bool, bool), GrantError> {
+    if !computer.git || !computer.forge_workspace {
         return Ok((false, false));
     }
     let repo = row_of(db, "select remote_url, provider from repos where id = $1", repo_id).await?.unwrap_or_default();
-    let Some(forge) = forge_remote(db, context, options.runtime_id, text(&repo, "remote_url").as_deref()).await? else { return Ok((false, false)) };
+    let Some(forge) = forge_remote(db, context, &computer.runtime_id, text(&repo, "remote_url").as_deref()).await? else { return Ok((false, false)) };
     let url = forge["url"].as_str().unwrap_or_default().to_string();
     let (provider_id, _) = provider(context, Some(&url), id(&repo, "provider").as_deref());
     Ok((provider_id != crate::domain::providers::LOCAL_PROVIDER, !forge["access"].is_null()))
@@ -377,13 +416,6 @@ async fn assert_still_runnable(db: &PgPool, run: &Row) -> Result<(), GrantError>
         .map_err(fail)?;
     if profile_id.is_none() && access.profile_id.is_some() {
         return Err(fail(queued_without_account(&adapter)));
-    }
-    if access.sandbox_requested {
-        let online: Vec<Option<Value>> = sqlx::query_scalar("select capabilities from runtimes where status = 'online'").fetch_all(db).await?;
-        let capabilities: Vec<Value> = online.into_iter().map(|value| value.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null)).collect();
-        if !open_shell_available(&capabilities) {
-            return Err(fail(OPENSHELL_UNAVAILABLE));
-        }
     }
     Ok(())
 }
@@ -502,9 +534,9 @@ fn mirrors<'a>(hub: &'a WorkerHub, context: &'a RunContext) -> Mirrors<'a> {
     Mirrors { db: hub.db(), data_dir: &context.data_dir, hub: Some(hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS }
 }
 
-async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>, run: &Row, credential: Value, mode: &str) -> Result<Value, GrantError> {
+async fn grant(hub: &WorkerHub, context: &RunContext, computer: &Computer, run: &Row, credential: Value, mode: &str) -> Result<Value, GrantError> {
     let db = hub.db();
-    let runtime_id = options.runtime_id;
+    let runtime_id = computer.runtime_id.as_str();
     let base = context.public_url.as_str();
     assert_still_runnable(db, run).await?;
     let run_id = text_or(run, "id", "");
@@ -550,7 +582,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                         Ok((sha, _)) => base_sha = Some(sha),
                         Err(err) => {
                             let detail = last_lines(&err.message());
-                            if !options.git {
+                            if !computer.git {
                                 return Err(fail(format!(
                                     "Could not fetch the latest {base_branch} for {}: {detail}. The run did not start from a stale base.",
                                     text_or(&repo, "name", "undefined")
@@ -602,7 +634,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
 
     let git_lease = match (&repo_row, mode) {
         (Some(repo), "forge") => Some(forge_lease(db, context, runtime_id, run, repo, (&branch, base_sha.as_deref(), keep.as_deref())).await?),
-        (Some(repo), _) if options.git && worktree_path.is_some() => Some(git_lease(hub, context, runtime_id, run, repo, &branch, keep.as_deref()).await?),
+        (Some(repo), _) if computer.git && worktree_path.is_some() => Some(git_lease(hub, context, runtime_id, run, repo, &branch, keep.as_deref()).await?),
         _ => None,
     };
     let shared_forge = match &repo_row {
@@ -861,7 +893,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
             run_id: &run_id,
             runtime_id,
             tool_token: agent_tools["token"].as_str(),
-            incarnation: options.incarnation,
+            incarnation: computer.incarnation.as_deref(),
             git: stored_git,
         },
     )
@@ -869,7 +901,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let Some(epoch) = opened else { return Err(GrantError::Held) };
     let broker = issue_broker_capability(db, &lease_id, &billing, &resolved_billing.account).await?;
     pin_lease_tools(db, &lease_id, &resolved_tools).await?;
-    let repository_mode = if mode == "forge" { "forge" } else if options.git { "git" } else { "shared" };
+    let repository_mode = if mode == "forge" { "forge" } else if computer.git { "git" } else { "shared" };
     let recorded_base_sha = run_base_sha.clone().or_else(|| if mode == "forge" { None } else { base_sha.clone() });
     let forge_credential = git_lease
         .as_ref()
@@ -1025,13 +1057,13 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     if let Some(mcp) = mcp {
         lease["mcp"] = mcp;
     }
-    let scratch = (investigating && !options.git).then(|| home_path(&context.data_dir, &ws_id).display().to_string());
+    let scratch = (investigating && !computer.git).then(|| home_path(&context.data_dir, &ws_id).display().to_string());
     let mut workspace = json!({ "path": worktree_path.clone().or(scratch).unwrap_or_default() });
     if question {
         workspace["path"] = json!(context.data_dir.join("scratch").join("question").join(&ws_id).display().to_string());
         lease["readOnly"] = json!(true);
     }
-    if options.git {
+    if computer.git {
         workspace["transport"] = json!("git");
     }
     if let Some(forge) = shared_forge {

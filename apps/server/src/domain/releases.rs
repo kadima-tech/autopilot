@@ -169,6 +169,7 @@ pub async fn start(reach: &Reach<'_>, input: &StartInput<'_>) -> Result<Result<R
         return Ok(Err("A release is already running for this project. Wait for it to finish before releasing again.".into()));
     }
     let payload = TaskCreate {
+        needs: None,
         project_id: input.project_id.to_string(),
         repo_id: environment.repository_id.clone(),
         title: format!("Release {}", environment.name),

@@ -736,6 +736,9 @@ create table if not exists runs (
   billing_source    text,
   broker_account_id text,
   waiting        text,
+  -- What it needs from the computer it runs on, beyond what Autopilot adds
+  -- itself: [{need, strength: must|guess, origin}].
+  needs          jsonb not null default '[]'::jsonb,
   created_at     timestamptz not null default now()
 );
 
@@ -976,6 +979,26 @@ create table if not exists device_facts (
   checked_at  timestamptz not null default now(),
   primary key (device_id, key, source)
 );
+
+-- Why a run or turn is on the device it is on, or why it still waits. A job
+-- has one row per placement, and at most one waiting row (no device).
+create table if not exists placements (
+  id           text primary key,
+  -- workstream | node | planning | design | supervisor
+  job_kind     text not null,
+  job_id       text not null,
+  epoch        integer,
+  device_id    text,
+  reason       text not null,
+  -- The device ranking prefers, when it is not the one that got the job.
+  preferred    jsonb,
+  needs        jsonb not null default '[]'::jsonb,
+  dropped      jsonb not null default '[]'::jsonb,
+  considered   jsonb not null default '[]'::jsonb,
+  created_at   timestamptz not null default now()
+);
+create index if not exists placements_job_idx on placements (job_id, created_at desc);
+create unique index if not exists placements_waiting_idx on placements (job_id) where device_id is null;
 
 -- A lease is the only thing that authorises a worker to write for a run.
 -- epoch is the fencing token: writes carrying a stale epoch are rejected.

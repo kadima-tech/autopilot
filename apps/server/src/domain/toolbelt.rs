@@ -69,7 +69,7 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
         "read_vault_file" => read_vault_file(p, client, input).await,
         "list_devices" => {
             mcp_access::require_any_project(db, client, "project:read").await?;
-            Ok(json!({ "devices": devices::approved(db).await? }))
+            devices::against(&devices::approved(db).await?, text(input, "needs")).map_err(|error| McpRefusal(error).into())
         }
         _ => bail!(McpRefusal("Unknown tool.".into())),
     }
@@ -79,6 +79,7 @@ async fn delegate(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result
     let project = project_of(p, client, input, "work:propose").await?;
     let Some(title) = text(input, "title") else { bail!(McpRefusal("delegate needs a title.".into())) };
     let payload = TaskCreate {
+        needs: None,
         project_id: project.clone(),
         repo_id: text(input, "repoId").map(str::to_string),
         title: title.to_string(),

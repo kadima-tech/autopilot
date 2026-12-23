@@ -16,6 +16,7 @@
       },
       "designMissing": null,
       "ok": true,
+      "placement": null,
       "runId": "run_b1",
       "runStatus": "completed",
       "snapshot": {
@@ -40,6 +41,7 @@
       },
       "designMissing": null,
       "ok": true,
+      "placement": null,
       "runId": "run_b2b",
       "runStatus": "queued",
       "snapshot": null,
@@ -63,6 +65,7 @@
       },
       "designMissing": null,
       "ok": true,
+      "placement": null,
       "runId": "run_b3",
       "runStatus": "completed",
       "snapshot": null,
@@ -84,6 +87,7 @@
       },
       "designMissing": "",
       "ok": true,
+      "placement": null,
       "runId": "run_b4",
       "runStatus": "failed",
       "snapshot": {
@@ -104,6 +108,7 @@
       "current": null,
       "designMissing": null,
       "ok": true,
+      "placement": null,
       "runId": null,
       "runStatus": null,
       "snapshot": null,
@@ -121,6 +126,7 @@
       "current": null,
       "designMissing": null,
       "ok": true,
+      "placement": null,
       "runId": "run_lost",
       "runStatus": "completed",
       "snapshot": {

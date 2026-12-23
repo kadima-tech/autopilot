@@ -12,6 +12,7 @@
           "The forge has the branch tools at 0123456.",
           "No pull request is open yet."
         ],
+        "placement": null,
         "state": {
           "attentions": [],
           "baseBranch": "main",

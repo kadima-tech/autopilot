@@ -684,7 +684,12 @@
               "description": "The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. Requires the project:read scope on any project.",
               "inputSchema": {
                 "additionalProperties": false,
-                "properties": {},
+                "properties": {
+                  "needs": {
+                    "description": "Optional. What a device must have, separated by commas, such as macos,xcode>=16 or docker. Every device is still listed; `matches` says for each one what it is missing.",
+                    "type": "string"
+                  }
+                },
                 "type": "object"
               },
               "name": "list_devices",

@@ -333,82 +333,62 @@ pub async fn continue_with_replies(hub: &WorkerHub, chat_id: &str) -> Result<()>
 }
 
 
-pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
+pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>, turn_id: &str) -> Result<Option<Value>> {
     let db = hub.db();
-    let capabilities: Option<Value> = sqlx::query_scalar::<_, Option<Value>>("select capabilities from runtimes where id=$1")
-        .bind(slot.runtime_id)
-        .fetch_optional(db)
-        .await?
-        .flatten()
-        .map(|caps| stored_json(&caps));
-    let capabilities = capabilities.unwrap_or(Value::Null);
-    if capabilities.get("supervisorChat") != Some(&Value::Bool(true)) {
+    let Some(turn) = turn_store::queued_turn(db, turn_id).await? else { return Ok(None) };
+    let adapter = text(&turn, "adapter").unwrap_or_default();
+    let chat_id = text(&turn, "chat_id").unwrap_or_default();
+    let configuration = Value::Object(effective_configuration(db, &json!({})).await?);
+    let policy = project_harness_policy(&configuration);
+    let configured = accounts::configured(db).await?;
+    let account = match id(&turn, "profile_id") {
+        Some(profile) => Some(profile),
+        None => {
+            let pinned = project_harness_account(&policy, &adapter);
+            let listed = configured.get(&adapter).cloned().unwrap_or_default();
+            accounts::usable_account(pinned, &listed, &accounts::rejected(db).await?)
+        }
+    };
+    let (profile_id, profile) = match check_planning_access(db, &policy, &adapter, account.as_deref(), &configured).await? {
+        Ok(found) => found,
+        Err(error) => {
+            finish(hub, turn_id, "failed", "", Some(&error)).await?;
+            return Ok(None);
+        }
+    };
+    let delivered = lease_credential_for(db, slot.runtime_id, profile_id.as_deref()).await?;
+    if !delivered.ok {
+        let reason = format!("Waiting for a computer that can open this account's credential ({}).", delivered.error.unwrap_or_default());
+        if turn_store::note_waiting(db, turn_id, &reason).await? {
+            event(db, turn_id, "turn.status", json!({ "status": "queued", "waiting": reason })).await?;
+        }
         return Ok(None);
     }
-    for turn in turn_store::queued_turn_rows(db, &[SUPERVISOR]).await? {
-        let adapter = text(&turn, "adapter").unwrap_or_default();
-        if !slot.adapters.iter().any(|offered| offered.as_str() == Some(adapter.as_str())) {
-            continue;
-        }
-        let chat_id = text(&turn, "chat_id").unwrap_or_default();
-        let voice = chat_id == VOICE_CHAT_ID;
-        if voice && capabilities.get("voiceChat") != Some(&Value::Bool(true)) {
-            continue;
-        }
-        let turn_id = text(&turn, "id").unwrap_or_default();
-        let configuration = Value::Object(effective_configuration(db, &json!({})).await?);
-        let policy = project_harness_policy(&configuration);
-        let configured = accounts::configured(db).await?;
-        let account = match id(&turn, "profile_id") {
-            Some(profile) => Some(profile),
-            None => {
-                let pinned = project_harness_account(&policy, &adapter);
-                let listed = configured.get(&adapter).cloned().unwrap_or_default();
-                accounts::usable_account(pinned, &listed, &accounts::rejected(db).await?)
-            }
-        };
-        let (profile_id, profile) = match check_planning_access(db, &policy, &adapter, account.as_deref(), &configured).await? {
-            Ok(found) => found,
-            Err(error) => {
-                finish(hub, &turn_id, "failed", "", Some(&error)).await?;
-                continue;
-            }
-        };
-        let delivered = lease_credential_for(db, slot.runtime_id, profile_id.as_deref()).await?;
-        if !delivered.ok {
-            let reason = format!("Waiting for a computer that can open this account's credential ({}).", delivered.error.unwrap_or_default());
-            if turn_store::note_waiting(db, &turn_id, &reason).await? {
-                event(db, &turn_id, "turn.status", json!({ "status": "queued", "waiting": reason })).await?;
-            }
-            continue;
-        }
-        let lease_id = new_id("slease");
-        let context = hub.run_context();
-        let grants = voice::grants(&context.public_url, &chat_id);
-        let token = (!grants.is_empty()).then(|| {
-            let mut secret = [0u8; 32];
-            getrandom::getrandom(&mut secret).expect("the OS random source is available");
-            secret.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-        });
-        let Some(epoch) = turn_store::claim_turn(db, &turn_id, slot.runtime_id, &lease_id, token.as_deref(), None).await? else { continue };
-        let granted = Granted { turn: &turn, chat_id: &chat_id, lease_id: &lease_id, epoch, token: token.as_deref(), grants };
-        let leased = async {
-            sqlx::query("update chat_turns set profile_id=$2 where id=$1").bind(&turn_id).bind(&profile_id).execute(db).await?;
-            let settings = profile.as_ref().and_then(|profile| profile.get("settings")).cloned().unwrap_or(Value::Null);
-            let billing_input = ResolveBillingInput { adapter: &adapter, profile_id: profile_id.as_deref(), profile_settings: &settings, project_configuration: &configuration };
-            let (billing, broker) = bill_turn(db, "chat_turns", &turn_id, &billing_input).await?.map_err(|error| anyhow!(error))?;
-            let credential = if billing["mode"] == "subscription" { Value::Null } else { delivered.credential.clone() };
-            lease(hub, &granted, profile.clone(), credential, billing, broker).await
-        };
-        match leased.await {
-            Ok(lease) => return Ok(Some(lease)),
-            Err(err) => {
-                finish(hub, &turn_id, "failed", "", Some(&format!("Error: {err}"))).await?;
-                return Err(err);
-            }
+    let lease_id = new_id("slease");
+    let context = hub.run_context();
+    let grants = voice::grants(&context.public_url, &chat_id);
+    let token = (!grants.is_empty()).then(|| {
+        let mut secret = [0u8; 32];
+        getrandom::getrandom(&mut secret).expect("the OS random source is available");
+        secret.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    });
+    let Some(epoch) = turn_store::claim_turn(db, turn_id, slot.runtime_id, &lease_id, token.as_deref(), None).await? else { return Ok(None) };
+    let granted = Granted { turn: &turn, chat_id: &chat_id, lease_id: &lease_id, epoch, token: token.as_deref(), grants };
+    let leased = async {
+        sqlx::query("update chat_turns set profile_id=$2 where id=$1").bind(turn_id).bind(&profile_id).execute(db).await?;
+        let settings = profile.as_ref().and_then(|profile| profile.get("settings")).cloned().unwrap_or(Value::Null);
+        let billing_input = ResolveBillingInput { adapter: &adapter, profile_id: profile_id.as_deref(), profile_settings: &settings, project_configuration: &configuration };
+        let (billing, broker) = bill_turn(db, "chat_turns", turn_id, &billing_input).await?.map_err(|error| anyhow!(error))?;
+        let credential = if billing["mode"] == "subscription" { Value::Null } else { delivered.credential.clone() };
+        lease(hub, &granted, profile.clone(), credential, billing, broker).await
+    };
+    match leased.await {
+        Ok(lease) => Ok(Some(lease)),
+        Err(err) => {
+            finish(hub, turn_id, "failed", "", Some(&format!("Error: {err}"))).await?;
+            Err(err)
         }
     }
-    Ok(None)
 }
 
 struct Granted<'a> {

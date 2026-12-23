@@ -291,7 +291,7 @@
           "id": "run_d1_unoffered",
           "runtime_id": null,
           "status": "queued",
-          "waiting": null
+          "waiting": "Waiting for a computer with Unoffered: none of yours has that. Connect one that does, or choose another harness."
         },
         {
           "id": "run_d2",
@@ -448,7 +448,7 @@
           "id": "run_d1_unoffered",
           "runtime_id": null,
           "status": "queued",
-          "waiting": null
+          "waiting": "Waiting for a computer with Unoffered: none of yours has that. Connect one that does, or choose another harness."
         },
         {
           "id": "run_d2",
@@ -520,7 +520,7 @@
           "id": "run_d1_unoffered",
           "runtime_id": null,
           "status": "queued",
-          "waiting": null
+          "waiting": "Waiting for a computer with Unoffered: none of yours has that. Connect one that does, or choose another harness."
         },
         {
           "id": "run_d2",
