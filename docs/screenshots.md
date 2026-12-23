@@ -35,7 +35,7 @@ with the change.
 | Stack | Off-screen render |
 | --- | --- |
 | Web app | A headless browser (Playwright, Puppeteer, `chrome --headless --screenshot`) against the running dev server or a built page. Use one the computer already has before installing another. |
-| Mobile app | The simulator's or emulator's own screenshot command (`xcrun simctl io booted screenshot`, `adb exec-out screencap -p`), which reads the device's framebuffer, not the Mac's screen. |
+| Mobile app | The simulator's or emulator's own screenshot command (`xcrun simctl io <udid> screenshot <file>`, `adb exec-out screencap -p`), which reads the device's framebuffer, not the Mac's screen. Name the run's own iOS simulator by the UDID `xcrun simctl create` printed for it, never `booted`: with several booted, `simctl` picks one, which may show another run's app. A recorded capture command is shared by every run, so its script looks the UDID up rather than fixing one. |
 | Native toolkit | The toolkit's offscreen, render-to-image or snapshot-test facility. Where it has none, read the frame the app itself rendered rather than the window server's picture of the window. |
 | X11 / Linux GUI | A virtual framebuffer (`xvfb-run`), where that is the stack's norm. |
 | Anything else | A small capture entry point in the project: a flag or script that renders the view and writes a PNG without needing the screen. |
