@@ -137,7 +137,25 @@ paths:
         toolchains, Docker and harnesses, checked again every ten minutes)
         and what a person declared; a measured fact wins over a declared one
         with the same key. Removed runtimes are left out.
+
+        With `needs`, the answer also says how each device compares with them.
+      parameters:
+        - name: needs
+          in: query
+          description: |
+            What a device must have, separated by commas: a fact, or a fact
+            compared with a value (`=`, `>=`, `<=`, `>`, `<`). `macos`,
+            `windows`, `linux`, `docker`, `gpu` and a toolchain's own name are
+            short for their facts.
+          schema: { type: string }
+          example: "macos,xcode>=16"
       responses:
+        "400":
+          description: A need cannot be read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "\"Not A Need\" is not a need. Name what the computer must have, such as macos, xcode>=16, docker or access:gcloud/my-project." }
         "200":
           description: The devices.
           content:
@@ -146,8 +164,14 @@ paths:
                 type: object
                 properties:
                   devices: { type: array, items: { $ref: "#/components/schemas/DeviceView" } }
+                  matches:
+                    description: One per device, only when the call has `needs`.
+                    type: array
+                    items: { $ref: "#/components/schemas/DeviceMatch" }
                 required: [devices]
               example:
+                matches:
+                  - { deviceId: rt_mac_studio, missing: [] }
                 devices:
                   - &workDevice
                     id: rt_mac_studio
@@ -166,6 +190,55 @@ paths:
                       - { key: access.gcloud, value: my-project, source: declared, checkedAt: "2026-12-23T09:00:00.000Z" }
                       - { key: os, value: macos, source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
                       - { key: toolchain.xcode, value: "16.2", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
+
+  /api/placements/{jobId}:
+    get:
+      summary: Get why a run is on its computer
+      description: |
+        Why a run or turn runs where it runs, or why it still waits: the
+        reason, what it needs, the guessed needs that were dropped, and what
+        came of every other device. `preferred` names the device that ranking
+        would have picked, when that is another one. The answer is about its
+        latest placement.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: The run, node turn or chat turn.
+          schema: { type: string }
+          example: run_c54549f17c
+      responses:
+        "200":
+          description: The placement.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  placement: { $ref: "#/components/schemas/PlacementView" }
+                required: [placement]
+              example:
+                placement:
+                  jobId: run_c54549f17c
+                  jobKind: workstream
+                  deviceId: rt_mac_studio
+                  deviceName: Mac Studio
+                  epoch: 1
+                  reason: It is the only computer with a free slot that fits.
+                  preferred: null
+                  needs:
+                    - { need: "toolchain.xcode>=16", strength: must, origin: user }
+                  dropped: []
+                  considered:
+                    - { deviceId: rt_mac_studio, name: Mac Studio, verdict: chosen, reason: null }
+                    - { deviceId: rt_box, name: Box, verdict: unfit, reason: it has no Xcode }
+                  createdAt: "2026-12-23T10:00:00.000Z"
+        "404":
+          description: Nothing is recorded for that id; a job is recorded when dispatch first looks at it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: No placement is recorded for that run or turn }
 
   /api/devices/{id}/facts:
     post:

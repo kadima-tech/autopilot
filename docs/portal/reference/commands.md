@@ -52,6 +52,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | `projectTaskId` | string |  |  | Spawn this execution from a planning task. Not empty. |
 | `investigation` | boolean |  | `false` | An investigation for a PM's question: no repository, branch, change request or planning task. |
 | `runtimeId` | string |  |  | Limit the workstream's runs to this computer. Not empty. |
+| `needs` | array of string |  |  | What the computer must have, such as `macos` or `xcode>=16`. The run waits for one that does, and its follow-ups keep the needs. At most 20 items. |
 | `ticket` | boolean |  | `false` | Open a board ticket for this work and start it through the board's start, so the project's workflow decides it like any other ticket. Ignored when `projectTaskId` names one. |
 
 ### task.retry

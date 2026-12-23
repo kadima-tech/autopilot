@@ -1,6 +1,7 @@
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::de;
 use crate::images::AttachmentRef;
+pub use autopilot_contracts::needs::{Condition, DeviceVerdict, PlacementView};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -427,6 +428,8 @@ pub struct WorkstreamTaskSnapshot {
     pub context: Option<RunContextSnapshot>,
     #[serde(deserialize_with = "de::string")]
     pub context_state: String,
+    #[serde(deserialize_with = "de::opt")]
+    pub placement: Option<PlacementView>,
     #[serde(deserialize_with = "de::opt_string")]
     pub design_missing: Option<String>,
 }

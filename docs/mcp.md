@@ -165,9 +165,12 @@ ap test                          # runs the playbook's test command here
 ap app run | ap app capture      # runs the playbook's run / capture command
 ap vault list | ap vault read .env --out .env
 ap device list                   # the computers, and what each one has
+ap device list --needs "macos,xcode>=16"   # and whether each one fits
 ap status --run run_…            # a run's state, with a device token
 ap mcp                           # the same tools to a local MCP client over stdio
 ```
+
+Quote `--needs`: a shell reads a bare `>` as a redirect.
 
 `ap mcp` relays an MCP client's JSON-RPC on stdin to this endpoint, so a
 harness that only speaks stdio MCP gets the same tools:

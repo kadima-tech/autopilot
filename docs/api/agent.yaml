@@ -1413,7 +1413,8 @@ paths:
       description: |
         The run's own workstream as the platform recorded it (`autopilot
         status`): the same state its brief was built from, with the lines the
-        brief shows, so an agent checks rather than assumes.
+        brief shows, so an agent checks rather than assumes. `placement` says
+        why the run is on the computer it is on.
       security:
         - leaseToken: []
       requestBody:
@@ -1434,7 +1435,10 @@ paths:
                     properties:
                       state: { $ref: "#/components/schemas/WorkstreamStateBrief" }
                       lines: { type: array, items: { type: string } }
-                    required: [state, lines]
+                      placement:
+                        description: Why the run is on its computer; null when nothing was recorded.
+                        oneOf: [{ $ref: "#/components/schemas/PlacementView" }, { type: "null" }]
+                    required: [state, lines, placement]
                 required: [ok, result]
               example:
                 ok: true
@@ -1454,6 +1458,7 @@ paths:
                     previousRun: null
                     attentions: []
                   lines: ["State: Working.", No pull request is open yet.]
+                  placement: null
         "400":
           description: The run has finished (its lease not yet released), or the tool is not granted to it.
           content:

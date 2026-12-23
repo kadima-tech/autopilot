@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
 use autopilot_contracts::devices::{DeviceFact, DeviceFactView, DeviceHostView, DeviceKind, DeviceReport, DeviceView, FactSource, HostDriver};
+use autopilot_contracts::needs::{missing, parse_needs, DeviceMatch};
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
 use autopilot_contracts::stream::StreamHintKind;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -54,6 +55,14 @@ pub async fn record_report(db: &PgPool, device_id: &str, report: &DeviceReport) 
         crate::stream::publish_hint(&mut tx, StreamHintKind::Runtime).await?;
     }
     tx.commit().await
+}
+
+/// The devices, and with needs such as `macos,xcode>=16` also how each one compares.
+pub fn against(devices: &[DeviceView], needs: Option<&str>) -> Result<Value, String> {
+    let Some(needs) = needs else { return Ok(json!({ "devices": devices })) };
+    let needs = parse_needs([needs])?;
+    let matches: Vec<DeviceMatch> = devices.iter().map(|device| DeviceMatch { device_id: device.id.clone(), missing: missing(&needs, device) }).collect();
+    Ok(json!({ "devices": devices, "matches": matches }))
 }
 
 const FACTS: &str = "select distinct on (device_id, key) device_id, key, value, source, checked_at from device_facts

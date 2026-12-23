@@ -469,7 +469,9 @@ Takes no arguments.
 | --- | --- | --- | --- | --- |
 | `project:read` | `client`, `run`, `device` | yes | yes | no |
 
-Takes no arguments.
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `needs` | string |  | Optional. What a device must have, separated by commas, such as macos,xcode>=16 or docker. Every device is still listed; `matches` says for each one what it is missing. |
 
 ```json
 {

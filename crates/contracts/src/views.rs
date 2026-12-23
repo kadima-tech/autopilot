@@ -13,6 +13,7 @@ use crate::domain::{
 };
 use crate::harness::normalize_harness_model;
 use crate::harness_settings::{HarnessSettingKey, HarnessSettingSource, HarnessSettings};
+use crate::needs::PlacementView;
 use crate::project_vault::RepositoryLocalSource;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::tool_approval::ToolApprovalRuleSource;
@@ -1602,6 +1603,8 @@ pub struct WorkstreamTaskSnapshot {
     pub changed: bool,
     /// What the run was given; null when it predates capture.
     pub context: Option<RunContextSnapshot>,
+    /// Why the run is on its computer, or why it still waits; null when nothing is recorded.
+    pub placement: Option<PlacementView>,
     /// Why the run was stopped before it started (`design_missing`): its design is missing, unpinned or unreadable.
     pub design_missing: Option<String>,
     pub context_state: RunContextState,

@@ -151,7 +151,8 @@ paths:
       description: |
         The ticket and starting context captured for the workstream's latest
         run, read-only, with whether the live ticket has changed since. A run
-        that has not been leased yet reports `contextState: pending`; one that
+        that has not been leased yet reports `contextState: pending`, and
+        `placement` says why it waits or why it is on its computer; one that
         predates capture reports `missing` rather than today's settings.
       parameters:
         - $ref: "#/components/parameters/WorkstreamsId"
@@ -177,6 +178,7 @@ paths:
                 current: null
                 changed: false
                 context: null
+                placement: null
                 designMissing: null
                 contextState: pending
         "404":

@@ -11,6 +11,7 @@ use super::{repo_root, Server, TOKEN};
 
 pub const RUNTIME: &str = "rt_parity";
 pub const KEY: &str = "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+pub const OTHER_KEY: &str = "x25519:AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 pub const SETTLE: Duration = Duration::from_millis(400);
 
 pub struct Worker {
@@ -109,7 +110,11 @@ impl Worker {
 }
 
 pub async fn admit(server: &Server, worker: &mut Worker) {
-    worker.hello("inc_dispatch").await;
+    admit_with(server, worker, json!({})).await;
+}
+
+pub async fn admit_with(server: &Server, worker: &mut Worker, hello: Value) {
+    worker.hello_with("inc_dispatch", hello).await;
     let ok = worker.until(Some("hello.ok")).await;
     let (status, answer) = server.call("POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
     assert_eq!(status, 200, "{answer}");
@@ -124,15 +129,51 @@ pub async fn answer_probe(worker: &mut Worker, ok: &Value) {
     worker.send(json!({ "type": "workspace.probe", "installId": install_id })).await;
 }
 
+pub async fn execute(db: &PgPool, statement: &str) {
+    sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+}
+
+pub async fn wake(db: &PgPool) {
+    execute(db, "select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").await;
+}
+
 pub async fn queue_run(db: &PgPool, id: &str) {
+    queue_run_since(db, id, 0, None).await;
+    wake(db).await;
+}
+
+pub async fn queue_run_since(db: &PgPool, id: &str, minutes_ago: i64, only_on: Option<&str>) {
+    let only_on = only_on.map_or("null".to_string(), |runtime| format!("'{runtime}'"));
     for statement in [
-        format!("insert into workstreams (id, project_id, title, branch) values ('ws_{id}', 'proj_parity', '{id}', '{id}')"),
+        format!("insert into workstreams (id, project_id, title, branch, required_runtime_id) values ('ws_{id}', 'proj_parity', '{id}', '{id}', {only_on})"),
         format!("insert into tasks (id, workstream_id, title) values ('task_{id}', 'ws_{id}', 'Task')"),
-        format!("insert into runs (id, task_id, workstream_id, adapter, status) values ('{id}', 'task_{id}', 'ws_{id}', 'scripted', 'queued')"),
+        format!(
+            "insert into runs (id, task_id, workstream_id, adapter, status, created_at)
+             values ('{id}', 'task_{id}', 'ws_{id}', 'scripted', 'queued', now() - interval '{minutes_ago} minutes')"
+        ),
     ] {
-        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+        execute(db, &statement).await;
     }
-    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
+}
+
+pub fn scripted_slots(count: i64) -> Value {
+    json!({ "protocol": 2, "adapters": ["scripted"], "maxConcurrent": count, "workspaces": ["shared"], "supervisorChat": true })
+}
+
+pub async fn next_lease(worker: &mut Worker) -> Value {
+    worker.received.clear();
+    worker.until(Some("lease")).await
+}
+
+pub async fn gets_no_lease(worker: &mut Worker) {
+    worker.received.clear();
+    worker.listen(SETTLE).await;
+    let leases: Vec<&Value> = worker.received.iter().filter(|frame| frame["type"] == "lease").collect();
+    assert!(leases.is_empty(), "{leases:?}");
+}
+
+pub async fn complete(worker: &mut Worker, lease: &Value) {
+    worker.send(with(&fence(lease), json!({ "type": "complete", "status": "completed", "summary": "Done." }))).await;
 }
 
 pub async fn wait_for(db: &PgPool, sql: &str) {

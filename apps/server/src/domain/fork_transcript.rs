@@ -124,6 +124,7 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         .map(|image| ImageAttachmentInput { name: image.name, mime_type: image.mime_type, data: image.data })
         .collect();
     let create = TaskCreate {
+        needs: None,
         project_id: text(&ws, "project_id"),
         repo_id: if investigation { None } else { optional(&ws, "repo_id") },
         title: format!("Continue: {}", js::truncate(&written(&ws, "title"), 50)),

@@ -251,8 +251,8 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   A person **declares** what cannot be measured (Settings → Computers, or
   `POST /api/devices/{id}/facts`). When both name a key, the measured one
   counts. Facts say what exists and never hold a secret. `GET /api/devices`
-  and the `list_devices` tool (`ap device list`) read them; nothing chooses a
-  computer by them yet.
+  and the `list_devices` tool (`ap device list`) read them, and dispatch
+  matches a run's needs against them ("Dispatch", below).
 - **The workspace mode.** `hello.ok` names the hub's probe
   (`DATA_DIR/install-id`), and the worker's `workspace.probe` is answered
   here (`WorkerHub::on_probe`, a port of `mode_for`): `shared` when it read
@@ -350,24 +350,55 @@ A pass (`domain/dispatch.rs`, as `WorkerHub.dispatch` did it):
 2. **What is held.** A slot counts the runtime's active `leases` rows plus
    the `running` rows of its planning, breakout, canvas, design and
    supervisor `chat_turns` and its `node_turns`, counted afresh each pass.
-3. **Which turn.** For each connection with a free slot, the sources
-   (workstream, planning, design, node, supervisor) are taken round-robin
-   from a cursor kept across passes (`claim_fairly`); one grant per
-   connection per round, rounds until nothing more is granted, and at most
-   ten passes per wake. For `workstream` the candidates are every
-   `queued` or `recovering` run, oldest first, minus those whose workstream
-   has a run in flight and those whose adapter the computer does not offer,
-   tried one at a time; the grant can refuse a candidate, recording why it
-   waits (another computer holds its unpushed commits, the vault, the
-   workspace mode, a mirror still cloning) or failing it, and dispatch moves
-   on without offering it to that computer again in the same pass. A slot so
-   goes to the oldest run it can take: runs nothing can take never block the
-   queue, and a younger run passes an older one only on a computer the older
-   one cannot use. The other sources read their whole queue the same way.
-4. **When.** The hub listens on the stream for `run.queued` and the `board`,
+3. **Which job goes where.** The pass reads every queued run, node turn and
+   chat turn once, oldest first, leaving out those whose workstream already
+   has one in flight. Each computer with a free slot then names the job that
+   slot is for: the sources (workstream, node, planning, design, supervisor)
+   take turns on each computer, and within a source it is the oldest job that
+   fits that computer. Jobs are granted one at a time until no free computer
+   has one, at most ten passes per wake. So a job nothing can run never
+   blocks the queue, a younger job passes an older one of its kind only on a
+   computer the older one cannot use, and a busy computer elsewhere never
+   costs a job its turn (`verification/routing`).
+4. **What fits.** `domain/placement.rs` compares the job with that one
+   computer, never with the fleet: the computer its workstream is tied to,
+   the harness and model, and its **needs** (below); then
+   `workstream_grant::refusal` checks what takes a query (Docker for the
+   project's services, OpenShell when the account asks for it, the account's
+   credential, the vault, the workspace mode), once per job and computer in a
+   pass and only for a computer with a free slot. The grant checks the same
+   things again when it claims.
+5. **Why.** Every placement writes a `placements` row: the computer, the
+   reason, the needs, the guesses it dropped, and what came of every other
+   computer. A job that waits has one row without a computer, changed only
+   when its reason changes, and what the user has to do something about is
+   also the job's `waiting` text. `GET /api/placements/{jobId}` reads the
+   latest one; `ap status` prints it, and the app shows it on the run's Run
+   tab ("Why this computer", or "Why it waits").
+
+6. **When.** The hub listens on the stream for `run.queued` and the `board`,
    `planning` and `design` hints (`WorkerHub::run_bridge`), and dispatches
    on a hello, an approval, every lease it ends and a five-second sweep. A
    failed pass is retried two seconds later.
+
+**Needs.** A run's `needs` are conditions on device facts
+(`autopilot_contracts::needs`): `os=macos`, `toolchain.xcode>=16`,
+`docker.ready`, `device=rt_…`, with short forms (`macos`, `xcode>=16`,
+`docker`, `gpu`). `task.create` takes them, and a workstream's follow-ups and
+retries keep them; a question about the work does not. A **must** is never
+dropped: the run waits and says which computer has it, even one that is
+offline. A **guess**, which only Autopilot makes, counts as a must while some
+connected computer that could take the run meets it, and is dropped and
+recorded otherwise, so it never holds a run back. Nothing makes guesses yet.
+
+**Ranking.** When several free computers fit, `Fleet::best` prefers the one
+that has the workstream's checkout and session, then the most guesses met,
+then the one with the fewest abilities no other connected computer has, then
+the least busy, then the one connected longest. By default this is only
+**recorded**: free computers are served in the order they connected, one job
+each per round, as before, and a placement says in `preferred` which computer
+ranking would have taken. Set `AUTOPILOT_PLACEMENT=ranked` on the server to
+let ranking decide; the oldest job then chooses first.
 
 A second transcript in `tests/parity_runs.rs` (`live/runs-dispatch`) holds
 dispatch: two computers of different capacity, a design turn holding the
@@ -552,8 +583,7 @@ answer is sent to the workstream as the user's message
 This server is the design turn source (`domain/design_agent.rs`, over
 `domain/turn_store.rs`).
 
-- **The grant**, when dispatch reaches the `design` source: the oldest
-  queued `chat_turns` row whose harness the computer offers; a closed design
+- **The grant**, when dispatch gives a computer a `design` turn: a closed design
   ticket fails it; the account through `check_harness_access_for` with the
   design surface's messages (`DESIGN_ACCESS`); a credential this runtime
   cannot open leaves it queued with its `waiting` reason and a `turn.status`
@@ -705,8 +735,8 @@ start nothing to the TypeScript engine's recorded answers.
 
 `domain/planning_turns.rs`, with the engine:
 
-- **Dispatch** leases them when the round-robin reaches the `planning`
-  source (`planning_turns::claim`, a port of `lease` and `canvas_lease`): the
+- **Dispatch** leases them when it is the `planning` source's turn on a
+  computer (`planning_turns::claim`, a port of `lease` and `canvas_lease`): the
   account check, the credential for this runtime (a turn whose credential
   cannot travel here waits, `waiting` on the row), the claim on the
   `chat_turns` row, the harness session to resume, the memory selection, the
@@ -783,8 +813,8 @@ The supervisor surface has two chats: the Head of Product's
   other failure is the 500 that asks for a retry with the same key. The
   voice route checks the target a message is `about`
   (`resolve_voice_target`).
-- **Dispatch** leases them when the round-robin reaches the `supervisor`
-  source (`supervisor_turns::claim`): the account (a turn's own, else the
+- **Dispatch** leases them when it is the `supervisor` source's turn on a
+  computer (`supervisor_turns::claim`): the account (a turn's own, else the
   install's for the harness unless refused), the credential for this
   runtime, the claim with a tool token, billing and the broker capability,
   the portfolio as it is now (a turn queued for a project no longer visible

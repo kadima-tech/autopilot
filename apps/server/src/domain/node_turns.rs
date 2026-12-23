@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use autopilot_contracts::js;
@@ -114,36 +114,6 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
     .map_err(fail)?;
     crate::domain::workstream_steps::open_step(db, &id).await;
     Ok(json!({ "id": id }))
-}
-
-pub struct Candidate {
-    pub id: String,
-    pub adapter: String,
-    pub agent: String,
-    pub workstream_id: Option<String>,
-}
-
-pub async fn candidates(db: &PgPool) -> sqlx::Result<(Vec<Candidate>, HashSet<String>)> {
-    let rows = sqlx::query("select id, adapter, agent, workstream_id from node_turns where status = 'queued' order by created_at, id")
-        .fetch_all(db)
-        .await?;
-    let mut queued = Vec::with_capacity(rows.len());
-    for row in rows {
-        queued.push(Candidate { id: row.try_get("id")?, adapter: row.try_get("adapter")?, agent: row.try_get("agent")?, workstream_id: row.try_get("workstream_id")? });
-    }
-    if queued.is_empty() {
-        return Ok((queued, HashSet::new()));
-    }
-    let busy = sqlx::query_scalar("select workstream_id from node_turns where status in ('leased','running') and workstream_id is not null")
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .collect();
-    Ok((queued, busy))
-}
-
-pub async fn was_claimed(db: &PgPool, id: &str) -> sqlx::Result<bool> {
-    Ok(sqlx::query_scalar::<_, bool>("select lease_id is not null from node_turns where id = $1").bind(id).fetch_optional(db).await?.unwrap_or(false))
 }
 
 pub async fn running_on(db: &PgPool, runtime_ids: &[&str]) -> sqlx::Result<HashMap<String, i64>> {

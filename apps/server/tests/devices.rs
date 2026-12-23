@@ -48,6 +48,11 @@ async fn a_computer_tells_what_it_has_and_a_person_adds_what_cannot_be_measured(
     assert_eq!(facts(&now), ["arch=x64 probed", "kvm=true probed", "os=linux probed", "toolchain.rust=1.92.0 probed"]);
     assert_eq!((&now["kind"], &now["online"], &now["host"]["drivers"]), (&json!("vm"), &json!(true), &drivers));
 
+    let compared = server.call("GET", "/api/devices?needs=linux,rust%3E%3D2,docker", None).await;
+    let found = compared.1["matches"].as_array().unwrap().iter().find(|found| found["deviceId"] == RUNTIME);
+    assert_eq!(found, Some(&json!({ "deviceId": RUNTIME, "missing": ["it has Rust 1.92.0", "it has no working Docker"] })), "{}", compared.1);
+    assert_eq!(server.call("GET", "/api/devices?needs=linux,Not%20A%20Need", None).await.0, 400);
+
     let path = format!("/api/devices/{RUNTIME}/facts");
     let (status, answer) = server.call("POST", &path, Some(&json!({ "key": "access.gcloud", "value": "proj-x" }))).await;
     assert_eq!(status, 200, "{answer}");

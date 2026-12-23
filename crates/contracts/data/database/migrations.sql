@@ -1798,3 +1798,7 @@ insert into hosts (id, name, machine_id, last_seen)
 select 'host_' || id, name, machine_id, last_seen from runtimes where host_id is null
 on conflict (id) do nothing;
 update runtimes set host_id = 'host_' || id where host_id is null
+
+-- migration
+-- A run says what it needs from the computer it runs on.
+alter table runs add column if not exists needs jsonb not null default '[]'::jsonb

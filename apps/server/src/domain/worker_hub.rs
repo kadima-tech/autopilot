@@ -137,7 +137,7 @@ struct State {
     conns: HashMap<u64, Conn>,
     live: HashMap<String, Live>,
     plugins: Value,
-    cursor: usize,
+    turns: HashMap<String, usize>,
     runtime_requests: HashMap<String, RuntimeWaiter>,
 }
 
@@ -1730,12 +1730,13 @@ impl WorkerHub {
         &self.db
     }
 
-    pub(crate) fn cursor(&self) -> usize {
-        self.state().cursor
+    /// Which kind of work the next slot on this computer is for, as an index into the dispatch sources.
+    pub(crate) fn turn(&self, runtime_id: &str) -> usize {
+        self.state().turns.get(runtime_id).copied().unwrap_or(0)
     }
 
-    pub(crate) fn set_cursor(&self, cursor: usize) {
-        self.state().cursor = cursor;
+    pub(crate) fn set_turn(&self, runtime_id: &str, turn: usize) {
+        self.state().turns.insert(runtime_id.to_owned(), turn);
     }
 
     pub(crate) fn send_text(&self, conn: u64, text: String) {
@@ -1762,7 +1763,8 @@ impl WorkerHub {
                 match dispatch::pass(&self).await {
                     Ok(true) => {}
                     Ok(false) => break,
-                    Err(_) => {
+                    Err(err) => {
+                        eprintln!("[server] a dispatch pass failed; it is tried again in two seconds: {err:#}");
                         tokio::time::sleep(Duration::from_secs(2)).await;
                         self.dispatch_wanted.notify_one();
                         break;

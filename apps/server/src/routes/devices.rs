@@ -1,11 +1,14 @@
+use std::collections::HashMap;
+
 use autopilot_contracts::devices::declared_fact;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::Router;
 use serde_json::{json, Value};
 
 use crate::domain::devices::{self, Declared};
+use crate::domain::placement;
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
 use crate::state::AppState;
 
@@ -13,8 +16,16 @@ async fn listed(state: &AppState) -> ApiResult {
     Ok(ok(&json!({ "ok": true, "devices": devices::list(&state.db).await? })))
 }
 
-async fn list(State(state): State<AppState>) -> ApiResult {
-    Ok(ok(&json!({ "devices": devices::list(&state.db).await? })))
+async fn list(State(state): State<AppState>, Query(query): Query<HashMap<String, String>>) -> ApiResult {
+    let devices = devices::list(&state.db).await?;
+    Ok(ok(&devices::against(&devices, query.get("needs").map(String::as_str)).map_err(ApiError::bad_request)?))
+}
+
+async fn placement(State(state): State<AppState>, Path(job_id): Path<String>) -> ApiResult {
+    match placement::latest(&state.db, &job_id).await? {
+        Some(placement) => Ok(ok(&json!({ "placement": placement }))),
+        None => Err(ApiError::not_found("No placement is recorded for that run or turn")),
+    }
 }
 
 async fn declare(State(state): State<AppState>, Path(id): Path<String>, JsonBody(body): JsonBody) -> ApiResult {
@@ -42,6 +53,7 @@ async fn retract(State(state): State<AppState>, Path((id, key)): Path<(String, S
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/devices", get(list))
+        .route("/api/placements/{jobId}", get(placement))
         .route("/api/devices/{id}/facts", post(declare))
         .route("/api/devices/{id}/facts/{key}", delete(retract))
 }

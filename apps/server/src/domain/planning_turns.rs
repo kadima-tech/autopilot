@@ -796,7 +796,6 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
 
 pub struct Slot<'a> {
     pub runtime_id: &'a str,
-    pub adapters: &'a [Value],
     pub git: bool,
     pub forge_workspace: bool,
 }
@@ -813,31 +812,16 @@ struct Claimed {
     configuration: Value,
 }
 
-enum Next {
-    Lease(Value),
-    Skip,
-    Stop,
+pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>, turn_id: &str) -> Result<Option<Value>> {
+    let db = hub.db();
+    let Some(turn) = turn_store::queued_turn(db, turn_id).await? else { return Ok(None) };
+    let conversation_id = text(&turn, "conversation_id").unwrap_or_default();
+    crate::profile_scope::for_owner(db, &conversation_id, claim_queued(hub, slot, turn)).await?
 }
 
-pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
+async fn claim_queued(hub: &WorkerHub, slot: &Slot<'_>, turn: Row) -> Result<Option<Value>> {
     let db = hub.db();
-    for turn in turn_store::queued_turn_rows(db, SURFACES).await? {
-        let adapter = text(&turn, "adapter").unwrap_or_default();
-        if !slot.adapters.iter().any(|offered| offered.as_str() == Some(adapter.as_str())) {
-            continue;
-        }
-        let conversation_id = text(&turn, "conversation_id").unwrap_or_default();
-        match crate::profile_scope::for_owner(db, &conversation_id, claim_one(hub, slot, turn, adapter)).await?? {
-            Next::Lease(lease) => return Ok(Some(lease)),
-            Next::Skip => continue,
-            Next::Stop => return Ok(None),
-        }
-    }
-    Ok(None)
-}
-
-async fn claim_one(hub: &WorkerHub, slot: &Slot<'_>, turn: Row, adapter: String) -> Result<Next> {
-    let db = hub.db();
+    let adapter = text(&turn, "adapter").unwrap_or_default();
     let turn_id = text(&turn, "id").unwrap_or_default();
     let c = conversation(db, &text(&turn, "conversation_id").unwrap_or_default()).await?;
     let stored: Value = sqlx::query_scalar::<_, Option<Value>>("select configuration from projects where id=$1")
@@ -862,20 +846,18 @@ async fn claim_one(hub: &WorkerHub, slot: &Slot<'_>, turn: Row, adapter: String)
         if turn_store::note_waiting(db, &turn_id, &reason).await? {
             event(db, c.surface(), &c.id, Some(&turn_id), "turn.status", json!({ "status": "queued", "waiting": reason })).await?;
         }
-        return Ok(Next::Skip);
+        return Ok(None);
     }
     let lease_id = new_id("please");
     let mut secret = [0u8; 32];
     getrandom::getrandom(&mut secret)?;
     let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
-    let Some(epoch) = turn_store::claim_turn(db, &turn_id, slot.runtime_id, &lease_id, Some(&token), None).await? else { return Ok(Next::Skip) };
+    let Some(epoch) = turn_store::claim_turn(db, &turn_id, slot.runtime_id, &lease_id, Some(&token), None).await? else { return Ok(None) };
     let claimed = Claimed { turn, c, lease_id, token, epoch, profile, profile_id, credential: delivered.credential, configuration };
     let canvas = claimed.c.kind() == "canvas";
     let built = if canvas { canvas_lease(hub, &claimed, slot).await } else { planning_lease(hub, &claimed, slot).await };
     match built {
-        Ok(Some(lease)) => Ok(Next::Lease(lease)),
-        Ok(None) if canvas => Ok(Next::Stop),
-        Ok(None) => Ok(Next::Skip),
+        Ok(lease) => Ok(lease),
         Err(err) => {
             finish(hub, &turn_id, "failed", "", Some(&thrown(&err))).await?;
             Err(err)

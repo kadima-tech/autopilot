@@ -1337,7 +1337,12 @@
         "description": "The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. Requires the project:read scope on any project.",
         "inputSchema": {
           "type": "object",
-          "properties": {},
+          "properties": {
+            "needs": {
+              "type": "string",
+              "description": "Optional. What a device must have, separated by commas, such as macos,xcode>=16 or docker. Every device is still listed; `matches` says for each one what it is missing."
+            }
+          },
           "additionalProperties": false
         },
         "annotations": {
@@ -6280,6 +6285,38 @@
         "revoked"
       ]
     },
+    "ConsideredDevice": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/components/schemas/DeviceVerdict"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it does not fit; null when it does."
+        }
+      },
+      "required": [
+        "deviceId",
+        "name",
+        "verdict",
+        "reason"
+      ],
+      "description": "One device placement looked at for a job."
+    },
     "CreateRepositoryAction": {
       "type": "object",
       "properties": {
@@ -9652,6 +9689,26 @@
       ],
       "description": "What a device is made of."
     },
+    "DeviceMatch": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What it lacks, in words; empty when it fits."
+        }
+      },
+      "required": [
+        "deviceId",
+        "missing"
+      ],
+      "description": "How one device compares with the needs a caller asked about."
+    },
     "DeviceRegister": {
       "type": "object",
       "properties": {
@@ -9686,6 +9743,17 @@
         "publicKey"
       ],
       "description": "Register this native app as a trusted client device (idempotent by key)."
+    },
+    "DeviceVerdict": {
+      "type": "string",
+      "enum": [
+        "chosen",
+        "fits",
+        "busy",
+        "offline",
+        "unfit"
+      ],
+      "description": "What placement made of one device for one job."
     },
     "DeviceView": {
       "type": "object",
@@ -17566,6 +17634,48 @@
         "ok"
       ]
     },
+    "Need": {
+      "type": "object",
+      "properties": {
+        "need": {
+          "type": "string",
+          "description": "A fact, with an optional comparison: `os=macos`, `toolchain.xcode>=16`, `docker.ready`, `device=rt_studio`."
+        },
+        "strength": {
+          "$ref": "#/components/schemas/NeedStrength"
+        },
+        "origin": {
+          "$ref": "#/components/schemas/NeedOrigin"
+        }
+      },
+      "required": [
+        "need",
+        "strength",
+        "origin"
+      ],
+      "description": "One thing a job needs from the device it runs on."
+    },
+    "NeedOrigin": {
+      "type": "string",
+      "enum": [
+        "user",
+        "ticket",
+        "playbook",
+        "agent",
+        "platform",
+        "detected",
+        "history"
+      ],
+      "description": "Who says a job needs something."
+    },
+    "NeedStrength": {
+      "type": "string",
+      "enum": [
+        "must",
+        "guess"
+      ],
+      "description": "Whether a job waits for a need or only prefers it."
+    },
     "NodeTurnResult": {
       "type": "object",
       "properties": {
@@ -18081,6 +18191,101 @@
         "deny"
       ],
       "description": "What an area allows when it has no setting of its own: `allow` is a deny-list, `deny` an allow-list."
+    },
+    "PlacementView": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "description": "The run or turn."
+        },
+        "jobKind": {
+          "type": "string",
+          "description": "`workstream`, `node`, `planning`, `design` or `supervisor`."
+        },
+        "deviceId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The device that got the job; null while it waits."
+        },
+        "deviceName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epoch": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The lease or turn epoch this placement led to; null while it waits."
+        },
+        "reason": {
+          "type": "string"
+        },
+        "preferred": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PreferredDevice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The device that ranking prefers, when it is not the one that got the job."
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Need"
+          }
+        },
+        "dropped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Guessed needs no connected device has, so the job did not wait for them."
+        },
+        "considered": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ConsideredDevice"
+          }
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId",
+        "jobKind",
+        "deviceId",
+        "deviceName",
+        "epoch",
+        "reason",
+        "preferred",
+        "needs",
+        "dropped",
+        "considered",
+        "createdAt"
+      ],
+      "description": "Why a job runs where it runs, or why it still waits."
     },
     "PlanningAction": {
       "type": "object",
@@ -19658,6 +19863,26 @@
         "operation",
         "label"
       ]
+    },
+    "PreferredDevice": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "deviceName": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "deviceName",
+        "reason"
+      ],
+      "description": "The device ranking would have picked, and why."
     },
     "PresentationTone": {
       "type": "string",
@@ -29628,6 +29853,14 @@
           "minLength": 1,
           "description": "Limit the workstream's runs to this computer."
         },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "description": "What the computer must have, such as `macos` or `xcode>=16`. The run waits for one that does, and its follow-ups keep the needs."
+        },
         "ticket": {
           "type": "boolean",
           "default": false,
@@ -33715,6 +33948,17 @@
           ],
           "description": "What the run was given; null when it predates capture."
         },
+        "placement": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PlacementView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the run is on its computer, or why it still waits; null when nothing is recorded."
+        },
         "designMissing": {
           "anyOf": [
             {
@@ -33738,6 +33982,7 @@
         "current",
         "changed",
         "context",
+        "placement",
         "designMissing",
         "contextState"
       ],

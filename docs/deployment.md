@@ -534,6 +534,7 @@ vendor billing.
 | `AUTOPILOT_API_URL` | API | base URL agents use for tool callbacks |
 | `AUTOPILOT_COMMIT` | API image | commit shown by `/api/version` when there is no `.git` |
 | `DATABASE_URL` | API | use Postgres instead of embedded PGlite |
+| `AUTOPILOT_PLACEMENT=ranked` | API | let the ranking choose which computer gets a job; otherwise it is only recorded ([Dispatch](server.md)) |
 | `CONTROL_URL`, `RUNTIME_ID`, `RUNTIME_NAME` | worker | where and as whom to enroll |
 | `RUNTIME_TOKEN` / `RUNTIME_TOKEN_FILE` | worker | the worker token |
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | worker | agents this runtime runs at once (default 4; the stack file sets 1). The limit set for the computer in Settings → Computers overrides it |
