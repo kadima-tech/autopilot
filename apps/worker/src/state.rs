@@ -56,6 +56,7 @@ pub struct Shared {
     pub sleep: SleepGuard,
     pub workspace: Mutex<Option<crate::workspace_vault::OpenWorkspace>>,
     pub usage: crate::profile_usage::ProfileUsage,
+    pub phones: Arc<crate::phones::Phones>,
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
 }
 
@@ -78,6 +79,7 @@ impl Shared {
             sleep: SleepGuard::default(),
             workspace: Mutex::default(),
             usage: Default::default(),
+            phones: Default::default(),
             outbox: Mutex::default(),
         }
     }

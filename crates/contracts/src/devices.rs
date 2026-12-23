@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::computers::process_platform;
 use crate::harness::{DetectedHarness, HarnessStatus};
+use crate::phones::AttachedDeviceView;
 use crate::project_services::DockerCheck;
 use crate::redaction::{is_secret_field, redact_secrets};
 use crate::runtime_identity::RuntimeApprovalState;
@@ -83,6 +84,9 @@ pub struct DeviceView {
     pub host: Option<DeviceHostView>,
     /// Everything it has, by key. A measured fact wins over a declared one with the same key.
     pub facts: Vec<DeviceFactView>,
+    /// The phones and tablets last connected to it, ready or not.
+    #[contract(default)]
+    pub attached: Vec<AttachedDeviceView>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -150,7 +154,7 @@ pub fn fact_os(os: &str) -> String {
     }
 }
 
-fn fact(key: &str, value: &str) -> Option<DeviceFact> {
+pub(crate) fn fact(key: &str, value: &str) -> Option<DeviceFact> {
     let value = value.trim();
     let fits = key.len() <= MAX_KEY && FACT_KEY.is_match(key) && !value.is_empty() && value.chars().count() <= MAX_VALUE && !value.contains(char::is_control);
     fits.then(|| DeviceFact { key: key.to_owned(), value: value.to_owned() })

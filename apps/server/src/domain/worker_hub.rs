@@ -1666,12 +1666,23 @@ impl WorkerHub {
                 let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
                 if approved { crate::domain::project_services::record_report(&self.db, runtime_id, message).await } else { Ok(()) }
             }
+            "phones.report" => {
+                let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
+                if approved { self.phones_reported(runtime_id, message).await } else { Ok(()) }
+            }
             _ => return false,
         };
         if let Err(err) = outcome {
             eprintln!("[server] worker {runtime_id}: {kind} failed: {err:#}");
         }
         true
+    }
+
+    async fn phones_reported(&self, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
+        if crate::domain::phones::record_report(&self.db, runtime_id, serde_json::from_value(message.clone())?).await? {
+            self.wake();
+        }
+        Ok(())
     }
 
     async fn store_result(&self, kind: &str, runtime_id: &str, message: &Value) -> anyhow::Result<()> {

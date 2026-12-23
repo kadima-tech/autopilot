@@ -1170,6 +1170,63 @@
         "description": "An area's read and write settings; `true` allows, `false` denies, absent follows the type's default.",
         "x-generated": "rust"
       },
+      "AttachedDeviceView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/PhonePlatform"
+          },
+          "physical": {
+            "type": "boolean",
+            "description": "False for an emulator or simulator."
+          },
+          "allowed": {
+            "$ref": "#/components/schemas/PhonePermission"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PhoneState"
+          },
+          "attention": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a person has to do on the phone; null unless `state` is `attention`."
+          },
+          "seenAt": {
+            "type": "string"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceFactView"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "platform",
+          "physical",
+          "allowed",
+          "state",
+          "attention",
+          "seenAt",
+          "facts"
+        ],
+        "description": "A phone or tablet connected to a device. No harness runs on it; an agent drives it from the device it is connected to.",
+        "x-generated": "rust"
+      },
       "AttachmentRef": {
         "type": "object",
         "properties": {
@@ -8868,6 +8925,13 @@
               "$ref": "#/components/schemas/DeviceFactView"
             },
             "description": "Everything it has, by key. A measured fact wins over a declared one with the same key."
+          },
+          "attached": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachedDeviceView"
+            },
+            "description": "The phones and tablets last connected to it, ready or not."
           }
         },
         "required": [
@@ -14823,6 +14887,34 @@
           "deny"
         ],
         "description": "What an area allows when it has no setting of its own: `allow` is a deny-list, `deny` an allow-list.",
+        "x-generated": "rust"
+      },
+      "PhonePermission": {
+        "type": "string",
+        "enum": [
+          "ask",
+          "yes",
+          "no"
+        ],
+        "description": "Whether agents may use a phone. A person answers once per phone, and the answer stays with it on every computer.",
+        "x-generated": "rust"
+      },
+      "PhonePlatform": {
+        "type": "string",
+        "enum": [
+          "android",
+          "ios"
+        ],
+        "description": "The system on a phone or tablet.",
+        "x-generated": "rust"
+      },
+      "PhoneState": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "attention",
+          "absent"
+        ],
         "x-generated": "rust"
       },
       "PlacementView": {
@@ -27389,6 +27481,32 @@
                       "source": "probed",
                       "checkedAt": "2026-12-23T10:00:00.000Z"
                     }
+                  ],
+                  "attached": [
+                    {
+                      "id": "phone_7d0c1f2a9b",
+                      "name": "Pixel 9a",
+                      "platform": "android",
+                      "physical": true,
+                      "allowed": "ask",
+                      "state": "ready",
+                      "attention": null,
+                      "seenAt": "2026-12-23T10:00:00.000Z",
+                      "facts": [
+                        {
+                          "key": "os.version",
+                          "value": "17",
+                          "source": "probed",
+                          "checkedAt": "2026-12-23T10:00:00.000Z"
+                        },
+                        {
+                          "key": "physical",
+                          "value": "true",
+                          "source": "probed",
+                          "checkedAt": "2026-12-23T10:00:00.000Z"
+                        }
+                      ]
+                    }
                   ]
                 }
               ]
@@ -32269,6 +32387,95 @@
         ]
       }
     },
+    "/api/attached-devices/{id}/permission": {
+      "post": {
+        "summary": "Say whether agents may use a phone",
+        "description": "A phone is left alone until a person allows it. The answer belongs to\nthe phone and holds on every computer it is connected to.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The phone's id, from `attached` in the list of devices.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "phone_7d0c1f2a9b"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allowed": {
+                    "$ref": "#/components/schemas/PhonePermission"
+                  }
+                },
+                "required": [
+                  "allowed"
+                ]
+              },
+              "example": {
+                "allowed": "yes"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ComputersWorkDevicesChanged"
+          },
+          "400": {
+            "description": "The answer is not `yes`, `no` or `ask`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Say whether agents may use it: allowed is yes, no or ask"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No phone has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown phone"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
     "/api/attachments/{id}": {
       "get": {
         "summary": "Download an attachment",
@@ -35937,12 +36144,12 @@
     "/api/devices": {
       "get": {
         "summary": "List devices",
-        "description": "Every place work can run, oldest first. A device is a runtime seen\nfor what it has: its id is the runtime's, and its host is the machine\nthat offers it. Facts are what its worker measured (its system,\ntoolchains, Docker and harnesses, checked again every ten minutes)\nand what a person declared; a measured fact wins over a declared one\nwith the same key. Removed runtimes are left out.\n\nWith `needs`, the answer also says how each device compares with them.\n",
+        "description": "Every place work can run, oldest first. A device is a runtime seen\nfor what it has: its id is the runtime's, and its host is the machine\nthat offers it. Facts are what its worker measured (its system,\ntoolchains, Docker and harnesses, checked again every ten minutes)\nand what a person declared; a measured fact wins over a declared one\nwith the same key. Removed runtimes are left out. `attached` lists the\nphones and tablets connected to it, or last seen on it.\n\nWith `needs`, the answer also says how each device compares with them.\n",
         "parameters": [
           {
             "name": "needs",
             "in": "query",
-            "description": "What a device must have, separated by commas: a fact, or a fact\ncompared with a value (`=`, `>=`, `<=`, `>`, `<`). `macos`,\n`windows`, `linux`, `docker`, `gpu` and a toolchain's own name are\nshort for their facts.\n",
+            "description": "What a device must have, separated by commas: a fact, or a fact\ncompared with a value (`=`, `>=`, `<=`, `>`, `<`). `macos`,\n`windows`, `linux`, `docker`, `gpu` and a toolchain's own name are\nshort for their facts. `android-device` and `ios` ask for a phone\nconnected to the device, and what follows describes that phone:\n`ios>=18,physical` or `android-device,form=tablet`.\n",
             "schema": {
               "type": "string"
             },
@@ -36024,6 +36231,32 @@
                           "value": "16.2",
                           "source": "probed",
                           "checkedAt": "2026-12-23T10:00:00.000Z"
+                        }
+                      ],
+                      "attached": [
+                        {
+                          "id": "phone_7d0c1f2a9b",
+                          "name": "Pixel 9a",
+                          "platform": "android",
+                          "physical": true,
+                          "allowed": "ask",
+                          "state": "ready",
+                          "attention": null,
+                          "seenAt": "2026-12-23T10:00:00.000Z",
+                          "facts": [
+                            {
+                              "key": "os.version",
+                              "value": "17",
+                              "source": "probed",
+                              "checkedAt": "2026-12-23T10:00:00.000Z"
+                            },
+                            {
+                              "key": "physical",
+                              "value": "true",
+                              "source": "probed",
+                              "checkedAt": "2026-12-23T10:00:00.000Z"
+                            }
+                          ]
                         }
                       ]
                     }

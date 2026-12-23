@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use autopilot_contracts::handoff::{package_digest, HandoffAnswer, HandoffRecipient, LeaseHandoff, PackageKeys, RunHandoff, PACKAGE_DAYS};
-use autopilot_contracts::needs::{listed, parse_needs, Need, NeedOrigin, NeedStrength};
+use autopilot_contracts::needs::{self, listed, parse_needs, Condition, Need, NeedOrigin, NeedStrength};
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row as _};
@@ -154,8 +154,8 @@ fn needs_after(stored: &[Need], wanted: Vec<Need>) -> Vec<Need> {
 }
 
 fn shortfalls(needs: &[Need], computer: &Computer) -> Vec<String> {
-    let musts = needs.iter().filter(|need| need.strength == NeedStrength::Must).filter_map(Need::condition);
-    musts.filter_map(|need| need.shortfall(&computer.runtime_id, &computer.name, &computer.facts)).collect()
+    let musts: Vec<Condition> = needs.iter().filter(|need| need.strength == NeedStrength::Must).filter_map(Need::condition).collect();
+    needs::shortfalls(&musts, computer.offer())
 }
 
 fn nowhere(found: &Elsewhere) -> String {

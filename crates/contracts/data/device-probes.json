@@ -28,6 +28,7 @@
     { "key": "toolchain.go", "run": "go version", "match": "go([\\d.]+)" },
     { "key": "toolchain.java", "os": ["macos"], "after": "/usr/libexec/java_home", "run": "java -version", "match": "version \"([\\d._]+)" },
     { "key": "toolchain.java", "os": ["linux", "windows"], "run": "java -version", "match": "version \"([\\d._]+)" },
+    { "key": "signing.apple", "os": ["macos"], "after": "xcode-select -p", "run": "security find-identity -v -p codesigning", "match": "\"(?:Apple Development|iPhone Developer): " },
     { "key": "toolchain.android-sdk", "run": "adb version", "match": "(?m)^Version ([\\d.]+)" },
     { "key": "toolchain.android-sdk", "os": ["macos"], "run": "~/Library/Android/sdk/platform-tools/adb version", "match": "(?m)^Version ([\\d.]+)" },
     { "key": "toolchain.android-sdk", "os": ["linux"], "run": "~/Android/Sdk/platform-tools/adb version", "match": "(?m)^Version ([\\d.]+)" }

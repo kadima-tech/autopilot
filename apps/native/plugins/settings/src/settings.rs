@@ -3,7 +3,9 @@ use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_kit::screen::{self, section_head, ScreenEvent};
-use autopilot_shared::api::{command_outcome, AccountView, ApiClient, ApiError, ApiResult, DeviceView, Harness, Runtime};
+use autopilot_shared::api::{
+    command_outcome, AccountView, ApiClient, ApiError, ApiResult, AttachedDeviceView, DeviceView, Harness, PhonePermission, PhoneState, Runtime,
+};
 use autopilot_shared::broker::{
     broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
 };
@@ -20,7 +22,7 @@ use autopilot_shared::harness_credentials::{
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, typed_fact, DECLARE_FACT_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
+    computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, phone_line, phone_needs_you, typed_fact, DECLARE_FACT_HINT, PHONE_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -2245,6 +2247,45 @@ impl SettingsScreen {
             .into_any_element()
     }
 
+    fn permit_phone(&mut self, phone_id: String, allowed: PhonePermission, cx: &mut Context<Self>) {
+        self.change_facts(move |client| client.permit_phone(&phone_id, allowed), cx);
+    }
+
+    fn phone_row(&self, phone: &AttachedDeviceView, now: i64, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let tone = match (phone.state, phone.allowed) {
+            (PhoneState::Absent, _) | (_, PhonePermission::No) => DotTone::Idle,
+            (PhoneState::Ready, PhonePermission::Yes) => DotTone::Live,
+            _ => DotTone::Warning,
+        };
+        let answer = |key: &str, label: &'static str, allowed: PhonePermission| {
+            let id = phone.id.clone();
+            Button::new(SharedString::from(format!("phone-{key}-{}", phone.id)), label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.permit_phone(id.clone(), allowed, cx)))
+        };
+        let buttons = match phone.allowed {
+            PhonePermission::Ask => vec![answer("yes", "Let agents use it", PhonePermission::Yes).primary(), answer("no", "Not this phone", PhonePermission::No)],
+            PhonePermission::Yes => vec![answer("no", "Stop agents using it", PhonePermission::No)],
+            PhonePermission::No => vec![answer("yes", "Let agents use it", PhonePermission::Yes)],
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(StatusDot::new(tone))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::small())
+                    .child(div().child(phone.title()))
+                    .child(div().text_color(color(base.dim)).child(phone_line(phone, now)))
+                    .when(phone.allowed == PhonePermission::Ask, |el| el.child(hint_text(PHONE_HINT))),
+            )
+            .children(buttons)
+            .into_any_element()
+    }
+
     fn computer_worker(&self, computer: &ComputerView) -> Option<&Runtime> {
         self.runtimes
             .iter()
@@ -2520,6 +2561,9 @@ impl SettingsScreen {
                     })),
             );
         }
+        let phones: Vec<&AttachedDeviceView> =
+            self.devices.iter().filter(|device| computer.keys.iter().any(|key| key.id == device.id)).flat_map(|device| &device.attached).collect();
+        card = card.children(phones.into_iter().map(|phone| self.phone_row(phone, now, cx)).collect::<Vec<_>>());
         if expanded {
             let devices = self.devices.iter().filter(|device| computer.keys.iter().any(|key| key.id == device.id));
             card = card.children(devices.map(|device| self.device_facts(device, cx)).collect::<Vec<_>>());
@@ -3370,11 +3414,15 @@ impl SettingsSection {
 pub fn attention_items(
     computers: &[ComputerView],
     accounts: &[AccountView],
+    devices: &[DeviceView],
     awaiting_restore: bool,
 ) -> Vec<(SettingsSection, String)> {
     let mut out = Vec::new();
     for computer in computers.iter().filter(|computer| computer.approval_state == RuntimeApprovalState::Pending) {
         out.push((SettingsSection::Computers, format!("{} is waiting for approval.", computer.name)));
+    }
+    for device in devices {
+        out.extend(device.attached.iter().filter_map(|phone| phone_needs_you(phone, &device.name)).map(|line| (SettingsSection::Computers, line)));
     }
     for account in accounts.iter().filter(|account| account.status == "needs_reconnect") {
         out.push((SettingsSection::Accounts, format!("{} needs you to sign in again.", account.name)));
@@ -3533,7 +3581,7 @@ impl Render for SettingsScreen {
             .as_ref()
             .map(|settings| settings.computers.clone())
             .unwrap_or_default();
-        let attention = attention_items(&computers, &self.accounts, self.awaiting_restore);
+        let attention = attention_items(&computers, &self.accounts, &self.devices, self.awaiting_restore);
         let refresh = Button::new("settings-refresh", "Refresh").on_click(
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.refresh(cx);
@@ -3754,13 +3802,13 @@ mod tests {
         .unwrap();
         let account = AccountView { name: "Codex · me".into(), status: "needs_reconnect".into(), ..Default::default() };
         let fine = AccountView { name: "Claude".into(), status: "ready".into(), ..Default::default() };
-        let items = attention_items(&[computer], &[account, fine], true);
+        let items = attention_items(&[computer], &[account, fine], &[], true);
         assert_eq!(
             items.iter().map(|(section, _)| *section).collect::<Vec<_>>(),
             vec![SettingsSection::Computers, SettingsSection::Accounts, SettingsSection::Security]
         );
         assert_eq!(items[0].1, "Mac Studio is waiting for approval.");
-        assert!(attention_items(&[], &[], false).is_empty());
+        assert!(attention_items(&[], &[], &[], false).is_empty());
     }
 
     #[test]

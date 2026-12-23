@@ -19,7 +19,7 @@ verification/routing/check.sh --list          # the checks and what each must gi
 | Guesses are dropped when no free device meets them (`DropGuess`) | yes: `Fleet::settle_guesses` |
 | A job nothing can run is told so (`Tell`) | yes: `Fleet::waits_for`, `dispatch.rs` `explain` |
 | Made devices: quota, warm reuse, eviction (`Create`, `Evict`, `Destroyed`, `OwedRoom`) | **not yet**: no device is made for a job today |
-| The phone on a cable (`plugged`, `PhoneHost`) | **not yet**: no fact names a phone |
+| The phone on a cable (`plugged`, `PhoneHost`) | yes: `domain/phones.rs` keeps what the worker sees, and `Fleet::lacks` asks for a phone on the computer itself |
 
 The parts that are ahead are the target design. Whoever builds them starts
 from the rules here: in particular `younger_takes_room`, which TLC found, says
@@ -75,6 +75,9 @@ when it comes free, and the run that only the Mac can take waits for ever.
   so it holds whether ranking decides (`AUTOPILOT_PLACEMENT=ranked`) or not.
 - **A run that is moving to a device** ([`../switch`](../switch/README.md))
   holds a slot there from the moment it is picked. Here that is a placed job.
+- **An Android phone may be used from another computer** when none with such a
+  phone has the rest of what the job needs. The model has only the iPhone,
+  which has no such way out.
 - **Left out:** leases, crashes and disconnects ([`../leases`](../leases/README.md)),
   computers that go offline, accounts, and workstreams tied to one computer
   (a need only that computer meets).

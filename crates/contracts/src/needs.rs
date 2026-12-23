@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::devices::{device_probes, fact_os, DeviceFactView, DeviceView, PRESENT};
+use crate::phones::{AttachedDeviceView, PhonePermission, PhonePlatform, PhoneState, PHYSICAL};
 use crate::view;
 
 /// Whether a job waits for a need or only prefers it.
@@ -186,12 +187,33 @@ pub enum Comparison {
 const COMPARISONS: [(&str, Comparison); 5] =
     [(">=", Comparison::AtLeast), ("<=", Comparison::AtMost), (">", Comparison::Above), ("<", Comparison::Below), ("=", Comparison::Is)];
 
-/// A parsed need: a fact's key, and how its value must compare.
+/// A parsed need: a fact's key, and how its value must compare. The key `android` or `ios` asks for a phone, of which
+/// `wanted` is the system's version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Condition {
     pub key: String,
     pub wanted: Option<(Comparison, String)>,
+    /// What else that same phone must have.
+    pub phone: Vec<Condition>,
 }
+
+/// What is offered to a job: a device, and the phones it can drive from there.
+#[derive(Clone, Copy)]
+pub struct Offer<'a> {
+    pub device_id: &'a str,
+    pub name: &'a str,
+    pub facts: &'a [DeviceFactView],
+    pub phones: &'a [AttachedDeviceView],
+}
+
+impl<'a> From<&'a DeviceView> for Offer<'a> {
+    fn from(device: &'a DeviceView) -> Self {
+        Offer { device_id: &device.id, name: &device.name, facts: &device.facts, phones: &device.attached }
+    }
+}
+
+const ANY_ANDROID: &str = "android-device";
+const PHONE_KEYS: [&str; 5] = [PHYSICAL, "form", "model", "abi", "link"];
 
 const DEVICE_KEY: &str = "device";
 const MAX_NEED: usize = 200;
@@ -205,6 +227,9 @@ const SHORT_NAMES: [(&str, &str, Option<&str>); 5] =
     [("macos", "os", Some("macos")), ("windows", "os", Some("windows")), ("linux", "os", Some("linux")), ("docker", "docker.ready", None), ("gpu", "gpu.cuda", None)];
 
 fn full_key(short: &str) -> (String, Option<&'static str>) {
+    if short == ANY_ANDROID {
+        return (PhonePlatform::Android.as_str().into(), None);
+    }
     if let Some((_, key, implied)) = SHORT_NAMES.iter().find(|(name, ..)| *name == short) {
         return ((*key).into(), *implied);
     }
@@ -247,24 +272,39 @@ impl Comparison {
 impl fmt::Display for Condition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.wanted {
-            Some((comparison, value)) => write!(f, "{}{}{value}", self.key, comparison.sign()),
-            None => f.write_str(&self.key),
+            Some((comparison, value)) => write!(f, "{}{}{value}", self.key, comparison.sign())?,
+            None => f.write_str(&self.key)?,
         }
+        self.phone.iter().try_for_each(|more| write!(f, "+{more}"))
     }
 }
 
 impl Condition {
     pub fn has(key: impl Into<String>) -> Condition {
-        Condition { key: key.into(), wanted: None }
+        Condition { key: key.into(), wanted: None, phone: Vec::new() }
     }
 
     /// The job is tied to this device.
     pub fn device(id: &str) -> Condition {
-        Condition { key: DEVICE_KEY.into(), wanted: Some((Comparison::Is, id.into())) }
+        Condition { key: DEVICE_KEY.into(), wanted: Some((Comparison::Is, id.into())), phone: Vec::new() }
     }
 
-    /// `macos`, `xcode>=16`, `docker`, `access:gcloud/my-project`, `device:mac-studio`, or any fact by its own name.
+    /// `macos`, `xcode>=16`, `docker`, `access:gcloud/my-project`, `device:mac-studio`, or any fact by its own name; or
+    /// one phone with all it must have, such as `ios>=18+physical`.
     pub fn parse(text: &str) -> Result<Condition, String> {
+        let mut parts = text.split('+');
+        let first = Condition::parse_one(parts.next().unwrap_or_default())?;
+        if first.platform().is_none() {
+            let need = if text.contains('+') { Condition::parse_one(text)? } else { first };
+            return if need.describes_a_phone() { Err(format!("\"{}\" says something about a phone. Name the phone first, such as android,{}.", text.trim(), text.trim())) } else { Ok(need) };
+        }
+        parts.try_fold(first, |phone, part| {
+            let more = Condition::parse_one(part)?;
+            if more.describes_a_phone() { Ok(phone.with(more)) } else { Err(format!("\"{}\" is not something a phone has. Use {}.", part.trim(), listed(&PHONE_KEYS.map(str::to_owned)))) }
+        })
+    }
+
+    fn parse_one(text: &str) -> Result<Condition, String> {
         let text = text.trim();
         let refused = || format!("\"{text}\" is not a need. Name what the computer must have, such as macos, xcode>=16, docker or access:gcloud/my-project.");
         if text.is_empty() || text.len() > MAX_NEED || text.contains(char::is_control) {
@@ -297,7 +337,23 @@ impl Condition {
         if !NEED_KEY.is_match(&key) || !wanted.as_ref().is_none_or(compares) || (key == DEVICE_KEY && wanted.is_none()) {
             return Err(refused());
         }
-        Ok(Condition { key, wanted })
+        Ok(Condition { key, wanted, phone: Vec::new() })
+    }
+
+    /// The phone it asks for; `None` when it is about the computer.
+    pub fn platform(&self) -> Option<PhonePlatform> {
+        PhonePlatform::from_wire(&self.key)
+    }
+
+    fn describes_a_phone(&self) -> bool {
+        PHONE_KEYS.contains(&self.key.as_str())
+    }
+
+    fn with(mut self, more: Condition) -> Condition {
+        if !self.phone.contains(&more) {
+            self.phone.push(more);
+        }
+        self
     }
 
     /// The need as a person types it: `macos`, `xcode>=16`.
@@ -309,11 +365,15 @@ impl Condition {
         let named = SHORT_NAMES.iter().find(|(_, key, implied)| *key == self.key && implied.is_none()).map(|(name, ..)| *name);
         let toolchain = self.key.strip_prefix("toolchain.").filter(|name| full_key(name).0 == self.key);
         let key = named.or(toolchain).unwrap_or(&self.key).to_owned();
-        Condition { key, wanted: self.wanted.clone() }.to_string()
+        Condition { key, ..self.clone() }.to_string()
     }
 
     /// Why this device does not meet it; `None` when it does.
-    pub fn shortfall(&self, device_id: &str, device_name: &str, facts: &[DeviceFactView]) -> Option<String> {
+    pub fn shortfall(&self, offer: Offer<'_>) -> Option<String> {
+        if self.platform().is_some() {
+            return self.no_phone(offer.phones);
+        }
+        let (device_id, device_name, facts) = (offer.device_id, offer.name, offer.facts);
         if self.key == DEVICE_KEY {
             let slug = |text: &str| text.trim().to_lowercase().replace(char::is_whitespace, "-");
             let wanted = self.wanted.as_ref().map(|(_, value)| value.as_str()).unwrap_or_default();
@@ -321,8 +381,7 @@ impl Condition {
             return (!named).then(|| "it is another computer".to_owned());
         }
         let Some(fact) = facts.iter().find(|fact| fact.key == self.key) else { return Some(format!("it has no {}", self.subject())) };
-        let (comparison, wanted) = self.wanted.as_ref()?;
-        if comparison.holds(&fact.value, wanted) {
+        if self.holds(&fact.value) {
             return None;
         }
         Some(match (self.key.as_str(), fact.value.as_str()) {
@@ -330,6 +389,50 @@ impl Condition {
             (_, PRESENT) => format!("its {} has no known version", self.subject()),
             (_, value) => format!("it has {} {value}", self.subject()),
         })
+    }
+
+    fn holds(&self, value: &str) -> bool {
+        self.wanted.as_ref().is_none_or(|(comparison, wanted)| comparison.holds(value, wanted))
+    }
+
+    /// Whether this is the phone it asks for, usable now or not.
+    pub fn describes(&self, phone: &AttachedDeviceView) -> bool {
+        let has = |need: &Condition, key: &str| phone.fact(key).is_some_and(|value| need.holds(value));
+        self.platform() == Some(phone.platform) && (self.wanted.is_none() || has(self, "os.version")) && self.phone.iter().all(|more| has(more, &more.key))
+    }
+
+    /// Why none of these phones will do; `None` when one is ready.
+    fn no_phone(&self, phones: &[AttachedDeviceView]) -> Option<String> {
+        let mut near: Vec<(&AttachedDeviceView, String)> = Vec::new();
+        for phone in phones.iter().filter(|phone| self.describes(phone)) {
+            near.push((phone, phone.problem()?));
+        }
+        let rank = |phone: &AttachedDeviceView| (phone.state == PhoneState::Absent, phone.allowed == PhonePermission::No);
+        if let Some((phone, problem)) = near.into_iter().min_by_key(|(phone, _)| rank(phone)) {
+            return Some(format!("its {} will not do: {problem}", phone.name));
+        }
+        let others: Vec<String> =
+            phones.iter().filter(|phone| self.platform() == Some(phone.platform) && phone.state != PhoneState::Absent).map(AttachedDeviceView::title).collect();
+        let what = self.phone_words();
+        Some(if others.is_empty() { format!("{what} is not connected to it") } else { format!("{what} is not connected to it, only {}", listed(&others)) })
+    }
+
+    /// `a physical Android tablet with Android 14 or later`.
+    fn phone_words(&self) -> String {
+        let is = |key: &str| self.phone.iter().find(|more| more.key == key).and_then(|more| more.wanted.as_ref()).map(|(_, value)| value.as_str());
+        let form = is("form");
+        let (label, kind) = match (self.platform(), form) {
+            (Some(PhonePlatform::Ios), Some("phone")) => ("iOS", "iPhone".to_owned()),
+            (Some(PhonePlatform::Ios), Some("tablet")) => ("iOS", "iPad".to_owned()),
+            (Some(PhonePlatform::Ios), _) => ("iOS", "iPhone or iPad".to_owned()),
+            (_, form) => ("Android", format!("Android {}", form.unwrap_or("device"))),
+        };
+        let physical = self.phone.iter().any(|more| more.key == PHYSICAL);
+        let article = if physical { "a physical" } else { "an" };
+        let version = self.wanted.as_ref().map(|wanted| Condition { wanted: Some(wanted.clone()), ..Condition::has(label) }.words());
+        let rest = self.phone.iter().filter(|more| more.key != PHYSICAL && more.key != "form").map(Condition::words);
+        let with: Vec<String> = version.into_iter().chain(rest).collect();
+        if with.is_empty() { format!("{article} {kind}") } else { format!("{article} {kind} with {}", listed(&with)) }
     }
 
     fn subject(&self) -> String {
@@ -350,6 +453,9 @@ impl Condition {
 
     /// The need in words: `macOS`, `Xcode 16 or later`.
     pub fn words(&self) -> String {
+        if self.platform().is_some() {
+            return self.phone_words();
+        }
         match &self.wanted {
             None => self.subject(),
             Some((_, value)) if self.key == "os" => system(value).to_owned(),
@@ -381,10 +487,17 @@ pub fn listed(words: &[String]) -> String {
     }
 }
 
-/// The needs in a list such as `macos,xcode>=16`; repeats are dropped.
+/// The needs in a list such as `macos,xcode>=16`; repeats are dropped. What describes a phone belongs to the phone named
+/// right before it, so `ios>=18,physical` is one need.
 pub fn parse_needs<'a>(texts: impl IntoIterator<Item = &'a str>) -> Result<Vec<Condition>, String> {
     let mut needs: Vec<Condition> = Vec::new();
     for text in texts.into_iter().flat_map(|text| text.split(',')).filter(|text| !text.trim().is_empty()) {
+        if let Some(phone) = needs.last_mut().filter(|need| need.platform().is_some()) {
+            if let Some(more) = Condition::parse_one(text).ok().filter(Condition::describes_a_phone) {
+                *phone = phone.clone().with(more);
+                continue;
+            }
+        }
         let need = Condition::parse(text)?;
         if !needs.contains(&need) {
             needs.push(need);
@@ -443,13 +556,45 @@ pub fn parse_rules(text: &str) -> Result<Vec<NeedRule>, String> {
 
 /// What the device lacks of these needs, in words; empty when it meets them all.
 pub fn missing(needs: &[Condition], device: &DeviceView) -> Vec<String> {
-    needs.iter().filter_map(|need| need.shortfall(&device.id, &device.name, &device.facts)).collect()
+    shortfalls(needs, device.into())
+}
+
+/// Why the device does not meet these needs together, in words. Each phone need takes a phone of its own.
+pub fn shortfalls<'a>(needs: impl IntoIterator<Item = &'a Condition>, offer: Offer<'_>) -> Vec<String> {
+    let needs: Vec<&Condition> = needs.into_iter().collect();
+    let lacks: Vec<String> = needs.iter().filter_map(|need| need.shortfall(offer)).collect();
+    let wanted: Vec<&Condition> = needs.into_iter().filter(|need| need.platform().is_some()).collect();
+    let usable: Vec<&AttachedDeviceView> = offer.phones.iter().filter(|phone| phone.problem().is_none()).collect();
+    if lacks.is_empty() && choose_phones(&wanted, &usable).is_none() {
+        return vec![format!("it has fewer than {} such phones", wanted.len())];
+    }
+    lacks
+}
+
+/// A different phone for each need, by position; `None` when there are not enough.
+pub fn choose_phones(needs: &[&Condition], phones: &[&AttachedDeviceView]) -> Option<Vec<usize>> {
+    fn assign(needs: &[&Condition], phones: &[&AttachedDeviceView], taken: &mut Vec<usize>) -> bool {
+        let Some(need) = needs.get(taken.len()) else { return true };
+        (0..phones.len()).any(|ix| {
+            if taken.contains(&ix) || !need.describes(phones[ix]) {
+                return false;
+            }
+            taken.push(ix);
+            assign(needs, phones, taken) || {
+                taken.pop();
+                false
+            }
+        })
+    }
+    let mut taken = Vec::new();
+    assign(needs, phones, &mut taken).then_some(taken)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::devices::FactSource;
+    use crate::phones::example_phone;
 
     fn facts(pairs: &[(&str, &str)]) -> Vec<DeviceFactView> {
         let fact = |(key, value): &(&str, &str)| DeviceFactView { key: (*key).into(), value: (*value).into(), source: FactSource::Probed, checked_at: String::new() };
@@ -457,7 +602,7 @@ mod tests {
     }
 
     fn why(need: &str, pairs: &[(&str, &str)]) -> Option<String> {
-        Condition::parse(need).unwrap().shortfall("rt_studio", "Mac Studio", &facts(pairs))
+        Condition::parse(need).unwrap().shortfall(Offer { device_id: "rt_studio", name: "Mac Studio", facts: &facts(pairs), phones: &[] })
     }
 
     #[test]
@@ -508,6 +653,53 @@ mod tests {
         assert_eq!(why("device:mac-studio", &[]), None);
         assert_eq!(why("device:rt_studio", &[]), None);
         assert!(why("device:laptop", &[]).is_some());
+    }
+
+    fn stored(needs: &str) -> Vec<String> {
+        parse_needs([needs]).unwrap().iter().map(Condition::to_string).collect()
+    }
+
+    #[test]
+    fn what_describes_a_phone_belongs_to_the_phone_before_it() {
+        assert_eq!(stored("macos,ios>=18,physical,xcode"), ["os=macos", "ios>=18+physical", "toolchain.xcode"]);
+        assert_eq!(stored("android,form=tablet,model=Pixel Tablet"), ["android+form=tablet+model=Pixel Tablet"]);
+        assert_eq!(stored("android-device"), ["android"]);
+        assert_eq!(stored("android,ios"), ["android", "ios"], "two phones are two needs");
+        for need in ["ios>=18+physical", "android+form=tablet+abi=arm64-v8a"] {
+            assert_eq!(stored(need), [need], "the stored form reads back the same");
+        }
+        assert!(Condition::parse("physical").unwrap_err().contains("Name the phone first"));
+        assert!(parse_needs(["macos,form=tablet"]).is_err());
+        assert!(Condition::parse("android+xcode").unwrap_err().contains("not something a phone has"));
+        assert_eq!(Condition::parse("access.team=a+b").unwrap().to_string(), "access.team=a+b");
+    }
+
+    #[test]
+    fn a_phone_need_reads_as_words() {
+        let words = |needs: &str| parse_needs([needs]).unwrap()[0].words();
+        assert_eq!(words("android-device"), "an Android device");
+        assert_eq!(words("android>=14,form=tablet,physical"), "a physical Android tablet with Android 14 or later");
+        assert_eq!(words("ios>=18"), "an iPhone or iPad with iOS 18 or later");
+        assert_eq!(words("ios,form=phone,model=iPhone 17"), "an iPhone with model iPhone 17");
+    }
+
+    #[test]
+    fn a_computer_meets_a_phone_need_with_a_phone_that_is_ready() {
+        let pixel = example_phone(PhonePlatform::Android, "Pixel 9a", &[("os.version", "17"), ("form", "phone")]);
+        let why = |needs: &str, phones: &[AttachedDeviceView]| {
+            shortfalls(&parse_needs([needs]).unwrap(), Offer { device_id: "rt_studio", name: "Mac Studio", facts: &facts(&[("os", "macos")]), phones })
+        };
+        let none: [String; 0] = [];
+        assert_eq!(why("macos,android>=14,physical", std::slice::from_ref(&pixel)), none);
+        assert_eq!(why("android", &[]), ["an Android device is not connected to it"]);
+        assert_eq!(why("android>=18", std::slice::from_ref(&pixel)), ["an Android device with Android 18 or later is not connected to it, only Pixel 9a (Android 17)"]);
+        assert_eq!(why("ios", std::slice::from_ref(&pixel)), ["an iPhone or iPad is not connected to it"]);
+        let away = AttachedDeviceView { state: PhoneState::Absent, ..pixel.clone() };
+        assert_eq!(why("android", std::slice::from_ref(&away)), ["its Pixel 9a will not do: it is not connected"]);
+        assert_eq!(why("android", &[away, pixel.clone()]), none);
+        assert_eq!(why("android,android>=14", std::slice::from_ref(&pixel)), ["it has fewer than 2 such phones"]);
+        let tablet = example_phone(PhonePlatform::Android, "Tablet", &[("os.version", "15"), ("form", "tablet")]);
+        assert_eq!(why("android,android,form=phone", &[pixel, tablet]), none, "the phone is left for the need only it meets");
     }
 
     #[test]

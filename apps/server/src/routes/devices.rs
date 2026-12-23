@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use autopilot_contracts::devices::declared_fact;
+use autopilot_contracts::phones::PhonePermission;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
@@ -8,7 +9,7 @@ use axum::Router;
 use serde_json::{json, Value};
 
 use crate::domain::devices::{self, Declared};
-use crate::domain::placement;
+use crate::domain::{phones, placement};
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
 use crate::state::AppState;
 
@@ -50,10 +51,21 @@ async fn retract(State(state): State<AppState>, Path((id, key)): Path<(String, S
     listed(&state).await
 }
 
+async fn permit(State(state): State<AppState>, Path(id): Path<String>, JsonBody(body): JsonBody) -> ApiResult {
+    let answer = body.get("allowed").and_then(Value::as_str).and_then(PhonePermission::from_wire);
+    let allowed = answer.ok_or_else(|| ApiError::bad_request("Say whether agents may use it: allowed is yes, no or ask"))?;
+    if !phones::permit(&state.db, &id, allowed).await? {
+        return Err(ApiError::not_found("Unknown phone"));
+    }
+    state.hub.wake();
+    listed(&state).await
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/devices", get(list))
         .route("/api/placements/{jobId}", get(placement))
         .route("/api/devices/{id}/facts", post(declare))
         .route("/api/devices/{id}/facts/{key}", delete(retract))
+        .route("/api/attached-devices/{id}/permission", post(permit))
 }

@@ -981,8 +981,7 @@ create table if not exists runtimes (
   created_at        timestamptz not null default now()
 );
 
--- What a device has. device_id is a runtimes id; it is no foreign key, so a
--- device that is attached to another one can keep its facts here too.
+-- What a device has. device_id is a runtimes id or an attached_devices id.
 create table if not exists device_facts (
   device_id   text not null,
   key         text not null,
@@ -991,6 +990,28 @@ create table if not exists device_facts (
   value       text not null,
   checked_at  timestamptz not null default now(),
   primary key (device_id, key, source)
+);
+
+-- A phone or tablet connected to a device. No harness runs on it; an agent
+-- drives it from there. One phone is one row, whatever it is connected to.
+create table if not exists attached_devices (
+  id           text primary key,
+  -- The device it is connected to, or was last.
+  parent_id    text not null references runtimes(id),
+  -- android | ios
+  platform     text not null,
+  physical     boolean not null,
+  -- The phone's own serial number or UDID.
+  hardware_id  text not null,
+  name         text not null,
+  -- May agents use it: ask (nobody has answered) | yes | no
+  allowed      text not null default 'ask',
+  -- ready | attention (a person must do something on it) | absent
+  state        text not null,
+  attention    text,
+  seen_at      timestamptz not null default now(),
+  created_at   timestamptz not null default now(),
+  unique (platform, hardware_id)
 );
 
 -- Why a run or turn is on the device it is on, or why it still waits. A job

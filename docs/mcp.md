@@ -169,6 +169,7 @@ ap app run | ap app capture      # runs the playbook's run / capture command
 ap vault list | ap vault read .env --out .env
 ap device list                   # the computers, and what each one has
 ap device list --needs "macos,xcode>=16"   # and whether each one fits
+ap device list --needs "android-device,physical"   # which computer has such a phone
 ap env switch --needs "macos,xcode>=16" --why "the app only builds there"   # move this run
 ap status --run run_…            # a run's state, with a device token
 ap mcp                           # the same tools to a local MCP client over stdio

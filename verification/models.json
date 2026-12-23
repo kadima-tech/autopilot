@@ -54,7 +54,9 @@
       "covers": [
         "apps/server/src/domain/placement.rs",
         "apps/server/src/domain/dispatch.rs",
-        "crates/contracts/src/needs.rs"
+        "apps/server/src/domain/phones.rs",
+        "crates/contracts/src/needs.rs",
+        "crates/contracts/src/phones.rs"
       ],
       "files": [
         "verification/routing/**",

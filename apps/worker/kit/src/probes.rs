@@ -62,6 +62,12 @@ fn program(name: &str) -> Option<PathBuf> {
     which_all(&expand_home(name).display().to_string(), &[]).into_iter().next()
 }
 
+/// The program that answers this probe here, such as `adb` for `toolchain.android-sdk`.
+pub fn probe_program(key: &str) -> Option<PathBuf> {
+    let here = fact_os(std::env::consts::OS);
+    device_probes().iter().filter(|probe| probe.key == key && probe.runs_on(&here)).find_map(|probe| program(probe.run.split_whitespace().next()?))
+}
+
 async fn succeed(line: &str) -> Option<String> {
     let mut words = line.split_whitespace();
     let program = program(words.next()?)?.display().to_string();
