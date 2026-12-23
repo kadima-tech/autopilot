@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
+use autopilot_contracts::devices::HostDriver;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, is_virtual_desktop_op, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_LINUX_IMAGE, VIRTUAL_DESKTOP_MACOS_IMAGE};
 use autopilot_contracts::worker::{DesktopExec, ExecScreenshot, WorkspaceExecResult};
 use autopilot_worker_kit::command::CommandOutput;
@@ -35,7 +36,21 @@ pub fn desktop_name(run_id: &str) -> String {
     format!("{NAME_PREFIX}{safe}")
 }
 
-pub const SUPPORTED_KINDS: [DesktopKind; 3] = DesktopKind::ALL;
+pub async fn drivers() -> Vec<HostDriver> {
+    futures::future::join_all(DesktopKind::ALL.map(|kind| async move {
+        let problem = match linux::Engine::for_kind(kind) {
+            Some(engine) => Runtime::find(engine).await.err(),
+            None => Tart::find().err(),
+        };
+        HostDriver { driver: kind.driver().to_owned(), ready: problem.is_none(), problem }
+    }))
+    .await
+}
+
+pub fn startable_kinds(drivers: &[HostDriver]) -> Vec<String> {
+    let ready = |kind: &DesktopKind| drivers.iter().any(|driver| driver.ready && driver.driver == kind.driver());
+    DesktopKind::ALL.iter().filter(|kind| ready(kind)).map(|kind| kind.as_str().to_owned()).collect()
+}
 
 struct Desktop {
     name: String,
@@ -621,6 +636,19 @@ mod tests {
         assert!(guest_path(Some(dir.path()), mac(), "/etc/hosts").unwrap_err().to_string().contains("outside the run's checkout"));
         assert!(guest_path(Some(dir.path()), mac(), "missing").is_err());
         assert!(guest_path(None, mac(), "x").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_computer_offers_only_the_desktops_it_can_start() {
+        let drivers = drivers().await;
+        assert_eq!(drivers.iter().map(|driver| driver.driver.as_str()).collect::<Vec<_>>(), ["docker", "apple-container", "tart"]);
+        assert!(drivers.iter().all(|driver| driver.ready == driver.problem.is_none()), "{drivers:?}");
+        let kinds = startable_kinds(&drivers);
+        assert_eq!(kinds.contains(&"macos".to_owned()), Tart::find().is_ok(), "{drivers:?}");
+        if !cfg!(target_os = "macos") {
+            assert!(!kinds.contains(&"macos".to_owned()) && !kinds.contains(&"microvm".to_owned()), "{kinds:?}");
+            assert!(drivers[2].problem.as_deref().unwrap().contains("Apple Silicon"), "{drivers:?}");
+        }
     }
 
     #[test]

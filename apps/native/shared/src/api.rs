@@ -6,6 +6,7 @@ use crate::harness_credentials::{
     VaultDeviceView, VaultRecipient, VaultRotationView, VaultSettingsView, VaultView,
 };
 use crate::routing;
+pub use autopilot_contracts::devices::DeviceView;
 use autopilot_contracts::workstream_permissions::WorkstreamPermissions;
 pub use autopilot_contracts::project_vault::{
     ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, RepositoryOwnersForge,
@@ -1585,6 +1586,34 @@ impl ApiClient {
         }
         self.get_json::<Body>("/api/runtimes")
             .map(|body| body.runtimes)
+    }
+
+    pub fn devices(&self) -> ApiResult<Vec<DeviceView>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::vec")]
+            devices: Vec<DeviceView>,
+        }
+        self.get_json::<Body>("/api/devices").map(|body| body.devices)
+    }
+
+    pub fn declare_fact(&self, device_id: &str, key: &str, value: Option<&str>) -> ApiResult<()> {
+        self.send_json(
+            "POST",
+            &format!("/api/devices/{}/facts", encode(device_id)),
+            serde_json::json!({ "key": key, "value": value }),
+        )
+        .map(|_| ())
+    }
+
+    pub fn retract_fact(&self, device_id: &str, key: &str) -> ApiResult<()> {
+        self.send_json(
+            "DELETE",
+            &format!("/api/devices/{}/facts/{}", encode(device_id), encode(key)),
+            serde_json::json!({}),
+        )
+        .map(|_| ())
     }
 
     pub fn approve_runtime(&self, id: &str) -> ApiResult<()> {

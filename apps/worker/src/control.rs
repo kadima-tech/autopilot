@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use autopilot_contracts::devices::HostDriver;
 use autopilot_contracts::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
 use autopilot_contracts::project_services::DockerCheck;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
@@ -12,6 +13,7 @@ use autopilot_contracts::worker::{
 };
 use autopilot_contracts::worker_protocol::{WorkspaceTransport, WORKER_PROTOCOL_VERSION};
 use autopilot_worker_kit::openshell::{detect_openshell, sandbox_signature};
+use autopilot_worker_kit::probes::{probed, Probed};
 use futures::{SinkExt, StreamExt};
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -32,6 +34,8 @@ struct Scan {
     instances: Vec<HarnessInstance>,
     sandbox: DetectedSandbox,
     docker: DockerCheck,
+    drivers: Vec<HostDriver>,
+    probed: Probed,
     catalogs: IndexMap<String, HarnessModelCatalog>,
 }
 
@@ -43,6 +47,8 @@ impl Scan {
             instance_signature(&self.instances),
             sandbox_signature(Some(&self.sandbox)),
             crate::services::check::signature(&self.docker),
+            format!("{:?}", self.drivers),
+            format!("{:?}", self.probed),
         ]
         .join("\u{0}")
     }
@@ -64,11 +70,12 @@ fn send(shared: &Shared, message: WorkerToControl) {
 }
 
 async fn scan(shared: &Shared, force: bool, model_only: Option<&str>) -> Scan {
-    let (harnesses, sandbox, docker) = tokio::join!(detect_harnesses(force), detect_openshell(force), crate::services::check::check());
+    let (harnesses, sandbox, docker, drivers, probed) =
+        tokio::join!(detect_harnesses(force), detect_openshell(force), crate::services::check::check(), crate::desktop::drivers(), probed());
     let candidates = detect_config_candidates();
     let instances = attach_usage(detect_instances(&harnesses, &candidates, &shared.config.runtime_id).await).await;
     let (harnesses, catalogs) = attach_model_catalogs(harnesses, &instances, force, model_only).await;
-    Scan { harnesses, candidates, instances, sandbox, docker, catalogs }
+    Scan { harnesses, candidates, instances, sandbox, docker, drivers, probed, catalogs }
 }
 
 fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
@@ -93,6 +100,8 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         incarnation: Some(shared.incarnation.clone()),
         active_runs: Some(active_runs),
         active_leases: Some(active_leases),
+        facts: Some(scan.probed.facts.clone()),
+        drivers: Some(scan.drivers.clone()),
         capabilities: WorkerCapabilities {
             adapters,
             models: vec![
@@ -115,7 +124,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             investigate_live: Some(true),
             credential_files: Some(true),
             desktop: Some(true),
-            desktop_kinds: Some(crate::desktop::SUPPORTED_KINDS.iter().map(|kind| kind.as_str().to_owned()).collect()),
+            desktop_kinds: Some(crate::desktop::startable_kinds(&scan.drivers)),
             docker: Some(scan.docker.clone()),
             commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
             update_note: autopilot_worker_kit::env::raw_var(crate::self_update::NOTE_ENV).filter(|note| !note.trim().is_empty()),
@@ -598,7 +607,7 @@ async fn rescan(shared: Arc<Shared>, session: Arc<Session>) {
             }
             *last = signature;
         }
-        shared.log("harness, usage, sandbox or Docker changed; re-registering");
+        shared.log("what this computer has changed or was measured again; re-registering");
         send(&shared, hello(&shared, &scan));
     }
 }

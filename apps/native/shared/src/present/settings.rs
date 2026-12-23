@@ -3,6 +3,7 @@ use crate::harness_credentials::{
 };
 use crate::present::{plural, relative_time};
 use autopilot_contracts::computers::os_label;
+use autopilot_contracts::devices::{fact_text, DeviceView, FactSource};
 use crate::runtime_identity::RuntimeApprovalState;
 
 pub fn profiles_label(profiles: &[crate::harness_credentials::CredentialProfileRef]) -> String {
@@ -202,6 +203,35 @@ pub fn computer_unavailable_heading(computer: &ComputerView) -> Option<String> {
     })
 }
 
+pub const DECLARE_FACT_HINT: &str =
+    "What Autopilot cannot check itself, such as access.gcloud=my-project or net.vpn. Say that the access exists; never paste a secret.";
+
+pub fn measured_facts(device: &DeviceView) -> Vec<String> {
+    device
+        .facts
+        .iter()
+        .filter(|fact| fact.source != FactSource::Declared)
+        .map(|fact| fact_text(&fact.key, &fact.value))
+        .collect()
+}
+
+/// Each declared fact's key, with the text it shows.
+pub fn declared_facts(device: &DeviceView) -> Vec<(String, String)> {
+    device
+        .facts
+        .iter()
+        .filter(|fact| fact.source == FactSource::Declared)
+        .map(|fact| (fact.key.clone(), fact_text(&fact.key, &fact.value)))
+        .collect()
+}
+
+pub fn typed_fact(text: &str) -> (String, Option<String>) {
+    match text.split_once('=') {
+        Some((key, value)) => (key.trim().to_owned(), Some(value.trim().to_owned())),
+        None => (text.trim().to_owned(), None),
+    }
+}
+
 pub fn computer_state_label(computer: &ComputerView) -> Option<&'static str> {
     match computer.approval_state {
         RuntimeApprovalState::Approved => None,
@@ -353,6 +383,20 @@ mod tests {
         assert_eq!(computer_unavailable_heading(&pc).as_deref(), Some("Not available on Windows"));
         let mac = computer(&["worker"], &[], "approved");
         assert_eq!(computer_unavailable_heading(&mac), None);
+    }
+
+    #[test]
+    fn measured_and_declared_facts_are_told_apart() {
+        let fact = |key: &str, value: &str, source: &str| serde_json::json!({ "key": key, "value": value, "source": source, "checkedAt": "2026-12-23T00:00:00.000Z" });
+        let device: DeviceView = serde_json::from_value(serde_json::json!({
+            "id": "rt_1", "name": "Mac Studio", "kind": "physical", "online": true, "lastSeen": null, "approvalState": "approved", "host": null,
+            "facts": [fact("access.gcloud", "proj-x", "declared"), fact("docker.ready", "true", "probed"), fact("toolchain.xcode", "16.2", "probed")],
+        }))
+        .unwrap();
+        assert_eq!(measured_facts(&device), ["docker.ready", "toolchain.xcode=16.2"]);
+        assert_eq!(declared_facts(&device), [("access.gcloud".to_owned(), "access.gcloud=proj-x".to_owned())]);
+        assert_eq!(typed_fact(" access.gcloud = proj-x "), ("access.gcloud".to_owned(), Some("proj-x".to_owned())));
+        assert_eq!(typed_fact("net.vpn"), ("net.vpn".to_owned(), None));
     }
 
     #[test]

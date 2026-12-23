@@ -46,18 +46,24 @@ impl Worker {
     }
 
     pub async fn hello_listing(&mut self, incarnation: &str, active_runs: Option<&[&str]>, active_leases: Option<&[&str]>) {
+        let mut more = json!({});
+        if let Some(runs) = active_runs {
+            more["activeRuns"] = json!(runs);
+        }
+        if let Some(leases) = active_leases {
+            more["activeLeases"] = json!(leases);
+        }
+        self.hello_with(incarnation, more).await;
+    }
+
+    pub async fn hello_with(&mut self, incarnation: &str, more: Value) {
         let mut hello = json!({
             "type": "hello", "runtimeId": self.runtime, "token": TOKEN, "name": "Parity worker",
             "host": "parity-host", "os": "linux", "arch": "x64", "incarnation": incarnation,
             "publicKey": self.key, "fingerprint": runtime_fingerprint(self.key).unwrap(), "machineId": "machine-parity",
             "capabilities": self.capabilities,
         });
-        if let Some(runs) = active_runs {
-            hello["activeRuns"] = json!(runs);
-        }
-        if let Some(leases) = active_leases {
-            hello["activeLeases"] = json!(leases);
-        }
+        hello.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         self.send(hello).await;
     }
 

@@ -1788,3 +1788,13 @@ alter table node_turns add column if not exists access_denied jsonb not null def
 alter table node_turns add column if not exists branch text;
 alter table node_turns add column if not exists base_sha text;
 alter table node_turns add column if not exists head_sha text
+
+-- migration
+-- A runtime is a device; the machine it is on becomes its host. A row an older
+-- build added gets its host at the next start.
+alter table runtimes add column if not exists host_id text references hosts(id);
+alter table runtimes add column if not exists kind text not null default 'physical';
+insert into hosts (id, name, machine_id, last_seen)
+select 'host_' || id, name, machine_id, last_seen from runtimes where host_id is null
+on conflict (id) do nothing;
+update runtimes set host_id = 'host_' || id where host_id is null

@@ -8677,6 +8677,130 @@
           "size"
         ]
       },
+      "DeviceFactView": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "A dotted name, such as `toolchain.xcode`."
+          },
+          "value": {
+            "type": "string",
+            "description": "A version or name, or `true` when having it is all there is to say."
+          },
+          "source": {
+            "$ref": "#/components/schemas/FactSource"
+          },
+          "checkedAt": {
+            "type": "string",
+            "description": "When it was last measured or declared."
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "source",
+          "checkedAt"
+        ],
+        "description": "One thing a device has, and how Autopilot knows.",
+        "x-generated": "rust"
+      },
+      "DeviceHostView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "drivers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostDriver"
+            },
+            "description": "What the host can make devices with, as last checked; empty for a worker that does not report it."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "drivers"
+        ],
+        "description": "The machine that offers a device.",
+        "x-generated": "rust"
+      },
+      "DeviceKind": {
+        "type": "string",
+        "enum": [
+          "physical",
+          "container",
+          "vm",
+          "microvm"
+        ],
+        "description": "What a device is made of.",
+        "x-generated": "rust"
+      },
+      "DeviceView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKind"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "lastSeen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approvalState": {
+            "$ref": "#/components/schemas/RuntimeApprovalState"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceHostView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until its worker has connected once."
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceFactView"
+            },
+            "description": "Everything it has, by key. A measured fact wins over a declared one with the same key."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "online",
+          "lastSeen",
+          "approvalState",
+          "host",
+          "facts"
+        ],
+        "description": "A place a harness runs. Its id is the runtime's id.",
+        "x-generated": "rust"
+      },
       "Diffstat": {
         "type": "object",
         "properties": {
@@ -9387,6 +9511,16 @@
           "name",
           "type"
         ],
+        "x-generated": "rust"
+      },
+      "FactSource": {
+        "type": "string",
+        "enum": [
+          "probed",
+          "declared",
+          "template"
+        ],
+        "description": "Who says a device has something: a check that ran on it, a person, or the template it was made from.",
         "x-generated": "rust"
       },
       "FastifyError": {
@@ -10950,6 +11084,36 @@
           "settingsFields"
         ],
         "description": "A detected harness as the control plane presents it, with provenance.",
+        "x-generated": "rust"
+      },
+      "HostDriver": {
+        "type": "object",
+        "properties": {
+          "driver": {
+            "type": "string",
+            "description": "`docker`, `apple-container` or `tart`."
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it cannot be used and how to fix it; null when it is ready."
+          }
+        },
+        "required": [
+          "driver",
+          "ready",
+          "problem"
+        ],
+        "description": "A way a host can make devices, and whether it works there now.",
         "x-generated": "rust"
       },
       "ImageAttachmentInput": {
@@ -26794,6 +26958,95 @@
           }
         }
       },
+      "ComputersUnknownWorkDevice": {
+        "description": "No device has that id.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "ok": false,
+              "error": "Unknown device"
+            }
+          }
+        }
+      },
+      "ComputersWorkDevicesChanged": {
+        "description": "Done; every device as it is now.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "devices": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceView"
+                  }
+                }
+              },
+              "required": [
+                "ok",
+                "devices"
+              ]
+            },
+            "example": {
+              "ok": true,
+              "devices": [
+                {
+                  "id": "rt_mac_studio",
+                  "name": "Mac Studio",
+                  "kind": "physical",
+                  "online": true,
+                  "lastSeen": "2026-12-23T10:00:00.000Z",
+                  "approvalState": "approved",
+                  "host": {
+                    "id": "host_rt_mac_studio",
+                    "name": "Mac Studio",
+                    "drivers": [
+                      {
+                        "driver": "docker",
+                        "ready": true,
+                        "problem": null
+                      },
+                      {
+                        "driver": "tart",
+                        "ready": false,
+                        "problem": "Tart is not installed on this computer."
+                      }
+                    ]
+                  },
+                  "facts": [
+                    {
+                      "key": "access.gcloud",
+                      "value": "my-project",
+                      "source": "declared",
+                      "checkedAt": "2026-12-23T09:00:00.000Z"
+                    },
+                    {
+                      "key": "os",
+                      "value": "macos",
+                      "source": "probed",
+                      "checkedAt": "2026-12-23T10:00:00.000Z"
+                    },
+                    {
+                      "key": "toolchain.xcode",
+                      "value": "16.2",
+                      "source": "probed",
+                      "checkedAt": "2026-12-23T10:00:00.000Z"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
       "DesignCanvasNotFound": {
         "description": "No project has that id, or the `autopilot.canvas` plugin is turned off.",
         "content": {
@@ -27655,6 +27908,16 @@
           "type": "string"
         },
         "example": "rt_local"
+      },
+      "ComputersWorkDeviceId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The device's id, which is its runtime's id.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "rt_mac_studio"
       },
       "DesignCanvasProjectId": {
         "name": "projectId",
@@ -35275,6 +35538,253 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/design.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/devices": {
+      "get": {
+        "summary": "List devices",
+        "description": "Every place work can run, oldest first. A device is a runtime seen\nfor what it has: its id is the runtime's, and its host is the machine\nthat offers it. Facts are what its worker measured (its system,\ntoolchains, Docker and harnesses, checked again every ten minutes)\nand what a person declared; a measured fact wins over a declared one\nwith the same key. Removed runtimes are left out.\n",
+        "responses": {
+          "200": {
+            "description": "The devices.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "devices": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeviceView"
+                      }
+                    }
+                  },
+                  "required": [
+                    "devices"
+                  ]
+                },
+                "example": {
+                  "devices": [
+                    {
+                      "id": "rt_mac_studio",
+                      "name": "Mac Studio",
+                      "kind": "physical",
+                      "online": true,
+                      "lastSeen": "2026-12-23T10:00:00.000Z",
+                      "approvalState": "approved",
+                      "host": {
+                        "id": "host_rt_mac_studio",
+                        "name": "Mac Studio",
+                        "drivers": [
+                          {
+                            "driver": "docker",
+                            "ready": true,
+                            "problem": null
+                          },
+                          {
+                            "driver": "tart",
+                            "ready": false,
+                            "problem": "Tart is not installed on this computer."
+                          }
+                        ]
+                      },
+                      "facts": [
+                        {
+                          "key": "access.gcloud",
+                          "value": "my-project",
+                          "source": "declared",
+                          "checkedAt": "2026-12-23T09:00:00.000Z"
+                        },
+                        {
+                          "key": "os",
+                          "value": "macos",
+                          "source": "probed",
+                          "checkedAt": "2026-12-23T10:00:00.000Z"
+                        },
+                        {
+                          "key": "toolchain.xcode",
+                          "value": "16.2",
+                          "source": "probed",
+                          "checkedAt": "2026-12-23T10:00:00.000Z"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/devices/{id}/facts": {
+      "post": {
+        "summary": "Declare what a device has",
+        "description": "Records something Autopilot cannot measure itself, such as access to\na cloud project or a VPN. It says the access exists and grants\nnothing. Declaring a key again replaces its value.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ComputersWorkDeviceId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "A name in lowercase words joined by dots, dashes or underscores."
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200,
+                    "description": "One line; `true` when absent, for something that is only there or not."
+                  }
+                },
+                "required": [
+                  "key"
+                ]
+              },
+              "example": {
+                "key": "access.gcloud",
+                "value": "my-project"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ComputersWorkDevicesChanged"
+          },
+          "400": {
+            "description": "The key or value is not a fact, or looks like a secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "That looks like a secret. Say only that the access exists, for example access.gcloud=my-project; keep the secret in the vault."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "$ref": "#/components/responses/ComputersUnknownWorkDevice"
+          },
+          "409": {
+            "description": "The device's worker measures this fact itself.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Autopilot measures os on this computer itself and found macos, so there is nothing to declare."
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/devices/{id}/facts/{key}": {
+      "delete": {
+        "summary": "Take back a declared fact",
+        "description": "Removes what a person declared. A measured fact cannot be removed.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ComputersWorkDeviceId"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "The declared fact's key.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "access.gcloud"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ComputersWorkDevicesChanged"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "Nobody declared that key for this device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Nobody declared that for this device"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
         "security": [
           {
             "operatorToken": []

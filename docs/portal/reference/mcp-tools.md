@@ -460,3 +460,25 @@ Takes no arguments.
   }
 }
 ```
+
+## list_devices
+
+**List devices.** The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. Requires the project:read scope on any project.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `client`, `run`, `device` | yes | yes | no |
+
+Takes no arguments.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "list_devices",
+    "arguments": {}
+  }
+}
+```

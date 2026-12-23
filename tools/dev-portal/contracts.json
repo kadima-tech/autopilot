@@ -1330,6 +1330,25 @@
         "requiredScopes": [
           "project:read"
         ]
+      },
+      {
+        "name": "list_devices",
+        "title": "List devices",
+        "description": "The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. Requires the project:read scope on any project.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "project:read"
+        ]
       }
     ],
     "scopes": [
@@ -9554,6 +9573,85 @@
       ],
       "description": "A sandbox runtime the worker can put a harness inside, reported separately from harness detection."
     },
+    "DeviceFact": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "A dotted name, such as `toolchain.xcode`."
+        },
+        "value": {
+          "type": "string",
+          "description": "A version or name, or `true` when having it is all there is to say."
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "description": "One thing a device has, as its worker measured it."
+    },
+    "DeviceFactView": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "A dotted name, such as `toolchain.xcode`."
+        },
+        "value": {
+          "type": "string",
+          "description": "A version or name, or `true` when having it is all there is to say."
+        },
+        "source": {
+          "$ref": "#/components/schemas/FactSource"
+        },
+        "checkedAt": {
+          "type": "string",
+          "description": "When it was last measured or declared."
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "source",
+        "checkedAt"
+      ],
+      "description": "One thing a device has, and how Autopilot knows."
+    },
+    "DeviceHostView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "drivers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/HostDriver"
+          },
+          "description": "What the host can make devices with, as last checked; empty for a worker that does not report it."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "drivers"
+      ],
+      "description": "The machine that offers a device."
+    },
+    "DeviceKind": {
+      "type": "string",
+      "enum": [
+        "physical",
+        "container",
+        "vm",
+        "microvm"
+      ],
+      "description": "What a device is made of."
+    },
     "DeviceRegister": {
       "type": "object",
       "properties": {
@@ -9588,6 +9686,65 @@
         "publicKey"
       ],
       "description": "Register this native app as a trusted client device (idempotent by key)."
+    },
+    "DeviceView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/components/schemas/DeviceKind"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "lastSeen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvalState": {
+          "$ref": "#/components/schemas/RuntimeApprovalState"
+        },
+        "host": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/DeviceHostView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null until its worker has connected once."
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DeviceFactView"
+          },
+          "description": "Everything it has, by key. A measured fact wins over a declared one with the same key."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "online",
+        "lastSeen",
+        "approvalState",
+        "host",
+        "facts"
+      ],
+      "description": "A place a harness runs. Its id is the runtime's id."
     },
     "Diffstat": {
       "type": "object",
@@ -11191,6 +11348,15 @@
         "name",
         "type"
       ]
+    },
+    "FactSource": {
+      "type": "string",
+      "enum": [
+        "probed",
+        "declared",
+        "template"
+      ],
+      "description": "Who says a device has something: a check that ran on it, a person, or the template it was made from."
     },
     "FileChanged": {
       "type": "object",
@@ -13221,6 +13387,35 @@
         "runtimeId",
         "heartbeatMs"
       ]
+    },
+    "HostDriver": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "type": "string",
+          "description": "`docker`, `apple-container` or `tart`."
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it cannot be used and how to fix it; null when it is ready."
+        }
+      },
+      "required": [
+        "driver",
+        "ready",
+        "problem"
+      ],
+      "description": "A way a host can make devices, and whether it works there now."
     },
     "ImageAttachmentInput": {
       "type": "object",
@@ -32355,7 +32550,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The kinds of virtual desktop it can start; absent with `desktop` means only `macos`."
+          "description": "The kinds of virtual desktop this computer can start now; absent with `desktop` means only `macos`."
         },
         "docker": {
           "allOf": [
@@ -32428,6 +32623,20 @@
             "type": "string"
           },
           "description": "Lease ids this process is actually executing; exact where `active_runs` is not, since an old turn can run beside a newer lease."
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DeviceFact"
+          },
+          "description": "What the probe manifest found on this computer; absent for a worker that does not probe."
+        },
+        "drivers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/HostDriver"
+          },
+          "description": "What this host can make devices with, and why not where it cannot."
         },
         "capabilities": {
           "$ref": "#/components/schemas/WorkerCapabilities"

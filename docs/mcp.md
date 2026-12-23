@@ -47,6 +47,7 @@ field, so discovery returns the permission before a call is made.
 | [`read_playbook`](portal/reference/mcp-tools.md#read_playbook) | `project:read` | `client`, `run`, `device` | no | The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs. |
 | [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
 | [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
+| [`list_devices`](portal/reference/mcp-tools.md#list_devices) | `project:read` | `client`, `run`, `device` | no | The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. |
 
 The full descriptions and input schemas are in the [MCP tool reference](portal/reference/mcp-tools.md).
 <!-- /generated:mcp-tools -->
@@ -163,6 +164,7 @@ ap playbook show                 # the commands earlier runs verified
 ap test                          # runs the playbook's test command here
 ap app run | ap app capture      # runs the playbook's run / capture command
 ap vault list | ap vault read .env --out .env
+ap device list                   # the computers, and what each one has
 ap status --run run_…            # a run's state, with a device token
 ap mcp                           # the same tools to a local MCP client over stdio
 ```

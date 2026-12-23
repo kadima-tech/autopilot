@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod models;
 pub mod openshell;
 pub mod paths;
+pub mod probes;
 pub mod process;
 pub mod profile;
 pub mod project_files;
