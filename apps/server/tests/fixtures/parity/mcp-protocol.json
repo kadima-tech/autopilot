@@ -545,6 +545,10 @@
                     "description": "Model to run it with; defaults to the project's.",
                     "type": "string"
                   },
+                  "needs": {
+                    "description": "What its computer must have, such as macos, xcode>=16; it waits for one that does.",
+                    "type": "string"
+                  },
                   "objective": {
                     "description": "What the other agent should do and how to know it is done.",
                     "type": "string"

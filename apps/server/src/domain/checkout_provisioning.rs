@@ -8,7 +8,7 @@ use crate::db::iso;
 use crate::domain::forge_workspace::{fixed_workspace_mode, unpushed_work_of, UnpushedWork};
 use crate::domain::git_http::{same_token, GitGrant};
 use crate::domain::ids::random_uuid;
-use crate::domain::repo_manager::{base_ref_for, has_ref, home_path, mirror_path, rev_parse};
+use crate::domain::repo_manager::{base_refs_for, has_ref, home_path, mirror_path, rev_parse};
 use crate::domain::worker_hub::VerifyRuntime;
 use crate::plugin_host::PluginHost;
 
@@ -248,7 +248,7 @@ pub async fn load_checkout_request(db: &PgPool, data_dir: &Path, workstream_id: 
     if let (Some("mirror"), Some(repo_id)) = (mode, &repo_id) {
         let mirror = mirror_path(data_dir, repo_id);
         recorded_head = rev_parse(&mirror, &format!("refs/heads/{branch}")).await.ok();
-        for candidate in [base_ref_for(remote_url.as_deref(), &base_branch), format!("refs/heads/{base_branch}")] {
+        for candidate in base_refs_for(remote_url.as_deref(), &base_branch) {
             if has_ref(&mirror, &candidate).await {
                 mirror_base_ref = Some(candidate);
                 break;

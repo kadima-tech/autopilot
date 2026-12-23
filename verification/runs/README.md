@@ -78,8 +78,12 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `90b9e2e2`. Since the previous pin
-(`699cf43a`), only `workstream_grant.rs` changed: a run is checked against
+The pin in `verification/models.json` is `a3b789dc`. Since the previous pin
+(`90b9e2e2`), a completed run also stores which folders it changed, and the
+grant reads the base branch's refs from a shared list; no state or step of the
+model changed.
+
+At `90b9e2e2`, since `699cf43a`, only `workstream_grant.rs` changed: a run is checked against
 the one computer that would get it, and one that needs OpenShell waits for a
 computer that has it instead of failing or landing on one without. A run that
 waits is still `queued`, and a grant is still one insert that opens a lease

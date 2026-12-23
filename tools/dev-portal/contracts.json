@@ -1229,6 +1229,10 @@
             "model": {
               "type": "string",
               "description": "Model to run it with; defaults to the project's."
+            },
+            "needs": {
+              "type": "string",
+              "description": "What its computer must have, such as macos, xcode>=16; it waits for one that does."
             }
           },
           "required": [
@@ -6384,6 +6388,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "description": "What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does."
         }
       },
       "required": [
@@ -6606,6 +6618,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "description": "What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does."
         }
       },
       "required": [
@@ -17646,12 +17666,24 @@
         },
         "origin": {
           "$ref": "#/components/schemas/NeedOrigin"
+        },
+        "because": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it was worked out from, such as `found ios/App.xcodeproj`; null when it was stated."
         }
       },
       "required": [
         "need",
         "strength",
-        "origin"
+        "origin",
+        "because"
       ],
       "description": "One thing a job needs from the device it runs on."
     },
@@ -18260,7 +18292,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Guessed needs no connected device has, so the job did not wait for them."
+          "description": "Guessed needs no device with a free slot has, so the job did not wait for them."
         },
         "considered": {
           "type": "array",
@@ -22293,6 +22325,14 @@
           ],
           "description": "Facts used to pre-fill an iteration brief."
         },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "description": "What the computer its runs get must have, such as `macos` or `xcode>=16`."
+        },
         "externalSource": {
           "type": "string",
           "description": "Optional external tracker identity, for Linear/GitHub Issues sync."
@@ -23467,6 +23507,21 @@
         },
         "designContext": {
           "$ref": "#/components/schemas/DesignContext"
+        },
+        "needs": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 20
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the computer its next run gets must have. The user's list is the whole answer, also when it is empty; an agent's is added to what Autopilot works out. Null goes back to what Autopilot works out alone."
         },
         "externalSource": {
           "type": "string"
@@ -28859,6 +28914,12 @@
           "minLength": 1,
           "maxLength": 2000
         },
+        "needs": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "What the computer must have, one rule a line: `docker` for all work, `apps/ios/** -> macos, xcode>=16` for a folder."
+        },
         "rules": {
           "type": "string",
           "minLength": 1,
@@ -29859,7 +29920,7 @@
             "type": "string"
           },
           "maxItems": 20,
-          "description": "What the computer must have, such as `macos` or `xcode>=16`. The run waits for one that does, and its follow-ups keep the needs."
+          "description": "What the computer must have, such as `macos` or `xcode>=16`. The run waits for one that does, and its follow-ups keep the needs. What the ticket and the playbook ask for is added, as is what Autopilot guesses."
         },
         "ticket": {
           "type": "boolean",
@@ -30029,6 +30090,26 @@
         "failed",
         "skipped"
       ]
+    },
+    "TicketNeeds": {
+      "type": "object",
+      "properties": {
+        "edited": {
+          "type": "boolean",
+          "description": "A person wrote the list on the ticket, so nothing is guessed beside it."
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Need"
+          }
+        }
+      },
+      "required": [
+        "edited",
+        "needs"
+      ],
+      "description": "What a ticket's next run needs from its computer."
     },
     "TicketRef": {
       "type": "object",
@@ -30749,6 +30830,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "description": "What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does."
         }
       },
       "required": [

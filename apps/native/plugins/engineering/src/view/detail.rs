@@ -14,7 +14,7 @@ use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::terminal::TerminalScope;
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
-    Condition, ContextAbsent, DeviceVerdict, PlacementView, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
+    ContextAbsent, DeviceVerdict, PlacementView, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
 };
 use autopilot_plugin::{intents, Intent};
 use autopilot_ui::images::{self, thumbnail};
@@ -1348,13 +1348,9 @@ impl EngineeringScreen {
         if let Some(preferred) = &placement.preferred {
             out.push(fact("A better fit", line(format!("{}: {}", preferred.device_name, preferred.reason))));
         }
-        let needs: Vec<String> = placement
-            .needs
-            .iter()
-            .map(|need| Condition::parse(&need.need).map_or_else(|_| need.need.clone(), |condition| condition.words()))
-            .collect();
-        if !needs.is_empty() {
-            out.push(fact("Needs", line(needs.join(" · "))));
+        let (held, dropped) = placement.need_groups();
+        for (label, needs) in [("Needs", held), ("Did not wait for", dropped)] {
+            out.extend(needs.iter().enumerate().map(|(ix, need)| fact(if ix == 0 { label } else { "" }, line(need.line()))));
         }
         out.extend(placement.considered.iter().filter(|device| device.verdict != DeviceVerdict::Chosen).map(|device| {
             let verdict = device.verdict.label();

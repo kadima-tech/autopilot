@@ -147,6 +147,7 @@ pub async fn workstream_status(db: &PgPool, token: &str) -> Result<ToolAnswer> {
     let mut lines = workstream_brief::workstream_state_lines(&state);
     let placement = placement::latest(db, &run.run_id).await?;
     lines.extend(placement.as_ref().map(PlacementView::line));
+    lines.extend(placement.iter().flat_map(PlacementView::need_lines));
     Ok(Ok(json!({ "state": state, "lines": lines, "placement": placement })))
 }
 

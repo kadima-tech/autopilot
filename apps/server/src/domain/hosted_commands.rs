@@ -101,6 +101,6 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
             Some(hub) => answer(crate::domain::design_agent::stop(reach.db, hub, &input.r#ref.id).await?),
             None => refused("This control plane does not hold the workers' connections"),
         },
-        other => answer(board_commands::execute(reach, other).await?),
+        other => answer(board_commands::execute(reach, other, actor_id).await?),
     })
 }

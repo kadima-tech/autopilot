@@ -7,6 +7,8 @@ use axum::routing::get;
 use axum::Router;
 use serde_json::json;
 
+use crate::domain::hosted_commands::Reach;
+use crate::domain::job_needs;
 use crate::domain::project_tasks::{get_project_task_view, list_project_task_views};
 use crate::http::{error, ok, ApiResult};
 use crate::state::AppState;
@@ -34,8 +36,16 @@ async fn one(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult
     })
 }
 
+async fn needs(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let reach = Reach { db: &state.db, data_dir: &state.config.data_dir, host: &state.plugin_host, hub: Some(&state.hub) };
+    Ok(match job_needs::of_ticket(&reach, &id).await? {
+        Some(needs) => ok(&json!({ "needs": needs })),
+        None => error(StatusCode::NOT_FOUND, "Unknown task"),
+    })
+}
+
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/project-tasks", get(list)).route("/api/project-tasks/{id}", get(one))
+    Router::new().route("/api/project-tasks", get(list)).route("/api/project-tasks/{id}", get(one)).route("/api/project-tasks/{id}/needs", get(needs))
 }
 
 #[cfg(test)]

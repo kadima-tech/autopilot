@@ -3,8 +3,9 @@ mod support;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use support::git::{git, write};
 use support::worker::{
-    admit, admit_with, complete, execute, gets_no_lease, next_lease, queue_run_since, scripted_slots, wait_for, wake, Worker, KEY, OTHER_KEY, RUNTIME,
+    admit, admit_with, complete, execute, fence, gets_no_lease, next_lease, queue_run_since, scripted_slots, wait_for, wake, with, Worker, KEY, OTHER_KEY, RUNTIME,
 };
 use support::{start, start_with, Database, Server};
 
@@ -153,6 +154,151 @@ async fn a_guessed_need_steers_a_run_and_never_holds_it_back() {
     assert_eq!(next_lease(&mut mac).await["runId"], "steered");
     let why = placement(&server, "steered").await;
     assert_eq!((verdict(&why, RUNTIME), &why["dropped"]), (("unfit", Some("it has no Xcode")), &json!([])), "{why}");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+async fn command(server: &Server, kind: &str, payload: Value) -> Value {
+    let (status, answer) = server.call("POST", "/api/commands", Some(&json!({ "type": kind, "payload": payload }))).await;
+    assert_eq!(status, 200, "{answer}");
+    answer["result"].clone()
+}
+
+async fn ticket_needs(server: &Server, ticket: &str) -> (bool, Vec<String>) {
+    let (status, answer) = server.call("GET", &format!("/api/project-tasks/{ticket}/needs"), None).await;
+    assert_eq!(status, 200, "{answer}");
+    (answer["needs"]["edited"] == true, sources(&answer["needs"]["needs"]))
+}
+
+fn sources(needs: &Value) -> Vec<String> {
+    let line = |need: &Value| format!("{} {}: {}", need["strength"].as_str().unwrap(), need["need"].as_str().unwrap(), need["because"].as_str().or(need["origin"].as_str()).unwrap());
+    needs.as_array().unwrap().iter().map(line).collect()
+}
+
+/// A repository with an iPhone app beside a server, mirrored where the server keeps its mirrors.
+async fn seed_repository(data_dir: &std::path::Path, db: &PgPool) {
+    let source = data_dir.join("source");
+    for file in ["apps/ios/Shop.xcodeproj/project.pbxproj", "apps/ios/Shop/Cart.swift", "server/main.txt", "server/orders.txt", "server/billing.txt", "server/mail.txt"] {
+        std::fs::create_dir_all(source.join(file).parent().unwrap()).unwrap();
+        write(&source.join(file), "x\n");
+    }
+    git(&source, &["init", "-q", "-b", "main"]);
+    git(&source, &["add", "-A"]);
+    git(&source, &["commit", "-q", "-m", "Initial commit"]);
+    std::fs::create_dir_all(data_dir.join("repos")).unwrap();
+    let mirror = data_dir.join("repos/repo_shop.git");
+    git(data_dir, &["clone", "-q", "--bare", source.to_str().unwrap(), mirror.to_str().unwrap()]);
+    execute(db, &format!("insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_shop', 'proj_parity', 'shop', '{}', '{}')", mirror.display(), source.display())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_works_out_its_needs_and_a_person_can_correct_them() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    execute(&db, PROJECT).await;
+    seed_repository(&database.data_dir(), &db).await;
+    let mut linux = connect_box(&server, 1).await;
+    let create = |title: &str| json!({ "projectId": "proj_parity", "title": title, "objective": title });
+    let begin = |ticket: &str| json!({ "projectId": "proj_parity", "projectTaskId": ticket, "title": "Fix it", "objective": "Fix it", "adapter": "scripted" });
+    let id = |created: Value| created["task"]["id"].as_str().unwrap_or_else(|| panic!("{created}")).to_string();
+    let found = "found apps/ios/Shop.xcodeproj";
+
+    let ios = id(command(&server, "projectTask.create", create("The iPhone cart is empty")).await);
+    let guessed = [format!("guess os=macos: {found}"), format!("guess toolchain.xcode: {found}")];
+    assert_eq!(ticket_needs(&server, &ios).await, (false, guessed.to_vec()));
+    let mail = id(command(&server, "projectTask.create", create("Send the receipt twice")).await);
+    assert_eq!(ticket_needs(&server, &mail).await, (false, Vec::new()), "the iPhone app says nothing about work on the server");
+    assert_eq!(server.call("GET", "/api/project-tasks/ptask_nope/needs", None).await.0, 404);
+
+    let run = command(&server, "task.create", begin(&ios)).await["runId"].as_str().unwrap().to_string();
+    let lease = next_lease(&mut linux).await;
+    assert_eq!(lease["runId"], json!(run), "no free computer has Xcode, so the guess does not hold the work back");
+    let why = placement(&server, &run).await;
+    assert_eq!((sources(&why["needs"]), &why["dropped"]), (guessed.to_vec(), &json!(["os=macos", "toolchain.xcode"])), "{why}");
+    complete(&mut linux, &lease).await;
+
+    let update = |needs: Value| json!({ "taskId": mail, "needs": needs });
+    let (status, refused) = server.call("POST", "/api/commands", Some(&json!({ "type": "projectTask.update", "payload": update(json!(["a fast Mac"])) }))).await;
+    assert_eq!(status, 400, "{refused}");
+    command(&server, "projectTask.update", update(json!(["macos", "xcode>=16"]))).await;
+    assert_eq!(ticket_needs(&server, &mail).await, (true, vec!["must os=macos: ticket".into(), "must toolchain.xcode>=16: ticket".into()]));
+    command(&server, "projectTask.update", json!({ "taskId": mail, "title": "Send one receipt" })).await;
+    assert!(ticket_needs(&server, &mail).await.0, "another edit leaves the list alone");
+    let run = command(&server, "task.create", begin(&mail)).await["runId"].as_str().unwrap().to_string();
+    let said = waiting(&db, &run, "Waiting for a computer%").await;
+    assert!(said.contains("macOS and Xcode 16 or later"), "what a person states is waited for: {said}");
+
+    command(&server, "projectTask.update", json!({ "taskId": ios, "needs": [] })).await;
+    assert_eq!(ticket_needs(&server, &ios).await, (true, Vec::new()), "a person can remove every guess");
+    command(&server, "projectTask.update", json!({ "taskId": ios, "needs": null })).await;
+    assert_eq!(ticket_needs(&server, &ios).await, (false, guessed.to_vec()), "and ask for them again");
+
+    let rules = |text: &str| json!({ "projectId": "proj_parity", "configuration": { "playbook": { "needs": text } } });
+    let (status, refused) = server.call("POST", "/api/commands", Some(&json!({ "type": "project.update", "payload": rules("Use a Mac") }))).await;
+    assert_eq!(status, 400, "{refused}");
+    command(&server, "project.update", rules("apps/ios/** -> macos, gui")).await;
+    let written = id(command(&server, "projectTask.create", create("Fix apps/ios/Shop/Cart.swift")).await);
+    let rule = "playbook rule for apps/ios";
+    assert_eq!(
+        ticket_needs(&server, &written).await,
+        (false, vec![format!("must os=macos: {rule}"), format!("must gui: {rule}"), format!("guess toolchain.xcode: {found}")])
+    );
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finished_work_says_what_the_next_work_in_that_folder_needs() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    execute(&db, PROJECT).await;
+    seed_repository(&database.data_dir(), &db).await;
+    let mut mac = connect_mac(&server, 1).await;
+
+    for title in ["Correct an order", "Correct a bill"] {
+        let start = json!({ "projectId": "proj_parity", "title": title, "objective": title, "adapter": "scripted", "needs": ["gui"] });
+        let run = command(&server, "task.create", start).await["runId"].as_str().unwrap().to_string();
+        let lease = next_lease(&mut mac).await;
+        assert_eq!(lease["runId"], json!(run));
+        execute(&db, &format!("update workstreams set workspace_mode = 'forge' where id = (select workstream_id from runs where id = '{run}')")).await;
+        let report = json!({ "type": "complete", "status": "completed", "summary": "Done.", "headSha": "abc", "changedPaths": ["server/orders.txt", "server/mail.txt", "README.md"] });
+        mac.send(with(&fence(&lease), report)).await;
+        wait_for(&db, &format!("select exists (select 1 from runs where id = '{run}' and status = 'completed' and touched = '[\"server\"]')")).await;
+    }
+
+    let create = json!({ "projectId": "proj_parity", "title": "Fix server/billing.txt", "objective": "Fix server/billing.txt" });
+    let ticket = command(&server, "projectTask.create", create).await["task"]["id"].as_str().unwrap().to_string();
+    assert_eq!(ticket_needs(&server, &ticket).await, (false, vec!["guess gui: 2 of the last 2 workstreams there needed it".into()]));
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_computer_does_not_hold_back_work_that_only_might_need_it() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    execute(&db, PROJECT).await;
+    let mut mac = connect_mac(&server, 1).await;
+    queue_run_since(&db, "first", 5, Some(MAC)).await;
+    wake(&db).await;
+    assert_eq!(next_lease(&mut mac).await["runId"], "first");
+    let mut linux = connect_box(&server, 1).await;
+
+    let start = json!({ "projectId": "proj_parity", "title": "Look at the iOS build", "objective": "Why is it slow?", "investigation": true, "adapter": "scripted" });
+    let run = command(&server, "task.create", start).await["runId"].as_str().unwrap().to_string();
+    assert_eq!(next_lease(&mut linux).await["runId"], json!(run));
+    let why = placement(&server, &run).await;
+    assert_eq!(sources(&why["needs"]), ["guess os=macos: the ticket mentions iOS", "guess toolchain.xcode: the ticket mentions iOS"], "{why}");
+    assert_eq!(why["dropped"], json!(["os=macos", "toolchain.xcode"]), "{why}");
 
     drop(server);
     db.close().await;

@@ -15,7 +15,7 @@ use crate::domain::project_task_start::{active_project_task_work, board_start_re
 use crate::domain::repeat_report::{investigation_due, INVESTIGATION_START_NOTE};
 use crate::domain::task_worker::planning_settings_from;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, discovery_gate, workflow_entry_node_id, Gate, WorkflowEvent};
-use crate::domain::{commands, conductor, dispatch, environments, runtime_commands, store, tasks, workstream_lifecycle};
+use crate::domain::{commands, conductor, dispatch, environments, job_needs, runtime_commands, store, tasks, workstream_lifecycle};
 use crate::plugin_host::TrackerCall;
 use crate::stream;
 
@@ -227,6 +227,9 @@ pub async fn create_or_start(reach: &Reach<'_>, input: &TaskCreate, actor: &str)
             }
         }
     };
+    if let Err(error) = job_needs::keep_on_ticket(reach.db, &task_id, input.needs.as_deref(), actor).await? {
+        return Ok(Err(error));
+    }
     let overrides = Overrides { repo_id: input.repo_id.clone(), request: Some(input.clone()), ..Overrides::default() };
     let Some(outcome) = start_ticket(reach, &task_id, actor, "start", overrides).await? else { return Ok(Err("Unknown planning task".into())) };
     if outcome.held {

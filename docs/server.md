@@ -384,12 +384,32 @@ A pass (`domain/dispatch.rs`, as `WorkerHub.dispatch` did it):
 **Needs.** A run's `needs` are conditions on device facts
 (`autopilot_contracts::needs`): `os=macos`, `toolchain.xcode>=16`,
 `docker.ready`, `device=rt_…`, with short forms (`macos`, `xcode>=16`,
-`docker`, `gpu`). `task.create` takes them, and a workstream's follow-ups and
-retries keep them; a question about the work does not. A **must** is never
-dropped: the run waits and says which computer has it, even one that is
-offline. A **guess**, which only Autopilot makes, counts as a must while some
-connected computer that could take the run meets it, and is dropped and
-recorded otherwise, so it never holds a run back. Nothing makes guesses yet.
+`docker`, `gpu`). A **must** is never dropped: the run waits and says which
+computer has it, even one that is offline. A **guess**, which only Autopilot
+makes, counts as a must while a connected computer with a free slot that could
+take the run meets it, and is dropped and recorded otherwise, so it never
+holds a run back.
+
+`task.create`, `projectTask.create`, `projectTask.update`, the `delegate` tool
+(`ap delegate --needs`) and the planning actions `create_task`, `update_task`
+and `delegate` take needs, and what they state is a must. When a run is
+created, `domain/job_needs.rs` gathers the rest and `domain/need_guesses.rs`
+works it out, each with what it came from (`because`):
+
+| Source | Gives |
+|---|---|
+| The ticket's own list (`project_tasks.needs`) | musts. A list a person wrote is complete: nothing is guessed beside it, and an empty one means any computer. An agent's entries stand beside the guesses. |
+| The playbook's `needs` entry | one rule a line: `docker` for all work, `apps/ios/** -> macos, xcode>=16` for one folder. A must for all work and when the ticket writes out a path in the folder; a guess when only a word matches the folder's name. |
+| The repository's files | guesses from `domain/need_signs.json`. A sign counts when its folder holds at least half of the repository, or the ticket is about it. |
+| The ticket's words | guesses, for what no file shows (`CUDA`) or when the files could not be read. |
+| Earlier work in the same folders (`runs.touched`) | guesses, when two of the last three workstreams there stated the same need, or the last three ended on one system and work elsewhere in the repository did not. |
+
+The file list comes from the forge (`files`), or from the server's mirror, and
+what is kept of it (`repository_layouts`) is read again after an hour. A source
+that cannot be read within six seconds gives no guess and never stops the work.
+A workstream's follow-ups and retries keep its needs, with what the ticket says
+now in place of what it said then; a question about the work does not.
+`GET /api/project-tasks/{id}/needs` answers what a ticket's next run would need.
 
 **Ranking.** When several free computers fit, `Fleet::best` prefers the one
 that has the workstream's checkout and session, then the most guesses met,

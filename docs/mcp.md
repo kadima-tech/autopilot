@@ -160,6 +160,7 @@ in `AP_TOKEN` (with `AP_URL`):
 ```sh
 ap tickets                       # the project's tickets
 ap delegate --title "Document ap" --objective "…"
+ap delegate --title "Sign the app" --needs "macos,xcode>=16"   # it waits for such a computer
 ap playbook show                 # the commands earlier runs verified
 ap test                          # runs the playbook's test command here
 ap app run | ap app capture      # runs the playbook's run / capture command

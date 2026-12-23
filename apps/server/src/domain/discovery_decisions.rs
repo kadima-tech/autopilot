@@ -67,7 +67,7 @@ async fn create_package(reach: &Reach<'_>, packages: &Packages<'_>, task: &Map<S
             );
             let payload = json!({ "projectId": text("project_id"), "title": package.title, "objective": objective, "status": "backlog", "kind": "feature", "needsDesign": false });
             let Ok(CommandInput::ProjectTaskCreate(input)) = parse_command("projectTask.create", Some(&payload)) else { return Ok(None) };
-            Ok(board_commands::create_project_task(reach, &input).await?.ok().and_then(|created| created["taskId"].as_str().map(str::to_string)))
+            Ok(board_commands::create_project_task(reach, &input, "system").await?.ok().and_then(|created| created["taskId"].as_str().map(str::to_string)))
         }
         Packages::Lead { project_id } => {
             let id = new_id("ptask");

@@ -118,6 +118,7 @@
         "task_snapshot": {
           "taskId": "t"
         },
+        "touched": null,
         "usage_detail": "reported",
         "usage_recorded_at": "<generated>",
         "usage_source": "harness",
@@ -185,6 +186,7 @@
         "summary": null,
         "task_id": "task_odd",
         "task_snapshot": null,
+        "touched": null,
         "usage_detail": null,
         "usage_recorded_at": null,
         "usage_source": null,

@@ -105,7 +105,8 @@ async fn rpc(platform: &Platform, body: &str) -> Result<Option<Value>, String> {
 pub(super) const USAGE: &str = "  ap projects
   ap tickets [--project ID] [--status STATUS]
   ap ticket <ticketId>
-  ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--repo ID] [--project ID]
+  ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--needs \"macos,xcode>=16\"]
+              [--repo ID] [--project ID]
   ap playbook show [--project ID]
   ap test | ap app run | ap app capture   [--project ID]
   ap device list [--needs \"macos,xcode>=16\"] [--json]
@@ -217,7 +218,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
     let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
         ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
         ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),
-        _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo"]),
+        _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo", "--needs"]),
     };
     let flags = match flags(rest, known) {
         Ok(flags) => flags,
@@ -254,8 +255,10 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
             };
             let Some(title) = flags.get("--title") else { return ToolOutcome::usage("delegate needs --title") };
             let mut arguments = with_project(json!({ "title": title, "objective": objective }), &flags);
-            if let Some(repo) = flags.get("--repo") {
-                arguments["repoId"] = json!(repo);
+            for (flag, name) in [("--repo", "repoId"), ("--needs", "needs")] {
+                if let Some(value) = flags.get(flag) {
+                    arguments[name] = json!(value);
+                }
             }
             called("delegate", arguments).await.map(|value| {
                 if flags.json {
@@ -428,6 +431,17 @@ mod tests {
         assert!(requests[0].contains("POST /api/mcp"), "{}", requests[0]);
         assert!(requests[0].to_lowercase().contains("authorization: bearer apdev_test"), "{}", requests[0]);
         assert!(requests[1].contains(r#""name":"list_tickets""#), "{}", requests[1]);
+    }
+
+    #[tokio::test]
+    async fn delegated_work_says_what_it_needs() {
+        let answer = json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": { "workstreamId": "ws_1", "runId": "run_1" }, "isError": false } }).to_string();
+        let (url, server) = serving("", vec![answer]);
+        let words = ["delegate", "--title", "Sign it", "--project", "proj_a", "--needs", "macos,xcode>=16"].map(str::to_owned);
+        let outcome = run(&words, Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(outcome.stdout, ["Delegated as workstream ws_1 (run run_1)."]);
+        let requests = server.join().unwrap();
+        assert!(requests[0].contains(r#""needs":"macos,xcode>=16""#), "{}", requests[0]);
     }
 
     #[tokio::test]

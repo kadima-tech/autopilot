@@ -149,13 +149,18 @@ impl Fleet {
         (!lacks.is_empty()).then(|| Unfit::new(Stage::Needs, listed(&lacks), None))
     }
 
-    /// Splits the guesses into those a computer that could take the job has, all at once, and those nobody has.
+    /// Splits the guesses into those a computer with a free slot that could take the job has, all at once, and those
+    /// it would have to wait for. Nothing is settled while no slot is free: the job waits whatever was guessed.
     pub fn settle_guesses(&self, job: &Job, refused: impl Fn(usize) -> bool) -> (Vec<Condition>, Vec<Condition>) {
         let mut kept: Vec<Condition> = Vec::new();
         let mut dropped = Vec::new();
+        let takes = |ix: usize, computer: &Computer, kept: &[Condition]| computer.has_room() && !refused(ix) && self.mismatch(job, computer, kept).is_none();
+        if !self.computers.iter().enumerate().any(|(ix, computer)| takes(ix, computer, &[])) {
+            return (kept, dropped);
+        }
         for guess in &job.guesses {
             kept.push(guess.clone());
-            let met = self.computers.iter().enumerate().any(|(ix, computer)| !refused(ix) && self.mismatch(job, computer, &kept).is_none());
+            let met = self.computers.iter().enumerate().any(|(ix, computer)| takes(ix, computer, &kept));
             if !met {
                 dropped.extend(kept.pop());
             }
@@ -432,7 +437,7 @@ mod tests {
     const BOX: &[(&str, &str)] = &[("os", "linux"), ("toolchain.node", "24.0")];
 
     fn job(musts: &[&str], guesses: &[&str]) -> Job {
-        let need = |strength: NeedStrength| move |text: &&str| Need { need: (*text).into(), strength, origin: NeedOrigin::User };
+        let need = |strength: NeedStrength| move |text: &&str| Need { need: (*text).into(), strength, origin: NeedOrigin::User, because: None };
         let stated: Vec<Need> = musts.iter().map(need(NeedStrength::Must)).chain(guesses.iter().map(need(NeedStrength::Guess))).collect();
         let mut job = Job {
             kind: "workstream",
@@ -467,18 +472,21 @@ mod tests {
     }
 
     #[test]
-    fn a_guess_counts_while_a_computer_has_it_and_never_blocks() {
-        let fleet = Fleet { computers: vec![computer("mac", 2, MAC), computer("box", 0, BOX)], away: vec![away("rig", &[("gpu.cuda", "12.4")])] };
-        let settled = |musts: &[&str], guesses: &[&str], refused: Option<usize>| {
+    fn a_guess_counts_while_a_free_computer_has_it_and_never_blocks() {
+        let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let settled = |busy: (i64, i64), musts: &[&str], guesses: &[&str], refused: Option<usize>| {
+            let fleet = Fleet { computers: vec![computer("mac", busy.0, MAC), computer("box", busy.1, BOX)], away: vec![away("rig", &[("gpu.cuda", "12.4")])] };
             let (kept, dropped) = fleet.settle_guesses(&job(musts, guesses), |ix| refused == Some(ix));
             (kept.iter().map(Condition::words).collect::<Vec<_>>(), dropped.iter().map(Condition::words).collect::<Vec<_>>())
         };
-        let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
-        assert_eq!(settled(&[], &["xcode"], None), (words(&["Xcode"]), words(&[])), "a busy computer still counts");
-        assert_eq!(settled(&[], &["gpu"], None), (words(&[]), words(&["CUDA GPU"])), "an offline one does not");
-        assert_eq!(settled(&["linux"], &["xcode"], None), (words(&[]), words(&["Xcode"])), "nor one that lacks a must");
-        assert_eq!(settled(&[], &["xcode"], Some(0)), (words(&[]), words(&["Xcode"])), "nor one that refused the job");
-        assert_eq!(settled(&[], &["xcode", "node>=24"], None), (words(&["Xcode"]), words(&["Node 24 or later"])), "together they must fit one computer");
+        let xcode = words(&["Xcode"]);
+        assert_eq!(settled((0, 0), &[], &["xcode"], None), (xcode.clone(), words(&[])));
+        assert_eq!(settled((2, 0), &[], &["xcode"], None), (words(&[]), xcode.clone()), "it does not wait for a busy computer while another could take it");
+        assert_eq!(settled((2, 2), &[], &["xcode"], None), (words(&[]), words(&[])), "with no free slot anywhere there is nothing to give up yet");
+        assert_eq!(settled((0, 0), &[], &["gpu"], None), (words(&[]), words(&["CUDA GPU"])), "an offline computer does not count");
+        assert_eq!(settled((0, 0), &["linux"], &["xcode"], None), (words(&[]), xcode.clone()), "nor one that lacks a must");
+        assert_eq!(settled((0, 0), &[], &["xcode"], Some(0)), (words(&[]), xcode.clone()), "nor one that refused the job");
+        assert_eq!(settled((0, 0), &[], &["xcode", "node>=24"], None), (xcode, words(&["Node 24 or later"])), "together they must fit one computer");
     }
 
     #[test]

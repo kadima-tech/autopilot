@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::auth::encode_uri_component;
 use crate::domain::hosted_commands::Reach;
-use crate::domain::providers::{exec_tool, parse_repo_slug, push_branch, ref_path, remote_host, unified_patch, ComparedFile};
+use crate::domain::providers::{exec_tool, file_paths, parse_repo_slug, push_branch, ref_path, remote_host, unified_patch, ComparedFile};
 use crate::plugin_host::process::CallError;
 use crate::plugin_host::Forge;
 use crate::plugins::native::{no_such_method, NativeForge, NativePlugin, WorkflowCall};
@@ -21,6 +21,8 @@ use crate::plugins::native::{no_such_method, NativeForge, NativePlugin, Workflow
 pub const GITLAB_PLUGIN_ID: &str = "autopilot.gitlab";
 const NOT_AUTHENTICATED: &str = "GitLab is not authenticated";
 const COMPARE_FILE_LIMIT: usize = 300;
+/// GitLab lists 100 entries a page.
+const TREE_PAGES: usize = 20;
 
 pub struct GitLabPlugin;
 
@@ -257,6 +259,7 @@ impl GitLab<'_> {
             "closeChangeRequest" => plain(self.close(arg(args, 0)).await),
             "compare" => self.compare(&arg_text(args, 0), &arg_text(args, 1), &arg_text(args, 2)).await,
             "changeRequestDiff" => plain(self.change_request_diff(&arg_text(args, 0), js::to_number(args.get(1))).await),
+            "files" => self.files(&arg_text(args, 0), &arg_text(args, 1)).await,
             "ci.defaultTarget" => Ok(Value::String(arg_text(args, 0))),
             "ci.head" => self.ci_head(&arg_text(args, 0), &arg_text(args, 1)).await,
             "ci.runs" => {
@@ -461,6 +464,27 @@ impl GitLab<'_> {
         let truncated = js::truthy(payload.get("compare_timeout")) || partial(&diffs);
         let url = js::to_string(payload.get("web_url")).unwrap_or_else(|| format!("{}/{slug}/-/compare/{}...{}", self.base, ref_path(base), ref_path(head)));
         Ok(comparison(&diffs, commits.len(), listed, truncated, url))
+    }
+
+    async fn files(&self, remote_url: &str, branch: &str) -> Result<Value, CallError> {
+        let slug = parse_repo_slug(Some(remote_url)).ok_or_else(|| CallError::new(format!("Cannot parse the GitLab project from \"{remote_url}\"")))?;
+        let mut entries: Vec<Value> = Vec::new();
+        for page in 1..=TREE_PAGES {
+            let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("ref", branch).finish();
+            let url = self.api(&format!("/projects/{}/repository/tree?recursive=true&per_page=100&page={page}&{query}", encode_uri_component(&slug)));
+            let reply = self.send("GET", url, None).await.map_err(CallError::new)?;
+            let payload = reply.json();
+            if !reply.ok() {
+                return Err(CallError::new(format!("GitLab could not list the files of {branch}: {}", refusal(&payload, reply.status))));
+            }
+            let batch = payload.as_array().cloned().unwrap_or_default();
+            let last = batch.len() < 100;
+            entries.extend(batch);
+            if last {
+                break;
+            }
+        }
+        Ok(file_paths(&Value::Array(entries)))
     }
 
     async fn change_request_diff(&self, remote_url: &str, number: f64) -> Result<Value, String> {

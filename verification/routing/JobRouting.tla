@@ -30,8 +30,8 @@ ASSUME Mutation \in Mutations
 
 (* What each job needs; a guess is a need the platform inferred itself.    *)
 JobNeed == [any1 |-> "any", any2 |-> "any", any3 |-> "any", xcode |-> "xcode", vm |-> "vm", android |-> "android",
-            gpu |-> "gpu", guess |-> "gpu", ios |-> "ios"]
-Inferred == {"guess"}
+            gpu |-> "gpu", guess |-> "gpu", maybe |-> "xcode", ios |-> "ios"]
+Inferred == {"guess", "maybe"}
 Static == {"mac", "box"}
 Offers == [mac |-> {"any", "xcode"}, box |-> {"any"}]
 Templates == {"vm", "android"}
@@ -150,10 +150,11 @@ Destroyed(e) ==
     /\ slot' = [slot EXCEPT ![e] = [st |-> "none", tmpl |-> "none"]]
     /\ UNCHANGED <<wait, on, need, told, failures, plugged, unplugs, turn>>
 
-(* A need the platform guessed and nothing meets becomes a preference. *)
+(* A need the platform guessed and no free device meets becomes a          *)
+(* preference: a guess is not worth waiting for a busy device.             *)
 DropGuess(j) ==
     /\ Mutation # "guesses_block"
-    /\ j \in Waiting /\ j \in Inferred /\ ~Satisfiable(need[j])
+    /\ j \in Waiting /\ j \in Inferred /\ ~\E d \in Devices : ~Busy(d) /\ Has(d, need[j])
     /\ need' = [need EXCEPT ![j] = "any"]
     /\ UNCHANGED <<wait, on, slot, told, failures, plugged, unplugs, turn>>
 

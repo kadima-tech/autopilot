@@ -1,0 +1,33 @@
+{
+  "$comment": "What a repository's files and a ticket's words say about the computer the work needs. `files` are matched against the end of a path, `*` within one name; the folder in front of the match is the part of the repository the sign is about. `words` in the ticket point at the sign's files, or stand alone when the sign has no `files` or the repository could not be read. The most telling signs come first: needs that no single computer has together are dropped from the end.",
+  "signs": [
+    {
+      "needs": ["macos", "xcode"],
+      "files": ["*.xcodeproj/project.pbxproj", "*.xcworkspace/contents.xcworkspacedata", "Podfile"],
+      "words": ["iOS", "iPadOS", "iPhone", "iPad", "watchOS", "tvOS", "visionOS", "Xcode", "XCUITest", "TestFlight", "CocoaPods"]
+    },
+    { "needs": ["android-sdk"], "files": ["src/*/AndroidManifest.xml", "AndroidManifest.xml"], "words": ["Android", "logcat"] },
+    { "needs": ["gpu"], "words": ["CUDA", "nvidia-smi"] },
+    { "needs": ["kvm"], "words": ["KVM", "Firecracker"] },
+    { "needs": ["macos"], "words": ["macOS", "AppKit"] },
+    { "needs": ["linux"], "words": ["Linux", "Ubuntu", "Debian", "Fedora"] },
+    { "needs": ["windows"], "words": ["Windows 10", "Windows 11", "Win32"] },
+    {
+      "needs": ["docker"],
+      "files": ["Dockerfile", "Dockerfile.*", "*.Dockerfile", "docker-compose.yml", "docker-compose.yaml", "docker-compose.*.yml", "compose.yml", "compose.yaml"],
+      "words": ["Docker", "Dockerfile"]
+    },
+    { "needs": ["swift"], "files": ["Package.swift"] },
+    { "needs": ["rust"], "files": ["rust-toolchain.toml", "rust-toolchain", "Cargo.toml"] },
+    { "needs": ["go"], "files": ["go.mod"] },
+    {
+      "needs": ["java"],
+      "files": ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml"],
+      "words": ["Gradle", "Maven"]
+    },
+    { "needs": ["python"], "files": ["pyproject.toml", "uv.lock", "requirements.txt"] },
+    { "needs": ["node"], "files": ["package.json"] }
+  ],
+  "skipped": ["node_modules", "vendor", "third_party", "Pods", "Carthage", "fixtures", "testdata", "templates", "examples", "example"],
+  "plainFolders": ["app", "apps", "bin", "build", "code", "common", "core", "crates", "data", "doc", "docs", "home", "lib", "libs", "main", "modules", "package", "packages", "plugins", "project", "projects", "public", "script", "scripts", "shared", "source", "sources", "src", "test", "tests", "tool", "tools", "util", "utils"]
+}

@@ -5739,6 +5739,14 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does."
           }
         },
         "required": [
@@ -5969,6 +5977,14 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 120
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does."
           }
         },
         "required": [
@@ -13494,12 +13510,24 @@
           },
           "origin": {
             "$ref": "#/components/schemas/NeedOrigin"
+          },
+          "because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it was worked out from, such as `found ios/App.xcodeproj`; null when it was stated."
           }
         },
         "required": [
           "need",
           "strength",
-          "origin"
+          "origin",
+          "because"
         ],
         "description": "One thing a job needs from the device it runs on.",
         "x-generated": "rust"
@@ -14819,7 +14847,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Guessed needs no connected device has, so the job did not wait for them."
+            "description": "Guessed needs no device with a free slot has, so the job did not wait for them."
           },
           "considered": {
             "type": "array",
@@ -22345,6 +22373,12 @@
             "minLength": 1,
             "maxLength": 2000
           },
+          "needs": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "What the computer must have, one rule a line: `docker` for all work, `apps/ios/** -> macos, xcode>=16` for a folder."
+          },
           "rules": {
             "type": "string",
             "minLength": 1,
@@ -23649,6 +23683,27 @@
         ],
         "description": "What is kept beside a ticket's isolated canvas."
       },
+      "TicketNeeds": {
+        "type": "object",
+        "properties": {
+          "edited": {
+            "type": "boolean",
+            "description": "A person wrote the list on the ticket, so nothing is guessed beside it."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Need"
+            }
+          }
+        },
+        "required": [
+          "edited",
+          "needs"
+        ],
+        "description": "What a ticket's next run needs from its computer.",
+        "x-generated": "rust"
+      },
       "TicketRef": {
         "type": "object",
         "properties": {
@@ -24204,6 +24259,14 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does."
           }
         },
         "required": [
@@ -38267,7 +38330,8 @@
                       {
                         "need": "toolchain.xcode>=16",
                         "strength": "must",
-                        "origin": "user"
+                        "origin": "user",
+                        "because": null
                       }
                     ],
                     "dropped": [],
@@ -39652,6 +39716,83 @@
                 }
               }
             }
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_tasks.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/project-tasks/{id}/needs": {
+      "get": {
+        "summary": "Get what a project task needs from its computer",
+        "description": "What the task's next run would need: what was stated on the ticket and\nin the playbook, then what was guessed, each with where it came from.\n`projectTask.update` with `needs` replaces the list, and with `null`\ngoes back to working it out.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The task's id (`ptask_…`).",
+            "schema": {
+              "type": "string"
+            },
+            "example": "ptask_6365f400d2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The needs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "needs": {
+                      "$ref": "#/components/schemas/TicketNeeds"
+                    }
+                  },
+                  "required": [
+                    "needs"
+                  ]
+                },
+                "example": {
+                  "needs": {
+                    "edited": false,
+                    "needs": [
+                      {
+                        "need": "os=macos",
+                        "strength": "guess",
+                        "origin": "detected",
+                        "because": "found ios/Notes.xcodeproj"
+                      },
+                      {
+                        "need": "toolchain.xcode",
+                        "strength": "guess",
+                        "origin": "detected",
+                        "because": "found ios/Notes.xcodeproj"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         },
         "tags": [

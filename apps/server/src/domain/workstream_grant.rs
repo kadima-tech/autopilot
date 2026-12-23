@@ -40,7 +40,7 @@ use crate::domain::project_vault::{lease_project_files, local_seed_for};
 use crate::domain::projector::lock_workstream;
 use crate::domain::providers::remote_host;
 use crate::domain::repeat_report::prepare_investigation_run;
-use crate::domain::repo_manager::{base_ref_for, delete_ref, has_ref, home_path, mirror_path, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
+use crate::domain::repo_manager::{base_ref_for, base_refs_for, delete_ref, has_ref, home_path, mirror_path, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::repo_switch::{project_repos, repo_switch_offered, repo_switch_prompt};
 use crate::domain::run_checkpoint::{read_run_checkpoint, record_run_recovery, safe_point_of, save_run_checkpoint, CheckpointIdentity, RunIdentity, MAX_RUN_RECOVERIES};
 use crate::domain::run_context_snapshot::{capture_run_context_snapshot, RunContextInput, RunContextRepository};
@@ -462,7 +462,7 @@ async fn git_lease(
         }
     }
     let mut base_ref = Value::Null;
-    for candidate in [base_ref_for(remote_url.as_deref(), &base_branch), format!("refs/heads/{base_branch}")] {
+    for candidate in base_refs_for(remote_url.as_deref(), &base_branch) {
         if has_ref(&mirror, &candidate).await {
             base_ref = json!(candidate);
             break;

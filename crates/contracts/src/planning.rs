@@ -134,6 +134,9 @@ pub struct CreateTaskAction {
     pub design_decision: Option<DesignDecision>,
     #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
     pub design_reason: Option<String>,
+    /// What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does.
+    #[contract(max = 20)]
+    pub needs: Option<Vec<String>>,
 }
 
 #[contract]
@@ -150,6 +153,9 @@ pub struct UpdateTaskAction {
     pub design_decision: Option<DesignDecision>,
     #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
     pub design_reason: Option<String>,
+    /// What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does.
+    #[contract(max = 20)]
+    pub needs: Option<Vec<String>>,
 }
 
 #[contract]
@@ -173,6 +179,9 @@ pub struct DelegateAction {
     pub model: Option<String>,
     #[contract(trim, min = 1, max = 120)]
     pub profile_id: Option<String>,
+    /// What the computer must have, such as `macos` or `xcode>=16`; the run waits for one that does.
+    #[contract(max = 20)]
+    pub needs: Option<Vec<String>>,
 }
 
 #[contract(derive(Default))]
@@ -254,6 +263,9 @@ pub struct SavePlaybookAction {
     pub test: Option<String>,
     #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
     pub capture: Option<String>,
+    /// What the computer must have, one rule a line: `docker` for all work, `apps/ios/** -> macos, xcode>=16` for a folder.
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
+    pub needs: Option<String>,
     /// Conventions, secrets handling, cost and legal rules every agent follows.
     #[contract(trim, min = 1, max = PLAYBOOK_MAX_PROSE)]
     pub rules: Option<String>,

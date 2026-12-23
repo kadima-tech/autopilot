@@ -5,6 +5,7 @@ use anyhow::{anyhow, Result};
 use autopilot_contracts::applications::APPLICATION_NAME_MAX;
 use autopilot_contracts::discovery::with_user_constraints;
 use autopilot_contracts::js;
+use autopilot_contracts::needs::parse_needs;
 use autopilot_contracts::planning::{with_design_decision, DesignDecision, PlanningActionInput, PlanningAutonomy, PlanningSettings};
 use autopilot_contracts::project_mcps::{project_mcp_problem, ProjectMcpFields, PROJECT_MCP_NAME_MAX};
 use serde_json::{json, Map, Value};
@@ -489,6 +490,9 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
             .ok_or_else(|| thrown("That MCP server is not one of this project's. Use an id from context.project.mcps."))?;
         action.insert("mcpName".into(), json!(js::truncate(&mcp.name, PROJECT_MCP_NAME_MAX)));
     }
+    if let Some(needs) = action.get("needs").and_then(Value::as_array) {
+        parse_needs(needs.iter().filter_map(Value::as_str)).map_err(thrown)?;
+    }
     if kind == "create_task" || kind == "update_task" {
         if let Some(application) = action.get("applicationId").and_then(Value::as_str) {
             require_application(db, &t.project_id, application).await?;
@@ -870,6 +874,7 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
             if let Some(decision) = decision("designDecision") {
                 payload.insert("needsDesign".into(), json!(decision == DesignDecision::Required));
             }
+            present(&mut payload, "needs", action.get("needs"));
             ("projectTask.create", Value::Object(payload))
         }
         "update_task" => {
@@ -974,6 +979,7 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
             payload.insert("projectId".into(), json!(project_id));
             payload.insert("projectTaskId".into(), json!(text(action, "taskId")));
             present(&mut payload, "repoId", action.get("repoId"));
+            present(&mut payload, "needs", action.get("needs"));
             payload.insert("title".into(), task.get("title").cloned().unwrap_or(Value::Null));
             let constraints: Vec<String> = action.get("constraints").and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
             payload.insert("objective".into(), json!(with_user_constraints(&text(action, "objective"), &constraints)));

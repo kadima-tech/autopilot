@@ -231,6 +231,39 @@ paths:
                     progress: { total: 0, done: 0, running: 0, needsAction: 0 }
                     designSpecSummary: null
 
+  /api/project-tasks/{id}/needs:
+    get:
+      summary: Get what a project task needs from its computer
+      description: |
+        What the task's next run would need: what was stated on the ticket and
+        in the playbook, then what was guessed, each with where it came from.
+        `projectTask.update` with `needs` replaces the list, and with `null`
+        goes back to working it out.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The task's id (`ptask_…`).
+          schema: { type: string }
+          example: ptask_6365f400d2
+      responses:
+        "200":
+          description: The needs.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  needs: { $ref: "#/components/schemas/TicketNeeds" }
+                required: [needs]
+              example:
+                needs:
+                  edited: false
+                  needs:
+                    - { need: os=macos, strength: guess, origin: detected, because: found ios/Notes.xcodeproj }
+                    - { need: toolchain.xcode, strength: guess, origin: detected, because: found ios/Notes.xcodeproj }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/project-tasks/{id}:
     get:
       summary: Get a project task
