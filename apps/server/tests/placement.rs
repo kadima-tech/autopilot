@@ -5,7 +5,7 @@ use sqlx::PgPool;
 
 use support::git::{git, write};
 use support::worker::{
-    admit, admit_with, complete, execute, gets_no_lease, next_lease, queue_run_since, scripted_slots, wait_for, wake, Worker, KEY, OTHER_KEY, RUNTIME,
+    admit, admit_with, complete, execute, fence, gets_no_lease, next_lease, queue_run_since, scripted_slots, wait_for, wake, with, Worker, KEY, OTHER_KEY, RUNTIME,
 };
 use support::{start, start_with, Database, Server};
 
@@ -246,6 +246,35 @@ async fn a_ticket_works_out_its_needs_and_a_person_can_correct_them() {
         ticket_needs(&server, &written).await,
         (false, vec![format!("must os=macos: {rule}"), format!("must gui: {rule}"), format!("guess toolchain.xcode: {found}")])
     );
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finished_work_says_what_the_next_work_in_that_folder_needs() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    execute(&db, PROJECT).await;
+    seed_repository(&database.data_dir(), &db).await;
+    let mut mac = connect_mac(&server, 1).await;
+
+    for title in ["Correct an order", "Correct a bill"] {
+        let start = json!({ "projectId": "proj_parity", "title": title, "objective": title, "adapter": "scripted", "needs": ["gui"] });
+        let run = command(&server, "task.create", start).await["runId"].as_str().unwrap().to_string();
+        let lease = next_lease(&mut mac).await;
+        assert_eq!(lease["runId"], json!(run));
+        execute(&db, &format!("update workstreams set workspace_mode = 'forge' where id = (select workstream_id from runs where id = '{run}')")).await;
+        let report = json!({ "type": "complete", "status": "completed", "summary": "Done.", "headSha": "abc", "changedPaths": ["server/orders.txt", "server/mail.txt", "README.md"] });
+        mac.send(with(&fence(&lease), report)).await;
+        wait_for(&db, &format!("select exists (select 1 from runs where id = '{run}' and status = 'completed' and touched = '[\"server\"]')")).await;
+    }
+
+    let create = json!({ "projectId": "proj_parity", "title": "Fix server/billing.txt", "objective": "Fix server/billing.txt" });
+    let ticket = command(&server, "projectTask.create", create).await["task"]["id"].as_str().unwrap().to_string();
+    assert_eq!(ticket_needs(&server, &ticket).await, (false, vec!["guess gui: 2 of the last 2 workstreams there needed it".into()]));
 
     drop(server);
     db.close().await;
