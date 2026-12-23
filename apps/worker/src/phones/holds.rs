@@ -112,15 +112,9 @@ impl Holds {
         self.folder.join(format!("{name}.json"))
     }
 
-    async fn write(&self, hold_id: &str) {
+    fn write(&self, hold_id: &str) {
         let Some(ledger) = lock(&self.accesses).get(hold_id).map(|access| access.ledger.clone()) else { return };
-        let written = async {
-            tokio::fs::create_dir_all(&self.folder).await?;
-            let partial = self.file(hold_id).with_extension("part");
-            tokio::fs::write(&partial, serde_json::to_vec(&ledger)?).await?;
-            tokio::fs::rename(&partial, self.file(hold_id)).await
-        };
-        if let Err(err) = written.await {
+        if let Err(err) = crate::private_file::write(&self.file(hold_id), &serde_json::to_vec(&ledger).unwrap_or_default()) {
             crate::logfile::line(&format!("could not write down what a run installs on its phone: {err}"));
         }
     }
@@ -239,7 +233,7 @@ impl Phones {
                 ledger.forwards = android::forwards(address).await;
             }
             self.enter(order, ledger, AccessState::Open);
-            self.holds.write(&order.hold_id).await;
+            self.holds.write(&order.hold_id);
         }
         if let Some(access) = lock(&self.holds.accesses).get_mut(&order.hold_id) {
             access.rebooting = false;
@@ -353,7 +347,7 @@ impl Phones {
         if first {
             let before = android::apps(address).await;
             self.changed_access(hold_id, |access| access.ledger.before = before);
-            self.holds.write(hold_id).await;
+            self.holds.write(hold_id);
         }
         if service.starts_with("reboot:") {
             self.changed.notify_one();
@@ -381,7 +375,7 @@ impl Phones {
                 access.ledger.before = None;
             }
         });
-        self.holds.write(hold_id).await;
+        self.holds.write(hold_id);
     }
 
     /// Notes an app that `ap` is about to put on, or put on, an iPhone.
@@ -390,7 +384,7 @@ impl Phones {
             let list = if was_there && !access.ledger.installed.contains(app) { &mut access.ledger.updated } else { &mut access.ledger.installed };
             list.insert(app.to_owned());
         });
-        self.holds.write(hold_id).await;
+        self.holds.write(hold_id);
     }
 }
 
@@ -456,7 +450,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let phones = Arc::new(Phones::new(dir.path().into()));
         phones.enter(&order(true), Ledger { installed: ["com.new".into()].into(), ..Default::default() }, AccessState::Open);
-        phones.holds.write("hold_1").await;
+        phones.holds.write("hold_1");
         let running = lock(&phones.holds.accesses)["hold_1"].ended.clone();
         phones.take_orders(vec![order(false)]);
         assert!(running.is_cancelled(), "what still runs on the phone is cut before anything else");
@@ -481,7 +475,7 @@ mod tests {
         };
         phones.see(&phones.android, there());
         phones.enter(&order(true), Ledger::default(), AccessState::Open);
-        phones.holds.write("hold_1").await;
+        phones.holds.write("hold_1");
 
         phones.see(&phones.android, Vec::new());
         told(vec![order(true)]).await;
