@@ -49,6 +49,9 @@ field, so discovery returns the permission before a call is made.
 | [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
 | [`list_devices`](portal/reference/mcp-tools.md#list_devices) | `project:read` | `client`, `run`, `device` | no | The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. |
 | [`switch_computer`](portal/reference/mcp-tools.md#switch_computer) | `work:propose` | `run`, `device` | yes | Move the run to a computer that has what the work needs. |
+| [`attach_device`](portal/reference/mcp-tools.md#attach_device) | `work:propose` | `run`, `device` | yes | Give the run a connected phone that the user lets agents use, for as long as it needs it. |
+| [`detach_device`](portal/reference/mcp-tools.md#detach_device) | `work:propose` | `run`, `device` | yes | Give back the phones the run holds, or its place in line for them. |
+| [`use_device`](portal/reference/mcp-tools.md#use_device) | `work:propose` | `run`, `device` | yes | One step on a phone the run holds, carried out by the computer it is connected to: install an app, launch it, take a screenshot, record the screen or read the logs. |
 
 The full descriptions and input schemas are in the [MCP tool reference](portal/reference/mcp-tools.md).
 <!-- /generated:mcp-tools -->
@@ -171,6 +174,10 @@ ap device list                   # the computers, and what each one has
 ap device list --needs "macos,xcode>=16"   # and whether each one fits
 ap device list --needs "android-device,physical"   # which computer has such a phone
 ap env switch --needs "macos,xcode>=16" --why "the app only builds there"   # move this run
+ap device attach --needs "android-device>=15"   # a phone for this run, and how to reach it
+ap device install app.apk | ap device launch com.example.app
+ap device screenshot --out shot.png | ap device record --for 20s | ap device logs --follow
+ap device detach                 # give it back; what the run installed is removed
 ap status --run run_…            # a run's state, with a device token
 ap mcp                           # the same tools to a local MCP client over stdio
 ```
@@ -184,6 +191,13 @@ commits, its uncommitted changes and its conversation. Ignored files,
 installed dependencies and running servers stay behind. When nothing fits or
 the move fails, the run stays where it is and the answer says why
 ([server.md](server.md), "Moving a run to another computer").
+
+`ap device attach` waits its turn when another run has the phone. On the
+phone's own computer plain `adb`, `xcrun devicectl` and what builds on them
+work as always, and `adb` shows only the phones this run holds. Agents use
+only phones the user allowed, sign apps with what is on that Mac already, and
+ask before they register a phone or create a certificate
+([server.md](server.md), "Phones on USB").
 
 `ap mcp` relays an MCP client's JSON-RPC on stdin to this endpoint, so a
 harness that only speaks stdio MCP gets the same tools:

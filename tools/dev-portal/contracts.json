@@ -1397,6 +1397,132 @@
           "run",
           "device"
         ]
+      },
+      {
+        "name": "attach_device",
+        "title": "Attach a phone",
+        "description": "Give the run a connected phone that the user lets agents use, for as long as it needs it. One run has a phone at a time: answers `waiting` with who has it while the run is in line (call it again to keep its place), and `attached` with the phone's serial number and how to reach it. When the run gives the phone up or ends, the apps it installed are removed.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            },
+            "needs": {
+              "type": "string",
+              "description": "The phones it needs, separated by commas, such as android-device, ios>=18 or android-device,form=tablet. A run that needs several asks for all of them at once. By default, the phone the work was said to need."
+            }
+          },
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
+      },
+      {
+        "name": "detach_device",
+        "title": "Give a phone back",
+        "description": "Give back the phones the run holds, or its place in line for them. The apps the run installed are removed.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            }
+          },
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
+      },
+      {
+        "name": "use_device",
+        "title": "Use an attached phone",
+        "description": "One step on a phone the run holds, carried out by the computer it is connected to: install an app, launch it, take a screenshot, record the screen or read the logs. `ap device` calls this and moves the files: an app the phone's computer cannot see is uploaded first, and a screenshot or recording is fetched from the `url` in the answer.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "install",
+                "launch",
+                "screenshot",
+                "record",
+                "logs"
+              ],
+              "description": "The step."
+            },
+            "device": {
+              "type": "string",
+              "description": "Which phone, by id or name, when the run holds more than one."
+            },
+            "path": {
+              "type": "string",
+              "description": "`install`: the .apk, .app or .ipa, as an absolute path on the computer of the run."
+            },
+            "fileId": {
+              "type": "string",
+              "description": "`install`: the id an answer with status `upload` gave, once the app is uploaded."
+            },
+            "app": {
+              "type": "string",
+              "description": "`launch` and `logs`: the package name or bundle id."
+            },
+            "seconds": {
+              "type": "integer",
+              "description": "`record`: how long, 180 seconds at most."
+            },
+            "since": {
+              "type": "string",
+              "description": "`logs`: only what came after this moment, as an earlier answer gave it."
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
       }
     ],
     "scopes": [
@@ -1867,6 +1993,15 @@
         "credential"
       ],
       "description": "`credential` is satisfied when the credential is in the vault; `manual` when the user says it is done."
+    },
+    "AccessState": {
+      "type": "string",
+      "enum": [
+        "open",
+        "closed",
+        "cleaned"
+      ],
+      "description": "How far a worker is with the access of one hold on a phone."
     },
     "AccountKind": {
       "type": "string",
@@ -2619,6 +2754,17 @@
           "items": {
             "$ref": "#/components/schemas/DeviceFactView"
           }
+        },
+        "holder": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PhoneHolder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run that has it now; null when it is free."
         }
       },
       "required": [
@@ -2630,7 +2776,8 @@
         "state",
         "attention",
         "seenAt",
-        "facts"
+        "facts",
+        "holder"
       ],
       "description": "A phone or tablet connected to a device. No harness runs on it; an agent drives it from the device it is connected to."
     },
@@ -18444,6 +18591,259 @@
       ],
       "description": "What an area allows when it has no setting of its own: `allow` is a deny-list, `deny` an allow-list."
     },
+    "PhoneAccess": {
+      "type": "object",
+      "properties": {
+        "holdId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/components/schemas/AccessState"
+        },
+        "installed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The apps the run installed, by package name or bundle id."
+        },
+        "updated": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Apps that were there already and that the run replaced; they are left alone."
+        },
+        "idleSeconds": {
+          "type": "integer",
+          "description": "How long ago the run last used the phone."
+        },
+        "rebooting": {
+          "type": "boolean",
+          "description": "The run asked the phone to restart, so it is expected to go away for a while."
+        },
+        "failures": {
+          "type": "integer",
+          "description": "Failed attempts at removing what the run installed."
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the last attempt failed."
+        }
+      },
+      "required": [
+        "holdId",
+        "state",
+        "installed",
+        "updated",
+        "idleSeconds",
+        "rebooting",
+        "failures",
+        "problem"
+      ],
+      "description": "What a worker knows about one hold on a phone."
+    },
+    "PhoneExec": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "holdId": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/components/schemas/PhoneOp"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PhoneFile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The app `install` puts on the phone: a file on this computer, or where to download it."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PhoneFile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where `screenshot` and `record` leave their file."
+        },
+        "app": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The package or bundle id for `launch` and `logs`."
+        },
+        "seconds": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long `record` runs."
+        },
+        "since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`logs`: only what was written after this moment, as an earlier answer gave it."
+        }
+      },
+      "required": [
+        "requestId",
+        "holdId",
+        "op",
+        "source",
+        "target",
+        "app",
+        "seconds",
+        "since"
+      ],
+      "description": "One `ap device` command for a phone a run holds, carried out by the worker the phone is connected to."
+    },
+    "PhoneFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Its name, which tells what kind of app it is."
+        }
+      },
+      "required": [
+        "path",
+        "url",
+        "token",
+        "name"
+      ],
+      "description": "A file of an `ap device` command: an app on the worker's computer, or a path on the control plane with the token for it."
+    },
+    "PhoneHolder": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "workstreamId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "description": "The workstream's title."
+        }
+      },
+      "required": [
+        "runId",
+        "workstreamId",
+        "title"
+      ],
+      "description": "Who has a phone now."
+    },
+    "PhoneOp": {
+      "type": "string",
+      "enum": [
+        "install",
+        "launch",
+        "screenshot",
+        "record",
+        "logs"
+      ]
+    },
+    "PhoneOrder": {
+      "type": "object",
+      "properties": {
+        "holdId": {
+          "type": "string"
+        },
+        "platform": {
+          "$ref": "#/components/schemas/PhonePlatform"
+        },
+        "hardwareId": {
+          "type": "string"
+        },
+        "leaseId": {
+          "type": "string",
+          "description": "The lease whose run holds the phone."
+        },
+        "open": {
+          "type": "boolean",
+          "description": "True while the run may use the phone; false when its access must be closed and its apps removed."
+        },
+        "installed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the server knows the run installed, also through another computer."
+        }
+      },
+      "required": [
+        "holdId",
+        "platform",
+        "hardwareId",
+        "leaseId",
+        "open",
+        "installed"
+      ]
+    },
     "PhonePermission": {
       "type": "string",
       "enum": [
@@ -18502,6 +18902,17 @@
             "$ref": "#/components/schemas/DeviceFact"
           },
           "description": "What it has: `os.version`, `model`, `form`, `abi`, `link`."
+        },
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PhoneAccess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The access a run has, or had, to this phone through this worker; null when there is none."
         }
       },
       "required": [
@@ -18510,7 +18921,8 @@
         "physical",
         "name",
         "attention",
-        "facts"
+        "facts",
+        "access"
       ],
       "description": "One phone a worker sees on its computer."
     },
@@ -18521,6 +18933,21 @@
         "attention",
         "absent"
       ]
+    },
+    "PhonesHolds": {
+      "type": "object",
+      "properties": {
+        "holds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PhoneOrder"
+          }
+        }
+      },
+      "required": [
+        "holds"
+      ],
+      "description": "What the server wants for the holds on the phones of one computer. The worker closes any access that is not listed."
     },
     "PhonesReport": {
       "type": "object",

@@ -202,6 +202,7 @@ paths:
                         state: ready
                         attention: null
                         seenAt: "2026-12-23T10:00:00.000Z"
+                        holder: null
                         facts:
                           - { key: os.version, value: "17", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
                           - { key: physical, value: "true", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }

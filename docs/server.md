@@ -460,6 +460,37 @@ there; an iPhone is only used from its own Mac. A phone that is there but busy
 counts. When none can be used, the wait says what the person can do: connect
 it, allow it or unlock it.
 
+**Held while in use** (`domain/device_holds.rs`; `verification/attached` is the
+model). `ap device attach --needs android-device` takes every phone the run
+wants at once, or keeps its place in line, oldest first. A row in
+`device_holds` names the run's lease. The worker opens and closes the access
+(`phones.holds`) and says how far it is with every `phones.report`; only its
+word that a phone is closed and cleaned gives the phone to the next run.
+
+| A run loses its phone when | |
+|---|---|
+| it gives it back, or its lease ends | at once |
+| someone takes the permission back | at once |
+| the phone is away | after 3 minutes, or 10 after `adb reboot` |
+| it does not use it and another run waits | after 10 minutes |
+
+**An adb address per run** (`apps/worker/src/phones/relay.rs`). The run's
+`adb`, and Gradle or Flutter with it, talks to a relay that shows the phones
+the run holds and emulators, and leaves `adb kill-server` without effect. It
+notes what is on the phone before and after anything that can install, on disk
+first, so an app installed with plain `adb` is removed too, also after a
+worker crash. An app that was there before is never removed, even when the run
+installed over it; the run's timeline says so. On an iPhone only `ap device
+install` is tracked. The platform never erases a phone and never changes its
+settings.
+
+**From another computer** a run uses an Android phone through `ap device
+install`, `launch`, `screenshot`, `record` and `logs` alone (`phone.exec`).
+Files pass through `/api/agent/tools/device-files/{id}`, kept for an hour at
+most. Screenshots and recordings always go that way, so the worker writes no
+file for a run that may be in a sandbox. For an iPhone the run moves to its Mac: `ap env switch --needs
+"ios>=18"` keeps the phone for it before it moves.
+
 ### Moving a run to another computer
 
 An agent that finds it is on the wrong computer asks for another one

@@ -1014,6 +1014,47 @@ create table if not exists attached_devices (
   unique (platform, hardware_id)
 );
 
+-- A run that has a phone, or a computer switch that keeps one for it. A phone
+-- has at most one row, and is free only when it has none: the worker it is
+-- connected to says that the old access is closed and the run's apps are gone.
+create table if not exists device_holds (
+  id            text primary key,
+  device_id     text not null unique references attached_devices(id),
+  run_id        text not null,
+  -- The lease whose run has it; for a claim, the one that asked for the switch.
+  lease_id      text not null,
+  -- The switch a claim belongs to.
+  switch_id     text,
+  -- claimed | held | closing | cleaning
+  state         text not null,
+  -- The worker opened the access.
+  opened_at     timestamptz,
+  -- Apps the run installed, to be removed.
+  installed     jsonb not null default '[]'::jsonb,
+  used_at       timestamptz not null default now(),
+  -- Since when the phone is away, while the run keeps it.
+  absent_since  timestamptz,
+  rebooting     boolean not null default false,
+  -- Failed attempts at removing the run's apps, and why the last one failed.
+  failures      integer not null default 0,
+  problem       text,
+  created_at    timestamptz not null default now()
+);
+
+-- Runs in line for phones, oldest first. A run in line holds none.
+create table if not exists device_waits (
+  run_id      text primary key,
+  lease_id    text not null,
+  switch_id   text,
+  -- The computer the run uses them from.
+  runtime_id  text not null,
+  -- The phones it wants, all at once: ["ios>=18+physical"].
+  needs       jsonb not null,
+  -- A run that stops asking loses its place.
+  asked_at    timestamptz not null default now(),
+  created_at  timestamptz not null default now()
+);
+
 -- Why a run or turn is on the device it is on, or why it still waits. A job
 -- has one row per placement, and at most one waiting row (no device).
 create table if not exists placements (

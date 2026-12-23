@@ -13,7 +13,7 @@ use crate::domain::harness_credentials::vault_envelope_for_runtime;
 use crate::domain::mcp_access::{self, Holder, McpClient, McpRefusal};
 use crate::domain::planning_actions::Planning;
 use crate::domain::workstream_lifecycle::{request_change, ChangeRequestInput};
-use crate::domain::{devices, env_switch, project_playbook, project_vault, routing, tasks};
+use crate::domain::{device_holds, devices, env_switch, project_playbook, project_vault, routing, tasks};
 
 fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
@@ -71,6 +71,9 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
             let Some(needs) = text(input, "needs") else { bail!(McpRefusal("Say what the computer must have with needs, such as macos,xcode>=16.".into())) };
             changed(env_switch::request(p, &run_token().await?, needs, text(input, "why").unwrap_or_default()).await?)
         }
+        "attach_device" => changed(device_holds::attach(p, &run_token().await?, text(input, "needs")).await?),
+        "detach_device" => changed(device_holds::detach(p, &run_token().await?).await?),
+        "use_device" => changed(device_holds::use_device(p, &run_token().await?, input).await?),
         "list_devices" => {
             mcp_access::require_any_project(db, client, "project:read").await?;
             devices::against(&devices::approved(db).await?, text(input, "needs")).map_err(|error| McpRefusal(error).into())

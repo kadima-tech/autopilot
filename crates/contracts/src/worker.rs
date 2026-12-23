@@ -741,6 +741,10 @@ pub enum ControlToWorker {
     InvestigateStop(InvestigateStop),
     #[serde(rename = "desktop.exec")]
     DesktopExec(DesktopExec),
+    #[serde(rename = "phones.holds")]
+    PhonesHolds(crate::phones::PhonesHolds),
+    #[serde(rename = "phone.exec")]
+    PhoneExec(crate::phones::PhoneExec),
     #[serde(rename = "credential.file.write")]
     CredentialFileWrite(CredentialFileWrite),
     #[serde(rename = "desktops.release")]

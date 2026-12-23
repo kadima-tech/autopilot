@@ -1,0 +1,110 @@
+# Attached device model (TLA+)
+
+A TLC-checked model of phones that runs take turns with: who may use one, what
+ends that, and that a run's installs are gone before the next run gets it. CI
+runs every check below on each pull request (`Formal models`,
+[`../README.md`](../README.md)).
+
+```sh
+verification/attached/check.sh                       # every check
+verification/attached/check.sh free_before_closed    # one check
+verification/attached/check.sh --list                # the checks and what each must give
+```
+
+The control plane's view (`avail`, `hold`) and what is really so (`plug`,
+`open`, `apps`) are separate variables: every interesting failure is a moment
+where the two differ, because a computer was cut off or a cable was pulled.
+
+## What the code has, and what is ahead
+
+The control plane's part is `apps/server/src/domain/device_holds.rs`, the
+computer's part `apps/worker/src/phones`.
+
+| Model action | Code |
+|---|---|
+| `Queue`, `Attach`, `MyTurn` | `device_holds.rs` `attach` and `line`: all the phones a run wants or none, oldest first; an older run whose phone is not there keeps nobody waiting |
+| `Open` | `orders` (`phones.holds`, `open: true`), then `holds.rs` `open`, which shows the phone in the run's own adb address (`relay.rs`) |
+| `Detach` | `device_holds.rs` `detach`, and `free_idle` when another run waits |
+| `Install` | `relay.rs` for plain `adb`, `verbs.rs` for `ap device install`; `holds.rs` `starts` and `ended` write down what is new on the phone |
+| `Closed` | `holds.rs` `close` cuts every connection, then the report says `closed`; `device_holds.rs` `note_access` makes the hold `cleaning` |
+| `Clean` | `holds.rs` `clean`, then the report says `cleaned`; only that deletes the hold |
+| `Unplug`, `PlugIn`, `SeeGone` | `android.rs` and `apple.rs` `watch`, `phones.report` |
+| `GraceEnds` | `settle`: 3 minutes away, or 10 after a restart the run asked for |
+| `SeePlugged` | `phones.rs` `reported` and `settle`: an iPhone on another Mac is taken from a run that cannot reach it there; the new orders close and clean first |
+| `HostLost`, `HostTimeout`, `HostBack`, `LeaseExpires`, `Recover` | the lease table, in more detail in [`../leases`](../leases/README.md); `settle` ends the holds of a lease that ended |
+| `StartSwitch`, `CommitSwitch`, `AbortSwitch` | `env_switch.rs` `choose` with `device_holds.rs` `claim`; `lease_fence.rs` `move_lease` with `arrive`; `settle` drops a claim whose switch is over |
+| `Make`, `HostMakes`, `Remove`, and `PlugIn` of an emulator | **not yet**: the platform makes no emulators today |
+
+The parts that are ahead are the target design; the `-emulator` checks and the
+variants with an emulator hold its rules.
+
+## The checks
+
+Two runs and two computers. An iPhone (used only from its own Mac) and a Pixel
+(used from anywhere), or a simulator and an Android emulator with the same
+difference. Results with TLC `2026.12.16` (the pinned jar), 14 cores:
+
+| Check | What is broken | Result |
+|---|---|---|
+| `safety-phones` | nothing: both runs want both phones, three faults, two switches | pass: 12,284,182 states, 46 s |
+| `safety-mixed` | nothing: one run wants both, the other only the Pixel | pass: 14,747,075 states, 55 s |
+| `safety-emulators` | nothing: two emulators, two faults, two switches or removals | pass: 5,824,970 states, 36 s |
+| `safety-emulators-mixed` | nothing: the same, one run wants only the Android emulator | pass: 5,130,316 states, 33 s |
+| `liveness-phones` | nothing: one fault, one switch | pass: 81,640 states, 34 s |
+| `liveness-phones-unplugged` | nothing: two faults, no switch | pass: 356,480 states, 188 s |
+| `liveness-mixed` | nothing: one run wants both, the other only the Pixel; one fault, one switch | pass: 95,650 states, 40 s |
+| `liveness-mixed-unplugged` | nothing: the same with two faults and no switch | pass: 346,414 states, 313 s |
+| `liveness-emulators` | nothing: two emulators, one fault, one switch or removal | pass: 282,770 states, 145 s |
+| `liveness-one-emulator` | nothing: one emulator, two faults, one switch or removal | pass: 199,168 states, 63 s |
+| `reaches_phone_by_switch` | nothing: a run that switches to the iPhone's Mac and uses it must be reachable | breaks `NeverDrivesAfterSwitch` in 5 steps |
+| `reaches_emulator_reuse` | nothing: a second run on the same emulator must be reachable | breaks `NeverReused` in 30 steps |
+| `free_before_closed` | a phone is given on before its computer closed the last access | breaks `OneDriver` in 8 steps |
+| `free_before_closed-emulator` | the same for a reused emulator | breaks `OneDriver` in 12 steps |
+| `offer_before_reconcile` | a returning computer offers its phones before it closes old access | breaks `OneDriver` in 15 steps |
+| `lease_end_keeps_hold` | a lease ends without ending its holds | breaks `HoldHasOwner` in 5 steps |
+| `abort_keeps_claim` | an aborted switch leaves its phone claimed | breaks `HoldHasOwner` in 4 steps |
+| `replug_keeps_hold` | an iPhone moved to another Mac stays with a run that cannot reach it | breaks `HeldIsReachable` in 7 steps |
+| `no_cleanup` | a phone is given on with the last run's installs on it | breaks `OnlyHoldersInstalls` in 11 steps |
+| `clean_before_close` | the computer cleans first and closes the access after | breaks `OnlyHoldersInstalls` in 12 steps |
+| `offer_uncleaned` | a phone that comes back is offered without cleaning it | breaks `OnlyHoldersInstalls` in 13 steps |
+| `crashed_stays_dirty` | an emulator that died before it was cleaned is not started again | breaks `EmulatorsAreCleaned` in 14 steps |
+| `remove_held` | an emulator is removed for room while a run has it | breaks `HeldEmulatorIsKept` in 6 steps |
+| `forget_on_loss` | the record of an emulator on a lost computer is deleted | breaks `EmulatorHasRecord` in 6 steps |
+| `commit_without_phone` | a switch commits though its phone went away | breaks `SwitchArrivesWithPhones` in 7 steps |
+| `hold_and_wait` | a run takes phones one by one and waits while it holds some | breaks `WaitersAreServed` in 10 steps |
+| `unplug_keeps_hold` | a phone that stays away stays with its run | breaks `AbsentIsReleased` in 7 steps |
+
+## The rules
+
+| Rule | In plain words |
+|---|---|
+| `OneDriver` | At most one run can really use a phone, cut-off computers included. |
+| `OnlyHolderDrives` | On a phone the control plane offers, only its holder has access. |
+| `HoldHasOwner` | A hold belongs to a live lease, a claim to an open switch. |
+| `HeldIsReachable` | Whoever holds a phone that is there can reach it. |
+| `OnlyHoldersInstalls` | A phone on offer carries no installs but its holder's. |
+| `EmulatorHasRecord`, `HeldEmulatorIsKept` | An emulator that exists is known, and is never removed under a run. |
+| `SwitchArrivesWithPhones` | A run that moved for a phone has it when it arrives. |
+| `WaitersAreServed` | A run in line gets its phones while they are within reach. |
+| `AbsentIsReleased` | A phone that stays away does not stay with a run. |
+| `ClosingEnds` | A hold that ends does end, once the phone is there. |
+| `PhonesAreCleaned`, `EmulatorsAreCleaned` | What a run installed goes: on a phone, once it is there to be cleaned. |
+
+`reaches_phone_by_switch` and `reaches_emulator_reuse` are not rules. They must
+break: they show that the checks above do reach a run that moved to an iPhone
+and used it, and a second run on the same emulator.
+
+## Assumptions and what it leaves out
+
+- **Cleaning succeeds in the end.** The code tries again every 20 seconds and
+  asks the user after three failures; until then nobody gets the phone.
+- **An agent gives a phone back in the end**, unless it is away. The code
+  takes it after 10 idle minutes when another run waits.
+- **A run in line keeps asking.** In the code a run that has not asked for 5
+  minutes loses its place, so an agent that gave up holds nobody back.
+- **Only what goes through the run's adb address or `ap device` is seen.** An
+  agent that goes around it on purpose is not modelled, nor is an app
+  installed on an iPhone with Xcode's own tools.
+- **An app that was there before stays**, also when the run installed over it.
+- **Left out:** the permission to use a phone, locked phones, changed settings,
+  and which of several fitting phones a run gets.

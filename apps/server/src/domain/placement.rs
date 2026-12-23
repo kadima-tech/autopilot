@@ -130,6 +130,28 @@ impl Job {
     }
 }
 
+/// What the user can do about the first phone among these needs that no agent can use now, given every known phone and the
+/// computer it is or was connected to.
+pub fn phone_wait(needs: &[Condition], known: &[(&str, &AttachedDeviceView)]) -> Option<String> {
+    needs.iter().filter(|need| need.platform().is_some()).find_map(|need| {
+        let fitting = || known.iter().filter(|(_, phone)| need.describes(phone));
+        if fitting().any(|(_, phone)| phone.problem().is_none()) {
+            return None;
+        }
+        let rank = |phone: &AttachedDeviceView| (phone.allowed == PhonePermission::No, phone.state == PhoneState::Absent);
+        let words = need.words();
+        Some(match fitting().min_by_key(|(_, phone)| rank(phone)) {
+            None => format!("Waiting for {words}: none is connected to your computers. Connect one with a cable, or change what the work needs."),
+            Some((on, phone)) => match (phone.allowed, phone.state) {
+                (PhonePermission::No, _) => format!("Waiting for {words}: you do not let agents use {}. Allow it in Settings under Computers, or connect another.", phone.name),
+                (_, PhoneState::Absent) => format!("Waiting for {words}: connect {}, last seen on {on}.", phone.name),
+                (PhonePermission::Ask, _) => format!("Waiting for {words}: allow agents to use {} on {on}, in Settings under Computers.", phone.name),
+                _ => format!("Waiting for {} on {on}. {}", phone.name, phone.attention.as_deref().unwrap_or("It needs you.")),
+            },
+        })
+    })
+}
+
 impl Fleet {
     /// Why this computer cannot take the job, from what is already known about both.
     pub fn mismatch(&self, job: &Job, computer: &Computer, guesses: &[Condition]) -> Option<Unfit> {
@@ -178,25 +200,8 @@ impl Fleet {
     /// What the user can do about a phone the job needs and no computer can use now.
     fn phone_wait(&self, job: &Job) -> Option<String> {
         let connected = self.computers.iter().flat_map(|computer| computer.phones.iter().map(|phone| (computer.name.as_str(), phone)));
-        let known: Vec<(&str, &AttachedDeviceView)> =
-            connected.chain(self.away.iter().flat_map(|device| device.attached.iter().map(|phone| (device.name.as_str(), phone)))).collect();
-        job.musts.iter().filter(|need| need.platform().is_some()).find_map(|need| {
-            let fitting = || known.iter().filter(|(_, phone)| need.describes(phone));
-            if fitting().any(|(_, phone)| phone.problem().is_none()) {
-                return None;
-            }
-            let rank = |phone: &AttachedDeviceView| (phone.allowed == PhonePermission::No, phone.state == PhoneState::Absent);
-            let words = need.words();
-            Some(match fitting().min_by_key(|(_, phone)| rank(phone)) {
-                None => format!("Waiting for {words}: none is connected to your computers. Connect one with a cable, or change what the work needs."),
-                Some((on, phone)) => match (phone.allowed, phone.state) {
-                    (PhonePermission::No, _) => format!("Waiting for {words}: you do not let agents use {}. Allow it in Settings under Computers, or connect another.", phone.name),
-                    (_, PhoneState::Absent) => format!("Waiting for {words}: connect {}, last seen on {on}.", phone.name),
-                    (PhonePermission::Ask, _) => format!("Waiting for {words}: allow agents to use {} on {on}, in Settings under Computers.", phone.name),
-                    _ => format!("Waiting for {} on {on}. {}", phone.name, phone.attention.as_deref().unwrap_or("It needs you.")),
-                },
-            })
-        })
+        let away = self.away.iter().flat_map(|device| device.attached.iter().map(|phone| (device.name.as_str(), phone)));
+        phone_wait(&job.musts, &connected.chain(away).collect::<Vec<_>>())
     }
 
     /// Splits the guesses into those a computer with a free slot that could take the job has, all at once, and those

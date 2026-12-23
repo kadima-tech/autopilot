@@ -53,6 +53,18 @@ pub(super) struct Platform {
     auth: Auth,
 }
 
+impl Platform {
+    /// The address of a file the platform keeps for this command.
+    pub fn at(&self, path: &str) -> String {
+        format!("{}{path}", self.url.trim_end_matches('/'))
+    }
+
+    /// The same platform for a command that may take as long as this.
+    pub fn patient(&self, timeout: std::time::Duration) -> Platform {
+        Platform { url: self.url.clone(), auth: Auth { token: self.auth.token.clone(), timeout } }
+    }
+}
+
 pub(super) fn api_base(url: &str) -> &str {
     url.split("/api/").next().unwrap_or_default()
 }
@@ -110,6 +122,10 @@ pub(super) const USAGE: &str = "  ap projects
   ap playbook show [--project ID]
   ap test | ap app run | ap app capture   [--project ID]
   ap device list [--needs \"macos,xcode>=16\"] [--json]
+  ap device attach [--needs \"android-device\" | --needs \"ios>=18,physical\"]
+  ap device install <file> | launch <app> | screenshot [--out FILE] | record [--for 20s] [--out FILE]
+            | logs [--app APP] [--follow]   [--on PHONE]
+  ap device detach
   ap env switch --needs \"macos,xcode>=16\" [--why \"...\"]
   ap vault list [--project ID]
   ap vault read <path> [--repo ID] [--project ID] [--out FILE]
@@ -124,6 +140,7 @@ struct Flags {
     positional: Vec<String>,
     values: Vec<(String, String)>,
     json: bool,
+    follow: bool,
 }
 
 impl Flags {
@@ -133,12 +150,14 @@ impl Flags {
 }
 
 fn flags(args: &[String], known: &[&str]) -> Result<Flags, ToolOutcome> {
-    let mut parsed = Flags { positional: Vec::new(), values: Vec::new(), json: false };
+    let mut parsed = Flags { positional: Vec::new(), values: Vec::new(), json: false, follow: false };
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
         if arg == "--json" {
             parsed.json = true;
+        } else if arg == "--follow" && known.contains(&"--app") {
+            parsed.follow = true;
         } else if known.contains(&arg) {
             parsed.values.push((arg.to_owned(), take_value(args, i, arg)?));
             i += 1;
@@ -152,6 +171,24 @@ fn flags(args: &[String], known: &[&str]) -> Result<Flags, ToolOutcome> {
     Ok(parsed)
 }
 
+/// What an `ap device` command was given.
+pub(super) struct Phone<'a> {
+    pub given: Option<&'a str>,
+    pub follow: bool,
+    pub json: bool,
+    values: &'a [(String, String)],
+}
+
+impl<'a> Phone<'a> {
+    fn of(flags: &'a Flags) -> Phone<'a> {
+        Phone { given: flags.positional.first().map(String::as_str), follow: flags.follow, json: flags.json, values: &flags.values }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&'a str> {
+        self.values.iter().find(|(flag, _)| flag == name).map(|(_, value)| value.as_str())
+    }
+}
+
 fn with_project(mut arguments: Value, flags: &Flags) -> Value {
     if let Some(project) = flags.get("--project") {
         arguments["projectId"] = json!(project);
@@ -159,7 +196,7 @@ fn with_project(mut arguments: Value, flags: &Flags) -> Value {
     arguments
 }
 
-fn pretty(value: &Value) -> ToolOutcome {
+pub(super) fn pretty(value: &Value) -> ToolOutcome {
     ToolOutcome::print(vec![serde_json::to_string_pretty(value).unwrap_or_default()])
 }
 
@@ -203,6 +240,7 @@ fn device_text(device: &DeviceView) -> Vec<String> {
     for phone in &device.attached {
         let facts = phone.facts.iter().filter(|fact| fact.key != "os.version").map(|fact| fact_text(&fact.key, &fact.value)).collect::<Vec<_>>().join("  ");
         let state = phone.problem().map_or_else(|| "ready".to_owned(), |problem| format!("not usable: {problem}"));
+        let state = phone.holder.as_ref().map_or(state, |holder| format!("in use by \"{}\"", holder.title));
         lines.push(format!("  phone: {}  {}  {facts}  {state}", phone.id, phone.title()));
     }
     for driver in device.host.iter().flat_map(|host| &host.drivers) {
@@ -223,6 +261,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
     let verb: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
     let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
         ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
+        ["device", verb] if *verb != "list" => (&words[2..], &["--needs", "--run", "--on", "--out", "--for", "--app"]),
         ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),
         ["env", _] => (&words[2..], &["--needs", "--why"]),
         _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo", "--needs"]),
@@ -279,6 +318,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         ["app", "run"] => return run_playbook(&platform, "run", &flags).await,
         ["app", "capture"] => return run_playbook(&platform, "capture", &flags).await,
         ["device", "list"] => called("list_devices", flags.get("--needs").map_or(json!({}), |needs| json!({ "needs": needs }))).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(device_lines(&value)) }),
+        ["device", verb] => return super::phone::run(&platform, verb, Phone::of(&flags)).await,
         ["env", "switch"] => {
             let Some(needs) = flags.get("--needs") else { return ToolOutcome::usage("env switch needs --needs, such as --needs \"macos,xcode>=16\"") };
             let arguments = json!({ "needs": needs, "why": flags.get("--why").unwrap_or_default() });

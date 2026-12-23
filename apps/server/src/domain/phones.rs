@@ -1,12 +1,15 @@
 use std::collections::HashMap;
 
-use autopilot_contracts::phones::{accepted, AttachedDeviceView, PhonePermission, PhonePlatform, PhoneState, PhonesReport};
+use autopilot_contracts::phones::{accepted, AttachedDeviceView, PhoneHolder, PhonePermission, PhonePlatform, PhoneState, PhonesReport};
 use autopilot_contracts::stream::StreamHintKind;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::iso;
 use crate::domain::devices::{facts_of, record_facts};
 use crate::domain::ids::new_id;
+
+/// How often removing a run's apps may fail before a person is asked to.
+const MAX_FAILURES: i32 = 3;
 
 /// Stores the phones connected to a computer, and says whether anything changed. A phone two workers see stays with the
 /// one that had it first, for as long as that one is connected and sees it.
@@ -57,11 +60,14 @@ pub async fn record_report(db: &PgPool, parent_id: &str, report: PhonesReport) -
 }
 
 /// Every known phone, under the computer it is connected to or was last.
-pub async fn by_parent(db: &PgPool) -> sqlx::Result<HashMap<String, Vec<AttachedDeviceView>>> {
+pub async fn by_parent(db: &mut PgConnection) -> sqlx::Result<HashMap<String, Vec<AttachedDeviceView>>> {
     let rows = sqlx::query(
-        "select d.*, rt.status = 'online' as reachable from attached_devices d join runtimes rt on rt.id = d.parent_id order by d.created_at, d.id",
+        "select d.*, rt.status = 'online' as reachable, h.state as hold, h.run_id, h.failures, h.problem, r.workstream_id, w.title
+           from attached_devices d join runtimes rt on rt.id = d.parent_id
+           left join device_holds h on h.device_id = d.id left join runs r on r.id = h.run_id left join workstreams w on w.id = r.workstream_id
+          order by d.created_at, d.id",
     )
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
     let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
     let mut facts = facts_of(db, &ids).await?;
@@ -70,6 +76,18 @@ pub async fn by_parent(db: &PgPool) -> sqlx::Result<HashMap<String, Vec<Attached
         let text = |column: &str| row.try_get::<String, _>(column);
         let Some(platform) = PhonePlatform::from_wire(&text("platform")?) else { continue };
         let state = PhoneState::from_wire(&text("state")?).filter(|_| row.try_get("reachable").unwrap_or(false)).unwrap_or(PhoneState::Absent);
+        let optional = |column: &str| row.try_get::<Option<String>, _>(column);
+        let hold = optional("hold")?;
+        let uncleaned = optional("problem")?.filter(|_| hold.as_deref() == Some("cleaning") && row.try_get("failures").is_ok_and(|failures: i32| failures >= MAX_FAILURES));
+        let (state, attention) = match (state, uncleaned) {
+            (PhoneState::Ready, Some(problem)) => (PhoneState::Attention, Some(problem)),
+            (PhoneState::Attention, _) => (state, optional("attention")?),
+            _ => (state, None),
+        };
+        let holder = match (hold.as_deref(), optional("run_id")?, optional("workstream_id")?) {
+            (Some("held"), Some(run_id), Some(workstream_id)) => Some(PhoneHolder { run_id, workstream_id, title: optional("title")?.unwrap_or_default() }),
+            _ => None,
+        };
         phones.entry(text("parent_id")?).or_default().push(AttachedDeviceView {
             facts: facts.remove(&id).unwrap_or_default(),
             id,
@@ -78,8 +96,9 @@ pub async fn by_parent(db: &PgPool) -> sqlx::Result<HashMap<String, Vec<Attached
             physical: row.try_get("physical")?,
             allowed: PhonePermission::from_wire(&text("allowed")?).unwrap_or_default(),
             state,
-            attention: row.try_get::<Option<String>, _>("attention")?.filter(|_| state == PhoneState::Attention),
+            attention,
             seen_at: iso(row.try_get("seen_at")?),
+            holder,
         });
     }
     Ok(phones)

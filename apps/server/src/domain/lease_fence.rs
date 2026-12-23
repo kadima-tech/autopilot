@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgExecutor, PgPool, Row};
 
+use crate::domain::device_holds;
 use crate::domain::projector::lock_workstream;
 use crate::domain::run_checkpoint::{
     mark_run_resumed, park_run_checkpoint, parked_reason, record_run_interruption, safe_point_of, RunCheckpoint, RunIdentity,
@@ -99,6 +100,9 @@ pub async fn move_lease(db: &PgPool, switch_id: &str, next: &NewLease<'_>, needs
         return Ok(None);
     }
     let Some(epoch) = open_lease(&mut *tx, next).await? else { return Ok(None) };
+    if !device_holds::arrive(&mut tx, switch_id, next.lease_id, next.runtime_id, needs).await? {
+        return Ok(None);
+    }
     let held: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("select rt.name, w.unpushed_sha from workstreams w left join runtimes rt on rt.id = w.unpushed_runtime_id where w.id = $1 and w.unpushed_runtime_id = $2")
             .bind(&workstream_id)

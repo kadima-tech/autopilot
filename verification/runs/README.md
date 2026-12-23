@@ -78,8 +78,13 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `eb1f65d3`. Since the previous pin
-(`a3b789dc`), a running run can move to another computer: its lease ends and
+The pin in `verification/models.json` is `9aea48f7`. Since the previous pin
+(`eb1f65d3`), a move also takes the phones the run holds along, in the same
+transaction, and is dropped when one it needs is not there. This model leaves
+moves out, so no step here changed; [`../attached`](../attached/README.md) has
+the phones.
+
+At `eb1f65d3`, since `a3b789dc`, a running run can move to another computer: its lease ends and
 the next epoch's opens in one transaction (`lease_fence.rs` `move_lease`). This
 model leaves moves out; [`../switch`](../switch/README.md) has them, with the
 same rules for the lease's holder and its writes. No step here changed.

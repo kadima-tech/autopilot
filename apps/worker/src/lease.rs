@@ -621,6 +621,10 @@ async fn turn(
         sink.redact(secret);
     }
 
+    let phones = shared.phones.join_run(&lease.lease_id).await;
+    let mut service_env = services.env;
+    service_env.extend(phones.iter().flat_map(|phones: &crate::phones::RunPhones| phones.env.iter().cloned()));
+
     let mut task = Task {
         title: lease.task.title.clone(),
         objective: lease.task.objective.clone(),
@@ -682,7 +686,7 @@ async fn turn(
         credential: git_state.harness_credential.clone(),
         git_env,
         git_config,
-        service_env: services.env,
+        service_env,
         billing: lease.billing.clone(),
         broker: lease.broker.clone(),
         control_base: Some(shared.git.control_base.clone()),

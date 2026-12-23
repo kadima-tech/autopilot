@@ -214,7 +214,7 @@ pub fn phone_line(phone: &AttachedDeviceView, now: i64) -> String {
         (PhonePermission::No, _) => "Connected. Agents leave it alone.".to_owned(),
         (_, PhoneState::Attention) => phone.attention.clone().unwrap_or_else(|| "It needs you.".to_owned()),
         (PhonePermission::Ask, _) => "Connected. Agents leave it alone until you allow it.".to_owned(),
-        (PhonePermission::Yes, _) => "Ready for agents.".to_owned(),
+        (PhonePermission::Yes, _) => phone.holder.as_ref().map_or_else(|| "Ready for agents.".to_owned(), |holder| format!("In use by \"{}\".", holder.title)),
     }
 }
 
@@ -361,7 +361,7 @@ pub fn audit_actor(entry: &VaultAuditEntry) -> String {
 mod tests {
     #[test]
     fn a_phone_asks_once_and_then_only_when_it_needs_something() {
-        use autopilot_contracts::phones::{example_phone, PhonePlatform};
+        use autopilot_contracts::phones::{example_phone, PhoneHolder, PhonePlatform};
         let phone = |allowed, state, attention: Option<&str>| AttachedDeviceView {
             allowed,
             state,
@@ -380,6 +380,9 @@ mod tests {
             assert_eq!(phone_needs_you(&quiet, "Mac Studio"), None);
         }
         assert!(phone_line(&phone(PhonePermission::Yes, PhoneState::Absent, None), now).starts_with("Not connected; last seen "));
+        let mut used = phone(PhonePermission::Yes, PhoneState::Ready, None);
+        used.holder = Some(PhoneHolder { run_id: "run_1".into(), workstream_id: "ws_1".into(), title: "Fix the login".into() });
+        assert_eq!(phone_line(&used, now), "In use by \"Fix the login\".");
     }
 
     #[test]

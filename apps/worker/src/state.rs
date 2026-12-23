@@ -62,6 +62,7 @@ pub struct Shared {
 
 impl Shared {
     pub fn new(config: Config, identity: RuntimeIdentity, name: String, machine_id: Option<String>, git: GitTransport) -> Self {
+        let phones = Arc::new(crate::phones::Phones::new(config.data_dir.join("phones")));
         Self {
             config,
             identity,
@@ -79,7 +80,7 @@ impl Shared {
             sleep: SleepGuard::default(),
             workspace: Mutex::default(),
             usage: Default::default(),
-            phones: Default::default(),
+            phones,
             outbox: Mutex::default(),
         }
     }

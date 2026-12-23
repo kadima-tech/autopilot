@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 
 use crate::db::stored_json;
 use crate::domain::checkout_provisioning::{end_lease, provision_for};
+use crate::domain::device_holds;
 use crate::domain::dispatch::{elsewhere, Elsewhere};
 use crate::domain::git_http::same_token;
 use crate::domain::ids::new_id;
@@ -154,8 +155,11 @@ fn needs_after(stored: &[Need], wanted: Vec<Need>) -> Vec<Need> {
 }
 
 fn shortfalls(needs: &[Need], computer: &Computer) -> Vec<String> {
-    let musts: Vec<Condition> = needs.iter().filter(|need| need.strength == NeedStrength::Must).filter_map(Need::condition).collect();
-    needs::shortfalls(&musts, computer.offer())
+    needs::shortfalls(&musts(needs), computer.offer())
+}
+
+fn musts(needs: &[Need]) -> Vec<Condition> {
+    needs.iter().filter(|need| need.strength == NeedStrength::Must).filter_map(Need::condition).collect()
 }
 
 fn nowhere(found: &Elsewhere) -> String {
@@ -239,6 +243,8 @@ pub async fn request(p: &Planning<'_>, token: &str, needs: &str, why: &str) -> R
         Some(id) => Some(id),
         None => sqlx::query_scalar("select id from env_switches where run_id = $1 order by created_at desc limit 1").bind(&run_id).fetch_optional(db).await?,
     };
+    // A run that waits for a phone holds none.
+    device_holds::let_go(hub, &lease_id).await?;
     hub.switches.wanted.notify_one();
     answer(db, open.unwrap_or(id)).await
 }
@@ -258,8 +264,10 @@ async fn answer(db: &PgPool, id: String) -> Result<Result<Value, String>> {
         let name = computer.clone().unwrap_or_else(|| "a computer that fits".into());
         match switch.status.as_str() {
             "ready" | "committed" if switch.held || switch.status == "committed" => {
+                let phones = device_holds::claimed(db, &id).await?;
+                let kept = if phones.is_empty() { String::new() } else { format!(" {} is kept for you there; `autopilot device attach` says how to reach it.", listed(&phones)) };
                 let message = format!(
-                    "{name} is ready. End your turn now with one short sentence and start nothing more: this run continues there, with your commits, your uncommitted changes and this conversation. Ignored files, installed dependencies and running servers stay behind."
+                    "{name} is ready.{kept} End your turn now with one short sentence and start nothing more: this run continues there, with your commits, your uncommitted changes and this conversation. Ignored files, installed dependencies and running servers stay behind."
                 );
                 return Ok(Ok(json!({ "status": "ready", "switchId": id, "computer": computer, "message": message })));
             }
@@ -395,6 +403,11 @@ async fn choose(hub: &WorkerHub, switch: &Switch) -> Result<Option<String>> {
     let Some(found) = elsewhere(hub, &switch.run_id, &switch.needs, &switch.from).await? else { return Ok(None) };
     if let Some((chosen, _)) = found.best() {
         let to = found.fleet.computers[chosen].runtime_id.clone();
+        let musts: Vec<Condition> = musts(&switch.needs);
+        if let Some(waits) = device_holds::claim(hub, &switch.id, &switch.run_id, &switch.lease_id, &to, &musts).await? {
+            say(db, switch, Some(&waits)).await?;
+            return Ok(None);
+        }
         let kept: Option<String> = sqlx::query_scalar("update env_switches set to_runtime_id = $2, detail = null where id = $1 and status = 'preparing' returning id")
             .bind(&switch.id)
             .bind(&to)
@@ -569,7 +582,7 @@ async fn commit(hub: &Arc<WorkerHub>, switch: &Switch) -> Result<Option<String>>
     let started = move_run(hub, computer, &switch.run_id, &Moving { switch_id: &switch.id, needs: &needs, from_shared }).await;
     let committed: bool = sqlx::query_scalar("select status = 'committed' from env_switches where id = $1").bind(&switch.id).fetch_one(db).await?;
     if !committed {
-        return Ok(Some(started.err().unwrap_or_else(|| "the lease did not move".into())));
+        return Ok(Some(started.err().unwrap_or_else(|| "the lease did not move, or the phone it needs is no longer there".into())));
     }
     let from = runtime_name(db, &switch.from).await?;
     let because = if switch.why.is_empty() { format!("it needs {}", in_words(&switch.needs)) } else { switch.why.clone() };
