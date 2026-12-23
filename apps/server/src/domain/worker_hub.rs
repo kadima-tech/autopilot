@@ -461,13 +461,12 @@ impl WorkerHub {
             return;
         }
         self.send(conn, &json!({ "type": "services.release", "workstreamIds": ids }));
-        if !git {
-            return;
-        }
         if desktops {
             self.send(conn, &json!({ "type": "desktops.release", "workstreamIds": ids }));
         }
-        self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": ids }));
+        if git {
+            self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": ids }));
+        }
     }
 
     pub async fn verify_runtimes(&self) -> anyhow::Result<Vec<VerifyRuntime>> {

@@ -68,6 +68,11 @@ impl Runtime {
         which_all(engine.program(), &[]).into_iter().next().map(|bin| Runtime { engine, bin })
     }
 
+    #[cfg(all(test, unix))]
+    pub fn at(engine: Engine, bin: PathBuf) -> Self {
+        Runtime { engine, bin }
+    }
+
     pub async fn find(engine: Engine) -> Result<Self, String> {
         if engine == Engine::AppleContainer && !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             return Err(format!(
@@ -87,15 +92,20 @@ impl Runtime {
                     .to_owned(),
             });
         };
-        let (args, fix): (&[&str], &str) = match engine {
+        runtime.answering().await?;
+        Ok(runtime)
+    }
+
+    pub async fn answering(&self) -> Result<(), String> {
+        let (args, fix): (&[&str], &str) = match self.engine {
             Engine::Docker => (&["info", "--format", "{{.ServerVersion}}"], "Start Docker Desktop, OrbStack or Colima (`colima start`), then try again"),
             Engine::AppleContainer => (&["system", "status"], "Run `container system start` once, then try again"),
         };
-        let out = runtime.cli(args, Duration::from_secs(20)).await;
+        let out = self.cli(args, Duration::from_secs(20)).await;
         if !out.ok() {
-            return Err(format!("{} is installed but not running ({}). {fix}", engine.label(), last_line(&out)));
+            return Err(format!("{} is installed but not running ({}). {fix}", self.engine.label(), last_line(&out)));
         }
-        Ok(runtime)
+        Ok(())
     }
 
     pub(crate) fn bin(&self) -> &std::path::Path {
@@ -198,8 +208,12 @@ impl Runtime {
     }
 
     pub async fn running(&self, name: &str) -> bool {
+        self.power(name).await != Power::Stopped
+    }
+
+    pub async fn power(&self, name: &str) -> Power {
         let out = self.cli(&["inspect", name], Duration::from_secs(20)).await;
-        out.ok() && inspect_running(&out.stdout)
+        if out.ok() { inspect_power(&out.stdout) } else { Power::Stopped }
     }
 
     /// Apple's `container` cannot freeze processes, so its VM stops (disk kept, [`REOPEN_FILE`] says what to start again).
@@ -215,20 +229,18 @@ impl Runtime {
         Ok(())
     }
 
-    pub async fn resume(&self, name: &str) -> Result<()> {
-        let verb = match self.engine {
-            Engine::Docker => "unpause",
-            Engine::AppleContainer => "start",
+    /// Says whether the desktop had stopped, so that what ran in it has to be opened again.
+    pub async fn resume(&self, name: &str) -> Result<bool> {
+        let (verb, stopped) = match self.power(name).await {
+            Power::Running => return Ok(false),
+            Power::Paused => ("unpause", false),
+            Power::Stopped => ("start", true),
         };
         let out = self.cli(&[verb, name], Duration::from_secs(120)).await;
         if !out.ok() {
             bail!("{} could not resume the desktop: {}", self.engine.label(), last_line(&out));
         }
-        Ok(())
-    }
-
-    pub fn restarts_on_resume(&self) -> bool {
-        self.engine == Engine::AppleContainer
+        Ok(stopped)
     }
 
     pub async fn exec(&self, name: &str, script: &str, timeout: Duration) -> CommandOutput {
@@ -239,15 +251,16 @@ impl Runtime {
         let _ = self.cli(&["rm", "--force", name], Duration::from_secs(60)).await;
     }
 
-    pub async fn list(&self) -> Vec<String> {
+    /// None when the engine does not answer, which says nothing about its desktops.
+    pub async fn list(&self) -> Option<Vec<String>> {
         let out = match self.engine {
             Engine::Docker => self.cli(&["ps", "--all", "--filter", &format!("label={LABEL}"), "--format", "{{.Names}}"], Duration::from_secs(20)).await,
             Engine::AppleContainer => self.cli(&["list", "--all", "--quiet"], Duration::from_secs(20)).await,
         };
         if !out.ok() {
-            return Vec::new();
+            return None;
         }
-        out.stdout.lines().map(str::trim).filter(|name| name.starts_with(NAME_PREFIX)).map(str::to_owned).collect()
+        Some(out.stdout.lines().map(str::trim).filter(|name| name.starts_with(NAME_PREFIX)).map(str::to_owned).collect())
     }
 }
 
@@ -295,10 +308,29 @@ pub fn parse_vm_address(text: &str) -> Option<(String, String)> {
     Some((address, gateway))
 }
 
-pub fn inspect_running(text: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(text) else { return false };
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Power {
+    Running,
+    Paused,
+    Stopped,
+}
+
+/// Docker reports a paused container as running too.
+pub fn inspect_power(text: &str) -> Power {
+    let Ok(value) = serde_json::from_str::<Value>(text) else { return Power::Stopped };
     let entry = value.as_array().and_then(|items| items.first()).unwrap_or(&value);
-    entry.pointer("/State/Running").and_then(Value::as_bool) == Some(true) || entry.get("status").and_then(Value::as_str) == Some("running")
+    let flag = |path: &str| entry.pointer(path).and_then(Value::as_bool) == Some(true);
+    if flag("/State/Paused") {
+        Power::Paused
+    } else if flag("/State/Running") || entry.get("status").and_then(Value::as_str) == Some("running") {
+        Power::Running
+    } else {
+        Power::Stopped
+    }
+}
+
+pub fn inspect_running(text: &str) -> bool {
+    inspect_power(text) != Power::Stopped
 }
 
 pub fn open_script(path: &str, args: &[String]) -> String {
@@ -358,6 +390,9 @@ mod tests {
         assert!(!inspect_running(r#"[{"State":{"Running":false}}]"#));
         assert!(!inspect_running(r#"[{"status":"stopped"}]"#));
         assert!(!inspect_running("Error: No such object"));
+        let paused = r#"[{"State":{"Running":true,"Paused":true,"Status":"paused"}}]"#;
+        assert_eq!(inspect_power(paused), Power::Paused);
+        assert!(inspect_running(paused));
     }
 
     #[test]

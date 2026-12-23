@@ -243,8 +243,10 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   here (`WorkerHub::on_probe`, a port of `mode_for`): `shared` when it read
   the same id, else `git` when it advertised the git transport and this git
   has `http-backend`, else `none` (connected, no leases). A connection that
-  just became `git` is sent `desktops.release` (when it runs desktops) and
-  `workspaces.release` for the 2000 most recently finished workstreams.
+  just became `git` or `shared` is sent `services.release`,
+  `desktops.release` (when it runs desktops) and, over `git`,
+  `workspaces.release` for the 2000 most recently finished workstreams, so
+  a desktop kept across a worker restart goes once its workstream is done.
 - **Leases.** Every workstream lease message is fenced and renewed before
   anything else reads it (`domain/lease_fence.rs`, over "The lease table"
   below; a stale one gets `stale lease epoch for run …`, with the refused

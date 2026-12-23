@@ -134,14 +134,20 @@ async fn destroy(desktop: Desktop) {
     }
 }
 
+pub fn restore(data_dir: &Path) {
+    kept::restore(data_dir.join(kept::STATE_FILE), Runtime::installed);
+}
+
+fn owned() -> Vec<String> {
+    let runs = runs().lock().unwrap_or_else(|p| p.into_inner());
+    runs.keys().map(|run| desktop_name(run)).chain(kept::names()).collect()
+}
+
 pub async fn sweep() -> Vec<String> {
-    let owned: Vec<String> = {
-        let runs = runs().lock().unwrap_or_else(|p| p.into_inner());
-        runs.keys().map(|run| desktop_name(run)).chain(kept::names()).collect()
-    };
     let mut removed = Vec::new();
     if let Ok(tart) = Tart::find() {
         if let Ok(listed) = tart.list().await {
+            let owned = owned();
             for vm in listed.into_iter().filter(|vm| vm.name.starts_with(NAME_PREFIX) && !owned.contains(&vm.name)) {
                 tart.destroy(&vm.name).await;
                 removed.push(vm.name);
@@ -149,11 +155,22 @@ pub async fn sweep() -> Vec<String> {
         }
     }
     for engine in [linux::Engine::Docker, linux::Engine::AppleContainer] {
-        let Some(runtime) = Runtime::installed(engine) else { continue };
-        for name in runtime.list().await.into_iter().filter(|name| !owned.contains(name)) {
-            runtime.destroy(&name).await;
-            removed.push(name);
+        if let Some(runtime) = Runtime::installed(engine) {
+            removed.extend(sweep_linux(&runtime).await);
         }
+    }
+    removed
+}
+
+async fn sweep_linux(runtime: &Runtime) -> Vec<String> {
+    let kept = kept::on(runtime.engine);
+    let Some(listed) = runtime.list().await else { return Vec::new() };
+    kept::settle(kept, &listed).await;
+    let owned = owned();
+    let mut removed = Vec::new();
+    for name in listed.into_iter().filter(|name| !owned.contains(name)) {
+        runtime.destroy(&name).await;
+        removed.push(name);
     }
     removed
 }
@@ -526,7 +543,7 @@ async fn status(run: &RunEntry, kind: DesktopKind, image: &str) -> Result<Done> 
         };
         let tag = linux::image_tag(image);
         lines.push(image_line(&tag, runtime.prepare_status(image), runtime.has_image(&tag).await));
-        let running = runtime.list().await;
+        let running = runtime.list().await.unwrap_or_default();
         lines.push(format!(
             "{} Autopilot desktops run under {} now; there is no fixed limit (each takes up to {} CPUs and {}B of memory).",
             running.len(),
@@ -745,7 +762,7 @@ mod tests {
         assert!(released.is_some());
         let name = desktop_name(run);
         let left = match linux::Engine::for_kind(kind) {
-            Some(engine) => Runtime::installed(engine).unwrap().list().await,
+            Some(engine) => Runtime::installed(engine).unwrap().list().await.unwrap(),
             None => Tart::find().unwrap().list().await.unwrap().into_iter().map(|vm| vm.name).collect(),
         };
         assert!(!left.contains(&name), "the desktop is deleted");

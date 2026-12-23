@@ -1,15 +1,20 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
-use autopilot_contracts::virtual_desktop::MAX_KEPT_DESKTOPS;
+use autopilot_contracts::virtual_desktop::{DesktopKind, MAX_KEPT_DESKTOPS};
 use autopilot_contracts::worker::{DesktopExec, ExecScreenshot};
-use base64::Engine;
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{destroy, done, linux, rfb, Desktop, Done, Guest, LINUX_BOOT_TIMEOUT};
+use super::linux::{self, Engine, Power, Runtime};
+use super::{destroy, done, rfb, Desktop, Done, Guest, LINUX_BOOT_TIMEOUT};
+
+pub(super) const STATE_FILE: &str = "kept-desktops.json";
 
 const IDLE: Duration = Duration::from_secs(120);
 
@@ -21,16 +26,97 @@ struct Kept {
     last_seen: Instant,
 }
 
-struct Slot {
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    workstream: String,
     name: String,
-    since: Instant,
+    kind: String,
+    image: String,
+    password: String,
+    kept_at_ms: u64,
+}
+
+pub(super) struct Slot {
+    record: Record,
+    runtime: Runtime,
     starting: AtomicBool,
     kept: tokio::sync::Mutex<Option<Kept>>,
 }
 
-fn slots() -> &'static Mutex<HashMap<String, Arc<Slot>>> {
-    static SLOTS: OnceLock<Mutex<HashMap<String, Arc<Slot>>>> = OnceLock::new();
-    SLOTS.get_or_init(Default::default)
+impl Slot {
+    fn suspended(record: Record, runtime: Runtime, desktop: Desktop) -> Arc<Self> {
+        let kept = Kept { desktop, suspended: true, last_seen: Instant::now() };
+        Arc::new(Slot { record, runtime, starting: AtomicBool::new(false), kept: tokio::sync::Mutex::new(Some(kept)) })
+    }
+}
+
+#[derive(Default)]
+struct Shelf {
+    file: Option<PathBuf>,
+    slots: HashMap<String, Arc<Slot>>,
+}
+
+impl Shelf {
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let records: Vec<&Record> = self.slots.values().map(|slot| &slot.record).collect();
+        if let Err(error) = crate::private_file::write(file, &serde_json::to_vec_pretty(&records).unwrap_or_default()) {
+            eprintln!("[worker] could not save the kept desktops in {}: {error}", file.display());
+        }
+    }
+
+    fn remove(&mut self, slot: &Arc<Slot>) {
+        let workstream = &slot.record.workstream;
+        if self.slots.get(workstream).is_some_and(|current| Arc::ptr_eq(current, slot)) {
+            self.slots.remove(workstream);
+            self.save();
+        }
+    }
+}
+
+fn shelf() -> MutexGuard<'static, Shelf> {
+    static SHELF: OnceLock<Mutex<Shelf>> = OnceLock::new();
+    SHELF.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub(super) fn restore(file: PathBuf, installed: impl Fn(Engine) -> Option<Runtime>) {
+    let records: Vec<Record> = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    let mut shelf = shelf();
+    shelf.file = Some(file);
+    for record in records {
+        let Some(kind) = DesktopKind::parse(&record.kind) else { continue };
+        let Some(runtime) = Engine::for_kind(kind).and_then(&installed) else { continue };
+        let desktop = Desktop {
+            name: record.name.clone(),
+            kind,
+            image: record.image.clone(),
+            vnc: rfb::Endpoint { host: String::new(), port: 0, password: record.password.clone() },
+            started: Instant::now(),
+            shots: 0,
+            guest: Guest::Linux { runtime: runtime.clone(), host: String::new() },
+        };
+        shelf.slots.insert(record.workstream.clone(), Slot::suspended(record, runtime, desktop));
+    }
+}
+
+pub(super) fn on(engine: Engine) -> Vec<Arc<Slot>> {
+    shelf().slots.values().filter(|slot| slot.runtime.engine == engine).cloned().collect()
+}
+
+/// A worker that died while a desktop was open left it running.
+pub(super) async fn settle(slots: Vec<Arc<Slot>>, listed: &[String]) {
+    for slot in slots {
+        if !listed.contains(&slot.record.name) {
+            shelf().remove(&slot);
+            continue;
+        }
+        let Ok(kept) = slot.kept.try_lock() else { continue };
+        let suspended = kept.as_ref().is_some_and(|kept| kept.suspended);
+        if suspended && slot.runtime.power(&slot.record.name).await == Power::Running {
+            let _ = slot.runtime.suspend(&slot.record.name).await;
+        }
+    }
 }
 
 fn finished() -> &'static Mutex<std::collections::HashSet<String>> {
@@ -43,23 +129,18 @@ pub(super) fn reopen(workstream: &str) {
 }
 
 fn slot(workstream: &str) -> Option<Arc<Slot>> {
-    slots().lock().unwrap_or_else(|p| p.into_inner()).get(workstream).cloned()
+    shelf().slots.get(workstream).cloned()
 }
 
 pub(super) fn names() -> Vec<String> {
-    slots().lock().unwrap_or_else(|p| p.into_inner()).values().map(|slot| slot.name.clone()).collect()
+    shelf().slots.values().map(|slot| slot.record.name.clone()).collect()
 }
 
-async fn discard(workstream: &str, slot: &Arc<Slot>) -> Option<String> {
-    {
-        let mut slots = slots().lock().unwrap_or_else(|p| p.into_inner());
-        if slots.get(workstream).is_some_and(|current| Arc::ptr_eq(current, slot)) {
-            slots.remove(workstream);
-        }
-    }
+async fn discard(slot: &Arc<Slot>) -> Option<String> {
+    shelf().remove(slot);
     let kept = slot.kept.lock().await.take()?;
     destroy(kept.desktop).await;
-    Some(slot.name.clone())
+    Some(slot.record.name.clone())
 }
 
 pub(super) async fn keep(workstream: Option<&str>, desktop: Desktop) -> String {
@@ -74,22 +155,25 @@ pub(super) async fn keep(workstream: Option<&str>, desktop: Desktop) -> String {
         destroy(desktop).await;
         return format!("deleted the virtual desktop {name}: it could not be kept ({})", autopilot_worker_kit::error_text(&err));
     }
-    let slot = Arc::new(Slot {
+    let record = Record {
+        workstream: workstream.to_owned(),
         name: name.clone(),
-        since: Instant::now(),
-        starting: AtomicBool::new(false),
-        kept: tokio::sync::Mutex::new(Some(Kept { desktop, suspended: true, last_seen: Instant::now() })),
-    });
+        kind: desktop.kind.as_str().to_owned(),
+        image: desktop.image.clone(),
+        password: desktop.vnc.password.clone(),
+        kept_at_ms: SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_millis() as u64).unwrap_or_default(),
+    };
     let (previous, evicted) = {
-        let mut slots = slots().lock().unwrap_or_else(|p| p.into_inner());
-        let previous = slots.insert(workstream.to_owned(), slot);
+        let mut shelf = shelf();
+        let previous = shelf.slots.insert(workstream.to_owned(), Slot::suspended(record, runtime, desktop));
         let mut evicted = Vec::new();
-        while slots.len() > MAX_KEPT_DESKTOPS {
-            let oldest = slots.iter().filter(|(id, _)| id.as_str() != workstream).min_by_key(|(_, slot)| slot.since).map(|(id, slot)| (id.clone(), slot.clone()));
-            let Some((id, oldest)) = oldest else { break };
-            slots.remove(&id);
+        while shelf.slots.len() > MAX_KEPT_DESKTOPS {
+            let oldest = shelf.slots.values().filter(|slot| slot.record.workstream != workstream).min_by_key(|slot| slot.record.kept_at_ms).cloned();
+            let Some(oldest) = oldest else { break };
+            shelf.slots.remove(&oldest.record.workstream);
             evicted.push(oldest);
         }
+        shelf.save();
         (previous, evicted)
     };
     for old in previous.into_iter().chain(evicted) {
@@ -115,7 +199,7 @@ pub(super) async fn delete(workstreams: &[String]) -> Vec<String> {
     let mut removed = Vec::new();
     for workstream in workstreams {
         if let Some(slot) = slot(workstream) {
-            removed.extend(discard(workstream, &slot).await);
+            removed.extend(discard(&slot).await);
         }
     }
     removed
@@ -145,7 +229,7 @@ pub(super) async fn handle(request: &DesktopExec) -> Result<Done> {
                 Some(_) => state_done("running", "The desktop is open."),
             })
         }
-        "resume" => resume(workstream, &slot).await,
+        "resume" => resume(&slot).await,
         "suspend" => {
             let mut kept = slot.kept.lock().await;
             if let Some(kept) = kept.as_mut() {
@@ -153,7 +237,7 @@ pub(super) async fn handle(request: &DesktopExec) -> Result<Done> {
             }
             Ok(state_done("suspended", "Suspended the desktop."))
         }
-        "release" => Ok(match discard(workstream, &slot).await {
+        "release" => Ok(match discard(&slot).await {
             Some(name) => done(format!("Deleted the desktop {name}.")),
             None => done("No desktop was kept for this workstream."),
         }),
@@ -177,7 +261,8 @@ async fn suspend_in_place(kept: &mut Kept) -> Result<()> {
     Ok(())
 }
 
-async fn resume(workstream: &str, slot: &Arc<Slot>) -> Result<Done> {
+async fn resume(slot: &Arc<Slot>) -> Result<Done> {
+    slot.runtime.answering().await.map_err(|reason| anyhow!("the kept desktop cannot open yet: {reason}"))?;
     if slot.starting.swap(true, Ordering::SeqCst) {
         return Ok(state_done("starting", "The desktop is already starting."));
     }
@@ -189,7 +274,7 @@ async fn resume(workstream: &str, slot: &Arc<Slot>) -> Result<Done> {
             Ok(done)
         }
         Err(err) => {
-            discard(workstream, slot).await;
+            discard(slot).await;
             Err(anyhow!("the kept desktop could not be opened and was deleted: {}", autopilot_worker_kit::error_text(&err)))
         }
     }
@@ -204,11 +289,11 @@ async fn resume_desktop(slot: &Arc<Slot>) -> Result<Done> {
     }
     let Guest::Linux { runtime, .. } = &kept.desktop.guest else { bail!("only a Linux desktop can be resumed") };
     let (runtime, name, password) = (runtime.clone(), kept.desktop.name.clone(), kept.desktop.vnc.password.clone());
-    runtime.resume(&name).await?;
-    // A restarted micro VM may have a new address.
+    let restarted = runtime.resume(&name).await?;
+    // A restarted desktop may have a new address.
     let (vnc, gateway) = runtime.endpoint(&name, &password).await?;
     runtime.wait_ready(&name, &vnc, LINUX_BOOT_TIMEOUT).await?;
-    if runtime.restarts_on_resume() {
+    if restarted {
         let reopen = format!("[ ! -f \"{file}\" ] || sh \"{file}\"", file = linux::REOPEN_FILE);
         let _ = runtime.exec(&name, &reopen, Duration::from_secs(30)).await;
     }
@@ -337,6 +422,111 @@ mod tests {
         assert!(is_finished("ws_done_test"));
         reopen("ws_done_test");
         assert!(!is_finished("ws_done_test"));
+    }
+
+    #[cfg(unix)]
+    struct FakeDocker {
+        dir: tempfile::TempDir,
+        runtime: Runtime,
+    }
+
+    #[cfg(unix)]
+    impl FakeDocker {
+        fn new() -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let bin = dir.path().join("docker");
+            let script = r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+[ -f down ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+state() { [ -f "$1" ] || { echo "No such container: $1" >&2; exit 1; }; echo "$2" > "$1"; }
+case "$1" in
+  ps) ls | grep '^autopilot-desktop-'; exit 0 ;;
+  pause) state "$2" paused ;;
+  inspect)
+    case "$(cat "$2" 2>/dev/null)" in
+      paused) echo '[{"State":{"Running":true,"Paused":true}}]' ;;
+      running) echo '[{"State":{"Running":true,"Paused":false}}]' ;;
+      *) exit 1 ;;
+    esac ;;
+  rm) rm -f "$3" ;;
+esac
+"#;
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // macOS checks a new executable the first time it runs, which can outlast a command's time limit.
+            assert!(std::process::Command::new(&bin).arg("ps").status().unwrap().success());
+            FakeDocker { runtime: Runtime::at(Engine::Docker, bin), dir }
+        }
+
+        fn run(&self, name: &str) -> Desktop {
+            self.set(name, "running");
+            Desktop {
+                name: name.to_owned(),
+                kind: DesktopKind::Container,
+                image: "img".into(),
+                vnc: rfb::Endpoint { host: "127.0.0.1".into(), port: 1, password: "secret12".into() },
+                started: Instant::now(),
+                shots: 0,
+                guest: Guest::Linux { runtime: self.runtime.clone(), host: String::new() },
+            }
+        }
+
+        fn set(&self, name: &str, state: &str) {
+            std::fs::write(self.dir.path().join(name), format!("{state}\n")).unwrap();
+        }
+
+        fn state(&self, name: &str) -> Option<String> {
+            std::fs::read_to_string(self.dir.path().join(name)).ok().map(|state| state.trim().to_owned())
+        }
+
+        fn start_worker(&self) {
+            *shelf() = Shelf::default();
+            restore(self.dir.path().join(STATE_FILE), |engine| (engine == Engine::Docker).then(|| self.runtime.clone()));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_restarted_worker_keeps_the_kept_desktops_and_deletes_the_rest() {
+        use super::super::sweep_linux;
+        let docker = FakeDocker::new();
+        docker.start_worker();
+        for run in ["a", "b"] {
+            let note = keep(Some(&format!("ws_restart_{run}")), docker.run(&format!("autopilot-desktop-run_{run}"))).await;
+            assert!(note.starts_with("suspended"), "{note}");
+        }
+        docker.run("autopilot-desktop-run_crashed");
+
+        docker.start_worker();
+        assert_eq!(sweep_linux(&docker.runtime).await, ["autopilot-desktop-run_crashed"], "only the desktop nothing keeps is deleted");
+        assert_eq!(docker.state("autopilot-desktop-run_a").as_deref(), Some("paused"));
+        let state = handle(&request("state", "ws_restart_a")).await.unwrap();
+        assert_eq!(state.output, r#"{"state":"suspended"}"#, "the workstream still has its desktop");
+        assert_eq!(slot("ws_restart_a").unwrap().kept.lock().await.as_ref().unwrap().desktop.vnc.password, "secret12");
+
+        docker.set("autopilot-desktop-run_a", "running");
+        docker.start_worker();
+        assert!(sweep_linux(&docker.runtime).await.is_empty());
+        assert_eq!(docker.state("autopilot-desktop-run_a").as_deref(), Some("paused"), "one left open by a killed worker is suspended");
+
+        docker.set("down", "");
+        docker.start_worker();
+        assert!(sweep_linux(&docker.runtime).await.is_empty());
+        let refused = handle(&request("resume", "ws_restart_a")).await.err().expect("Docker is down").to_string();
+        assert!(refused.contains("cannot open yet"), "{refused}");
+        assert!(slot("ws_restart_a").is_some(), "a desktop outlives an engine that does not answer");
+        std::fs::remove_file(docker.dir.path().join("down")).unwrap();
+
+        std::fs::remove_file(docker.dir.path().join("autopilot-desktop-run_b")).unwrap();
+        assert!(sweep_linux(&docker.runtime).await.is_empty());
+        assert!(slot("ws_restart_b").is_none(), "one deleted outside the worker is forgotten");
+
+        assert_eq!(release(&["ws_restart_a".to_owned()]).await, ["autopilot-desktop-run_a"]);
+        assert_eq!(docker.state("autopilot-desktop-run_a"), None);
+        docker.start_worker();
+        assert!(names().is_empty(), "a released desktop is not kept again");
+        *shelf() = Shelf::default();
     }
 
     #[test]

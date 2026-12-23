@@ -118,10 +118,18 @@
   },
   {
     "answer": null,
-    "step": "from this machine it shares the data directory and releases only service assignments",
+    "step": "from this machine it shares the data directory and releases service assignments and desktops",
     "worker": [
       {
         "type": "services.release",
+        "workstreamIds": [
+          "ws_merged",
+          "ws_old",
+          "ws_older"
+        ]
+      },
+      {
+        "type": "desktops.release",
         "workstreamIds": [
           "ws_merged",
           "ws_old",
