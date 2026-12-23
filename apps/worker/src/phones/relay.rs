@@ -587,6 +587,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plain_adb_reaches_the_held_phone_while_an_emulator_of_someone_else_runs() {
+        let (_adb, relay) = open().await;
+        relay.show("MINE");
+        for plain in ["host:tport:any", "host:transport-any", "host:get-state"] {
+            assert_eq!(say(&relay, plain).await.1, Ok(()), "{plain}");
+        }
+        say(&relay, "host:emulator:5555").await.1.unwrap();
+        assert_eq!(say(&relay, "host:tport:any").await.1, Err("more than one device/emulator".into()), "its own emulator counts, as with any adb");
+    }
+
+    #[tokio::test]
     async fn a_run_that_stops_adb_does_not_stop_it_for_others() {
         let (adb, relay) = open().await;
         assert_eq!(say(&relay, "host:kill").await.1, Ok(()));
