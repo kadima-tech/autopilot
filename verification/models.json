@@ -91,7 +91,7 @@
     },
     {
       "id": "attached-devices",
-      "title": "Phones on USB",
+      "title": "Phones, emulators and simulators",
       "kind": "tla+",
       "covers": [
         "apps/server/src/domain/device_holds.rs",
@@ -100,6 +100,7 @@
         "apps/server/src/domain/lease_fence.rs",
         "apps/worker/src/phones/mod.rs",
         "apps/worker/src/phones/holds.rs",
+        "apps/worker/src/phones/made.rs",
         "apps/worker/src/phones/relay.rs",
         "apps/worker/src/phones/verbs.rs",
         "crates/contracts/src/phones.rs"

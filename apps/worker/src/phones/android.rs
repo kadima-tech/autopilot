@@ -18,7 +18,7 @@ use super::{Connected, Phones};
 const LOOK_FOR_ADB: Duration = Duration::from_secs(300);
 const RESTART: Duration = Duration::from_secs(2);
 const LOOK_AGAIN: Duration = Duration::from_secs(15);
-const SHELL_LIMIT: Duration = Duration::from_secs(10);
+pub(super) const SHELL_LIMIT: Duration = Duration::from_secs(10);
 const MAX_LIST: usize = 0xffff;
 
 const INSTALL_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -32,7 +32,7 @@ pub(super) fn program() -> Option<PathBuf> {
 }
 
 /// Runs adb for one phone, on its own server and not through a run's relay.
-async fn adb(phone: &str, args: &[&str], limit: Duration) -> Result<String, String> {
+pub(super) async fn adb(phone: &str, args: &[&str], limit: Duration) -> Result<String, String> {
     let program = program().ok_or("adb is not installed here")?;
     let args: Vec<&str> = ["-s", phone].into_iter().chain(args.iter().copied()).collect();
     let out = command::output(&program.display().to_string(), &args, CommandOptions { timeout: Some(limit), ..Default::default() }).await;
@@ -117,6 +117,48 @@ pub(super) async fn capture(phone: &str, seconds: Option<i64>, to: &Path) -> Res
     };
     let _ = adb(phone, &["shell", &format!("rm -f {there}")], SHELL_LIMIT).await;
     taken.map(drop)
+}
+
+pub(super) async fn tap(phone: &str, x: i64, y: i64) -> Result<(), String> {
+    adb(phone, &["shell", &format!("input tap {x} {y}")], SHELL_LIMIT).await.map(drop)
+}
+
+/// The shell lines that type this text into the field that has the focus.
+fn typing(text: &str) -> Result<Vec<String>, String> {
+    if let Some(letter) = text.chars().find(|letter| !matches!(letter, ' '..='~' | '\n')) {
+        return Err(format!("Android's own tool cannot type {letter:?}, only plain letters, digits and signs"));
+    }
+    let mut steps = Vec::new();
+    for (at, line) in text.split('\n').enumerate() {
+        if at > 0 {
+            steps.push("input keyevent KEYCODE_ENTER".to_owned());
+        }
+        // `input text` types a space for `%s`, so a written `%s` goes in two parts.
+        for (part, words) in line.split("%s").enumerate() {
+            let words = if part > 0 { format!("s{words}") } else { words.to_owned() };
+            let words = if part < line.matches("%s").count() { words + "%" } else { words };
+            if !words.is_empty() {
+                steps.push(format!("input text {}", quoted(&words.replace(' ', "%s"))));
+            }
+        }
+    }
+    Ok(steps)
+}
+
+pub(super) async fn write(phone: &str, text: &str) -> Result<(), String> {
+    adb(phone, &["shell", &typing(text)?.join(" && ")], LOOK_AGAIN * 2).await.map(drop)
+}
+
+/// What is on the screen, as `uiautomator` writes it.
+pub(super) async fn screen(phone: &str) -> Result<String, String> {
+    let there = format!("/data/local/tmp/ap-{}.xml", std::process::id());
+    let said = adb(phone, &["shell", &format!("uiautomator dump {there} >/dev/null && cat {there}; rm -f {there}")], LOOK_AGAIN * 2).await?;
+    if said.contains("<hierarchy") { Ok(said) } else { Err("the screen could not be read; it may still be moving, so try again".into()) }
+}
+
+/// Text as one word for the shell on the phone.
+pub(super) fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// The first line of the output is the moment to continue from.
@@ -244,6 +286,7 @@ impl Adb {
                 attention: attention.map(str::to_owned),
                 facts,
                 access: None,
+                address: None,
             };
             let report = if let Some(attention) = waiting_for(&phone.state).filter(|_| phone.usb) {
                 report(&phone.serial, None, Some(attention), Vec::new())
@@ -336,6 +379,13 @@ mod tests {
         SERIAL2                unauthorized usb:1-2 transport_id:7\n\
         SERIAL3                offline usb:1-3 transport_id:8\n\
         SERIAL4                no permissions (missing udev rules? user is in the plugdev group); see [http://developer.android.com] usb:1-4 transport_id:9\n";
+
+    #[test]
+    fn typed_text_arrives_as_it_was_given() {
+        assert_eq!(typing("it's 5%\nok").unwrap(), ["input text 'it'\\''s%s5%'", "input keyevent KEYCODE_ENTER", "input text 'ok'"]);
+        assert_eq!(typing("a%sb").unwrap(), ["input text 'a%'", "input text 'sb'"]);
+        assert!(typing("caf\u{e9}").unwrap_err().contains('\u{e9}'));
+    }
 
     fn adb(dir: &Path, trust: &str) -> Adb {
         let program = dir.join("adb");

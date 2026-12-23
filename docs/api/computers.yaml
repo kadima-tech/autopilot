@@ -355,6 +355,42 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { ok: false, error: Unknown phone }
 
+  /api/attached-devices/{id}/reset:
+    post:
+      summary: Delete an emulator or simulator Autopilot made
+      description: |
+        Its computer deletes it, with everything in it. A run that needs one
+        later gets a fresh one. It stays in the list as `removing` until its
+        computer says that it is gone.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The emulator's or simulator's id, from `attached` in the list of devices.
+          schema: { type: string }
+          example: phone_2b8e4d7c10
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersWorkDevicesChanged"
+        "400":
+          description: It is a real phone, which Autopilot never erases.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Autopilot resets only emulators and simulators it made, never a real phone" }
+        "404":
+          description: Nothing has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown phone }
+        "409":
+          description: A run has it, or it is still being made.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "It is being made, or a run is using it. Reset it when that is done." }
+
   /api/forges/repository-owners:
     get:
       summary: List where repositories can be created

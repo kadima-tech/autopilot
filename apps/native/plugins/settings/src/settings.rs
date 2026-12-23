@@ -22,7 +22,7 @@ use autopilot_shared::harness_credentials::{
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, phone_line, phone_needs_you, typed_fact, DECLARE_FACT_HINT, PHONE_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
+    can_reset, computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, phone_line, phone_needs_you, typed_fact, DECLARE_FACT_HINT, PHONE_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -2254,7 +2254,7 @@ impl SettingsScreen {
     fn phone_row(&self, phone: &AttachedDeviceView, now: i64, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let tone = match (phone.state, phone.allowed) {
-            (PhoneState::Absent, _) | (_, PhonePermission::No) => DotTone::Idle,
+            (PhoneState::Absent | PhoneState::Making | PhoneState::Removing, _) | (_, PhonePermission::No) => DotTone::Idle,
             (PhoneState::Ready, PhonePermission::Yes) => DotTone::Live,
             _ => DotTone::Warning,
         };
@@ -2263,7 +2263,16 @@ impl SettingsScreen {
             Button::new(SharedString::from(format!("phone-{key}-{}", phone.id)), label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.permit_phone(id.clone(), allowed, cx)))
         };
+        let reset = || {
+            let id = phone.id.clone();
+            Button::new(SharedString::from(format!("phone-reset-{}", phone.id)), "Reset").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let id = id.clone();
+                this.change_facts(move |client| client.reset_phone(&id), cx)
+            }))
+        };
         let buttons = match phone.allowed {
+            _ if can_reset(phone) => vec![reset()],
+            _ if !phone.physical => Vec::new(),
             PhonePermission::Ask => vec![answer("yes", "Let agents use it", PhonePermission::Yes).primary(), answer("no", "Not this phone", PhonePermission::No)],
             PhonePermission::Yes => vec![answer("no", "Stop agents using it", PhonePermission::No)],
             PhonePermission::No => vec![answer("yes", "Let agents use it", PhonePermission::Yes)],

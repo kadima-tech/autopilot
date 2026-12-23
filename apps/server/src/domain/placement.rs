@@ -4,7 +4,7 @@ use autopilot_contracts::devices::{DeviceFactView, DeviceView};
 use autopilot_contracts::needs::{
     listed, shortfalls, Condition, ConsideredDevice, DeviceVerdict, Need, NeedOrigin, NeedStrength, Offer, PlacementView, PreferredDevice,
 };
-use autopilot_contracts::phones::{AttachedDeviceView, PhonePermission, PhonePlatform, PhoneState};
+use autopilot_contracts::phones::{AttachedDeviceView, DeviceTemplate, PhonePermission, PhonePlatform, PhoneState};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row as _};
@@ -31,11 +31,13 @@ pub struct Computer {
     pub facts: Vec<DeviceFactView>,
     /// The phones last connected to it, usable or not.
     pub phones: Vec<AttachedDeviceView>,
+    /// The emulators and simulators that can be made on it.
+    pub makes: Vec<DeviceTemplate>,
 }
 
 impl Computer {
     pub fn offer(&self) -> Offer<'_> {
-        Offer { device_id: &self.runtime_id, name: &self.name, facts: &self.facts, phones: &self.phones }
+        Offer { device_id: &self.runtime_id, name: &self.name, facts: &self.facts, phones: &self.phones, makes: &self.makes }
     }
 
     pub fn has_room(&self) -> bool {
@@ -185,9 +187,12 @@ impl Fleet {
         if lacks.is_empty() || !self.uses_a_far_phone(job) {
             return lacks;
         }
-        let others = self.computers.iter().filter(|other| other.runtime_id != computer.runtime_id).flat_map(|other| &other.phones);
-        let phones: Vec<AttachedDeviceView> = computer.phones.iter().chain(others.filter(|phone| phone.platform == PhonePlatform::Android)).cloned().collect();
-        shortfalls(needs(), Offer { phones: &phones, ..computer.offer() })
+        let others = || self.computers.iter().filter(|other| other.runtime_id != computer.runtime_id);
+        let far = others().flat_map(|other| &other.phones).filter(|phone| phone.platform == PhonePlatform::Android);
+        let phones: Vec<AttachedDeviceView> = computer.phones.iter().chain(far).cloned().collect();
+        let far = others().flat_map(|other| &other.makes).filter(|template| template.platform == PhonePlatform::Android);
+        let makes: Vec<DeviceTemplate> = computer.makes.iter().chain(far).cloned().collect();
+        shortfalls(needs(), Offer { phones: &phones, makes: &makes, ..computer.offer() })
     }
 
     /// Whether the job must use an Android phone from another computer, because none with a fitting phone has the rest.
@@ -482,6 +487,7 @@ mod tests {
             capabilities: Value::Null,
             facts: facts(pairs),
             phones: Vec::new(),
+            makes: Vec::new(),
         }
     }
 
@@ -496,6 +502,7 @@ mod tests {
             host: None,
             facts: facts(pairs),
             attached: Vec::new(),
+            makes: Vec::new(),
         }
     }
 

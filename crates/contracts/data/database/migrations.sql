@@ -1808,3 +1808,10 @@ alter table runs add column if not exists needs jsonb not null default '[]'::jso
 -- which folders it changed, so later work there can be placed by it.
 alter table project_tasks add column if not exists needs jsonb;
 alter table runs add column if not exists touched jsonb
+
+-- migration
+-- A computer says which emulators and simulators it can make, and keeps a few.
+alter table hosts add column if not exists makes jsonb not null default '[]'::jsonb;
+alter table attached_devices add column if not exists template jsonb;
+alter table attached_devices add column if not exists address text;
+alter table attached_devices add column if not exists used_at timestamptz not null default now()

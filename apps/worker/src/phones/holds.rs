@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -70,6 +70,8 @@ pub(super) struct Holds {
     relays: Mutex<HashMap<String, Arc<Relay>>>,
     /// The last orders from the control plane, until they are followed.
     orders: Mutex<Option<Vec<PhoneOrder>>>,
+    /// The holds that are to be open by the last orders.
+    wanted: Mutex<HashSet<String>>,
     /// Orders are followed one at a time.
     turn: tokio::sync::Mutex<()>,
 }
@@ -142,6 +144,18 @@ impl Holds {
         })
     }
 
+    /// Whether a run has this phone, or it is still to be cleaned after one.
+    pub fn has(&self, hardware_id: &str) -> bool {
+        lock(&self.accesses).values().any(|access| access.hardware_id == hardware_id && access.state != AccessState::Cleaned)
+    }
+
+    /// Notes that the run uses its phone through a tool that does not pass here.
+    pub fn uses(&self, hardware_id: &str) {
+        for access in lock(&self.accesses).values_mut().filter(|access| access.hardware_id == hardware_id) {
+            access.used = Instant::now();
+        }
+    }
+
     /// Cuts every tool off from a phone that is gone. Its run reaches it again once the control plane says it may.
     pub fn hide(&self, address: &str) {
         for relay in lock(&self.relays).values() {
@@ -151,7 +165,7 @@ impl Holds {
 }
 
 impl Phones {
-    /// Opens a run's own adb address. It shows the phones the run holds, and emulators.
+    /// Opens a run's own adb address. It shows the phones the run holds, and the emulators it starts itself.
     pub async fn join_run(self: &Arc<Self>, lease_id: &str) -> Option<RunPhones> {
         let relay = Relay::open(super::relay::server_address(), android::program()?, Arc::new(Keeper(self.clone()))).await.ok()?;
         let env = relay.env();
@@ -183,8 +197,9 @@ impl Phones {
     /// Cuts off what the control plane no longer wants open, and keeps the orders for `follow_orders`.
     pub fn take_orders(&self, orders: Vec<PhoneOrder>) {
         let stale: Vec<String> = {
-            let wanted = |id: &str| orders.iter().any(|order| order.open && order.hold_id == id);
-            lock(&self.holds.accesses).iter().filter(|(id, access)| access.state == AccessState::Open && !wanted(id)).map(|(id, _)| id.clone()).collect()
+            let mut wanted = lock(&self.holds.wanted);
+            *wanted = orders.iter().filter(|order| order.open).map(|order| order.hold_id.clone()).collect();
+            lock(&self.holds.accesses).iter().filter(|(id, access)| access.state == AccessState::Open && !wanted.contains(*id)).map(|(id, _)| id.clone()).collect()
         };
         *lock(&self.holds.orders) = Some(orders);
         for hold_id in &stale {
@@ -199,7 +214,7 @@ impl Phones {
         let over: Vec<(String, bool)> = lock(&self.holds.accesses)
             .iter()
             .filter(|(id, _)| !orders.iter().any(|order| &order.hold_id == *id))
-            .map(|(id, access)| (id.clone(), access.state == AccessState::Cleaned || self.address(access.platform, &access.hardware_id).is_some()))
+            .map(|(id, access)| (id.clone(), access.state == AccessState::Cleaned || self.made.has(&access.hardware_id) || self.address(access.platform, &access.hardware_id).is_some()))
             .collect();
         for (hold_id, done) in over {
             lock(&self.holds.accesses).remove(&hold_id);
@@ -209,6 +224,14 @@ impl Phones {
             }
         }
         for order in orders {
+            if self.made.has(&order.hardware_id) {
+                if !order.open {
+                    self.enter_closed(&order).await;
+                }
+                let phones = self.clone();
+                tokio::spawn(async move { phones.follow_made(&order).await });
+                continue;
+            }
             let Some(address) = self.address(order.platform, &order.hardware_id) else { continue };
             if order.open {
                 self.open(&order, &address).await;
@@ -217,6 +240,24 @@ impl Phones {
                 let phones = self.clone();
                 tokio::spawn(async move { phones.clean(&order, &address).await });
             }
+        }
+    }
+
+    /// An emulator or simulator is turned on first. That takes a while, and its hold can end meanwhile.
+    async fn follow_made(&self, order: &PhoneOrder) {
+        if !order.open {
+            return self.clean(order, &order.hardware_id).await;
+        }
+        // A run may turn its own simulator off for a moment.
+        let left_off = order.platform == PhonePlatform::Ios && lock(&self.holds.accesses).contains_key(&order.hold_id);
+        if left_off {
+            return;
+        }
+        if let Ok(address) = self.start(&order.hardware_id).await {
+            if order.platform == PhonePlatform::Ios {
+                self.made.runners.warm(&address).await;
+            }
+            self.open(order, &address).await;
         }
     }
 
@@ -232,7 +273,9 @@ impl Phones {
             if order.platform == PhonePlatform::Android {
                 ledger.forwards = android::forwards(address).await;
             }
-            self.enter(order, ledger, AccessState::Open);
+            if !self.enter_open(order, ledger) {
+                return;
+            }
             self.holds.write(&order.hold_id);
         }
         if let Some(access) = lock(&self.holds.accesses).get_mut(&order.hold_id) {
@@ -242,6 +285,16 @@ impl Phones {
         if !known {
             self.changed.notify_one();
         }
+    }
+
+    /// False when newer orders no longer want it open.
+    fn enter_open(&self, order: &PhoneOrder, ledger: Ledger) -> bool {
+        let wanted = lock(&self.holds.wanted);
+        let still = wanted.contains(&order.hold_id);
+        if still {
+            self.enter(order, ledger, AccessState::Open);
+        }
+        still
     }
 
     fn enter(&self, order: &PhoneOrder, ledger: Ledger, state: AccessState) {
@@ -300,6 +353,10 @@ impl Phones {
             }
         }
         let cleaned = match order.platform {
+            _ if self.made.has(&order.hardware_id) => {
+                tokio::time::sleep(CUT_OFF).await;
+                self.clean_made(&order.hardware_id).await
+            }
             PhonePlatform::Android => android::clean(address, &ledger).await,
             PhonePlatform::Ios => match Devicectl::here().await {
                 Ok(devicectl) => devicectl.clean(address, &ledger).await,
@@ -323,6 +380,20 @@ impl Phones {
         });
     }
 
+    /// Turns on the emulator or simulator of an open hold, if a run turned it off.
+    pub(super) async fn wake(&self, hold_id: &str) {
+        let held = lock(&self.holds.accesses).get(hold_id).filter(|access| access.state == AccessState::Open).map(|access| (access.hardware_id.clone(), access.lease_id.clone()));
+        if let Some((hardware_id, lease_id)) = held.filter(|(hardware_id, _)| self.made.has(hardware_id)) {
+            if self.start(&hardware_id).await.is_ok() {
+                self.show(&lease_id, &hardware_id);
+            }
+        }
+    }
+
+    pub(super) fn held_name(&self, hold_id: &str) -> Option<String> {
+        lock(&self.holds.accesses).get(hold_id).map(|access| access.hardware_id.clone())
+    }
+
     /// The phone of an open hold and what ends its use, or `None` when the hold is over.
     pub(super) fn opened(&self, hold_id: &str) -> Option<(PhonePlatform, String, CancellationToken)> {
         let (platform, hardware_id, ended) =
@@ -339,10 +410,11 @@ impl Phones {
                 access.busy += 1;
             }
             access.rebooting |= service.starts_with("reboot:");
-            if may_install(service) {
+            let compares = may_install(service) && !self.made.has(&access.hardware_id);
+            if compares {
                 access.installing += 1;
             }
-            may_install(service) && access.installing == 1
+            compares && access.installing == 1
         };
         if first {
             let before = android::apps(address).await;
@@ -362,7 +434,7 @@ impl Phones {
                 access.busy = access.busy.saturating_sub(1);
                 access.used = Instant::now();
             }
-            if !may_install(service) {
+            if !may_install(service) || self.made.has(&access.hardware_id) {
                 return;
             }
             access.installing = access.installing.saturating_sub(1);
@@ -467,7 +539,7 @@ mod tests {
     async fn a_run_reaches_its_phone_again_when_the_cable_is_back() {
         let dir = tempfile::tempdir().unwrap();
         let phones = Arc::new(Phones::new(dir.path().into()));
-        let report = PhoneReport { hardware_id: "SERIAL1".into(), platform: PhonePlatform::Android, physical: true, name: None, attention: None, facts: Vec::new(), access: None };
+        let report = PhoneReport { hardware_id: "SERIAL1".into(), platform: PhonePlatform::Android, physical: true, name: None, attention: None, facts: Vec::new(), access: None, address: None };
         let there = || vec![Connected { address: "SERIAL1".into(), report: report.clone() }];
         let told = |orders: Vec<PhoneOrder>| {
             phones.take_orders(orders);

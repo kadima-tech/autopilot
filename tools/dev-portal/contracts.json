@@ -1401,7 +1401,7 @@
       {
         "name": "attach_device",
         "title": "Attach a phone",
-        "description": "Give the run a connected phone that the user lets agents use, for as long as it needs it. One run has a phone at a time: answers `waiting` with who has it while the run is in line (call it again to keep its place), and `attached` with the phone's serial number and how to reach it. When the run gives the phone up or ends, the apps it installed are removed.",
+        "description": "Give the run a phone for as long as it needs it: an Android emulator or iOS simulator that Autopilot keeps, or a connected phone that the user lets agents use. One run has a phone at a time: answers `waiting` with who has it, or that it is being made, while the run is in line (call it again to keep its place), and `attached` with the phone's serial number and how to reach it. When the run gives the phone up or ends, what it installed is removed; an emulator or simulator also gets its files and settings back.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1411,7 +1411,7 @@
             },
             "needs": {
               "type": "string",
-              "description": "The phones it needs, separated by commas, such as android-device, ios>=18 or android-device,form=tablet. A run that needs several asks for all of them at once. By default, the phone the work was said to need."
+              "description": "The phones it needs, separated by commas, such as android-device, ios>=18 or android-device,form=tablet. Add physical for a real phone. A run that needs several asks for all of them at once. By default, the phone the work was said to need."
             }
           },
           "additionalProperties": false
@@ -1461,7 +1461,7 @@
       {
         "name": "use_device",
         "title": "Use an attached phone",
-        "description": "One step on a phone the run holds, carried out by the computer it is connected to: install an app, launch it, take a screenshot, record the screen or read the logs. `ap device` calls this and moves the files: an app the phone's computer cannot see is uploaded first, and a screenshot or recording is fetched from the `url` in the answer.",
+        "description": "One step on a phone, emulator or simulator the run holds, carried out by the computer it is on: install an app, launch it, list what is on the screen, tap, type, take a screenshot, record the screen, read the logs, or erase an emulator or simulator. A real iPhone or iPad takes no tap, type or ui. `ap device` calls this and moves the files: an app the phone's computer cannot see is uploaded first, and a screenshot or recording is fetched from the `url` in the answer.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1476,7 +1476,11 @@
                 "launch",
                 "screenshot",
                 "record",
-                "logs"
+                "logs",
+                "tap",
+                "type",
+                "ui",
+                "erase"
               ],
               "description": "The step."
             },
@@ -1503,6 +1507,18 @@
             "since": {
               "type": "string",
               "description": "`logs`: only what came after this moment, as an earlier answer gave it."
+            },
+            "x": {
+              "type": "integer",
+              "description": "`tap`: how far from the left, in pixels of a screenshot."
+            },
+            "y": {
+              "type": "integer",
+              "description": "`tap`: how far from the top, in pixels of a screenshot."
+            },
+            "text": {
+              "type": "string",
+              "description": "`type`: the text for the field that has the focus."
             }
           },
           "required": [
@@ -10006,6 +10022,31 @@
       ],
       "description": "Register this native app as a trusted client device (idempotent by key)."
     },
+    "DeviceTemplate": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "$ref": "#/components/schemas/PhonePlatform"
+        },
+        "name": {
+          "type": "string",
+          "description": "What it will be called, such as `iPhone 17`."
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DeviceFact"
+          },
+          "description": "What it will have: `os.version`, `model`, `form`, `abi`, `link`."
+        }
+      },
+      "required": [
+        "platform",
+        "name",
+        "facts"
+      ],
+      "description": "An emulator or simulator a computer can make."
+    },
     "DeviceVerdict": {
       "type": "string",
       "enum": [
@@ -10069,6 +10110,13 @@
             "$ref": "#/components/schemas/AttachedDeviceView"
           },
           "description": "The phones and tablets last connected to it, ready or not."
+        },
+        "makes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DeviceTemplate"
+          },
+          "description": "The emulators and simulators Autopilot can make on it."
         }
       },
       "required": [
@@ -16540,6 +16588,23 @@
       ],
       "description": "A checkout of a repository on one computer; the control plane records the path and never opens it."
     },
+    "MadeDevice": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name its own tools know it by, which is also its `hardwareId`: `ap-1f2e3d4c5b`."
+        },
+        "template": {
+          "$ref": "#/components/schemas/DeviceTemplate"
+        }
+      },
+      "required": [
+        "name",
+        "template"
+      ],
+      "description": "An emulator or simulator the server wants to exist on a computer."
+    },
     "McpCallOutcome": {
       "type": "string",
       "enum": [
@@ -18716,6 +18781,38 @@
             }
           ],
           "description": "`logs`: only what was written after this moment, as an earlier answer gave it."
+        },
+        "x": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`tap`: where, in pixels of a screenshot."
+        },
+        "y": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`type`: the text for the field that has the focus."
         }
       },
       "required": [
@@ -18726,7 +18823,10 @@
         "target",
         "app",
         "seconds",
-        "since"
+        "since",
+        "x",
+        "y",
+        "text"
       ],
       "description": "One `ap device` command for a phone a run holds, carried out by the worker the phone is connected to."
     },
@@ -18804,7 +18904,11 @@
         "launch",
         "screenshot",
         "record",
-        "logs"
+        "logs",
+        "tap",
+        "type",
+        "ui",
+        "erase"
       ]
     },
     "PhoneOrder": {
@@ -18913,6 +19017,17 @@
             }
           ],
           "description": "The access a run has, or had, to this phone through this worker; null when there is none."
+        },
+        "address": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The serial number or UDID that `adb` and `simctl` know a running emulator or simulator by."
         }
       },
       "required": [
@@ -18922,7 +19037,8 @@
         "name",
         "attention",
         "facts",
-        "access"
+        "access",
+        "address"
       ],
       "description": "One phone a worker sees on its computer."
     },
@@ -18931,7 +19047,9 @@
       "enum": [
         "ready",
         "attention",
-        "absent"
+        "absent",
+        "making",
+        "removing"
       ]
     },
     "PhonesHolds": {
@@ -18942,10 +19060,25 @@
           "items": {
             "$ref": "#/components/schemas/PhoneOrder"
           }
+        },
+        "made": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/MadeDevice"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The emulators and simulators to keep on this computer. The worker makes one that is missing and deletes one that it made and that is not listed. Null from a server that makes none."
         }
       },
       "required": [
-        "holds"
+        "holds",
+        "made"
       ],
       "description": "What the server wants for the holds on the phones of one computer. The worker closes any access that is not listed."
     },
@@ -18957,6 +19090,13 @@
           "items": {
             "$ref": "#/components/schemas/PhoneReport"
           }
+        },
+        "makes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DeviceTemplate"
+          },
+          "description": "The emulators and simulators this computer can make, the best of each kind first."
         }
       },
       "required": [

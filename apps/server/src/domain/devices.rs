@@ -99,7 +99,7 @@ fn host_view(row: &PgRow) -> sqlx::Result<Option<DeviceHostView>> {
 
 pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
     let rows = sqlx::query(
-        "select rt.id, rt.name, rt.kind, rt.status, rt.last_seen, rt.approval_state, h.id as host_id, h.name as host_name, h.drivers as host_drivers
+        "select rt.id, rt.name, rt.kind, rt.status, rt.last_seen, rt.approval_state, h.id as host_id, h.name as host_name, h.drivers as host_drivers, h.makes
            from runtimes rt left join hosts h on h.id = rt.host_id
           where rt.removed_at is null order by rt.created_at asc, rt.id asc",
     )
@@ -126,6 +126,7 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
                 host: host_view(row)?,
                 facts: facts.remove(id).unwrap_or_default(),
                 attached: attached.remove(id).unwrap_or_default(),
+                makes: row.try_get::<Option<Value>, _>("makes")?.and_then(|makes| serde_json::from_value(crate::db::stored_json(&makes)).ok()).unwrap_or_default(),
             })
         })
         .collect()

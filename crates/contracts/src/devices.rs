@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::computers::process_platform;
 use crate::harness::{DetectedHarness, HarnessStatus};
-use crate::phones::AttachedDeviceView;
+use crate::phones::{AttachedDeviceView, DeviceTemplate};
 use crate::project_services::DockerCheck;
 use crate::redaction::{is_secret_field, redact_secrets};
 use crate::runtime_identity::RuntimeApprovalState;
@@ -87,6 +87,9 @@ pub struct DeviceView {
     /// The phones and tablets last connected to it, ready or not.
     #[contract(default)]
     pub attached: Vec<AttachedDeviceView>,
+    /// The emulators and simulators Autopilot can make on it.
+    #[contract(default)]
+    pub makes: Vec<DeviceTemplate>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

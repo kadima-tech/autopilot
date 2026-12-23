@@ -35,7 +35,32 @@ pub enum PhoneState {
     Attention,
     /// It is not connected, or its computer is offline.
     Absent,
+    /// An emulator or simulator that its computer is making.
+    Making,
+    /// An emulator or simulator that its computer is deleting.
+    Removing,
 }
+
+/// An emulator or simulator a computer can make.
+#[view(derive(Eq))]
+pub struct DeviceTemplate {
+    pub platform: PhonePlatform,
+    /// What it will be called, such as `iPhone 17`.
+    pub name: String,
+    /// What it will have: `os.version`, `model`, `form`, `abi`, `link`.
+    pub facts: Vec<DeviceFact>,
+}
+
+/// An emulator or simulator the server wants to exist on a computer.
+#[view(derive(Eq))]
+pub struct MadeDevice {
+    /// The name its own tools know it by, which is also its `hardwareId`: `ap-1f2e3d4c5b`.
+    pub name: String,
+    pub template: DeviceTemplate,
+}
+
+/// How many emulators and simulators Autopilot keeps on one computer.
+pub const MAX_MADE: usize = 3;
 
 /// One phone a worker sees on its computer.
 #[view(derive(Eq))]
@@ -53,6 +78,9 @@ pub struct PhoneReport {
     /// The access a run has, or had, to this phone through this worker; null when there is none.
     #[contract(default)]
     pub access: Option<PhoneAccess>,
+    /// The serial number or UDID that `adb` and `simctl` know a running emulator or simulator by.
+    #[contract(default)]
+    pub address: Option<String>,
 }
 
 /// How far a worker is with the access of one hold on a phone.
@@ -89,6 +117,10 @@ pub struct PhoneAccess {
 #[view(derive(Eq))]
 pub struct PhonesHolds {
     pub holds: Vec<PhoneOrder>,
+    /// The emulators and simulators to keep on this computer. The worker makes one that is missing and deletes one that it
+    /// made and that is not listed. Null from a server that makes none.
+    #[contract(default)]
+    pub made: Option<Vec<MadeDevice>>,
 }
 
 #[view(derive(Eq))]
@@ -120,6 +152,14 @@ pub struct PhoneExec {
     pub seconds: Option<i64>,
     /// `logs`: only what was written after this moment, as an earlier answer gave it.
     pub since: Option<String>,
+    /// `tap`: where, in pixels of a screenshot.
+    #[contract(default)]
+    pub x: Option<i64>,
+    #[contract(default)]
+    pub y: Option<i64>,
+    /// `type`: the text for the field that has the focus.
+    #[contract(default)]
+    pub text: Option<String>,
 }
 
 /// The exit code of a `phone.exec` whose app is not on the worker's computer under the path the run gave, as in a sandbox.
@@ -142,12 +182,21 @@ pub enum PhoneOp {
     Screenshot,
     Record,
     Logs,
+    Tap,
+    Type,
+    /// Lists what is on the screen, with the place to tap each element.
+    Ui,
+    /// Makes an emulator or simulator as new; a real phone is never erased.
+    Erase,
 }
 
 /// Every phone connected to a worker's computer; one that is not listed is not connected.
 #[view(derive(Eq))]
 pub struct PhonesReport {
     pub phones: Vec<PhoneReport>,
+    /// The emulators and simulators this computer can make, the best of each kind first.
+    #[contract(default)]
+    pub makes: Vec<DeviceTemplate>,
 }
 
 /// A phone or tablet connected to a device. No harness runs on it; an agent drives it from the device it is connected to.
@@ -187,6 +236,15 @@ impl AttachedDeviceView {
         }
     }
 
+    /// What it is, for a sentence: `phone`, `emulator` or `simulator`.
+    pub fn kind(&self) -> &'static str {
+        match (self.physical, self.platform) {
+            (true, _) => "phone",
+            (false, PhonePlatform::Android) => "emulator",
+            (false, PhonePlatform::Ios) => "simulator",
+        }
+    }
+
     pub fn fact(&self, key: &str) -> Option<&str> {
         self.facts.iter().find(|fact| fact.key == key).map(|fact| fact.value.as_str())
     }
@@ -196,6 +254,8 @@ impl AttachedDeviceView {
         match (self.state, self.allowed) {
             (_, PhonePermission::No) => Some("you do not let agents use it".into()),
             (PhoneState::Absent, _) => Some("it is not connected".into()),
+            (PhoneState::Making, _) => Some("it is still being made".into()),
+            (PhoneState::Removing, _) => Some("it is being deleted".into()),
             (_, PhonePermission::Ask) => Some("allow agents to use it first, in Settings under Computers".into()),
             (PhoneState::Attention, _) => Some(format!("it needs you. {}", self.attention.as_deref().unwrap_or_default()).trim_end().to_owned()),
             (PhoneState::Ready, PhonePermission::Yes) => None,
@@ -218,13 +278,45 @@ pub fn accepted(report: PhonesReport) -> Vec<PhoneReport> {
         }
         let name: Option<String> = phone.name.map(|name| name.chars().filter(|letter| !letter.is_control()).take(MAX_NAME).collect());
         phone.name = name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
-        phone.facts = phone.facts.iter().filter(|given| given.key != PHYSICAL).filter_map(|given| fact(&given.key, &given.value)).collect();
+        phone.facts = real_facts(&phone.facts);
         if phone.physical {
             phone.facts.push(DeviceFact { key: PHYSICAL.into(), value: PRESENT.into() });
         }
         phones.push(phone);
     }
     phones
+}
+
+const MAX_TEMPLATES: usize = 24;
+
+/// The facts of a report that a need can ask about.
+fn real_facts(facts: &[DeviceFact]) -> Vec<DeviceFact> {
+    facts.iter().filter(|given| given.key != PHYSICAL).filter_map(|given| fact(&given.key, &given.value)).collect()
+}
+
+/// The templates of a report that can be kept.
+pub fn accepted_templates(makes: Vec<DeviceTemplate>) -> Vec<DeviceTemplate> {
+    let named = makes.into_iter().filter(|template| !template.name.trim().is_empty() && template.name.len() <= MAX_NAME);
+    named.map(|template| DeviceTemplate { facts: real_facts(&template.facts), ..template }).take(MAX_TEMPLATES).collect()
+}
+
+impl DeviceTemplate {
+    /// The device as it will be once it is made.
+    pub fn made(&self) -> AttachedDeviceView {
+        let view = |fact: &DeviceFact| DeviceFactView { key: fact.key.clone(), value: fact.value.clone(), source: FactSource::Template, checked_at: String::new() };
+        AttachedDeviceView {
+            id: String::new(),
+            name: self.name.clone(),
+            platform: self.platform,
+            physical: false,
+            allowed: PhonePermission::Yes,
+            state: PhoneState::Ready,
+            attention: None,
+            seen_at: String::new(),
+            facts: self.facts.iter().map(view).collect(),
+            holder: None,
+        }
+    }
 }
 
 /// The fact that tells a real phone from an emulator or simulator.
@@ -253,7 +345,7 @@ mod tests {
     use super::*;
 
     fn phone(hardware_id: &str) -> PhoneReport {
-        PhoneReport { hardware_id: hardware_id.into(), platform: PhonePlatform::Android, physical: true, name: Some(" Pixel 9a\n".into()), attention: None, facts: Vec::new(), access: None }
+        PhoneReport { hardware_id: hardware_id.into(), platform: PhonePlatform::Android, physical: true, name: Some(" Pixel 9a\n".into()), attention: None, facts: Vec::new(), access: None, address: None }
     }
 
     #[test]
@@ -261,7 +353,7 @@ mod tests {
         let given = |key: &str, value: &str| DeviceFact { key: key.into(), value: value.into() };
         let first = PhoneReport { facts: vec![given("model", "Pixel 9a"), given("Not A Key", "x"), given("abi", " "), given("physical", "maybe")], ..phone("A1") };
         let unnamed = PhoneReport { name: Some("\n".into()), physical: false, ..phone("B2") };
-        let kept = accepted(PhonesReport { phones: vec![first, phone("A1"), phone(" "), phone(&"x".repeat(129)), unnamed] });
+        let kept = accepted(PhonesReport { phones: vec![first, phone("A1"), phone(" "), phone(&"x".repeat(129)), unnamed], makes: Vec::new() });
         assert_eq!(kept.iter().map(|phone| (phone.hardware_id.as_str(), phone.name.as_deref())).collect::<Vec<_>>(), [("A1", Some("Pixel 9a")), ("B2", None)]);
         assert_eq!(kept[0].facts, [given("model", "Pixel 9a"), given("physical", "true")]);
         assert_eq!(kept[1].facts, []);

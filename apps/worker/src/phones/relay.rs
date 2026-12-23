@@ -16,20 +16,20 @@ const START_LIMIT: Duration = Duration::from_secs(15);
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
 /// Lists in a binary form this relay does not filter; without it adb asks for the text form.
 const UNFILTERED: &str = "devicetracker_proto_format";
-const NOT_ATTACHED: &str = "this phone is not attached to this run; attach it first: ap device attach --needs android-device";
-const NONE_ATTACHED: &str = "no phone is attached to this run; attach one first: ap device attach --needs android-device";
+const NOT_ATTACHED: &str = "this phone or emulator is not attached to this run; attach one first: ap device attach --needs android-device";
+const NONE_ATTACHED: &str = "no phone or emulator is attached to this run; attach one first: ap device attach --needs android-device";
 
 /// What the relay asks about the devices adb knows and tells about their use.
 #[async_trait::async_trait]
 pub trait Watching: Send + Sync {
-    /// Whether this is an emulator, which every run may use.
+    /// Whether this is an emulator, for tools that ask for one or for a real phone.
     fn emulated(&self, serial: &str) -> bool;
     /// A tool is about to start this service on a phone the run holds. Nothing reaches the phone before it returns.
     async fn starts(&self, serial: &str, service: &str);
     async fn ended(&self, serial: &str, service: &str);
 }
 
-/// One run's own adb server address: it shows emulators and the phones the run holds, and nothing else.
+/// One run's own adb server address: it shows what the run holds and the emulators it started itself, and nothing else.
 pub struct Relay {
     pub port: u16,
     view: Arc<View>,
@@ -40,6 +40,8 @@ struct View {
     server: SocketAddr,
     adb: PathBuf,
     held: Mutex<HashMap<String, CancellationToken>>,
+    /// The emulators that announced themselves here because the run started them, and whether adb has listed each since.
+    own: Mutex<HashMap<String, bool>>,
     changed: watch::Sender<()>,
     watching: Arc<dyn Watching>,
 }
@@ -64,6 +66,8 @@ enum Request {
     /// What follows on this connection goes to one device.
     Transport { pick: Pick, numbered: bool },
     Device { pick: Pick, ask: String },
+    /// A started emulator announces itself with the number its adb daemon listens on.
+    Emulator { port: u16 },
     Unsupported,
     Through,
 }
@@ -111,6 +115,9 @@ fn read(request: &str) -> Request {
         _ => {}
     }
     let transport = |pick: Pick, numbered: bool| Request::Transport { pick, numbered };
+    if let Some(port) = ask.strip_prefix("emulator:").and_then(|port| port.parse().ok()) {
+        return Request::Emulator { port };
+    }
     if let Some(serial) = ask.strip_prefix("tport:serial:") {
         return transport(Pick::Serial(serial.into()), true);
     }
@@ -172,9 +179,19 @@ async fn okay(from: &mut TcpStream) -> std::io::Result<Result<(), String>> {
 }
 
 impl View {
-    /// Whether the run may use this device, held phone or emulator.
+    /// Whether the run may use this device.
     fn shows(&self, serial: &str) -> bool {
-        self.held.lock().unwrap_or_else(|p| p.into_inner()).contains_key(serial) || self.watching.emulated(serial)
+        self.held.lock().unwrap_or_else(|p| p.into_inner()).contains_key(serial) || self.own.lock().unwrap_or_else(|p| p.into_inner()).contains_key(serial)
+    }
+
+    /// Forgets an own emulator that stopped: the next one with its port may be somebody else's.
+    fn listed(&self, lines: &[Line]) {
+        self.own.lock().unwrap_or_else(|p| p.into_inner()).retain(|serial, seen| {
+            let there = lines.iter().any(|line| line.serial == *serial);
+            let keep = there || !*seen;
+            *seen |= there;
+            keep
+        });
     }
 
     fn hold(&self, serial: &str) -> Option<CancellationToken> {
@@ -205,8 +222,16 @@ impl View {
     }
 
     async fn list(&self) -> std::io::Result<Vec<Line>> {
-        let list = self.ask("host:devices-l").await?.unwrap_or_default();
-        Ok(lines(&list).into_iter().filter(|line| self.shows(&line.serial)).collect())
+        let list = lines(&self.ask("host:devices-l").await?.unwrap_or_default());
+        self.listed(&list);
+        Ok(list.into_iter().filter(|line| self.shows(&line.serial)).collect())
+    }
+
+    /// Whether no device has this serial, so an emulator that is still starting may get it.
+    async fn unknown(&self, pick: &Pick) -> std::io::Result<bool> {
+        let Pick::Serial(serial) = pick else { return Ok(false) };
+        let list = self.ask("host:devices").await?.unwrap_or_default();
+        Ok(lines(&list).iter().all(|line| line.serial != *serial))
     }
 
     /// The one device a request is for, or why there is none.
@@ -249,6 +274,13 @@ async fn serve(view: Arc<View>, mut client: TcpStream) -> std::io::Result<()> {
     match read(&request) {
         Request::Kill => client.write_all(b"OKAY").await,
         Request::Unsupported => refuse(&mut client, "not available through a run's own adb address").await,
+        Request::Emulator { port } => {
+            view.own.lock().unwrap_or_else(|p| p.into_inner()).insert(format!("emulator-{}", port.saturating_sub(1)), false);
+            let server = view.connect(&request).await?;
+            let _ = view.changed.send(());
+            join(client, server, None).await;
+            Ok(())
+        }
         Request::Through => {
             let server = view.connect(&request).await?;
             join(client, server, None).await;
@@ -269,8 +301,15 @@ async fn serve(view: Arc<View>, mut client: TcpStream) -> std::io::Result<()> {
     }
 }
 
+/// The part of adb's list of devices that is for this run.
 fn shown(view: &View, list: &str) -> String {
-    lines(list).into_iter().filter(|line| view.shows(&line.serial)).map(|line| line.text + "\n").collect()
+    let lines = lines(list);
+    view.listed(&lines);
+    of_run(view, lines)
+}
+
+fn of_run(view: &View, lines: Vec<Line>) -> String {
+    lines.into_iter().filter(|line| view.shows(&line.serial)).map(|line| line.text + "\n").collect()
 }
 
 async fn track(view: &View, mut client: TcpStream, request: &str) -> std::io::Result<()> {
@@ -345,7 +384,7 @@ async fn transport(view: &View, mut client: TcpStream, pick: &Pick, numbered: bo
 async fn device(view: &View, mut client: TcpStream, pick: Pick, ask: &str) -> std::io::Result<()> {
     if ask == "list-forward" {
         let all = view.ask("host:list-forward").await?.unwrap_or_default();
-        return client.write_all(&[b"OKAY".as_slice(), &framed(&shown(view, &all))].concat()).await;
+        return client.write_all(&[b"OKAY".as_slice(), &framed(&of_run(view, lines(&all)))].concat()).await;
     }
     if ask == "killforward-all" {
         for line in lines(&view.ask("host:list-forward").await?.unwrap_or_default()).into_iter().filter(|line| view.shows(&line.serial)) {
@@ -355,8 +394,8 @@ async fn device(view: &View, mut client: TcpStream, pick: Pick, ask: &str) -> st
         return client.write_all(b"OKAYOKAY").await;
     }
     let mut found = view.find(&pick).await?;
-    if ask.starts_with("wait-for-") && !matches!(pick, Pick::Serial(_)) {
-        while found.as_ref().is_err_and(|why| why == NONE_ATTACHED) {
+    if ask.starts_with("wait-for-") {
+        while found.as_ref().is_err_and(|why| why == NONE_ATTACHED) || found.is_err() && view.unknown(&pick).await? {
             let mut byte = [0; 1];
             if !matches!(tokio::time::timeout(LOOK_AGAIN, client.peek(&mut byte)).await, Err(_) | Ok(Ok(1..))) {
                 return Ok(());
@@ -383,7 +422,7 @@ pub fn server_address() -> SocketAddr {
 impl Relay {
     pub async fn open(server: SocketAddr, adb: PathBuf, watching: Arc<dyn Watching>) -> std::io::Result<Relay> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let view = Arc::new(View { server, adb, held: Mutex::default(), changed: watch::channel(()).0, watching });
+        let view = Arc::new(View { server, adb, held: Mutex::default(), own: Mutex::default(), changed: watch::channel(()).0, watching });
         let relay = Relay { port: listener.local_addr()?.port(), view: view.clone(), stop: CancellationToken::new() };
         let stop = relay.stop.clone();
         tokio::spawn(async move {
@@ -523,8 +562,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_run_sees_the_phones_it_holds_and_emulators_and_nothing_else() {
+    async fn a_run_sees_the_phones_it_holds_and_its_own_emulators_and_nothing_else() {
         let (adb, relay) = open().await;
+        assert_eq!(text(&relay, "host:devices-l").await, "");
+        assert_eq!(say(&relay, "host:transport:emulator-5554").await.1, Err(NOT_ATTACHED.into()));
+        say(&relay, "host:emulator:5555").await.1.unwrap();
         assert_eq!(text(&relay, "host:devices-l").await, "emulator-5554    device transport_id:3\n");
         assert_eq!(say(&relay, "host:transport:MINE").await.1, Err(NOT_ATTACHED.into()));
         assert_eq!(say(&relay, "host:tport:usb").await.1, Err(NONE_ATTACHED.into()));
@@ -578,6 +620,17 @@ mod tests {
         assert!(read_framed(&mut client).await.unwrap().contains("MINE"));
         relay.hide("MINE");
         assert!(!read_framed(&mut client).await.unwrap().contains("MINE"));
+    }
+
+    #[tokio::test]
+    async fn an_emulator_with_the_port_of_one_the_run_stopped_is_not_the_runs() {
+        let (_adb, relay) = open().await;
+        say(&relay, "host:emulator:5555").await.1.unwrap();
+        relay.view.listed(&[]);
+        assert!(relay.view.shows("emulator-5554"), "adb has not listed it yet");
+        relay.view.listed(&lines(LIST));
+        relay.view.listed(&[]);
+        assert!(!relay.view.shows("emulator-5554"));
     }
 
     #[test]

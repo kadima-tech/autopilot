@@ -4,7 +4,10 @@ use std::time::Duration;
 
 use anyhow::Result;
 use autopilot_contracts::needs::{choose_phones, listed, parse_needs, Condition};
-use autopilot_contracts::phones::{AccessState, AttachedDeviceView, PhoneAccess, PhoneExec, PhoneFile, PhoneOp, PhoneOrder, PhonePlatform, PhoneReport, PhonesHolds, PHONE_FILE_MISSING};
+use autopilot_contracts::phones::{
+    AccessState, AttachedDeviceView, DeviceTemplate, MadeDevice, PhoneAccess, PhoneExec, PhoneFile, PhoneOp, PhoneOrder, PhonePlatform, PhoneReport, PhoneState, PhonesHolds, MAX_MADE,
+    PHONE_FILE_MISSING,
+};
 use autopilot_contracts::stream::StreamHintKind;
 use futures_util::FutureExt as _;
 use serde_json::{json, Value};
@@ -51,17 +54,43 @@ struct Waiter {
     needs: Vec<Condition>,
 }
 
-/// A known phone, the computer it is on, and whether nobody has it.
+/// A known phone, emulator or simulator, the computer it is on, and whether nobody has it.
 struct Known {
     parent_id: String,
     phone: AttachedDeviceView,
     free: bool,
+    /// When a run last gave it back, in seconds.
+    used_at: f64,
+}
+
+impl Known {
+    fn made(&self) -> bool {
+        !self.phone.physical
+    }
+
+    fn removing(&self) -> bool {
+        self.made() && self.phone.state == PhoneState::Removing
+    }
+
+    /// Whether it may be deleted to make room for another.
+    fn spare(&self) -> bool {
+        self.made() && self.free && matches!(self.phone.state, PhoneState::Ready | PhoneState::Attention)
+    }
+}
+
+/// What a connected computer can make.
+struct Maker {
+    runtime_id: String,
+    makes: Vec<DeviceTemplate>,
 }
 
 #[derive(Debug, PartialEq)]
 enum Turn {
     /// It can have these phones now, by position.
     Takes(Vec<usize>),
+    /// Its emulators or simulators are being made. `make` is still to be ordered, each on this computer, once those that give
+    /// way are deleted.
+    Makes { make: Vec<(String, DeviceTemplate)>, giving_way: Vec<usize> },
     /// Its phones are there, but one or more of these are taken.
     Waits(Vec<usize>),
     /// A phone it wants is not there, so it keeps nobody waiting.
@@ -73,30 +102,105 @@ fn within_reach(platform: PhonePlatform, parent_id: &str, runtime_id: &str) -> b
     platform == PhonePlatform::Android || parent_id == runtime_id
 }
 
+/// Something a run could get: a device by position, or a new one from a template.
+#[derive(Clone)]
+enum Choice<'a> {
+    Known(usize),
+    New(&'a str, &'a DeviceTemplate),
+}
+
 /// Who may take which phones, oldest run first. A run gets everything it wants at once or nothing, and a phone an older run
-/// waits for is not given to a younger one.
-fn line(waiters: &[Waiter], known: &[Known]) -> Vec<Turn> {
+/// waits for is not given to a younger one. An emulator or simulator that is there comes before making one, and both come
+/// before a real phone, which is left for a run that asks for `physical`. When a computer is full, the spare one unused longest
+/// gives way; it is taken from then on, or a younger run could keep it from the older one for ever.
+fn line(waiters: &[Waiter], known: &[Known], makers: &[Maker]) -> Vec<Turn> {
+    let mut leaving: HashSet<usize> = (0..known.len()).filter(|ix| known[*ix].removing()).collect();
     let mut taken: HashSet<usize> = (0..known.len()).filter(|ix| !known[*ix].free).collect();
+    let mut ordered: HashMap<String, usize> = HashMap::new();
     let turn = |waiter: &Waiter| {
         let needs: Vec<&Condition> = waiter.needs.iter().collect();
-        let usable = |ix: &usize| {
+        let far = |parent_id: &str| parent_id != waiter.runtime_id;
+        let coming = |ix: usize| known[ix].made() && known[ix].phone.state == PhoneState::Making;
+        let there = (0..known.len()).filter(|ix| {
             let Known { parent_id, phone, .. } = &known[*ix];
-            phone.problem().is_none() && within_reach(phone.platform, parent_id, &waiter.runtime_id)
+            (phone.problem().is_none() || coming(*ix)) && within_reach(phone.platform, parent_id, &waiter.runtime_id)
+        });
+        let there: Vec<usize> = there.collect();
+
+        let failed = |maker: &Maker, template: &DeviceTemplate| {
+            known.iter().any(|one| one.made() && one.free && one.parent_id == maker.runtime_id && one.phone.state == PhoneState::Attention && one.phone.name == template.name)
         };
-        let mut there: Vec<usize> = (0..known.len()).filter(usable).collect();
-        there.sort_by_key(|ix| known[*ix].parent_id != waiter.runtime_id);
-        let choose = |among: Vec<usize>| {
-            let phones: Vec<&AttachedDeviceView> = among.iter().map(|ix| &known[*ix].phone).collect();
-            choose_phones(&needs, &phones).map(|chosen| chosen.into_iter().map(|at| among[at]).collect::<Vec<usize>>())
+        let new = makers.iter().filter(|maker| makers.iter().all(|own| own.runtime_id != waiter.runtime_id || !far(&maker.runtime_id) || own.makes.is_empty()));
+        let new = new.flat_map(|maker| maker.makes.iter().filter(move |template| !failed(maker, template)).map(move |template| (maker.runtime_id.as_str(), template)));
+        let new: Vec<(&str, &DeviceTemplate)> = new.filter(|(on, template)| within_reach(template.platform, on, &waiter.runtime_id)).collect();
+
+        let choose = |held: bool, making: bool| {
+            let mut among: Vec<(bool, u8, Choice<'_>)> = Vec::new();
+            for ix in there.iter().copied().filter(|ix| held || !taken.contains(ix)) {
+                let rank = if known[ix].phone.physical { 3 } else { u8::from(coming(ix)) };
+                among.push((far(&known[ix].parent_id), rank, Choice::Known(ix)));
+            }
+            if making {
+                among.extend(new.iter().flat_map(|(on, template)| std::iter::repeat_n((far(on), 2, Choice::New(on, template)), needs.len())));
+            }
+            among.sort_by_key(|(far, rank, _)| (*far, *rank));
+            let view = |(_, _, choice): &(bool, u8, Choice<'_>)| match choice {
+                Choice::Known(ix) => known[*ix].phone.clone(),
+                Choice::New(_, template) => template.made(),
+            };
+            let views: Vec<AttachedDeviceView> = among.iter().map(view).collect();
+            choose_phones(&needs, &views.iter().collect::<Vec<_>>()).map(|chosen| chosen.into_iter().map(|at| among[at].2.clone()).collect::<Vec<Choice<'_>>>())
         };
-        if let Some(chosen) = choose(there.iter().copied().filter(|ix| !taken.contains(ix)).collect()) {
-            taken.extend(&chosen);
-            return Turn::Takes(chosen);
+        let split = |chosen: Vec<Choice<'_>>| {
+            let (mut have, mut make) = (Vec::new(), Vec::new());
+            for choice in chosen {
+                match choice {
+                    Choice::Known(ix) => have.push(ix),
+                    Choice::New(on, template) => make.push((on.to_owned(), template.clone())),
+                }
+            }
+            (have, make)
+        };
+        let kept = |on: &str| {
+            let on = on.to_owned();
+            (0..known.len()).filter(|ix| known[*ix].made() && known[*ix].parent_id == on && !leaving.contains(ix)).collect::<Vec<usize>>()
+        };
+        let on_order = |on: &str, make: &[(String, DeviceTemplate)]| ordered.get(on).copied().unwrap_or(0) + make.iter().filter(|(computer, _)| computer == on).count();
+        let spare = |ix: &usize, have: &[usize]| known[*ix].spare() && !taken.contains(ix) && !have.contains(ix);
+        let room = |have: &[usize], make: &[(String, DeviceTemplate)]| make.iter().all(|(on, _)| kept(on).iter().filter(|ix| !spare(ix, have)).count() + on_order(on, make) <= MAX_MADE);
+        let oldest_out = |have: &[usize], make: &[(String, DeviceTemplate)]| {
+            let computers: BTreeSet<&str> = make.iter().map(|(on, _)| on.as_str()).collect();
+            let each = computers.into_iter().flat_map(|on| {
+                let all = kept(on);
+                let mut spare: Vec<usize> = all.iter().copied().filter(|ix| spare(ix, have)).collect();
+                spare.sort_by(|a, b| known[*a].used_at.total_cmp(&known[*b].used_at));
+                spare.truncate((all.len() + on_order(on, make)).saturating_sub(MAX_MADE));
+                spare
+            });
+            each.collect::<Vec<usize>>()
+        };
+        let possible = choose(false, true).map(split).filter(|(have, make)| room(have, make)).or_else(|| choose(false, false).map(split));
+        if let Some((have, make)) = possible {
+            let waits = !make.is_empty() || have.iter().any(|ix| coming(*ix));
+            let giving_way = oldest_out(&have, &make);
+            leaving.extend(&giving_way);
+            taken.extend(have.iter().chain(&giving_way));
+            for (on, _) in &make {
+                *ordered.entry(on.clone()).or_default() += 1;
+            }
+            return if waits { Turn::Makes { make, giving_way } } else { Turn::Takes(have) };
         }
-        if choose(there.clone()).is_none() {
-            return Turn::Away;
+        let Some((_, room_for)) = choose(true, true).map(split) else { return Turn::Away };
+        for (on, _) in room_for {
+            *ordered.entry(on).or_default() += 1;
         }
-        let wanted: Vec<usize> = there.into_iter().filter(|ix| needs.iter().any(|need| need.describes(&known[*ix].phone))).collect();
+        let fits = |ix: &usize| needs.iter().any(|need| need.describes(&known[*ix].phone));
+        let mut wanted: Vec<usize> = there.iter().copied().filter(fits).collect();
+        for (on, _) in new.iter().filter(|(_, template)| needs.iter().any(|need| need.describes(&template.made()))) {
+            let full = (0..known.len()).filter(|ix| known[*ix].made() && known[*ix].parent_id == **on && !known[*ix].free && !wanted.contains(ix));
+            let full: Vec<usize> = full.collect();
+            wanted.extend(full);
+        }
         taken.extend(&wanted);
         Turn::Waits(wanted)
     };
@@ -151,6 +255,7 @@ async fn settle(tx: &mut PgConnection) -> sqlx::Result<Vec<Lost>> {
         "with ending as (
            select h.id, d.name,
                   case when d.allowed <> 'yes' then 'you no longer let agents use it'
+                       when d.template is not null and d.state = 'attention' and h.opened_at is null then lower(left(d.attention, 1)) || rtrim(substr(d.attention, 2), '.')
                        when h.absent_since < now() - case when h.rebooting then interval '{REBOOT_GRACE}' else interval '{GRACE}' end then 'it has been away for too long'
                        when h.absent_since is null and d.platform = 'ios' and d.parent_id <> l.runtime_id then 'it is connected to another computer now' end as why
              from device_holds h join attached_devices d on d.id = h.device_id join leases l on l.id = h.lease_id where h.state = 'held')
@@ -172,9 +277,10 @@ async fn tell(db: &PgPool, lost: Vec<Lost>) -> Result<()> {
 
 async fn known(tx: &mut PgConnection) -> sqlx::Result<Vec<Known>> {
     let taken: HashSet<String> = sqlx::query_scalar("select device_id from device_holds").fetch_all(&mut *tx).await?.into_iter().collect();
+    let used: HashMap<String, f64> = sqlx::query_as("select id, extract(epoch from used_at)::float8 from attached_devices").fetch_all(&mut *tx).await?.into_iter().collect();
     let phones = by_parent(tx).await?;
     let mut known: Vec<Known> =
-        phones.into_iter().flat_map(|(parent_id, phones)| phones.into_iter().map(move |phone| (parent_id.clone(), phone))).map(|(parent_id, phone)| Known { free: !taken.contains(&phone.id), parent_id, phone }).collect();
+        phones.into_iter().flat_map(|(parent_id, phones)| phones.into_iter().map(move |phone| (parent_id.clone(), phone))).map(|(parent_id, phone)| Known { free: !taken.contains(&phone.id), used_at: used.get(&phone.id).copied().unwrap_or_default(), parent_id, phone }).collect();
     known.sort_by(|a, b| a.phone.id.cmp(&b.phone.id));
     Ok(known)
 }
@@ -205,11 +311,59 @@ async fn leave_line(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<()> {
     sqlx::query("delete from device_waits where run_id = $1").bind(run_id).execute(tx).await.map(drop)
 }
 
-/// The turn of one run, with every phone as it is now.
+async fn makers(tx: &mut PgConnection) -> sqlx::Result<Vec<Maker>> {
+    let rows: Vec<(String, Value)> =
+        sqlx::query_as("select rt.id, h.makes from runtimes rt join hosts h on h.id = rt.host_id where rt.status = 'online' and rt.removed_at is null and h.makes <> '[]'::jsonb order by rt.id")
+            .fetch_all(tx)
+            .await?;
+    Ok(rows.into_iter().map(|(runtime_id, makes)| Maker { runtime_id, makes: serde_json::from_value(stored_json(&makes)).unwrap_or_default() }).collect())
+}
+
+/// The turn of every run in line, with every phone as it is now. Orders what is still to be made, and what gives way for it.
+async fn turns(tx: &mut PgConnection) -> sqlx::Result<(Vec<(String, Turn)>, Vec<Known>)> {
+    let (known, waiters, makers) = (known(&mut *tx).await?, waiters(&mut *tx).await?, makers(&mut *tx).await?);
+    let turns = line(&waiters, &known, &makers);
+    let mut changed = false;
+    for turn in &turns {
+        let Turn::Makes { make, giving_way } = turn else { continue };
+        for ix in giving_way {
+            changed = true;
+            sqlx::query("update attached_devices set state = 'removing', attention = null where id = $1").bind(&known[*ix].phone.id).execute(&mut *tx).await?;
+        }
+        for (on, template) in make {
+            let there: i64 = sqlx::query_scalar("select count(*) from attached_devices where parent_id = $1 and template is not null").bind(on).fetch_one(&mut *tx).await?;
+            if there < MAX_MADE as i64 {
+                changed = true;
+                order(tx, on, template).await?;
+            }
+        }
+    }
+    if changed {
+        crate::stream::publish_hint(tx, StreamHintKind::Runtime).await?;
+    }
+    Ok((waiters.into_iter().map(|waiter| waiter.run_id).zip(turns).collect(), known))
+}
+
+/// Writes an emulator or simulator down before its computer is told to make it, so one that is finished late is still known.
+async fn order(tx: &mut PgConnection, runtime_id: &str, template: &DeviceTemplate) -> sqlx::Result<()> {
+    let id = new_id("phone");
+    sqlx::query(
+        "insert into attached_devices (id, parent_id, platform, physical, hardware_id, name, allowed, state, template) values ($1, $2, $3, false, $4, $5, 'yes', 'making', $6)",
+    )
+    .bind(&id)
+    .bind(runtime_id)
+    .bind(template.platform.as_str())
+    .bind(new_id("ap").replace('_', "-"))
+    .bind(&template.name)
+    .bind(sqlx::types::Json(template))
+    .execute(&mut *tx)
+    .await?;
+    crate::domain::devices::record_facts(tx, &id, &template.facts).await.map(drop)
+}
+
 async fn turn_of(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<(Turn, Vec<Known>)> {
-    let (known, waiters) = (known(&mut *tx).await?, waiters(tx).await?);
-    let turn = line(&waiters, &known).into_iter().zip(&waiters).find(|(_, waiter)| waiter.run_id == run_id).map_or(Turn::Away, |(turn, _)| turn);
-    Ok((turn, known))
+    let (turns, known) = turns(tx).await?;
+    Ok((turns.into_iter().find(|(id, _)| id == run_id).map_or(Turn::Away, |(_, turn)| turn), known))
 }
 
 async fn take(tx: &mut PgConnection, known: &[Known], chosen: &[usize], run_id: &str, lease_id: &str, switch_id: Option<&str>) -> sqlx::Result<()> {
@@ -255,26 +409,35 @@ async fn caller(db: &PgPool, token: &str) -> sqlx::Result<Option<Caller>> {
     Ok(row.map(|(lease_id, run_id, runtime_id, needs)| Caller { lease_id, run_id, runtime_id, needs }))
 }
 
+const MAKING: &str = "An emulator or simulator is being made for it, which takes a few minutes the first time.";
 const NO_LEASE: &str = "This run no longer holds its computer.";
 
 struct Held {
     id: String,
+    /// What `adb` and `simctl` call a running emulator or simulator.
+    address: Option<String>,
     device_id: String,
     parent_id: String,
     hardware_id: String,
     opened: bool,
 }
 
+impl Held {
+    fn serial(&self) -> &str {
+        self.address.as_deref().unwrap_or(&self.hardware_id)
+    }
+}
+
 async fn held(tx: &mut PgConnection, lease_id: &str) -> sqlx::Result<Vec<Held>> {
     let rows = sqlx::query(
-        "select h.id, h.device_id, d.parent_id, d.hardware_id, h.opened_at is not null as opened
+        "select h.id, h.device_id, d.parent_id, d.hardware_id, d.address, h.opened_at is not null as opened
            from device_holds h join attached_devices d on d.id = h.device_id where h.lease_id = $1 and h.state = 'held' order by h.created_at, h.id",
     )
     .bind(lease_id)
     .fetch_all(tx)
     .await?;
     rows.iter()
-        .map(|row| Ok(Held { id: row.try_get("id")?, device_id: row.try_get("device_id")?, parent_id: row.try_get("parent_id")?, hardware_id: row.try_get("hardware_id")?, opened: row.try_get("opened")? }))
+        .map(|row| Ok(Held { id: row.try_get("id")?, address: row.try_get("address")?, device_id: row.try_get("device_id")?, parent_id: row.try_get("parent_id")?, hardware_id: row.try_get("hardware_id")?, opened: row.try_get("opened")? }))
         .collect()
 }
 
@@ -309,7 +472,7 @@ pub async fn attach(p: &Planning<'_>, token: &str, needs: Option<&str>) -> Resul
         let mut tx = alone(db).await?;
         let lost = settle(&mut tx).await?;
         let mine = held(&mut tx, &caller.lease_id).await?;
-        let mut waiting = "The phone is being prepared.".to_owned();
+        let mut waiting = "It is starting.".to_owned();
         if mine.is_empty() {
             let live: bool = sqlx::query_scalar("select exists (select 1 from leases where id = $1 and status = 'active')").bind(&caller.lease_id).fetch_one(&mut *tx).await?;
             let moving: bool = sqlx::query_scalar("select exists (select 1 from env_switches where run_id = $1 and status in ('preparing', 'ready'))").bind(&caller.run_id).fetch_one(&mut *tx).await?;
@@ -320,6 +483,7 @@ pub async fn attach(p: &Planning<'_>, token: &str, needs: Option<&str>) -> Resul
             match turn_of(&mut tx, &caller.run_id).await? {
                 (Turn::Takes(chosen), known) => take(&mut tx, &known, &chosen, &caller.run_id, &caller.lease_id, None).await?,
                 (Turn::Waits(there), known) => waiting = format!("{}. This run is in line.", taken_by(&known, &there)),
+                (Turn::Makes { .. }, _) => waiting = MAKING.into(),
                 (Turn::Away, known) => {
                     leave_line(&mut tx, &caller.run_id).await?;
                     tx.commit().await?;
@@ -380,17 +544,19 @@ async fn attached(db: &PgPool, caller: &Caller, phones: &[(&Held, &AttachedDevic
     for (held, phone) in phones {
         let here = held.parent_id == caller.runtime_id;
         let computer = runtime_name(db, &held.parent_id).await?;
-        devices.push(json!({ "id": phone.id, "name": phone.name, "platform": phone.platform, "serial": held.hardware_id, "computer": computer, "here": here }));
+        let serial = held.serial();
+        devices.push(json!({ "id": phone.id, "name": phone.name, "platform": phone.platform, "kind": phone.kind(), "serial": serial, "computer": computer, "here": here }));
         let how = match (phone.platform, here) {
-            (PhonePlatform::Android, true) => format!("`adb` in this run reaches it and no other phone (serial {}).", held.hardware_id),
+            (PhonePlatform::Android, true) => format!("`adb` in this run reaches it and no other phone (serial {serial})."),
             (PhonePlatform::Android, false) => format!("It is connected to {computer}, so `adb` here does not reach it; use the commands below."),
-            (PhonePlatform::Ios, _) => format!("Pass its UDID to `xcrun devicectl` and `xcodebuild`: {}. Other phones on this computer are not yours to use.", held.hardware_id),
+            (PhonePlatform::Ios, _) if phone.physical => format!("Pass its UDID to `xcrun devicectl` and `xcodebuild`: {serial}. Other phones on this computer are not yours to use."),
+            (PhonePlatform::Ios, _) => format!("Pass its UDID to `xcrun simctl` and `xcodebuild -destination id=…`: {serial}. Leave the other simulators on this computer alone."),
         };
         let attention = phone.attention.as_ref().map(|attention| format!(" It needs the user first: {attention}")).unwrap_or_default();
         lines.push(format!("{} is yours. {how}{attention}", phone.title()));
     }
     lines.push(
-        "`autopilot device install <file>`, `launch <app>`, `screenshot`, `record --for 20s` and `logs` work on it. Give it back with `autopilot device detach` when you no longer need it; the apps this run installed are then removed."
+        "`autopilot device install <file>`, `launch <app>`, `ui`, `tap <x> <y>`, `type <text>`, `screenshot`, `record --for 20s` and `logs` work on it. Give it back with `autopilot device detach` when you no longer need it; what this run installed is then removed."
             .into(),
     );
     Ok(json!({ "status": "attached", "devices": devices, "message": lines.join("\n") }))
@@ -443,6 +609,7 @@ pub async fn claim(hub: &WorkerHub, switch_id: &str, run_id: &str, lease_id: &st
                 None
             }
             (Turn::Waits(there), known) => Some(format!("Waiting for a phone: {}.", taken_by(&known, &there))),
+            (Turn::Makes { .. }, _) => Some(MAKING.into()),
             (Turn::Away, _) => Some(format!("Waiting for {} to be connected and ready.", listed(&wanted.iter().map(Condition::words).collect::<Vec<_>>()))),
         }
     };
@@ -484,7 +651,7 @@ async fn orders(tx: &mut PgConnection, runtime_id: &str) -> sqlx::Result<PhonesH
           where d.parent_id = $1 and h.state <> 'claimed' order by h.id",
     )
     .bind(runtime_id)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
     let mut holds = Vec::new();
     for row in rows {
@@ -498,7 +665,10 @@ async fn orders(tx: &mut PgConnection, runtime_id: &str) -> sqlx::Result<PhonesH
             installed: serde_json::from_value(stored_json(&row.try_get("installed")?)).unwrap_or_default(),
         });
     }
-    Ok(PhonesHolds { holds })
+    let made: Vec<(String, Value)> =
+        sqlx::query_as("select hardware_id, template from attached_devices where parent_id = $1 and template is not null and state <> 'removing' order by created_at, id").bind(runtime_id).fetch_all(tx).await?;
+    let made = made.into_iter().filter_map(|(name, template)| Some(MadeDevice { name, template: serde_json::from_value(stored_json(&template)).ok()? }));
+    Ok(PhonesHolds { holds, made: Some(made.collect()) })
 }
 
 /// Tells a connected computer what it has to do with its phones; `again` also when it was told the same before.
@@ -529,7 +699,10 @@ async fn note_access(tx: &mut PgConnection, runtime_id: &str, hardware_id: &str,
     let Some((state, installed, run_id, name, workstream_id)) = row else { return Ok(None) };
     let ending = matches!(state.as_str(), "closing" | "cleaning");
     if access.state == AccessState::Cleaned && ending {
-        sqlx::query("delete from device_holds where id = $1").bind(&access.hold_id).execute(&mut *tx).await?;
+        sqlx::query("with gone as (delete from device_holds where id = $1 returning device_id) update attached_devices set used_at = now() where id in (select device_id from gone)")
+            .bind(&access.hold_id)
+            .execute(&mut *tx)
+            .await?;
         crate::stream::publish_hint(tx, StreamHintKind::Runtime).await?;
         let left = (!access.updated.is_empty()).then(|| format!("{} had {} before this run replaced it, so it was left there", name, listed(&access.updated)));
         return Ok(left.zip(workstream_id).map(|(message, workstream_id)| Lost { workstream_id, run_id, message }));
@@ -556,6 +729,62 @@ async fn note_access(tx: &mut PgConnection, runtime_id: &str, hardware_id: &str,
     Ok(None)
 }
 
+/// Forgets the emulators and simulators that are no longer on their computer: the server asked for that, or somebody deleted
+/// one there. A run that had one is told.
+async fn forget_deleted(tx: &mut PgConnection, runtime_id: &str, phones: &[PhoneReport]) -> sqlx::Result<Vec<Lost>> {
+    let there: Vec<&str> = phones.iter().filter(|phone| !phone.physical).map(|phone| phone.hardware_id.as_str()).collect();
+    let gone: Vec<String> = sqlx::query_scalar("select id from attached_devices where parent_id = $1 and template is not null and state <> 'making' and hardware_id <> all($2)")
+        .bind(runtime_id)
+        .bind(&there)
+        .fetch_all(&mut *tx)
+        .await?;
+    if gone.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "with ended as (delete from device_holds where device_id = any($1) returning device_id, run_id, state)
+         select r.workstream_id, e.run_id, d.name from ended e join attached_devices d on d.id = e.device_id join runs r on r.id = e.run_id where e.state = 'held'",
+    )
+    .bind(&gone)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("delete from device_facts where device_id = any($1)").bind(&gone).execute(&mut *tx).await?;
+    sqlx::query("delete from attached_devices where id = any($1)").bind(&gone).execute(&mut *tx).await?;
+    crate::stream::publish_hint(tx, StreamHintKind::Runtime).await?;
+    Ok(rows.into_iter().map(|(workstream_id, run_id, name)| Lost { workstream_id, run_id, message: format!("{name} is gone: it was deleted on its computer") }).collect())
+}
+
+pub enum Reset {
+    Done,
+    Unknown,
+    /// A real phone is never erased.
+    Phone,
+    InUse,
+}
+
+/// Deletes an emulator or simulator that no run has; a fresh one is made when a run needs it.
+pub async fn reset(hub: &WorkerHub, id: &str) -> Result<Reset> {
+    let mut tx = alone(hub.pool()).await?;
+    let lost = settle(&mut tx).await?;
+    let row: Option<(bool, String, Option<String>)> =
+        sqlx::query_as("select d.template is not null, d.state, h.state from attached_devices d left join device_holds h on h.device_id = d.id where d.id = $1").bind(id).fetch_optional(&mut *tx).await?;
+    let done = match row {
+        None => Reset::Unknown,
+        Some((false, ..)) => Reset::Phone,
+        Some((true, state, hold)) if state == "making" || matches!(hold.as_deref(), Some("held" | "claimed")) => Reset::InUse,
+        Some(_) => {
+            sqlx::query("delete from device_holds where device_id = $1").bind(id).execute(&mut *tx).await?;
+            sqlx::query("update attached_devices set state = 'removing', attention = null where id = $1").bind(id).execute(&mut *tx).await?;
+            crate::stream::publish_hint(&mut tx, StreamHintKind::Runtime).await?;
+            Reset::Done
+        }
+    };
+    tx.commit().await?;
+    tell(hub.pool(), lost).await?;
+    hub.holds.wanted.notify_one();
+    Ok(done)
+}
+
 /// Takes what a computer says about the phones on it, and answers with what it has to do with them.
 pub async fn reported(hub: &WorkerHub, runtime_id: &str, conn: u64, phones: &[PhoneReport]) -> Result<()> {
     let db = hub.pool();
@@ -566,6 +795,7 @@ pub async fn reported(hub: &WorkerHub, runtime_id: &str, conn: u64, phones: &[Ph
             lost.extend(note_access(&mut tx, runtime_id, &phone.hardware_id, access).await?);
         }
     }
+    lost.extend(forget_deleted(&mut tx, runtime_id, phones).await?);
     tx.commit().await?;
     tell(db, lost).await?;
     send_orders(hub, runtime_id, conn, true).await?;
@@ -573,12 +803,12 @@ pub async fn reported(hub: &WorkerHub, runtime_id: &str, conn: u64, phones: &[Ph
     Ok(())
 }
 
-/// Takes a phone from a run that does not use it while another waits for it.
+/// Orders what the runs in line are to get, and takes a phone from a run that does not use it while another waits for it.
 async fn free_idle(tx: &mut PgConnection) -> sqlx::Result<Vec<Lost>> {
-    let (known, waiters) = (known(&mut *tx).await?, waiters(&mut *tx).await?);
-    let wanted: Vec<String> = line(&waiters, &known)
+    let (turns, known) = turns(&mut *tx).await?;
+    let wanted: Vec<String> = turns
         .into_iter()
-        .flat_map(|turn| if let Turn::Waits(there) = turn { there } else { Vec::new() })
+        .flat_map(|(_, turn)| if let Turn::Waits(there) = turn { there } else { Vec::new() })
         .map(|ix| known[ix].phone.id.clone())
         .collect();
     let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
@@ -599,8 +829,8 @@ async fn advance(hub: &WorkerHub) -> Result<bool> {
     let mut tx = alone(db).await?;
     let mut lost = settle(&mut tx).await?;
     lost.extend(free_idle(&mut tx).await?);
-    let busy: bool = sqlx::query_scalar("select exists (select 1 from device_holds) or exists (select 1 from device_waits)").fetch_one(&mut *tx).await?;
-    let parents: Vec<String> = sqlx::query_scalar("select distinct d.parent_id from device_holds h join attached_devices d on d.id = h.device_id").fetch_all(&mut *tx).await?;
+    let busy: bool = sqlx::query_scalar("select exists (select 1 from device_holds) or exists (select 1 from device_waits) or exists (select 1 from attached_devices where state in ('making', 'removing'))").fetch_one(&mut *tx).await?;
+    let parents: Vec<String> = sqlx::query_scalar("select distinct d.parent_id from attached_devices d where d.state in ('making', 'removing') or exists (select 1 from device_holds h where h.device_id = d.id)").fetch_all(&mut *tx).await?;
     tx.commit().await?;
     tell(db, lost).await?;
     for (conn, runtime_id, ..) in hub.leasing_connections() {
@@ -628,6 +858,8 @@ fn time_limit(op: PhoneOp, seconds: i64) -> Duration {
     match op {
         PhoneOp::Install => Duration::from_secs(10 * 60),
         PhoneOp::Record => Duration::from_secs(seconds as u64 + 90),
+        PhoneOp::Erase => Duration::from_secs(6 * 60),
+        PhoneOp::Tap | PhoneOp::Type | PhoneOp::Ui => Duration::from_secs(3 * 60),
         PhoneOp::Launch | PhoneOp::Screenshot | PhoneOp::Logs => Duration::from_secs(90),
     }
 }
@@ -637,7 +869,7 @@ pub async fn use_device(p: &Planning<'_>, token: &str, input: &Value) -> Result<
     let db = p.db();
     let text = |key: &str| input[key].as_str().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
     let Some(caller) = caller(db, token).await? else { return Ok(Err(NO_LEASE.into())) };
-    let Some(op) = text("op").and_then(|op| PhoneOp::from_wire(&op)) else { return Ok(Err("Say what to do with op: install, launch, screenshot, record or logs.".into())) };
+    let Some(op) = text("op").and_then(|op| PhoneOp::from_wire(&op)) else { return Ok(Err("Say what to do with op: install, launch, tap, type, ui, screenshot, record, logs or erase.".into())) };
     let mut tx = alone(db).await?;
     let lost = settle(&mut tx).await?;
     let mine = held(&mut tx, &caller.lease_id).await?;
@@ -646,7 +878,7 @@ pub async fn use_device(p: &Planning<'_>, token: &str, input: &Value) -> Result<
     tell(db, lost).await?;
     let named = text("device");
     let mut fitting = mine.iter().filter_map(|held| known.iter().find(|known| known.phone.id == held.device_id).map(|known| (held, &known.phone))).filter(|(held, phone)| {
-        named.as_ref().is_none_or(|name| phone.id == *name || phone.name.eq_ignore_ascii_case(name) || held.hardware_id == *name)
+        named.as_ref().is_none_or(|name| phone.id == *name || phone.name.eq_ignore_ascii_case(name) || held.serial() == name)
     });
     let (Some((held, phone)), other) = (fitting.next(), fitting.next()) else {
         return Ok(Err(match (mine.is_empty(), named) {
@@ -655,7 +887,8 @@ pub async fn use_device(p: &Planning<'_>, token: &str, input: &Value) -> Result<
         }));
     };
     if other.is_some() {
-        return Ok(Err("This run has more than one phone; say which with --on and its name.".into()));
+        let each: Vec<String> = mine.iter().filter_map(|held| known.iter().find(|known| known.phone.id == held.device_id)).map(|known| format!("{} ({})", known.phone.id, known.phone.name)).collect();
+        return Ok(Err(format!("This run has more than one phone; say which with --on: {}.", listed(&each))));
     }
     if let Some(problem) = phone.problem() {
         return Ok(Err(format!("{} cannot be used now: {problem}", phone.name)));
@@ -667,6 +900,16 @@ pub async fn use_device(p: &Planning<'_>, token: &str, input: &Value) -> Result<
     let app = text("app");
     if op == PhoneOp::Launch && app.is_none() {
         return Ok(Err("Say which app to launch, by its package name or bundle id.".into()));
+    }
+    let (x, y, typed) = (input["x"].as_i64(), input["y"].as_i64(), input["text"].as_str().filter(|text| !text.is_empty()).map(str::to_owned));
+    if op == PhoneOp::Tap && (x.is_none() || y.is_none()) {
+        return Ok(Err("Say where to tap with x and y, in pixels of a screenshot.".into()));
+    }
+    if op == PhoneOp::Type && typed.is_none() {
+        return Ok(Err("Say what to type with text.".into()));
+    }
+    if op == PhoneOp::Erase && phone.physical {
+        return Ok(Err(format!("{} is a real phone, which Autopilot never erases.", phone.name)));
     }
     let seconds = input["seconds"].as_i64().unwrap_or(10).clamp(1, MAX_RECORD_SECONDS);
     let path = text("path");
@@ -696,9 +939,9 @@ pub async fn use_device(p: &Planning<'_>, token: &str, input: &Value) -> Result<
             target = Some(passing(&id, token.clone(), if op == PhoneOp::Record { "record.mp4" } else { "screenshot.png" }.into()));
             slot = Some((id, token));
         }
-        PhoneOp::Launch | PhoneOp::Logs => {}
+        PhoneOp::Launch | PhoneOp::Logs | PhoneOp::Tap | PhoneOp::Type | PhoneOp::Ui | PhoneOp::Erase => {}
     }
-    let exec = PhoneExec { request_id: String::new(), hold_id: held.id.clone(), op, source, target, app, seconds: Some(seconds), since: text("since") };
+    let exec = PhoneExec { request_id: String::new(), hold_id: held.id.clone(), op, source, target, app, seconds: Some(seconds), since: text("since"), x, y, text: typed };
     let answer = p.hub.phone_exec(&held.parent_id, exec, time_limit(op, seconds)).boxed().await;
     if !answer.ok {
         if answer.exit_code == Some(json!(PHONE_FILE_MISSING)) {
@@ -734,7 +977,7 @@ mod tests {
     }
 
     fn on(parent_id: &str, platform: PhonePlatform, name: &str, free: bool) -> Known {
-        Known { parent_id: parent_id.into(), phone: example_phone(platform, name, &[("os.version", "18"), ("form", "phone")]), free }
+        Known { parent_id: parent_id.into(), phone: example_phone(platform, name, &[("os.version", "18"), ("form", "phone")]), free, used_at: 0. }
     }
 
     #[test]
@@ -742,23 +985,83 @@ mod tests {
         let (android, ios) = (PhonePlatform::Android, PhonePlatform::Ios);
         let known = [on("mac", android, "Pixel", true), on("mac", ios, "iPhone", false)];
         let both = waiter("r1", "mac", "android-device,ios");
-        assert_eq!(line(&[both, waiter("r2", "mac", "android-device")], &known), [Turn::Waits(vec![0, 1]), Turn::Waits(vec![0])]);
+        assert_eq!(line(&[both, waiter("r2", "mac", "android-device")], &known, &[]), [Turn::Waits(vec![0, 1]), Turn::Waits(vec![0])]);
         let free = [on("mac", android, "Pixel", true), on("mac", ios, "iPhone", true)];
-        assert_eq!(line(&[waiter("r1", "mac", "android-device,ios"), waiter("r2", "mac", "ios")], &free), [Turn::Takes(vec![0, 1]), Turn::Waits(vec![1])]);
+        assert_eq!(line(&[waiter("r1", "mac", "android-device,ios"), waiter("r2", "mac", "ios")], &free, &[]), [Turn::Takes(vec![0, 1]), Turn::Waits(vec![1])]);
     }
 
     #[test]
     fn a_run_whose_phone_is_not_there_keeps_nobody_waiting() {
         let mut known = [on("mac", PhonePlatform::Android, "Pixel", true), on("mac", PhonePlatform::Ios, "iPhone", true)];
         known[1].phone.state = PhoneState::Absent;
-        let line = line(&[waiter("r1", "mac", "android-device,ios"), waiter("r2", "mac", "android-device")], &known);
+        let line = line(&[waiter("r1", "mac", "android-device,ios"), waiter("r2", "mac", "android-device")], &known, &[]);
         assert_eq!(line, [Turn::Away, Turn::Takes(vec![0])]);
+    }
+
+    fn template(form: &str) -> DeviceTemplate {
+        let facts = [("os.version", "18"), ("form", form)].map(|(key, value)| autopilot_contracts::devices::DeviceFact { key: key.into(), value: value.into() });
+        DeviceTemplate { platform: PhonePlatform::Android, name: format!("Android {form} emulator"), facts: facts.into() }
+    }
+
+    fn made(form: &str, state: PhoneState, free: bool, used_at: f64) -> Known {
+        Known { parent_id: "mac".into(), phone: AttachedDeviceView { state, ..template(form).made() }, free, used_at }
+    }
+
+    fn mac() -> Vec<Maker> {
+        vec![Maker { runtime_id: "mac".into(), makes: vec![template("phone"), template("tablet")] }]
+    }
+
+    #[test]
+    fn an_emulator_that_is_there_comes_before_a_new_one_and_a_new_one_before_a_real_phone() {
+        let ask = |needs| [waiter("r1", "mac", needs)];
+        let real = || on("mac", PhonePlatform::Android, "Pixel", true);
+        assert_eq!(line(&ask("android-device"), &[real(), made("phone", PhoneState::Ready, true, 0.)], &mac()), [Turn::Takes(vec![1])]);
+        assert_eq!(line(&ask("android-device"), &[real()], &mac()), [Turn::Makes { giving_way: vec![], make: vec![("mac".into(), template("phone"))] }]);
+        assert_eq!(line(&ask("android-device,physical"), &[real()], &mac()), [Turn::Takes(vec![0])]);
+        assert_eq!(line(&ask("android-device"), &[made("phone", PhoneState::Making, true, 0.)], &mac()), [Turn::Makes { giving_way: vec![], make: vec![] }], "one that is being made is waited for");
+        let stuck = AttachedDeviceView { attention: Some("It does not start.".into()), ..template("phone").made() };
+        let stuck = Known { parent_id: "mac".into(), phone: AttachedDeviceView { state: PhoneState::Attention, ..stuck }, free: true, used_at: 0. };
+        assert_eq!(line(&ask("android-device,form=phone"), &[stuck], &mac()), [Turn::Away], "the same one is not made again next to it");
+    }
+
+    #[test]
+    fn two_runs_that_wait_get_two_emulators_and_the_limit_counts_those_in_use() {
+        let two = [waiter("r1", "mac", "android-device"), waiter("r2", "mac", "android-device")];
+        let one = || Turn::Makes { giving_way: vec![], make: vec![("mac".to_owned(), template("phone"))] };
+        assert_eq!(line(&two, &[made("phone", PhoneState::Ready, false, 0.)], &mac()), [one(), one()]);
+        let busy = [made("phone", PhoneState::Ready, false, 0.), made("phone", PhoneState::Ready, false, 0.)];
+        assert_eq!(line(&two, &busy, &mac()), [one(), Turn::Waits(vec![0, 1])]);
+        let full = [made("phone", PhoneState::Ready, false, 0.), made("tablet", PhoneState::Ready, false, 0.), made("tablet", PhoneState::Ready, false, 0.)];
+        assert_eq!(line(&two[..1], &full, &mac()), [Turn::Waits(vec![0, 1, 2])]);
+    }
+
+    #[test]
+    fn a_run_that_waits_for_room_does_not_lose_it_to_a_younger_one() {
+        let known = [made("phone", PhoneState::Ready, false, 0.), made("phone", PhoneState::Ready, false, 0.)];
+        let turns = line(&[waiter("r1", "mac", "android>=14,form=tablet,android>=15,form=tablet"), waiter("r2", "mac", "android-device,form=phone")], &known, &mac());
+        assert!(matches!(&turns[..], [Turn::Waits(_), Turn::Waits(_)]), "{turns:?}");
+    }
+
+    #[test]
+    fn the_spare_one_unused_longest_gives_way_and_nobody_gets_it_meanwhile() {
+        let phone = |free, used_at| made("phone", PhoneState::Ready, free, used_at);
+        let tablet = || waiter("r1", "mac", "android-device,form=tablet");
+        let makes = |giving_way| Turn::Makes { giving_way, make: vec![("mac".to_owned(), template("tablet"))] };
+        assert_eq!(line(&[tablet()], &[phone(false, 1.), phone(true, 2.), phone(true, 3.)], &mac()), [makes(vec![1])]);
+        assert_eq!(line(&[tablet()], &[phone(false, 1.), phone(true, 2.)], &mac()), [makes(vec![])], "there is room");
+        let busy = [phone(false, 1.), phone(false, 2.), phone(true, 3.)];
+        let turns = line(&[tablet(), waiter("r2", "mac", "android-device,form=phone")], &busy, &mac());
+        assert!(matches!(&turns[..], [first, Turn::Waits(_)] if *first == makes(vec![2])), "{turns:?}");
+        let turns = line(&[waiter("r2", "mac", "android-device,form=phone"), tablet()], &busy, &mac());
+        assert!(matches!(&turns[..], [Turn::Takes(first), Turn::Waits(_)] if *first == [2]), "{turns:?}");
+        let leaving = [made("phone", PhoneState::Removing, true, 1.), phone(true, 2.), phone(true, 3.)];
+        assert_eq!(line(&[tablet()], &leaving, &mac()), [makes(vec![])], "one is leaving already");
     }
 
     #[test]
     fn an_android_phone_can_be_used_from_afar_and_an_iphone_cannot() {
         let known = [on("box", PhonePlatform::Android, "Far", true), on("mac", PhonePlatform::Android, "Near", true), on("mac", PhonePlatform::Ios, "iPhone", true)];
-        assert_eq!(line(&[waiter("r1", "mac", "android-device"), waiter("r2", "mac", "android-device")], &known), [Turn::Takes(vec![1]), Turn::Takes(vec![0])]);
-        assert_eq!(line(&[waiter("r1", "box", "ios")], &known), [Turn::Away]);
+        assert_eq!(line(&[waiter("r1", "mac", "android-device"), waiter("r2", "mac", "android-device")], &known, &[]), [Turn::Takes(vec![1]), Turn::Takes(vec![0])]);
+        assert_eq!(line(&[waiter("r1", "box", "ios")], &known, &[]), [Turn::Away]);
     }
 }

@@ -1627,6 +1627,11 @@ impl ApiClient {
         .map(|_| ())
     }
 
+    /// Deletes an emulator or simulator Autopilot made; a fresh one is made when a run needs it.
+    pub fn reset_phone(&self, phone_id: &str) -> ApiResult<()> {
+        self.send_json("POST", &format!("/api/attached-devices/{}/reset", encode(phone_id)), serde_json::json!({})).map(|_| ())
+    }
+
     pub fn approve_runtime(&self, id: &str) -> ApiResult<()> {
         self.runtime_action(id, "approve")
     }

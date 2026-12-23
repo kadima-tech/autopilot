@@ -209,6 +209,9 @@ pub const PHONE_HINT: &str =
 
 /// What a phone's row says under its name.
 pub fn phone_line(phone: &AttachedDeviceView, now: i64) -> String {
+    if !phone.physical {
+        return made_line(phone);
+    }
     match (phone.allowed, phone.state) {
         (_, PhoneState::Absent) => format!("Not connected; last seen {}.", relative_time(&phone.seen_at, now)),
         (PhonePermission::No, _) => "Connected. Agents leave it alone.".to_owned(),
@@ -218,10 +221,27 @@ pub fn phone_line(phone: &AttachedDeviceView, now: i64) -> String {
     }
 }
 
+/// The same for an emulator or simulator that Autopilot made.
+fn made_line(device: &AttachedDeviceView) -> String {
+    match (device.state, &device.holder) {
+        (PhoneState::Making, _) => "Being made for a run. The first start takes a few minutes.".to_owned(),
+        (PhoneState::Removing, _) => "Being deleted.".to_owned(),
+        (PhoneState::Absent, _) => "Its computer is offline.".to_owned(),
+        (PhoneState::Attention, _) => format!("{} Reset it, and the next run that needs one gets a fresh one.", device.attention.as_deref().unwrap_or("It cannot be used.")),
+        (PhoneState::Ready, Some(holder)) => format!("In use by \"{}\".", holder.title),
+        (PhoneState::Ready, None) => "Made by Autopilot. Ready for agents.".to_owned(),
+    }
+}
+
+/// Whether the user can have an emulator or simulator deleted now.
+pub fn can_reset(device: &AttachedDeviceView) -> bool {
+    !device.physical && device.holder.is_none() && matches!(device.state, PhoneState::Ready | PhoneState::Attention)
+}
+
 /// What a person still has to do about a connected phone; `None` when nothing is asked.
 pub fn phone_needs_you(phone: &AttachedDeviceView, computer: &str) -> Option<String> {
     match (phone.allowed, phone.state) {
-        (_, PhoneState::Absent) | (PhonePermission::No, _) | (PhonePermission::Yes, PhoneState::Ready) => None,
+        (_, PhoneState::Absent | PhoneState::Making | PhoneState::Removing) | (PhonePermission::No, _) | (PhonePermission::Yes, PhoneState::Ready) => None,
         (PhonePermission::Ask, _) => Some(format!("{} is connected to {computer}. Say whether agents may use it.", phone.name)),
         (PhonePermission::Yes, PhoneState::Attention) => Some(format!("{} on {computer}: {}", phone.name, phone.attention.as_deref().unwrap_or("it needs you."))),
     }
@@ -359,6 +379,18 @@ pub fn audit_actor(entry: &VaultAuditEntry) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_emulator_autopilot_made_asks_for_nothing_until_it_cannot_be_used() {
+        use autopilot_contracts::phones::{DeviceTemplate, PhonePlatform};
+        let made = |state| AttachedDeviceView { state, ..DeviceTemplate { platform: PhonePlatform::Ios, name: "iPhone 17 simulator".into(), facts: Vec::new() }.made() };
+        assert_eq!(phone_line(&made(PhoneState::Ready), 0), "Made by Autopilot. Ready for agents.");
+        assert!(phone_line(&made(PhoneState::Making), 0).starts_with("Being made"));
+        let stuck = AttachedDeviceView { attention: Some("Could not remove com.example.app: busy.".into()), ..made(PhoneState::Attention) };
+        assert!(phone_line(&stuck, 0).starts_with("Could not remove com.example.app: busy. Reset it"));
+        assert_eq!([PhoneState::Ready, PhoneState::Attention, PhoneState::Making, PhoneState::Removing].map(|state| can_reset(&made(state))), [true, true, false, false]);
+        assert_eq!(phone_needs_you(&made(PhoneState::Making), "Mac Studio"), None);
+    }
+
     #[test]
     fn a_phone_asks_once_and_then_only_when_it_needs_something() {
         use autopilot_contracts::phones::{example_phone, PhoneHolder, PhonePlatform};

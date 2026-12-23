@@ -99,7 +99,7 @@ pub(super) async fn run(platform: &Platform, verb: &str, phone: Phone<'_>) -> To
             call(platform, if verb == "attach" { "attach_device" } else { "detach_device" }, asked).await
         }
         "install" => {
-            let Some(file) = phone.given else { return ToolOutcome::usage("device install needs the app's file") };
+            let Some(file) = phone.given.first() else { return ToolOutcome::usage("device install needs the app's file") };
             match absolute(file) {
                 Ok(file) => {
                     let mut step = step("install");
@@ -110,11 +110,28 @@ pub(super) async fn run(platform: &Platform, verb: &str, phone: Phone<'_>) -> To
             }
         }
         "launch" => {
-            let Some(app) = phone.given else { return ToolOutcome::usage("device launch needs the app's package name or bundle id") };
+            let Some(app) = phone.given.first() else { return ToolOutcome::usage("device launch needs the app's package name or bundle id") };
             let mut step = step("launch");
             step["app"] = json!(app);
             call(platform, "use_device", step).await
         }
+        "tap" => {
+            let [Ok(x), Ok(y)] = [0, 1].map(|at| phone.given.get(at).map_or("", String::as_str).trim_end_matches(',').parse::<u32>()) else {
+                return ToolOutcome::usage("device tap needs x and y, in pixels of a screenshot; device ui lists where things are");
+            };
+            let mut step = step("tap");
+            (step["x"], step["y"]) = (json!(x), json!(y));
+            call(platform, "use_device", step).await
+        }
+        "type" => {
+            if phone.given.is_empty() {
+                return ToolOutcome::usage("device type needs the text");
+            }
+            let mut step = step("type");
+            step["text"] = json!(phone.given.join(" "));
+            call(platform, "use_device", step).await
+        }
+        "ui" | "erase" => call(platform, "use_device", step(verb)).await,
         "screenshot" | "record" => {
             let mut step = step(verb);
             if verb == "record" {
@@ -138,11 +155,11 @@ pub(super) async fn run(platform: &Platform, verb: &str, phone: Phone<'_>) -> To
             }
         }
         "logs" => logs(platform, step("logs"), phone.follow).await,
-        _ => return ToolOutcome::usage("device takes list, attach, install, launch, screenshot, record, logs or detach"),
+        _ => return ToolOutcome::usage("device takes list, attach, install, launch, ui, tap, type, screenshot, record, logs, erase or detach"),
     };
     match answer {
         Ok(answer) if phone.json => pretty(&answer),
-        Ok(answer) => ToolOutcome::print(vec![json_text(&answer, if verb == "logs" { "output" } else { "message" })]),
+        Ok(answer) => ToolOutcome::print(vec![json_text(&answer, if matches!(verb, "logs" | "ui") { "output" } else { "message" })]),
         Err(problem) => ToolOutcome::fail(problem),
     }
 }
@@ -180,6 +197,23 @@ mod tests {
         assert!(requests[0].contains(r#""op":"install""#) && !requests[0].contains("fileId"), "{}", requests[0]);
         assert!(requests[1].contains("PUT /api/agent/tools/device-files/f1") && requests[1].contains("Bearer secret"), "{}", requests[1]);
         assert!(requests[2].contains(r#""fileId":"f1""#), "{}", requests[2]);
+    }
+
+    #[tokio::test]
+    async fn a_tap_and_a_text_go_as_they_were_written() {
+        let done = || answer(json!({ "status": "done", "message": "Done.", "output": "Button \"OK\" 1,2" }));
+        let (url, server) = serving("", vec![done(), done(), done()]);
+        let mut said = Vec::new();
+        for words in [&["device", "tap", "540,", "1200"][..], &["device", "type", "--", "--force", "it's"], &["device", "ui"]] {
+            let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            said.extend(ap::run(&words, ap::platform(None, &url, "run-token"), &mut std::io::empty()).await.stdout);
+        }
+        assert_eq!(said, ["Done.", "Done.", "Button \"OK\" 1,2"]);
+        let requests = server.join().unwrap();
+        assert!(requests[0].contains(r#""x":540"#) && requests[0].contains(r#""y":1200"#), "{}", requests[0]);
+        assert!(requests[1].contains(r#""text":"--force it's""#), "{}", requests[1]);
+        let missing = ap::run(&["device", "tap", "540"].map(str::to_owned), ap::platform(None, &url, "run-token"), &mut std::io::empty()).await;
+        assert_ne!(missing.code, 0);
     }
 
     #[tokio::test]
