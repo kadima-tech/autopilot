@@ -41,6 +41,11 @@ starts with `ok`, `DRIFT` (the check gave something else than it must) or
 `<model>/out/<check>.out`. The exhaustive lease check (`fixed`) explores tens
 of millions of states: minutes on a laptop, longer on a CI runner.
 
+A check that must pass uses every core. A broken variant runs on one TLC
+worker, so it stops at the first broken rule in breadth-first order every
+time; with several, a later break of another rule can be reported first and
+the check drifts by chance.
+
 ## How CI runs them
 
 `node verification/models.mjs matrix` splits each model into jobs: one per

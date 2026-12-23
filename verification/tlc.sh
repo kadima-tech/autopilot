@@ -13,6 +13,9 @@
 # `summary: <n> checks, <m> drifted, <k> did not finish`; the exit status is 1
 # when a check drifted and 2 when TLC could not run.
 #
+# A check that must break a rule runs on one TLC worker: several race, and can
+# report a later break of another rule before the first one.
+#
 #   check.sh                 every check
 #   check.sh fixed M2        only the ones named
 #   check.sh --list          the check names and what each expects, one per line
@@ -56,10 +59,11 @@ tlc_wanted() {
 
 tlc_check() {
   name=$1 expected=$2
+  case "$expected" in pass) workers=auto ;; *) workers=1 ;; esac
   out="$here/out/$name.out"
   started=$(date +%s)
   # shellcheck disable=SC2086
-  (cd "$work" && "$java" -XX:+UseParallelGC ${JAVA_OPTS:-} -cp "$jar" tlc2.TLC -workers auto ${TLC_FLAGS:-} \
+  (cd "$work" && "$java" -XX:+UseParallelGC ${JAVA_OPTS:-} -cp "$jar" tlc2.TLC -workers "$workers" ${TLC_FLAGS:-} \
       -metadir "$work/states-$name" -config "$name.cfg" "$module.tla") >"$out" 2>&1 || true
   took=$(( $(date +%s) - started ))
   broken=$(grep -o -E '(Invariant|Temporal property|Action property) [A-Za-z0-9_]* (is|was) violated' "$out" | awk '{print $(NF-2)}' | head -1)
