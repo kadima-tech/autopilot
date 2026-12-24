@@ -162,8 +162,10 @@ impl VolumeDriver for SparsebundleDriver {
         used_bytes(mount_point).filter(|_| self.outdated(mount_point))
     }
 
+    /// On battery and without `-batteryallowed`, `hdiutil` refuses with "Function not implemented".
     async fn compact(&self, container: &Path, passphrase: &str) -> anyhow::Result<()> {
-        run("hdiutil", &["compact".to_owned(), "-stdinpass".to_owned(), text(&bundle(container))], Some(passphrase)).await
+        let args = ["compact", "-batteryallowed", "-stdinpass", &text(&bundle(container))].map(str::to_owned);
+        run("hdiutil", &args, Some(passphrase)).await
     }
 
     fn outdated(&self, mount_point: &Path) -> bool {
@@ -601,11 +603,16 @@ mod tests {
         mounted: Mutex<HashMap<PathBuf, PathBuf>>,
         allocated: Mutex<u64>,
         compactions: Mutex<Vec<bool>>,
+        compacts: bool,
     }
 
     impl FakeDriver {
         fn new(available: bool) -> Arc<Self> {
-            Arc::new(Self { available, mounted: Mutex::default(), allocated: Mutex::default(), compactions: Mutex::default() })
+            Arc::new(Self::with(available, true))
+        }
+
+        fn with(available: bool, compacts: bool) -> Self {
+            Self { available, mounted: Mutex::default(), allocated: Mutex::default(), compactions: Mutex::default(), compacts }
         }
     }
 
@@ -650,6 +657,9 @@ mod tests {
         async fn compact(&self, _container: &Path, _passphrase: &str) -> anyhow::Result<()> {
             let mounted = !self.mounted.lock().unwrap().is_empty();
             self.compactions.lock().unwrap().push(mounted);
+            if !self.compacts {
+                bail!("compact failed");
+            }
             *self.allocated.lock().unwrap() = 0;
             Ok(())
         }
@@ -770,6 +780,20 @@ mod tests {
         let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
         assert_eq!(*driver.compactions.lock().unwrap(), vec![false], "compacted once, while unmounted");
         assert!(driver.is_mounted(&opened.root), "mounted again for the worker");
+    }
+
+    #[tokio::test]
+    async fn a_volume_that_cannot_be_compacted_still_opens_and_says_so_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = Arc::new(FakeDriver::with(true, false));
+        *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES;
+        let lines = Mutex::new(Vec::new());
+        let log = |line: &str| lines.lock().unwrap().push(line.to_owned());
+        let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &log).await.unwrap();
+        assert!(opened.encrypted && driver.is_mounted(&opened.root));
+        assert_eq!(*driver.compactions.lock().unwrap(), vec![false]);
+        assert_eq!(lines.lock().unwrap().iter().filter(|line| line.contains("could not compact")).count(), 1);
+        assert!(!compacted_record(dir.path()).exists(), "the next start tries again");
     }
 
     #[cfg(target_os = "macos")]

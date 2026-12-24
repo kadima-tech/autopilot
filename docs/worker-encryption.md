@@ -25,8 +25,14 @@ at all. When a worker mounts the volume and finds the sparsebundle has grown
 10 GiB since it was last compacted (`workspace.vault.compacted` records the
 size), it unmounts it, compacts it and mounts it again before taking leases
 (`compact_if_worthwhile` in `apps/worker/src/workspace_vault.rs`). A volume
-another worker already mounted is left alone. gocryptfs needs none: its
-ciphertext files go when the files do.
+another worker already mounted is left alone. If compaction fails, the worker
+logs why, mounts the volume and carries on; the next start tries again.
+gocryptfs needs none: its ciphertext files go when the files do.
+
+On battery power `hdiutil compact` refuses with "Function not implemented"
+unless it gets `-batteryallowed`, so the worker passes it. The man page warns
+that losing power can damage a single-file sparse image; in a sparsebundle
+compaction only removes whole band files that nothing uses.
 
 The volume is HFS+ because `hdiutil compact` gives back almost nothing from an
 APFS volume larger than 8 GB. A worker that mounts an APFS volume made by an
