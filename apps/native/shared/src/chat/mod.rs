@@ -463,8 +463,12 @@ pub fn approval_answer(decision: &str) -> Option<&str> {
     decision.strip_prefix(ANSWER_DECISION).map(str::trim).filter(|answer| !answer.is_empty())
 }
 
-pub fn approval_receipt(decision: &str) -> String {
-    let what = match (choice::chosen_option(decision), approval_answer(decision), decision) {
+pub fn approval_receipt(data: &ChatWidgetData) -> String {
+    if data.flag("withdrawn") {
+        return "No longer needed".to_owned();
+    }
+    let decision = &data.text("decision");
+    let what = match (choice::chosen_option(decision), approval_answer(decision), decision.as_str()) {
         (Some(number), _, _) => format!("chose option {number}"),
         (_, Some(answer), _) => format!("\u{201c}{answer}\u{201d}"),
         (_, _, "deny") => "declined".to_owned(),
@@ -758,10 +762,13 @@ mod tests {
 
     #[test]
     fn an_answered_request_folds_into_a_receipt() {
-        assert_eq!(approval_receipt(&choice::choose_decision(2)), "Answered \u{b7} chose option 2");
-        assert_eq!(approval_receipt(&approval_answer_decision(" use the MacBook ")), "Answered \u{b7} \u{201c}use the MacBook\u{201d}");
-        assert_eq!(approval_receipt("approve"), "Answered \u{b7} approved");
-        assert_eq!(approval_receipt("deny"), "Answered \u{b7} declined");
+        let answered = |decision: &str| approval_receipt(&ChatWidgetData { kind: WidgetKind::Approval, data: json!({ "decision": decision }) });
+        assert_eq!(answered(&choice::choose_decision(2)), "Answered \u{b7} chose option 2");
+        assert_eq!(answered(&approval_answer_decision(" use the MacBook ")), "Answered \u{b7} \u{201c}use the MacBook\u{201d}");
+        assert_eq!(answered("approve"), "Answered \u{b7} approved");
+        assert_eq!(answered("deny"), "Answered \u{b7} declined");
+        let withdrawn = json!({ "decision": "denied", "withdrawn": true });
+        assert_eq!(approval_receipt(&ChatWidgetData { kind: WidgetKind::Approval, data: withdrawn }), "No longer needed");
     }
 
     fn report(key: &str, disposition: &str) -> ChatEntry {

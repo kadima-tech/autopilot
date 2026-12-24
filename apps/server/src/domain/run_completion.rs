@@ -305,6 +305,9 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     .bind(changed_paths.as_deref().map(|paths| json!(crate::domain::need_guesses::touched(paths))))
     .execute(db)
     .await?;
+    let mut tx = db.begin().await?;
+    crate::domain::device_permission::withdraw(&mut tx, run_id).await?;
+    tx.commit().await?;
 
     let repo_switch = match (&ws, final_status != "cancelled" && pause.is_none()) {
         (Some(_), true) => repo_switch_of(&run),

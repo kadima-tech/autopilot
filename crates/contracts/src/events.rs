@@ -278,6 +278,8 @@ pub struct ApprovalResolved {
     pub approval_id: String,
     pub decision: ApprovalDecision,
     pub note: Option<String>,
+    /// Nobody declined it: the run no longer needs an answer.
+    pub withdrawn: Option<bool>,
     /// The "always allow" rule stored with this decision.
     pub rule: Option<String>,
     /// The approach chosen on a discovery choice (1-based).

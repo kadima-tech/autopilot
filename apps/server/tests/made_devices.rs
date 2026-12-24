@@ -139,6 +139,12 @@ impl Bench {
         assert_eq!(status, 200, "{answer}");
     }
 
+    /// Whether what the run asked was taken back, in the approval and in its activity.
+    async fn withdrawn(&self, run: &str) -> bool {
+        let taken_back = "select exists (select 1 from approvals a join events e on e.payload->>'approvalId' = a.id where a.run_id = $1 and a.status = 'withdrawn' and e.type = 'approval.resolved' and e.payload->>'withdrawn' = 'true')";
+        sqlx::query_scalar(taken_back).bind(run).fetch_one(&self.db).await.unwrap()
+    }
+
     async fn waits(&self, run: &str, text: &str) {
         wait_for(&self.db, &format!("select coalesce(waiting, '') like '%{text}%' from runs where id = '{run}'")).await;
     }
@@ -174,6 +180,9 @@ async fn a_run_that_no_computer_can_take_gets_a_device_that_lives_as_long_as_its
     assert_eq!(refused, Some(4001), "the workers' shared token does not");
 
     let (_, mut device) = bench.start_device("run_a").await;
+    let settings = bench.server.call("GET", "/api/vault/settings", None).await.1;
+    let computers: Vec<&Value> = settings["computers"].as_array().unwrap().iter().filter(|computer| computer["online"] == true).map(|computer| &computer["name"]).collect();
+    assert_eq!(computers, ["Studio"], "a made device is not one of the user's computers");
     let lease = device.until(Some("lease")).await;
     assert_eq!(lease["runId"], "run_a");
     let ticket: Option<String> = sqlx::query_scalar("select ticket from made_devices where device_id = $1").bind(&id).fetch_one(&bench.db).await.unwrap();
@@ -318,6 +327,12 @@ async fn a_run_asks_once_before_it_starts_on_a_shared_computer() {
     wake(&bench.db).await;
     assert_eq!(next_lease(&mut bench.host).await["runId"], "run_a");
 
+    bench.queue("run_c", &[]).await;
+    wait_for(&bench.db, "select exists (select 1 from approvals where run_id = 'run_c')").await;
+    let (status, answer) = bench.server.call("POST", "/api/commands", Some(&json!({ "type": "run.cancel", "payload": { "runId": "run_c" } }))).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(bench.withdrawn("run_c").await);
+
     bench.queue("run_b", &[]).await;
     wait_for(&bench.db, "select exists (select 1 from approvals where run_id = 'run_b')").await;
     execute(&bench.db, "update approvals set status = 'rejected' where run_id = 'run_b'").await;
@@ -330,6 +345,23 @@ async fn a_run_asks_once_before_it_starts_on_a_shared_computer() {
     execute(&bench.db, "insert into tasks (id, workstream_id, title) values ('task_pinned', 'ws_pinned', 'Task')").await;
     bench.again("pinned", "pinned", &[]).await;
     assert_eq!(next_lease(&mut bench.host).await["runId"], "pinned", "the user chose that computer for it already");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_is_taken_back_when_the_run_starts_without_an_answer() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.share().await;
+    bench.queue("run_a", &[]).await;
+    wait_for(&bench.db, "select exists (select 1 from approvals where run_id = 'run_a')").await;
+    let (status, answer) = bench.server.call("DELETE", &format!("/api/devices/{RUNTIME}/facts/shared"), None).await;
+    assert_eq!(status, 200, "{answer}");
+    wake(&bench.db).await;
+    assert_eq!(next_lease(&mut bench.host).await["runId"], "run_a");
+    wait_for(&bench.db, "select status = 'withdrawn' from approvals where run_id = 'run_a'").await;
+    assert!(bench.withdrawn("run_a").await);
+    let status: String = sqlx::query_scalar("select status from workstreams where id = 'ws_run_a'").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(status, "running");
     bench.close().await;
 }
 

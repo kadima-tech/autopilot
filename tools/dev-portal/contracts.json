@@ -2789,6 +2789,10 @@
         "note": {
           "type": "string"
         },
+        "withdrawn": {
+          "type": "boolean",
+          "description": "Nobody declined it: the run no longer needs an answer."
+        },
         "rule": {
           "type": "string",
           "description": "The \"always allow\" rule stored with this decision."
