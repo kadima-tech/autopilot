@@ -1105,11 +1105,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_hook_lets_a_call_through_when_autopilot_is_unreachable() {
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/api/agent/tools/approval", closed.local_addr().unwrap());
-        drop(closed);
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "approvalUrl": url, "token": "t" }).to_string()).unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "approvalUrl": "http://127.0.0.1:9/api/agent/tools/approval", "token": "t" }).to_string()).unwrap();
         let event = json!({ "tool_name": "Bash", "tool_input": { "command": "cargo test" } }).to_string();
         let outcome = run_tool_command(vec!["approval".into(), "hook".into()], Some(dir.path()), &mut event.as_bytes()).await;
         let answer: Value = serde_json::from_str(&outcome.stdout[0]).unwrap();

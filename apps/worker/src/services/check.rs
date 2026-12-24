@@ -141,8 +141,7 @@ mod tests {
             socket.write_all(b"HTTP/1.0 404 Not Found\r\n\r\n").await.unwrap();
         });
         assert_eq!(http_status_line("127.0.0.1", port).await.unwrap(), "HTTP/1.0 404 Not Found");
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
-        assert!(http_status_line("127.0.0.1", closed).await.is_err());
+        assert!(http_status_line("127.0.0.1", 1).await.is_err());
     }
 
     #[test]

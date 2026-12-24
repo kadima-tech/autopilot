@@ -567,8 +567,8 @@ mod tests {
         let mut said = [0; 4];
         socket.read_exact(&mut said).await.unwrap();
         assert_eq!(&said, b"ping");
-        drop(server);
-        assert!(ask(&link, &ReachAsk::Port { port }).await.err().unwrap().contains(&port.to_string()));
+        let refused = ask(&link, &ReachAsk::Port { port: 1 }).await.err().unwrap();
+        assert!(refused.contains("on port 1:"), "{refused}");
 
         let (listening, answer) = ask(&link, &ReachAsk::Listen { port: 0 }).await.unwrap();
         let mut caller = TcpStream::connect(("127.0.0.1", answer.port.unwrap())).await.unwrap();

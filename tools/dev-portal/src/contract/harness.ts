@@ -51,7 +51,14 @@ function server(): string {
 
 export async function startApi(env: Record<string, string> = {}): Promise<RunningApi> {
   const binary = server();
-  const port = await freePort();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const api = await startOn(binary, await freePort(), env);
+    if (api) return api;
+  }
+  throw new Error("Another program took the API's port, five times.");
+}
+
+async function startOn(binary: string, port: number, env: Record<string, string>): Promise<RunningApi | null> {
   const home = mkdtempSync(path.join(os.tmpdir(), "autopilot-contract-"));
   const dataDir = path.join(home, "data");
   const cwd = path.join(home, "checkout");
@@ -79,11 +86,17 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
   const base = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 120_000;
   for (;;) {
-    if (child.exitCode !== null) throw new Error(`The API exited while starting:\n${log}`);
-    try {
-      const health = await fetch(`${base}/api/health`);
-      if (health.ok) break;
-    } catch {
+    if (child.exitCode !== null) {
+      if (!/address (already )?in use/i.test(log)) throw new Error(`The API exited while starting:\n${log}`);
+      rmSync(home, { recursive: true, force: true });
+      return null;
+    }
+    if (log.includes(`listening on ${base}`)) {
+      try {
+        const health = await fetch(`${base}/api/health`);
+        if (health.ok) break;
+      } catch {
+      }
     }
     if (Date.now() > deadline) {
       child.kill("SIGKILL");

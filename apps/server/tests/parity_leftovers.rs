@@ -238,7 +238,6 @@ const AUDIT: (&str, &str) = (
 
 async fn broker_mint(server: &Server, db: &sqlx::PgPool, vendor: &Vendor) -> Vec<String> {
     let mut check = Check::new(server, "broker-mint");
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     run(db, &[
         "insert into projects (id, name, slug) values ('proj_broker', 'Broker', 'broker')",
         "insert into workstreams (id, project_id, title, branch) values ('ws_broker', 'proj_broker', 'Broker', 'broker')",
@@ -270,7 +269,7 @@ async fn broker_mint(server: &Server, db: &sqlx::PgPool, vendor: &Vendor) -> Vec
         ("brk_gen", "/ok", "active", None),
     ];
     for (id, path, status, reason) in accounts {
-        let endpoint = if path.is_empty() { format!("http://127.0.0.1:{closed}/token") } else { format!("{}{path}", vendor.base) };
+        let endpoint = if path.is_empty() { "http://127.0.0.1:1/token".to_string() } else { format!("{}{path}", vendor.base) };
         let ciphertext = (status != "revoked").then(|| sealed_refresh(&format!("rt-{id}")));
         sqlx::query(
             "insert into broker_accounts (id, harness_id, display_name, account_id, plan_type, status, status_reason, vault_id, ciphertext,
