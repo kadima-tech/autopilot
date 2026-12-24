@@ -642,7 +642,8 @@ says nothing about its devices, rather than as "gone". A step that takes long
 goes on beside the other devices. Everything else goes through the worker
 inside, over one link: the host runs `docker exec`, `container exec` or `tart
 exec` and both ends speak over its input and output. Over it the device reaches the control plane (also one on
-`127.0.0.1`), has its secrets opened, and says how many runs it has, which
+`127.0.0.1`) and its project's services, which the host runs
+(`docs/architecture/08-project-services.md`), has its secrets opened, and says how many runs it has, which
 keeps the computer awake and its worker from updating under them. When the
 host's worker stops it suspends its devices.
 

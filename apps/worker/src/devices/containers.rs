@@ -226,6 +226,7 @@ mod tests {
             memory_mb: 4096,
             awake: true,
             ticket: Some("the-ticket".into()),
+            serves: None,
         };
         let boot = Boot { env: vec![("CONTROL_URL".into(), "wss://a.example/api/worker".into())], alias: Some("a.example".into()), home: Vec::new() };
         for engine in [Engine::Docker, Engine::AppleContainer] {

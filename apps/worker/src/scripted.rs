@@ -133,7 +133,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
 
     pause(300).await;
     progress("Running the test suite")?;
-    let tests = command::output("node", &["--test", "--test-reporter=tap"], CommandOptions { cwd: Some(worktree), ..Default::default() }).await;
+    let tests = command::output("node", &["--test", "--test-reporter=tap"], CommandOptions { cwd: Some(worktree), env: ctx.service_env.clone(), ..Default::default() }).await;
     let failed = !tests.ok();
     let output = if failed { format!("{}\n{}", tests.stdout, tests.stderr) } else { tests.stdout.clone() };
     static TAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(ok|not ok)\s+\d+\s+-\s+(.*)$").unwrap());

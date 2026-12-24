@@ -101,6 +101,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         drivers: Some(scan.drivers.clone()),
         capabilities: WorkerCapabilities {
             makes_devices: shared.host.is_none().then_some(true),
+            device_services: shared.host.is_none().then_some(true),
             device_drivers: shared.host.is_none().then(|| Driver::ALL.map(|driver| driver.as_str().to_owned()).to_vec()),
             adapters,
             models: vec![

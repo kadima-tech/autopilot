@@ -30226,6 +30226,22 @@
         "ciphertext"
       ]
     },
+    "ServedWork": {
+      "type": "object",
+      "properties": {
+        "workstreamId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workstreamId",
+        "projectId"
+      ],
+      "description": "Work a device was made for."
+    },
     "ServiceComputerView": {
       "type": "object",
       "properties": {
@@ -33817,6 +33833,13 @@
             }
           ],
           "description": "Lets the worker inside enrol once; null when it has."
+        },
+        "serves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ServedWork"
+          },
+          "description": "The work whose project services the host runs for it."
         }
       },
       "required": [
@@ -34188,6 +34211,10 @@
             "type": "string"
           },
           "description": "What it can make them with: `docker`, `apple-container`, `tart`; absent with `makesDevices` means only `docker`."
+        },
+        "deviceServices": {
+          "type": "boolean",
+          "description": "It runs a project's services for the devices it makes."
         },
         "desktop": {
           "type": "boolean",

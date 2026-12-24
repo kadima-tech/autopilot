@@ -320,6 +320,7 @@ mod tests {
             memory_mb: 8192,
             awake: true,
             ticket: Some("the-ticket".into()),
+            serves: None,
         }
     }
 

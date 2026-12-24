@@ -11,14 +11,58 @@ use autopilot_contracts::project_services::{declaration, ComposeService, Engine,
 use serde::{Deserialize, Serialize};
 
 use crate::desktop::owner::Owner;
+use crate::state::Shared;
 use docker::{ContainerSpec, Docker};
 use engine::{admin_environment, assignment_name, container_name, network_name, password, password_env, ready_command, run_env, scrub, sql_command, Assignment};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct RunServices {
     pub env: Vec<(String, String)>,
     pub secrets: Vec<String>,
     pub note: Option<String>,
+    pub ports: Vec<ServicePort>,
+}
+
+/// Where a service that runs answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServicePort {
+    pub service: String,
+    pub host: String,
+    pub port: u16,
+}
+
+/// The services a checkout declares.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Declared {
+    file: String,
+    text: String,
+    dotenv: Option<String>,
+}
+
+impl Declared {
+    pub fn read(worktree: &Path) -> Option<Self> {
+        let (file, text) = COMPOSE_FILES.iter().find_map(|name| std::fs::read_to_string(worktree.join(name)).ok().map(|text| (*name, text)))?;
+        Some(Declared { file: file.to_owned(), text, dotenv: std::fs::read_to_string(worktree.join(".env")).ok() })
+    }
+
+    fn parse(&self, project_id: &str) -> (ProjectServicesView, Vec<ComposeService>) {
+        let (view, mut declared) = declaration(project_id, &self.file, &self.text, self.dotenv.as_deref());
+        declared.retain(ComposeService::managed);
+        (view, declared)
+    }
+}
+
+/// Which run wants services, and for whom.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Wanted {
+    pub project_id: String,
+    pub workstream_id: String,
+    pub run_id: String,
+    pub declared: Declared,
 }
 
 type Report = Box<dyn Fn(ProjectServicesView) + Send + Sync>;
@@ -149,19 +193,37 @@ fn state_rank(state: ServiceState) -> u8 {
     }
 }
 
-pub fn compose_file(worktree: &Path) -> Option<(&'static str, String)> {
-    COMPOSE_FILES.iter().find_map(|name| std::fs::read_to_string(worktree.join(name)).ok().map(|text| (*name, text)))
+/// The services a run gets. The host of a made device runs them for it.
+pub async fn for_run(shared: &Shared, wanted: Wanted, progress: &(dyn Fn(&str) + Send + Sync)) -> RunServices {
+    let Some(device) = &shared.host else { return acquire(&wanted, &shared.name, progress).await };
+    let (_, managed) = wanted.declared.parse(&wanted.project_id);
+    if managed.is_empty() {
+        return RunServices::default();
+    }
+    match device.services(&wanted, progress).await {
+        Ok(given) => given,
+        Err(error) => {
+            progress(&format!("The project's services could not start: {error:#}"));
+            let env: Vec<(String, String)> = managed.iter().filter_map(unavailable).collect();
+            let failures: Vec<String> = managed.iter().map(|service| format!("- `{}`: {error:#}", service.name)).collect();
+            RunServices { note: Some(note(&wanted.declared.file, &env, &failures, &shared.name)), env, ..Default::default() }
+        }
+    }
 }
 
-pub async fn acquire(project_id: &str, workstream_id: &str, run_id: &str, worktree: &Path, computer: &str, progress: &(dyn Fn(&str) + Sync)) -> RunServices {
+/// What the address of a database is when it could not start.
+fn unavailable(service: &ComposeService) -> Option<(String, String)> {
+    let settings = service.settings.as_ref()?;
+    Some((settings.env.clone(), settings.engine?.unavailable_url()))
+}
+
+pub async fn acquire(wanted: &Wanted, computer: &str, progress: &(dyn Fn(&str) + Send + Sync)) -> RunServices {
+    let Wanted { project_id, workstream_id, run_id, declared } = wanted;
     let Some(services) = services() else { return RunServices::default() };
-    let Some((file, text)) = compose_file(worktree) else { return RunServices::default() };
-    let dotenv = std::fs::read_to_string(worktree.join(".env")).ok();
-    let (view, declared) = declaration(project_id, file, &text, dotenv.as_deref());
+    let (view, managed) = declared.parse(project_id);
     let project = services.project(project_id);
     let mut host = project.lock().await;
-    host.view = Some(view.clone());
-    let managed: Vec<&ComposeService> = declared.iter().filter(|service| service.managed()).collect();
+    host.view = Some(view);
     if managed.is_empty() {
         services.send(project_id, &host);
         return RunServices::default();
@@ -177,9 +239,9 @@ pub async fn acquire(project_id: &str, workstream_id: &str, run_id: &str, worktr
         Err(error) => Err(error),
     };
     let mut held = Vec::new();
-    for service in managed {
+    for service in &managed {
         let settings = service.settings.as_ref().expect("a managed service has settings");
-        let workstream = (!settings.share).then_some(workstream_id);
+        let workstream = (!settings.share).then_some(workstream_id.as_str());
         let container = container_name(project_id, &service.name, workstream);
         host.containers.insert(
             container.clone(),
@@ -202,14 +264,13 @@ pub async fn acquire(project_id: &str, workstream_id: &str, run_id: &str, worktr
                 entry.detail = None;
                 out.env.extend(given.env);
                 out.secrets.extend(given.secrets);
+                out.ports.push(given.at);
                 progress(&given.line);
             }
             Err(error) => {
                 entry.state = ServiceState::Failed;
                 entry.detail = Some(error.clone());
-                if let Some(engine) = settings.engine {
-                    out.env.push((settings.env.clone(), engine.unavailable_url()));
-                }
+                out.env.extend(unavailable(service));
                 progress(&format!("The project's service {} could not start: {error}", service.name));
                 failures.push(format!("- `{}`: {error}", service.name));
             }
@@ -218,7 +279,7 @@ pub async fn acquire(project_id: &str, workstream_id: &str, run_id: &str, worktr
     }
     drop(host);
     services.runs.lock().unwrap_or_else(|p| p.into_inner()).insert(run_id.to_owned(), (project_id.to_owned(), held));
-    out.note = Some(note(file, &out.env, &failures, computer));
+    out.note = Some(note(&declared.file, &out.env, &failures, computer));
     out
 }
 
@@ -243,6 +304,7 @@ fn note(file: &str, env: &[(String, String)], failures: &[String], computer: &st
 struct Given {
     env: Vec<(String, String)>,
     secrets: Vec<String>,
+    at: ServicePort,
     line: String,
 }
 
@@ -289,13 +351,14 @@ async fn start_service(services: &Services, docker: &Docker, project_id: &str, w
     docker.wait_ready(container, ready.as_deref().map(|command| (command, &ready_env[..]))).await.map_err(|error| fail(format!("{} did not become ready: {error}", service.name)))?;
     let port = service.port().ok_or_else(|| format!("{} publishes no port", service.name))?;
     let (host, published) = docker.published(container, port).await.ok_or_else(|| format!("Docker published no port {port} for {}", service.name))?;
+    let at = ServicePort { service: service.name.clone(), host: host.clone(), port: published };
     let Some(engine) = engine else {
-        return Ok(Given { env: run_env(service, None, &host, published), secrets, line: format!("The project's service {} is running at {host}:{published}", service.name) });
+        return Ok(Given { env: run_env(service, None, &host, published), secrets, at, line: format!("The project's service {} is running at {host}:{published}", service.name) });
     };
     if workstream.is_some() {
         let database = default_database(engine, &service.environment, &stored.admin_user);
         let url = engine.url(&stored.admin_user, &stored.admin_password, &host, published, &database);
-        return Ok(Given { env: run_env(service, Some(url), &host, published), secrets, line: format!("The project's service {} runs in a container of this workstream's own", service.name) });
+        return Ok(Given { env: run_env(service, Some(url), &host, published), secrets, at, line: format!("The project's service {} runs in a container of this workstream's own", service.name) });
     }
     let assignment = services
         .with_stored(|all| {
@@ -324,6 +387,7 @@ async fn start_service(services: &Services, docker: &Docker, project_id: &str, w
     Ok(Given {
         env: run_env(service, Some(url), &host, published),
         secrets,
+        at,
         line: format!("The project's service {} is shared; this workstream has its own database {} in it", service.name, assignment.database),
     })
 }
@@ -502,8 +566,9 @@ mod tests {
         init(&root, move |view| seen.lock().unwrap().push(view));
         let project = format!("proj_test{}", std::process::id());
         let quiet = |_: &str| {};
-        let a = acquire(&project, "ws_a", "run_a", &checkout, "this computer", &quiet).await;
-        let b = acquire(&project, "ws_b", "run_b", &checkout, "this computer", &quiet).await;
+        let wanted = |workstream: &str, run: &str| Wanted { project_id: project.clone(), workstream_id: workstream.into(), run_id: run.into(), declared: Declared::read(&checkout).unwrap() };
+        let a = acquire(&wanted("ws_a", "run_a"), "this computer", &quiet).await;
+        let b = acquire(&wanted("ws_b", "run_b"), "this computer", &quiet).await;
         let url = |run: &RunServices| run.env.iter().find(|(name, _)| name == "DATABASE_URL").map(|(_, url)| url.clone()).unwrap();
         let (url_a, url_b) = (url(&a), url(&b));
         assert!(url_a.contains("/ap_ws_a") && url_b.contains("/ap_ws_b") && url_a != url_b, "{:?}", a.note);

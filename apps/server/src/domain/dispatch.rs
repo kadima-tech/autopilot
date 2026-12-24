@@ -87,6 +87,8 @@ async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
     let turns: HashMap<String, i64> = running_per_runtime(db, &chat_surfaces()).await?.into_iter().collect();
     let deployment_default = std::env::var("AUTOPILOT_MAX_CONCURRENT_RUNS").ok().map(Value::String);
 
+    let host_docker: HashMap<String, Option<String>> =
+        runtimes.iter().map(|(id, (_, reported))| (id.clone(), made_devices::services_problem(&crate::db::stored_json(reported)))).collect();
     let computers = connections
         .into_iter()
         .filter_map(|(conn, runtime_id, incarnation, git)| {
@@ -106,7 +108,10 @@ async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
                 active: held(&leases) + held(&turns) + held(&nodes) + held(&expected),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
-                docker_problem: docker_readiness(&capabilities).err(),
+                docker_problem: match &made {
+                    Some(made) => host_docker.get(&made.host).cloned().unwrap_or_else(|| Some("the computer that made this device is not connected".into())),
+                    None => docker_readiness(&capabilities).err(),
+                },
                 name: if device.name.is_empty() { runtime_id.clone() } else { device.name },
                 facts: device.facts,
                 phones: device.attached,
@@ -320,7 +325,7 @@ fn imagined(host: &Computer, template: &MadeTemplateView, job: &Job) -> Computer
         max: 1,
         active: 0,
         adapters: harnesses,
-        docker_problem: Some("there is no Docker inside a device that was made".into()),
+        docker_problem: made_devices::services_problem(&host.capabilities),
         capabilities: json!({ env_switch::CAPABILITY: true }),
         facts,
         phones: Vec::new(),

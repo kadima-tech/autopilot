@@ -12,6 +12,7 @@ use autopilot_contracts::made_devices::{
 };
 use autopilot_contracts::needs::{Comparison, Condition};
 use autopilot_contracts::phones::MAX_MADE;
+use autopilot_contracts::project_services::docker_readiness;
 use autopilot_contracts::runtime_identity::{normalize_runtime_public_key, runtime_fingerprint};
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Value};
@@ -168,6 +169,14 @@ pub fn drivers(capabilities: &Value, host: Option<&DeviceHostView>) -> Vec<Drive
     listed.into_iter().filter(ready).collect()
 }
 
+/// Why a computer cannot run a project's services for the devices it makes.
+pub fn services_problem(capabilities: &Value) -> Option<String> {
+    if capabilities.get("deviceServices") != Some(&Value::Bool(true)) {
+        return Some("its worker does not run services for the devices it makes; update the worker".into());
+    }
+    docker_readiness(capabilities).err()
+}
+
 /// The hosts that can make a device, and with what.
 pub fn makers(hosts: &[(String, MadeTemplateView)]) -> Vec<(String, Driver)> {
     hosts.iter().filter_map(|(host, template)| Some((host.clone(), template.driver()?))).collect()
@@ -233,12 +242,15 @@ pub async fn delete_template(db: &PgPool, id: &str) -> sqlx::Result<bool> {
 const LEASED: &str = "exists (select 1 from leases l where l.runtime_id = m.device_id and l.status = 'active')";
 const EXPECTED: &str = "exists (select 1 from env_switches s where s.to_runtime_id = m.device_id and s.status in ('preparing', 'ready'))";
 
+/// The workstreams a device was made for.
+const WORKSTREAMS: &str = "select c.holder_id from device_claims c where c.device_id = m.device_id and c.holder_kind = 'workstream'
+     union select s.workstream_id from device_claims c join env_switches s on s.id = c.holder_id where c.device_id = m.device_id and c.holder_kind = 'switch'";
+
 async fn alive(tx: &mut PgConnection) -> sqlx::Result<Vec<Made>> {
     let rows = sqlx::query(&format!(
         "select m.device_id, rt.name, m.made_by, m.template_id, m.driver, m.state, m.awake, m.detail, extract(epoch from m.used_at)::float8 as used_at,
                 not {LEASED} and not {EXPECTED} as idle,
-                array(select c.holder_id from device_claims c where c.device_id = m.device_id and c.holder_kind = 'workstream'
-                      union select s.workstream_id from device_claims c join env_switches s on s.id = c.holder_id where c.device_id = m.device_id and c.holder_kind = 'switch') as workstreams
+                array({WORKSTREAMS}) as workstreams
            from made_devices m join runtimes rt on rt.id = m.device_id where m.state <> 'gone' order by m.created_at, m.device_id"
     ))
     .fetch_all(tx)
@@ -600,10 +612,12 @@ pub async fn reported(hub: &WorkerHub, host: &str, conn: u64, report: DevicesRep
 }
 
 async fn send_orders(hub: &WorkerHub, host: &str, conn: u64, again: bool) -> Result<()> {
-    let rows = sqlx::query(
-        "select m.*, rt.name from made_devices m join runtimes rt on rt.id = m.device_id
-          where m.made_by = $1 and m.state <> 'gone' and not (m.state = 'draining' and (m.saved or m.ticket is not null)) order by m.created_at, m.device_id",
-    )
+    let rows = sqlx::query(&format!(
+        "select m.*, rt.name,
+                (select coalesce(jsonb_agg(jsonb_build_object('workstreamId', w.id, 'projectId', w.project_id) order by w.id), '[]') from workstreams w where w.id in ({WORKSTREAMS})) as serves
+           from made_devices m join runtimes rt on rt.id = m.device_id
+          where m.made_by = $1 and m.state <> 'gone' and not (m.state = 'draining' and (m.saved or m.ticket is not null)) order by m.created_at, m.device_id"
+    ))
     .bind(host)
     .fetch_all(hub.pool())
     .await?;
@@ -617,6 +631,7 @@ async fn send_orders(hub: &WorkerHub, host: &str, conn: u64, again: bool) -> Res
             memory_mb: i64::from(row.try_get::<i32, _>("memory_mb")?),
             awake: row.try_get("awake")?,
             ticket: row.try_get("ticket")?,
+            serves: Some(row.try_get::<sqlx::types::Json<_>, _>("serves")?.0),
         })
     });
     let mut message = serde_json::to_value(DevicesMade { devices: wanted.collect::<sqlx::Result<_>>()? })?;
