@@ -77,6 +77,7 @@
         "apps/server/src/domain/lease_fence.rs",
         "apps/server/src/domain/made_devices.rs",
         "apps/server/src/domain/workstream_grant.rs",
+        "apps/worker/src/devices/mod.rs",
         "apps/worker/src/handoff.rs",
         "apps/worker/src/lease.rs",
         "crates/contracts/src/handoff.rs"

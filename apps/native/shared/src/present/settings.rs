@@ -4,6 +4,7 @@ use crate::harness_credentials::{
 use crate::present::{plural, relative_time};
 use autopilot_contracts::computers::os_label;
 use autopilot_contracts::devices::{fact_text, DeviceView, FactSource};
+use autopilot_contracts::made_devices::{MadeDeviceView, MadeState};
 use autopilot_contracts::phones::{AttachedDeviceView, PhonePermission, PhoneState};
 use crate::runtime_identity::RuntimeApprovalState;
 
@@ -233,6 +234,23 @@ fn made_line(device: &AttachedDeviceView) -> String {
     }
 }
 
+/// What the row of a device that a computer made says under its name.
+pub fn made_device_line(made: &MadeDeviceView, online: bool) -> String {
+    let title = made.workstream.as_deref().filter(|title| !title.is_empty());
+    let work = title.map_or_else(|| "a run".to_owned(), |title| format!("\"{title}\""));
+    match (made.state, made.awake, online) {
+        (MadeState::Creating, ..) => match &made.detail {
+            Some(doing) => format!("Being made for {work}: {doing}."),
+            None => format!("Being made for {work}."),
+        },
+        (MadeState::Ready, false, _) => format!("Asleep until {work} needs it."),
+        (MadeState::Ready, true, true) => format!("Works for {work}."),
+        (MadeState::Ready, true, false) => format!("Starting for {work}."),
+        (MadeState::Draining, ..) => "Being deleted, after its work is saved.".to_owned(),
+        (MadeState::Gone, ..) => "Deleted.".to_owned(),
+    }
+}
+
 /// Whether the user can have an emulator or simulator deleted now.
 pub fn can_reset(device: &AttachedDeviceView) -> bool {
     !device.physical && device.holder.is_none() && matches!(device.state, PhoneState::Ready | PhoneState::Attention)
@@ -379,6 +397,22 @@ pub fn audit_actor(entry: &VaultAuditEntry) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_device_says_what_it_is_for() {
+        let made = |state, awake, detail: Option<&str>| MadeDeviceView {
+            made_by: "rt_local".into(),
+            template: "Linux container".into(),
+            state,
+            awake,
+            workstream: Some("Fix the login".into()),
+            detail: detail.map(str::to_owned),
+        };
+        assert_eq!(made_device_line(&made(MadeState::Creating, true, Some("downloading its image")), false), "Being made for \"Fix the login\": downloading its image.");
+        assert_eq!(made_device_line(&made(MadeState::Ready, true, None), true), "Works for \"Fix the login\".");
+        assert_eq!(made_device_line(&made(MadeState::Ready, false, None), false), "Asleep until \"Fix the login\" needs it.");
+        assert!(made_device_line(&made(MadeState::Draining, true, None), true).contains("its work is saved"));
+    }
+
     #[test]
     fn an_emulator_autopilot_made_asks_for_nothing_until_it_cannot_be_used() {
         use autopilot_contracts::phones::{DeviceTemplate, PhonePlatform};

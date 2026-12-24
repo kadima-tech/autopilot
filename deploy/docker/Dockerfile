@@ -2,6 +2,7 @@
 # Build from the repository root:
 #   docker buildx build -f deploy/docker/Dockerfile --target api    --platform linux/arm64 -t autopilot-api .
 #   docker buildx build -f deploy/docker/Dockerfile --target worker --platform linux/arm64 -t autopilot-worker .
+# A worker builds the `device` target itself when it makes its first device.
 
 ARG NODE_VERSION=22
 
@@ -25,6 +26,8 @@ WORKDIR /app
 # zlib, so a cross build also installs the target's zlib.
 FROM --platform=$BUILDPLATFORM rust:1-trixie AS rust-build
 ARG TARGETARCH
+# A computer that builds the device image needs only the worker.
+ARG RUST_BINARIES="autopilot-worker autopilot-server autopilot-plugin-runner"
 WORKDIR /src
 RUN case "$TARGETARCH" in \
       arm64) triple=aarch64-unknown-linux-gnu; gcc=aarch64-linux-gnu; libc=arm64 ;; \
@@ -61,8 +64,9 @@ RUN --mount=type=cache,id=autopilot-cargo-registry-${TARGETARCH},target=/usr/loc
       env=$(echo "$triple" | tr 'a-z-' 'A-Z_') \
    && export "CARGO_TARGET_${env}_LINKER=$gcc-gcc" "CC_$(echo "$triple" | tr - _)=$gcc-gcc"; \
     fi \
- && cargo build --release -p autopilot-worker -p autopilot-server -p autopilot-plugin-runner --target "$triple" \
- && cp "target/$triple/release/autopilot-worker" "target/$triple/release/autopilot-server" "target/$triple/release/autopilot-plugin-runner" /usr/local/bin/
+ && for name in $RUST_BINARIES; do set -- "$@" -p "$name"; done \
+ && cargo build --release "$@" --target "$triple" \
+ && for name in $RUST_BINARIES; do cp "target/$triple/release/$name" /usr/local/bin/ || exit 1; done
 
 # OS packages and the entrypoint: independent of the source, so a code change
 # never rebuilds them.
@@ -126,3 +130,19 @@ ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT}
 USER node
 WORKDIR /home/node
 CMD ["/usr/local/bin/autopilot-worker"]
+
+# A device a worker makes on demand. Agents may install what a job needs.
+FROM worker-tools AS device-tools
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends sudo \
+ && rm -rf /var/lib/apt/lists/* \
+ && echo 'node ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/node
+
+FROM device-tools AS device
+# With NODE_ENV=production `npm install` leaves out what a project needs to build and test.
+ENV NODE_ENV= \
+    CI=
+COPY --from=rust-build /usr/local/bin/autopilot-worker /usr/local/bin/autopilot-worker
+USER node
+WORKDIR /home/node
+CMD ["/usr/local/bin/autopilot-worker", "device"]

@@ -4,7 +4,7 @@ use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_kit::screen::{self, section_head, ScreenEvent};
 use autopilot_shared::api::{
-    command_outcome, AccountView, ApiClient, ApiError, ApiResult, AttachedDeviceView, DeviceView, Harness, PhonePermission, PhoneState, Runtime,
+    command_outcome, AccountView, ApiClient, ApiError, ApiResult, AttachedDeviceView, DeviceView, Harness, MadeState, PhonePermission, PhoneState, Runtime,
 };
 use autopilot_shared::broker::{
     broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
@@ -22,7 +22,7 @@ use autopilot_shared::harness_credentials::{
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    can_reset, computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, phone_line, phone_needs_you, typed_fact, DECLARE_FACT_HINT, PHONE_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
+    can_reset, computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, made_device_line, phone_line, phone_needs_you, typed_fact, DECLARE_FACT_HINT, PHONE_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -2252,7 +2252,6 @@ impl SettingsScreen {
     }
 
     fn phone_row(&self, phone: &AttachedDeviceView, now: i64, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
         let tone = match (phone.state, phone.allowed) {
             (PhoneState::Absent | PhoneState::Making | PhoneState::Removing, _) | (_, PhonePermission::No) => DotTone::Idle,
             (PhoneState::Ready, PhonePermission::Yes) => DotTone::Live,
@@ -2277,22 +2276,8 @@ impl SettingsScreen {
             PhonePermission::Yes => vec![answer("no", "Stop agents using it", PhonePermission::No)],
             PhonePermission::No => vec![answer("yes", "Let agents use it", PhonePermission::Yes)],
         };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(StatusDot::new(tone))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(text::small())
-                    .child(div().child(phone.title()))
-                    .child(div().text_color(color(base.dim)).child(phone_line(phone, now)))
-                    .when(phone.allowed == PhonePermission::Ask, |el| el.child(hint_text(PHONE_HINT))),
-            )
-            .children(buttons)
-            .into_any_element()
+        let hint = (phone.allowed == PhonePermission::Ask).then(|| hint_text(PHONE_HINT).into_any_element());
+        device_row(tone, phone.title(), phone_line(phone, now), hint).children(buttons).into_any_element()
     }
 
     fn computer_worker(&self, computer: &ComputerView) -> Option<&Runtime> {
@@ -2573,6 +2558,12 @@ impl SettingsScreen {
         let phones: Vec<&AttachedDeviceView> =
             self.devices.iter().filter(|device| computer.keys.iter().any(|key| key.id == device.id)).flat_map(|device| &device.attached).collect();
         card = card.children(phones.into_iter().map(|phone| self.phone_row(phone, now, cx)).collect::<Vec<_>>());
+        let made = self.devices.iter().filter_map(|device| Some((device, device.made.as_ref()?)));
+        let made = made.filter(|(_, made)| made.state != MadeState::Gone && computer.keys.iter().any(|key| key.id == made.made_by));
+        card = card.children(made.map(|(device, made)| {
+            let tone = if made.state == MadeState::Ready && made.awake && device.online { DotTone::Live } else { DotTone::Idle };
+            device_row(tone, device.name.clone(), made_device_line(made, device.online), None)
+        }).collect::<Vec<_>>());
         if expanded {
             let devices = self.devices.iter().filter(|device| computer.keys.iter().any(|key| key.id == device.id));
             card = card.children(devices.map(|device| self.device_facts(device, cx)).collect::<Vec<_>>());
@@ -3318,6 +3309,19 @@ impl Action {
 
 type RuntimeSignature = (String, String, Option<String>, Option<String>, Option<String>);
 type HarnessSignature = (String, Vec<(String, String, Vec<String>)>);
+
+/// A phone or another device under the computer it belongs to; buttons go behind it.
+fn device_row(tone: DotTone, title: String, line: String, hint: Option<AnyElement>) -> gpui::Div {
+    div().flex().items_center().gap(px(8.)).child(StatusDot::new(tone)).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_size(text::small())
+            .child(div().child(title))
+            .child(div().text_color(color(theme().base.dim)).child(line))
+            .children(hint),
+    )
+}
 
 fn signature(runtimes: &[Runtime]) -> Vec<RuntimeSignature> {
     runtimes

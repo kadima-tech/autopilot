@@ -22,7 +22,7 @@ pub use open_projects::{close_guard, CloseGuard, OpenProjects, SwitcherItem};
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
 pub use settings::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, can_reset, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, phone_line, phone_needs_you, PHONE_HINT, typed_fact, DECLARE_FACT_HINT, worker_version_line, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles_line,
+    computer_state_label, can_reset, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, made_device_line, phone_line, phone_needs_you, PHONE_HINT, typed_fact, DECLARE_FACT_HINT, worker_version_line, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles_line,
     credential_used_line, device_approval_label, device_approval_line, device_detail,
     device_fingerprint, device_kind_label, device_vault_label, profiles_label,
     replace_credential_hint, revoke_warning, rotate_vault_offer, WRITE_ONLY_HINT,

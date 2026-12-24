@@ -58,6 +58,10 @@ pub struct Shared {
     pub usage: crate::profile_usage::ProfileUsage,
     pub phones: Arc<crate::phones::Phones>,
     pub links: crate::reach::Links,
+    /// The devices this computer makes.
+    pub devices: crate::devices::Devices,
+    /// Set in a device that a host made.
+    pub host: Option<Arc<crate::devices::link::HostLink>>,
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
 }
 
@@ -83,6 +87,8 @@ impl Shared {
             usage: Default::default(),
             phones,
             links: Default::default(),
+            devices: Default::default(),
+            host: None,
             outbox: Mutex::default(),
         }
     }
@@ -128,6 +134,15 @@ impl Shared {
         self.active.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
 
+    /// Keeps this computer from sleeping while it, or a device it made, has a run.
+    pub fn stay_awake(&self) {
+        let runs = self.active_count();
+        if let Some(host) = &self.host {
+            return host.tell_runs(runs);
+        }
+        self.sleep.update(runs + self.devices.runs());
+    }
+
     #[cfg(test)]
     pub fn for_test(data_dir: std::path::PathBuf) -> (Self, mpsc::UnboundedReceiver<String>) {
         let shared = test_shared(data_dir, "ws://127.0.0.1:1/api/worker");
@@ -147,6 +162,7 @@ pub fn test_shared(data_dir: std::path::PathBuf, control_url: &str) -> Shared {
         max_concurrent: 0,
         data_dir: data_dir.clone(),
         force_git: true,
+        ticket: None,
     };
     let identity = crate::identity::load_or_create_runtime_identity("rt_test", &autopilot_platform::secret_store::MemoryStore::new()).unwrap();
     let git = GitTransport { data_dir, control_base: crate::workspace::control_base_from_url(control_url) };

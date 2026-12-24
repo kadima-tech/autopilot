@@ -226,7 +226,7 @@ impl Runtime {
         };
         let out = self.cli(&[verb, name], Duration::from_secs(90)).await;
         if !out.ok() {
-            bail!("{} could not suspend the desktop: {}", self.engine.label(), last_line(&out));
+            bail!("{} could not suspend {name}: {}", self.engine.label(), last_line(&out));
         }
         Ok(())
     }
@@ -240,7 +240,7 @@ impl Runtime {
         };
         let out = self.cli(&[verb, name], Duration::from_secs(120)).await;
         if !out.ok() {
-            bail!("{} could not resume the desktop: {}", self.engine.label(), last_line(&out));
+            bail!("{} could not resume {name}: {}", self.engine.label(), last_line(&out));
         }
         Ok(stopped)
     }

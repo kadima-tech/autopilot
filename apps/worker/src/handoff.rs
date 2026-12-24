@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail};
 use autopilot_contracts::handoff::{
-    open_package, package_digest, seal_package, HandoffAnswer, HandoffDeclined, LeaseHandoff, RunHandoff, MAX_PACKAGE_BYTES, PACKAGE_DIGEST_HEADER, PACKAGE_KEYS_HEADER,
+    open_package_with, package_digest, seal_package, HandoffAnswer, HandoffDeclined, HandoffRecipient, LeaseHandoff, RunHandoff, MAX_PACKAGE_BYTES, PACKAGE_DIGEST_HEADER, PACKAGE_KEYS_HEADER,
 };
+use autopilot_contracts::made_devices::{DeviceRescue, NOTHING_TO_SAVE};
 use autopilot_contracts::worker::{Lease, WorkspaceExecResult};
 use autopilot_worker_kit::git::{absolute_git_dir, git, snapshot};
 use autopilot_worker_kit::http::client;
@@ -18,8 +19,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crate::opening::{self, Sealed};
 use crate::state::Shared;
-use crate::workspace::{control_url, is_ancestor, plural, segment};
+use crate::workspace::{base_of, control_url, is_ancestor, plural, segment, unsaved, workstream_home};
 use crate::workspace_exec::answer;
 
 const SEND_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -209,6 +211,7 @@ async fn bundle(worktree: &Path, switch_id: &str, commit: &str, base_ref: &str) 
 }
 
 /// The conversation a harness can continue elsewhere.
+#[derive(Default)]
 pub struct Conversation {
     pub adapter: String,
     pub session_id: Option<String>,
@@ -219,6 +222,10 @@ async fn pack(worktree: &Path, switch_id: &str, base_ref: &str, conversation: Co
     if let Some(what) = half_done(worktree).await {
         bail!(unfinished(what));
     }
+    pack_as_it_is(worktree, switch_id, base_ref, conversation).await
+}
+
+async fn pack_as_it_is(worktree: &Path, switch_id: &str, base_ref: &str, conversation: Conversation) -> anyhow::Result<Vec<u8>> {
     let head = git(worktree, &["rev-parse", "HEAD"]).await?;
     let taken = snapshot(worktree).await?;
     let manifest = Manifest {
@@ -266,6 +273,20 @@ impl std::fmt::Display for Gone {
 
 impl std::error::Error for Gone {}
 
+/// A sealed package, ready to send.
+struct Parcel {
+    keys: String,
+    digest: String,
+    bytes: Vec<u8>,
+}
+
+impl Parcel {
+    fn seal(switch_id: &str, packed: &[u8], recipients: &[HandoffRecipient]) -> Result<Parcel, String> {
+        let sealed = seal_package(switch_id, packed, recipients)?;
+        Ok(Parcel { keys: serde_json::to_string(&sealed.keys).map_err(|err| err.to_string())?, digest: package_digest(&sealed.bytes), bytes: sealed.bytes })
+    }
+}
+
 struct Endpoint<'a> {
     shared: &'a Shared,
     url: String,
@@ -300,6 +321,13 @@ impl<'a> Endpoint<'a> {
             }
             tokio::time::sleep(RETRY).await;
         }
+    }
+}
+
+impl Endpoint<'_> {
+    async fn send(&self, parcel: &Parcel) -> Result<Left, String> {
+        let put = || client().put(&self.url).header(PACKAGE_KEYS_HEADER, &parcel.keys).header(PACKAGE_DIGEST_HEADER, &parcel.digest).body(parcel.bytes.clone());
+        self.until(SEND_LIMIT, put, |response| what_came_of_it(response).boxed()).await
     }
 }
 
@@ -341,6 +369,27 @@ async fn refusal(response: Response) -> String {
     body.get("error").and_then(serde_json::Value::as_str).map(str::to_owned).unwrap_or_else(|| format!("the control plane answered {status}"))
 }
 
+/// Saves what a made device still holds for a workstream, before it is destroyed.
+pub async fn rescue(shared: &Shared, ask: DeviceRescue) -> WorkspaceExecResult {
+    let saved = async {
+        let worktree = workstream_home(&shared.git, &ask.workstream_id);
+        if !unsaved(&worktree, &ask.workstream_id).await? {
+            return Ok(NOTHING_TO_SAVE.to_owned());
+        }
+        let packed = pack_as_it_is(&worktree, &ask.switch_id, &base_of(&ask.workstream_id), Conversation::default()).await?;
+        let parcel = Parcel::seal(&ask.switch_id, &packed, &ask.recipients).map_err(anyhow::Error::msg)?;
+        let endpoint = Endpoint { shared, url: control_url(&shared.git.control_base, &ask.package_url), token: ask.token.clone() };
+        match endpoint.send(&parcel).await {
+            Ok(Left::Moved) => Ok("its work is saved".to_owned()),
+            Ok(Left::Stays(problem) | Left::Unknown(problem)) | Err(problem) => Err(anyhow!(problem)),
+        }
+    };
+    match saved.await {
+        Ok(detail) => answer(&ask.request_id, true, detail, None, None),
+        Err(err) => answer(&ask.request_id, false, format!("{err:#}"), None, None),
+    }
+}
+
 /// Packs the run's work, sends it, and hears whether the run moved.
 pub async fn leave(shared: &Shared, lease: &Lease, leaving: &Leaving, request: &RunHandoff, base_ref: &str, conversation: Conversation) -> Left {
     let endpoint = match Endpoint::of(shared, lease, &request.package_url) {
@@ -348,26 +397,18 @@ pub async fn leave(shared: &Shared, lease: &Lease, leaving: &Leaving, request: &
         Err(err) => return Left::Stays(err.to_string()),
     };
     let sealed = match pack(&leaving.worktree, &request.switch_id, base_ref, conversation).await {
-        Ok(packed) => seal_package(&request.switch_id, &packed, &request.recipients).and_then(|sealed| Ok((serde_json::to_string(&sealed.keys).map_err(|err| err.to_string())?, sealed.bytes))),
+        Ok(packed) => Parcel::seal(&request.switch_id, &packed, &request.recipients),
         Err(err) => Err(format!("{err:#}")),
     };
-    let (keys, bytes) = match sealed {
-        Ok(sealed) => sealed,
+    let parcel = match sealed {
+        Ok(parcel) => parcel,
         Err(reason) => {
             decline(&endpoint, &reason).await;
             return Left::Stays(reason);
         }
     };
-    let digest = package_digest(&bytes);
     leaving.sending.store(true, Ordering::SeqCst);
-    let sent = endpoint
-        .until(
-            SEND_LIMIT,
-            || client().put(&endpoint.url).header(PACKAGE_KEYS_HEADER, &keys).header(PACKAGE_DIGEST_HEADER, &digest).body(bytes.clone()),
-            |response| what_came_of_it(response).boxed(),
-        )
-        .await;
-    let left = sent.unwrap_or_else(Left::Unknown);
+    let left = endpoint.send(&parcel).await.unwrap_or_else(Left::Unknown);
     if matches!(left, Left::Stays(_)) {
         leaving.sending.store(false, Ordering::SeqCst);
     }
@@ -406,7 +447,8 @@ pub async fn land(shared: &Shared, lease: &Lease, handoff: &LeaseHandoff, worktr
             .until(FETCH_LIMIT, || client().get(&endpoint.url), |response| download(response, handoff.sha256.clone()).boxed())
             .await
             .map_err(anyhow::Error::msg)?;
-        let packed = open_package(&handoff.switch_id, &sealed, &handoff.key, &shared.identity.secret_key).map_err(anyhow::Error::msg)?;
+        let key = opening::open(shared, Sealed::PackageKey(handoff.key.clone())).await?;
+        let packed = open_package_with(&handoff.switch_id, &sealed, &key).map_err(anyhow::Error::msg)?;
         let work = Work::unpack(&packed)?;
         let state = restore(worktree, &handoff.switch_id, &work).await?;
         anyhow::Ok((work, state))

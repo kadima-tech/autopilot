@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use autopilot_contracts::devices::HostDriver;
 use autopilot_contracts::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
+use autopilot_contracts::made_devices::DevicesMade;
 use autopilot_contracts::project_services::DockerCheck;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
 use autopilot_contracts::worker::{
@@ -88,7 +89,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
     let config = &shared.config;
     let (active_runs, active_leases) = running(shared);
     WorkerToControl::Hello(Box::new(WorkerHello {
-        ticket: None,
+        ticket: config.ticket.clone(),
         runtime_id: config.runtime_id.clone(),
         token: config.token.clone(),
         name: shared.name.clone(),
@@ -104,7 +105,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         facts: Some(scan.probed.facts.clone()),
         drivers: Some(scan.drivers.clone()),
         capabilities: WorkerCapabilities {
-            makes_devices: None,
+            makes_devices: shared.host.is_none().then_some(true),
             adapters,
             models: vec![
                 "scripted/deterministic".into(),
@@ -224,13 +225,13 @@ fn track(shared: &Shared, lease: &Lease) -> CancellationToken {
     let cancel = CancellationToken::new();
     let run = ActiveRun { cancel: cancel.clone(), run_id: lease.run_id.clone(), workstream_id: lease.workstream_id.clone() };
     shared.active.lock().unwrap_or_else(|p| p.into_inner()).insert(lease.lease_id.clone(), run);
-    shared.sleep.update(shared.active_count());
+    shared.stay_awake();
     cancel
 }
 
 fn untrack(shared: &Shared, lease_id: &str) {
     shared.active.lock().unwrap_or_else(|p| p.into_inner()).remove(lease_id);
-    shared.sleep.update(shared.active_count());
+    shared.stay_awake();
 }
 
 fn cancel_turns(shared: &Shared, pick: impl Fn(&str, &ActiveRun) -> bool, why: &str) {
@@ -359,6 +360,7 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                     RuntimeApprovalState::Approved => format!("approved (fingerprint {fingerprint})"),
                     RuntimeApprovalState::Rejected => {
                         tokio::spawn(crate::workspace_vault::revoke(shared.clone()));
+                        shared.devices.want(DevicesMade { devices: Vec::new() });
                         format!("the control plane refused this runtime's key (fingerprint {fingerprint})")
                     }
                     other => format!("approval state: {} (fingerprint {fingerprint})", other.as_str()),
@@ -479,6 +481,20 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 });
             }
         }
+        "devices.made" => {
+            if let Some(list) = parse::<DevicesMade>(shared, &kind, message) {
+                shared.devices.want(list);
+            }
+        }
+        "device.rescue" => {
+            if let Some(request) = parse::<autopilot_contracts::made_devices::DeviceRescue>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::handoff::rescue(&shared, request).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
         "investigate.stop" => {
             if let Some(request) = parse::<autopilot_contracts::worker::InvestigateStop>(shared, &kind, message) {
                 crate::investigate::stop(&request.request_id);
@@ -514,6 +530,8 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             let harness_id = message.get("harnessId").and_then(Value::as_str).map(str::to_owned);
             tokio::spawn(handle_models_refresh(shared.clone(), text_field(&message, "requestId"), harness_id));
         }
+        // A made device goes as a whole, after its work is saved.
+        "workspaces.release" if shared.host.is_some() => {}
         "workspaces.release" => {
             let ids = message.get("workstreamIds").and_then(Value::as_array).map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect()).unwrap_or_default();
             tokio::spawn(handle_workspaces_release(shared.clone(), ids));
@@ -551,6 +569,8 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
 const RECONNECT: Duration = Duration::from_secs(2);
 const RECONNECT_DUPLICATE: Duration = Duration::from_secs(60);
 const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
+const RECONNECT_SUSPENDED: Duration = Duration::from_secs(5);
+const SUSPENDED_CLOSE: u16 = 4005;
 
 const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
@@ -569,6 +589,7 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Option<Du
         }
     };
     shared.log("connected");
+    shared.devices.forget();
     let (mut write, mut read) = socket.split();
     let (outbox, mut queued) = mpsc::unbounded_channel::<String>();
     shared.set_outbox(Some(outbox));
@@ -598,7 +619,12 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Option<Du
         match frame {
             Ok(Message::Text(text)) => handle_message(shared, session, text.as_str()),
             Ok(Message::Close(frame)) => {
-                if frame.is_some_and(|frame| u16::from(frame.code) == DUPLICATE_RUNTIME_CLOSE) {
+                let code = frame.map(|frame| u16::from(frame.code));
+                if code == Some(SUSPENDED_CLOSE) {
+                    shared.log("suspended until it is needed");
+                    retry = Some(RECONNECT_SUSPENDED);
+                }
+                if code == Some(DUPLICATE_RUNTIME_CLOSE) {
                     shared.log(&format!(
                         "another worker process is connected as {}; give this one its own RUNTIME_ID. Retrying in {}s",
                         shared.config.runtime_id,
@@ -676,6 +702,16 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/api/worker", listener.local_addr().unwrap());
         (listener, url)
+    }
+
+    #[tokio::test]
+    async fn saying_hello_again_does_not_forget_the_devices_that_are_wanted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, _outbox) = Shared::for_test(dir.path().into());
+        let (shared, session) = (Arc::new(shared), Arc::new(Session::default()));
+        handle_message(&shared, &session, r#"{"type":"devices.made","devices":[]}"#);
+        handle_message(&shared, &session, r#"{"type":"hello.ok","runtimeId":"rt_test"}"#);
+        assert_eq!(shared.devices.wanted(), Some(Vec::new()), "the control plane tells it once for each connection");
     }
 
     #[tokio::test]

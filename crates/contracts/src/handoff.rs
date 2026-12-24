@@ -107,8 +107,12 @@ pub fn seal_package(switch_id: &str, plain: &[u8], recipients: &[HandoffRecipien
 }
 
 pub fn open_package(switch_id: &str, sealed: &[u8], key: &SealedBoxEnvelope, recipient_secret_key: &str) -> Result<Vec<u8>, String> {
-    let key = open_sealed_value(key, recipient_secret_key)?;
-    let cipher = XChaCha20Poly1305::new_from_slice(&key).map_err(|_| "the package's key is malformed")?;
+    open_package_with(switch_id, sealed, &open_sealed_value(key, recipient_secret_key)?)
+}
+
+/// Opens a package with its key, for a device whose host opened the key.
+pub fn open_package_with(switch_id: &str, sealed: &[u8], key: &[u8]) -> Result<Vec<u8>, String> {
+    let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|_| "the package's key is malformed")?;
     let (nonce, body) = sealed.split_at_checked(AEAD_NONCE_BYTES).ok_or("the package is cut short")?;
     cipher.decrypt(XNonce::from_slice(nonce), Payload { msg: body, aad: aad(switch_id).as_bytes() }).map_err(|_| "the package could not be decrypted".to_owned())
 }

@@ -105,7 +105,7 @@ function startWorker(env, onUpdateExit) {
     args: [],
     cwd: root,
     stdin: "pipe",
-    env: { AUTOPILOT_WORKER_EXIT_WITH_PARENT: "1", ...env },
+    env: { AUTOPILOT_WORKER_EXIT_WITH_PARENT: "1", AUTOPILOT_WORKER_SOURCE: root, ...env },
     onUpdateExit,
   });
 }
