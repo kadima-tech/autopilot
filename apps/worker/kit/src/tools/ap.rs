@@ -123,8 +123,8 @@ pub(super) const USAGE: &str = "  ap projects
   ap test | ap app run | ap app capture   [--project ID]
   ap device list [--needs \"macos,xcode>=16\"] [--json]
   ap device attach [--needs \"android-device\" | --needs \"ios>=18,physical\"]
-  ap device install <file> | launch <app> | screenshot [--out FILE] | record [--for 20s] [--out FILE]
-            | logs [--app APP] [--follow]   [--on PHONE]
+  ap device install <file> | launch <app> | ui | tap <x> <y> | type <text> | screenshot [--out FILE]
+            | record [--for 20s] [--out FILE] | logs [--app APP] [--follow] | erase   [--on PHONE]
   ap device detach
   ap env switch --needs \"macos,xcode>=16\" [--why \"...\"]
   ap vault list [--project ID]
@@ -158,6 +158,9 @@ fn flags(args: &[String], known: &[&str]) -> Result<Flags, ToolOutcome> {
             parsed.json = true;
         } else if arg == "--follow" && known.contains(&"--app") {
             parsed.follow = true;
+        } else if arg == "--" {
+            parsed.positional.extend(args[i + 1..].iter().cloned());
+            break;
         } else if known.contains(&arg) {
             parsed.values.push((arg.to_owned(), take_value(args, i, arg)?));
             i += 1;
@@ -173,7 +176,7 @@ fn flags(args: &[String], known: &[&str]) -> Result<Flags, ToolOutcome> {
 
 /// What an `ap device` command was given.
 pub(super) struct Phone<'a> {
-    pub given: Option<&'a str>,
+    pub given: &'a [String],
     pub follow: bool,
     pub json: bool,
     values: &'a [(String, String)],
@@ -181,7 +184,7 @@ pub(super) struct Phone<'a> {
 
 impl<'a> Phone<'a> {
     fn of(flags: &'a Flags) -> Phone<'a> {
-        Phone { given: flags.positional.first().map(String::as_str), follow: flags.follow, json: flags.json, values: &flags.values }
+        Phone { given: &flags.positional, follow: flags.follow, json: flags.json, values: &flags.values }
     }
 
     pub fn get(&self, name: &str) -> Option<&'a str> {
@@ -241,7 +244,11 @@ fn device_text(device: &DeviceView) -> Vec<String> {
         let facts = phone.facts.iter().filter(|fact| fact.key != "os.version").map(|fact| fact_text(&fact.key, &fact.value)).collect::<Vec<_>>().join("  ");
         let state = phone.problem().map_or_else(|| "ready".to_owned(), |problem| format!("not usable: {problem}"));
         let state = phone.holder.as_ref().map_or(state, |holder| format!("in use by \"{}\"", holder.title));
-        lines.push(format!("  phone: {}  {}  {facts}  {state}", phone.id, phone.title()));
+        lines.push(format!("  {}: {}  {}  {facts}  {state}", phone.kind(), phone.id, phone.title()));
+    }
+    let makes: Vec<String> = device.makes.iter().map(|template| template.made().title()).collect();
+    if !makes.is_empty() {
+        lines.push(format!("  can make: {}", listed(&makes)));
     }
     for driver in device.host.iter().flat_map(|host| &host.drivers) {
         lines.push(match &driver.problem {

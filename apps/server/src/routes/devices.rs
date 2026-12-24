@@ -8,6 +8,7 @@ use axum::routing::{delete, get, post};
 use axum::Router;
 use serde_json::{json, Value};
 
+use crate::domain::device_holds::{self, Reset};
 use crate::domain::devices::{self, Declared};
 use crate::domain::{phones, placement};
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
@@ -61,6 +62,15 @@ async fn permit(State(state): State<AppState>, Path(id): Path<String>, JsonBody(
     listed(&state).await
 }
 
+async fn reset(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    match device_holds::reset(&state.hub, &id).await? {
+        Reset::Done => listed(&state).await,
+        Reset::Unknown => Err(ApiError::not_found("Unknown phone")),
+        Reset::Phone => Err(ApiError::bad_request("Autopilot resets only emulators and simulators it made, never a real phone")),
+        Reset::InUse => Err(ApiError::new(StatusCode::CONFLICT, "It is being made, or a run is using it. Reset it when that is done.")),
+    }
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/devices", get(list))
@@ -68,4 +78,5 @@ pub fn routes() -> Router<AppState> {
         .route("/api/devices/{id}/facts", post(declare))
         .route("/api/devices/{id}/facts/{key}", delete(retract))
         .route("/api/attached-devices/{id}/permission", post(permit))
+        .route("/api/attached-devices/{id}/reset", post(reset))
 }

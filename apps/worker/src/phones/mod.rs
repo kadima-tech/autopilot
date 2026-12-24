@@ -1,7 +1,12 @@
 mod android;
 mod apple;
+mod emulators;
 mod holds;
+mod made;
 mod relay;
+mod runner;
+mod screen;
+mod simulators;
 mod verbs;
 
 use std::collections::HashSet;
@@ -34,12 +39,13 @@ pub struct Phones {
     emulators: Mutex<HashSet<String>>,
     changed: Notify,
     holds: holds::Holds,
+    made: made::Made,
 }
 
 impl Phones {
-    /// `folder` keeps what runs put on their phones.
+    /// `folder` keeps what runs put on their phones, and the emulators and simulators made here.
     pub fn new(folder: PathBuf) -> Phones {
-        Phones { holds: holds::Holds::new(folder), ..Phones::default() }
+        Phones { made: made::Made::new(folder.join("made")), holds: holds::Holds::new(folder), ..Phones::default() }
     }
 
     fn see(&self, place: &Mutex<Vec<Connected>>, found: Vec<Connected>) {
@@ -67,8 +73,13 @@ impl Phones {
         address.starts_with("emulator-") || self.emulators.lock().unwrap_or_else(|p| p.into_inner()).contains(address)
     }
 
-    fn connected(&self) -> Vec<Connected> {
+    fn plugged_in(&self) -> Vec<Connected> {
         [&self.android, &self.apple].into_iter().flat_map(|place| place.lock().unwrap_or_else(|p| p.into_inner()).clone()).collect()
+    }
+
+    /// The phones, emulators and simulators a tool can reach now.
+    fn connected(&self) -> Vec<Connected> {
+        self.plugged_in().into_iter().chain(self.made.on()).collect()
     }
 
     fn with_access(&self, report: PhoneReport) -> PhoneReport {
@@ -76,13 +87,17 @@ impl Phones {
     }
 
     pub fn report(&self) -> WorkerToControl {
-        WorkerToControl::PhonesReport(PhonesReport { phones: self.connected().into_iter().map(|phone| self.with_access(phone.report)).collect() })
+        let phones = self.plugged_in().into_iter().map(|phone| phone.report).chain(self.made.reports());
+        WorkerToControl::PhonesReport(PhonesReport { phones: phones.map(|phone| self.with_access(phone)).collect(), makes: self.made.makes() })
     }
 }
 
 /// Does what the control plane wants with the holds on the phones here.
 pub fn follow(shared: &Arc<Shared>, orders: PhonesHolds) {
     shared.phones.take_orders(orders.holds);
+    if let Some(made) = orders.made {
+        shared.phones.want(made);
+    }
     let phones = shared.phones.clone();
     tokio::spawn(async move { phones.follow_orders().await });
 }
@@ -93,6 +108,7 @@ pub fn watch(shared: Arc<Shared>) {
     if cfg!(target_os = "macos") {
         tokio::spawn(apple::watch(shared.phones.clone()));
     }
+    tokio::spawn(made::watch(shared.phones.clone()));
     tokio::spawn(async move {
         loop {
             let _ = tokio::time::timeout(REPORT_AGAIN, shared.phones.changed.notified()).await;

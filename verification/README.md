@@ -20,7 +20,7 @@ A repository registers its formal (TLA+) models in
 | [`runs/`](runs/README.md) | One run's lifecycle in the target design: approval, lease, push, PR, VMs, recovery. |
 | [`routing/`](routing/README.md) | Which computer a waiting job gets, as the code does it today, and the target design for computers made on demand. |
 | [`switch/`](switch/README.md) | A run moving to another computer while it works, as the code does it today, and the target design for computers made on demand. |
-| [`attached/`](attached/README.md) | Phones that runs take turns with, as the code does it today, and the target design for emulators. |
+| [`attached/`](attached/README.md) | Phones, emulators and simulators that runs take turns with, and the limit on how many are made. |
 | [`LeaseHolder.tla`](LeaseHolder.tla) | The reconnect rule every kind of lease holder keeps (below). |
 
 ## Run them locally

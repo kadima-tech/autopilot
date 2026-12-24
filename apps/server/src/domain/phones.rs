@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use autopilot_contracts::phones::{accepted, AttachedDeviceView, PhoneHolder, PhonePermission, PhonePlatform, PhoneState, PhonesReport};
+use autopilot_contracts::phones::{accepted, accepted_templates, AttachedDeviceView, PhoneHolder, PhonePermission, PhonePlatform, PhoneReport, PhoneState, PhonesReport};
 use autopilot_contracts::stream::StreamHintKind;
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -17,8 +17,20 @@ pub async fn record_report(db: &PgPool, parent_id: &str, report: PhonesReport) -
     let mut tx = db.begin().await?;
     let mut changed = false;
     let mut here: Vec<String> = Vec::new();
+    let makes = accepted_templates(report.makes.clone());
+    changed |= sqlx::query("update hosts h set makes = $2 from runtimes rt where rt.id = $1 and h.id = rt.host_id and h.makes is distinct from $2")
+        .bind(parent_id)
+        .bind(sqlx::types::Json(makes))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        > 0;
     for phone in accepted(report) {
         let state = if phone.attention.is_some() { PhoneState::Attention } else { PhoneState::Ready };
+        if !phone.physical {
+            changed |= made(&mut tx, parent_id, &phone, state).await?;
+            continue;
+        }
         let row: Option<(String, bool)> = sqlx::query_as(
             "with before as (select * from attached_devices where platform = $3 and hardware_id = $5)
              insert into attached_devices as d (id, parent_id, platform, physical, hardware_id, name, state, attention) values ($1, $2, $3, $4, $5, coalesce($6, $9), $7, $8)
@@ -45,7 +57,7 @@ pub async fn record_report(db: &PgPool, parent_id: &str, report: PhonesReport) -
         }
         here.push(id);
     }
-    let gone = sqlx::query("update attached_devices set state = 'absent', attention = null where parent_id = $1 and state <> 'absent' and id <> all($2)")
+    let gone = sqlx::query("update attached_devices set state = 'absent', attention = null where parent_id = $1 and template is null and state <> 'absent' and id <> all($2)")
         .bind(parent_id)
         .bind(&here)
         .execute(&mut *tx)
@@ -57,6 +69,27 @@ pub async fn record_report(db: &PgPool, parent_id: &str, report: PhonesReport) -
     }
     tx.commit().await?;
     Ok(changed)
+}
+
+/// Stores what a computer says about an emulator or simulator that it was told to make. One the server does not know is left
+/// out, and the computer deletes it.
+async fn made(tx: &mut PgConnection, parent_id: &str, device: &PhoneReport, state: PhoneState) -> sqlx::Result<bool> {
+    let row: Option<(String, bool)> = sqlx::query_as(
+        "with before as (select * from attached_devices where platform = $2 and hardware_id = $3)
+         update attached_devices d set state = $4, attention = $5, address = $6, seen_at = now()
+          where d.platform = $2 and d.hardware_id = $3 and d.parent_id = $1 and d.template is not null and d.state <> 'removing'
+         returning d.id, not exists (select 1 from before b where b.state = $4 and b.attention is not distinct from $5 and b.address is not distinct from $6)",
+    )
+    .bind(parent_id)
+    .bind(device.platform.as_str())
+    .bind(&device.hardware_id)
+    .bind(state.as_str())
+    .bind(&device.attention)
+    .bind(&device.address)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, differs)) = row else { return Ok(false) };
+    Ok(record_facts(tx, &id, &device.facts).await? || differs)
 }
 
 /// Every known phone, under the computer it is connected to or was last.

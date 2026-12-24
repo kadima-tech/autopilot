@@ -7,7 +7,8 @@ use autopilot_contracts::worker::WorkspaceExecResult;
 use autopilot_worker_kit::http::client;
 
 use super::apple::{self, Devicectl};
-use super::{android, Phones};
+use super::screen::{from_uiautomator, lines};
+use super::{android, simulators, Phones};
 use crate::state::Shared;
 
 const TRANSFER_LIMIT: Duration = Duration::from_secs(8 * 60);
@@ -65,7 +66,48 @@ fn app_name(app: Option<&str>) -> Result<&str, String> {
     Ok(app)
 }
 
-async fn step(shared: &Shared, platform: PhonePlatform, phone: &str, exec: &PhoneExec) -> Done {
+/// What a step works on, with its serial number or UDID.
+enum Target<'a> {
+    Android(&'a str),
+    Simulator(&'a str),
+    IPhone(&'a str),
+}
+
+const NO_FINGER: &str = "Autopilot cannot tap, type or read the screen on a real iPhone or iPad. Use a simulator (autopilot device attach --needs ios), or run the project's own UI tests with xcodebuild.";
+
+async fn touch(phones: &Phones, target: &Target<'_>, exec: &PhoneExec) -> Done {
+    let runners = &phones.made.runners;
+    match exec.op {
+        PhoneOp::Tap => {
+            let (x, y) = exec.x.zip(exec.y).ok_or("say where to tap")?;
+            match target {
+                Target::Android(phone) => android::tap(phone, x, y).await?,
+                Target::Simulator(udid) => runners.tap(udid, x, y).await?,
+                Target::IPhone(_) => return Err(NO_FINGER.into()),
+            }
+            Ok((format!("Tapped at {x}, {y}."), None))
+        }
+        PhoneOp::Type => {
+            let text = exec.text.as_deref().ok_or("say what to type")?;
+            match target {
+                Target::Android(phone) => android::write(phone, text).await?,
+                Target::Simulator(udid) => runners.write(udid, text).await?,
+                Target::IPhone(_) => return Err(NO_FINGER.into()),
+            }
+            Ok(("Typed it.".into(), None))
+        }
+        _ => {
+            let elements = match target {
+                Target::Android(phone) => from_uiautomator(&android::screen(phone).await?),
+                Target::Simulator(udid) => runners.elements(udid).await?,
+                Target::IPhone(_) => return Err(NO_FINGER.into()),
+            };
+            Ok(("Read the screen.".into(), Some(lines(&elements))))
+        }
+    }
+}
+
+async fn step(shared: &Shared, target: &Target<'_>, exec: &PhoneExec) -> Done {
     let phones = &shared.phones;
     let seconds = exec.seconds.unwrap_or(10);
     match exec.op {
@@ -73,40 +115,57 @@ async fn step(shared: &Shared, platform: PhonePlatform, phone: &str, exec: &Phon
             let file = exec.source.as_ref().ok_or("say which file to install")?;
             let local = Local::of(file)?;
             download(shared, file, &local.path).await?;
-            match platform {
-                PhonePlatform::Android => {
+            match target {
+                Target::Simulator(udid) => simulators::install(udid, &local.path).await,
+                Target::Android(phone) => {
                     phones.starts(&exec.hold_id, phone, "install").await;
                     let done = android::install(phone, &local.path).await;
                     phones.ended(&exec.hold_id, phone, "install").await;
                     done
                 }
-                PhonePlatform::Ios => Devicectl::here().await?.install(phones, &exec.hold_id, phone, &local.path).await,
+                Target::IPhone(phone) => Devicectl::here().await?.install(phones, &exec.hold_id, phone, &local.path).await,
             }
         }
         PhoneOp::Launch => {
             let app = app_name(exec.app.as_deref())?;
-            match platform {
-                PhonePlatform::Android => android::launch(phone, app).await,
-                PhonePlatform::Ios => Devicectl::here().await?.launch(phone, app).await,
+            match target {
+                Target::Android(phone) => android::launch(phone, app).await,
+                Target::Simulator(udid) => {
+                    let done = simulators::launch(udid, app).await;
+                    if done.is_ok() {
+                        phones.made.runners.launched(udid, app).await;
+                    }
+                    done
+                }
+                Target::IPhone(phone) => Devicectl::here().await?.launch(phone, app).await,
             }
         }
         PhoneOp::Screenshot | PhoneOp::Record => {
             let file = exec.target.as_ref().ok_or("say where the file goes")?;
             let local = Local::of(file)?;
             let recorded = (exec.op == PhoneOp::Record).then_some(seconds);
-            match platform {
-                PhonePlatform::Android => android::capture(phone, recorded, &local.path).await?,
-                PhonePlatform::Ios => Devicectl::here().await?.capture(phone, recorded, &local.path).await?,
+            match target {
+                Target::Android(phone) => android::capture(phone, recorded, &local.path).await?,
+                Target::Simulator(udid) => simulators::capture(udid, recorded, &local.path).await?,
+                Target::IPhone(phone) => Devicectl::here().await?.capture(phone, recorded, &local.path).await?,
             }
             upload(shared, file, &local.path).await?;
             Ok((format!("Saved the {}.", if recorded.is_some() { "recording" } else { "screenshot" }), None))
         }
         PhoneOp::Logs => {
             let app = exec.app.as_deref().map(|app| app_name(Some(app))).transpose()?;
-            match platform {
-                PhonePlatform::Android => android::logs(phone, app, exec.since.as_deref()).await,
-                PhonePlatform::Ios => apple::logs(phone, app).await,
+            match target {
+                Target::Android(phone) => android::logs(phone, app, exec.since.as_deref()).await,
+                Target::Simulator(udid) => simulators::logs(udid, app, exec.since.as_deref()).await,
+                Target::IPhone(phone) => apple::logs(phone, app).await,
             }
+        }
+        PhoneOp::Tap | PhoneOp::Type | PhoneOp::Ui => touch(phones, target, exec).await,
+        PhoneOp::Erase => {
+            let name = phones.held_name(&exec.hold_id).ok_or(OVER)?;
+            phones.erase(&name).await?;
+            phones.wake(&exec.hold_id).await;
+            Ok(("It is as new.".into(), None))
         }
     }
 }
@@ -119,13 +178,19 @@ pub async fn handle(shared: Arc<Shared>, exec: PhoneExec) -> WorkspaceExecResult
         let detail = format!("{path} is not on the computer the phone is connected to.");
         return WorkspaceExecResult { request_id: exec.request_id, ok: false, detail, output: None, screenshot: None, checkout: None, exit_code: Some(PHONE_FILE_MISSING) };
     }
+    phones.wake(&exec.hold_id).await;
     let done = match phones.opened(&exec.hold_id) {
         None => Err(OVER.to_owned()),
         Some((platform, phone, ended)) => {
             let service = if exec.op == PhoneOp::Logs { "logcat" } else { "ap" };
             phones.starts(&exec.hold_id, &phone, service).await;
+            let target = match platform {
+                PhonePlatform::Android => Target::Android(&phone),
+                PhonePlatform::Ios if phones.made.udid(&phone) => Target::Simulator(&phone),
+                PhonePlatform::Ios => Target::IPhone(&phone),
+            };
             let done = tokio::select! {
-                done = step(&shared, platform, &phone, &exec) => done,
+                done = step(&shared, &target, &exec) => done,
                 () = ended.cancelled() => Err(OVER.to_owned()),
             };
             phones.ended(&exec.hold_id, &phone, service).await;

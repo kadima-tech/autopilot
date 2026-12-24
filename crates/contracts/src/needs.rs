@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::devices::{device_probes, fact_os, DeviceFactView, DeviceView, PRESENT};
-use crate::phones::{AttachedDeviceView, PhonePermission, PhonePlatform, PhoneState, PHYSICAL};
+use crate::phones::{AttachedDeviceView, DeviceTemplate, MAX_MADE, PhonePermission, PhonePlatform, PhoneState, PHYSICAL};
 use crate::view;
 
 /// Whether a job waits for a need or only prefers it.
@@ -204,11 +204,21 @@ pub struct Offer<'a> {
     pub name: &'a str,
     pub facts: &'a [DeviceFactView],
     pub phones: &'a [AttachedDeviceView],
+    /// The emulators and simulators that can be made there.
+    pub makes: &'a [DeviceTemplate],
+}
+
+impl Offer<'_> {
+    /// The phones that can be used now, and what can be made as often as a computer may have them.
+    fn usable(&self) -> Vec<AttachedDeviceView> {
+        let made = self.makes.iter().flat_map(|template| std::iter::repeat_n(template.made(), MAX_MADE));
+        self.phones.iter().filter(|phone| phone.problem().is_none()).cloned().chain(made).collect()
+    }
 }
 
 impl<'a> From<&'a DeviceView> for Offer<'a> {
     fn from(device: &'a DeviceView) -> Self {
-        Offer { device_id: &device.id, name: &device.name, facts: &device.facts, phones: &device.attached }
+        Offer { device_id: &device.id, name: &device.name, facts: &device.facts, phones: &device.attached, makes: &device.makes }
     }
 }
 
@@ -371,7 +381,7 @@ impl Condition {
     /// Why this device does not meet it; `None` when it does.
     pub fn shortfall(&self, offer: Offer<'_>) -> Option<String> {
         if self.platform().is_some() {
-            return self.no_phone(offer.phones);
+            return self.no_phone(offer);
         }
         let (device_id, device_name, facts) = (offer.device_id, offer.name, offer.facts);
         if self.key == DEVICE_KEY {
@@ -402,7 +412,11 @@ impl Condition {
     }
 
     /// Why none of these phones will do; `None` when one is ready.
-    fn no_phone(&self, phones: &[AttachedDeviceView]) -> Option<String> {
+    fn no_phone(&self, offer: Offer<'_>) -> Option<String> {
+        if offer.makes.iter().any(|template| self.describes(&template.made())) {
+            return None;
+        }
+        let phones = offer.phones;
         let mut near: Vec<(&AttachedDeviceView, String)> = Vec::new();
         for phone in phones.iter().filter(|phone| self.describes(phone)) {
             near.push((phone, phone.problem()?));
@@ -564,8 +578,8 @@ pub fn shortfalls<'a>(needs: impl IntoIterator<Item = &'a Condition>, offer: Off
     let needs: Vec<&Condition> = needs.into_iter().collect();
     let lacks: Vec<String> = needs.iter().filter_map(|need| need.shortfall(offer)).collect();
     let wanted: Vec<&Condition> = needs.into_iter().filter(|need| need.platform().is_some()).collect();
-    let usable: Vec<&AttachedDeviceView> = offer.phones.iter().filter(|phone| phone.problem().is_none()).collect();
-    if lacks.is_empty() && choose_phones(&wanted, &usable).is_none() {
+    let usable = offer.usable();
+    if lacks.is_empty() && choose_phones(&wanted, &usable.iter().collect::<Vec<_>>()).is_none() {
         return vec![format!("it has fewer than {} such phones", wanted.len())];
     }
     lacks
@@ -602,7 +616,7 @@ mod tests {
     }
 
     fn why(need: &str, pairs: &[(&str, &str)]) -> Option<String> {
-        Condition::parse(need).unwrap().shortfall(Offer { device_id: "rt_studio", name: "Mac Studio", facts: &facts(pairs), phones: &[] })
+        Condition::parse(need).unwrap().shortfall(Offer { device_id: "rt_studio", name: "Mac Studio", facts: &facts(pairs), phones: &[], makes: &[] })
     }
 
     #[test]
@@ -687,7 +701,7 @@ mod tests {
     fn a_computer_meets_a_phone_need_with_a_phone_that_is_ready() {
         let pixel = example_phone(PhonePlatform::Android, "Pixel 9a", &[("os.version", "17"), ("form", "phone")]);
         let why = |needs: &str, phones: &[AttachedDeviceView]| {
-            shortfalls(&parse_needs([needs]).unwrap(), Offer { device_id: "rt_studio", name: "Mac Studio", facts: &facts(&[("os", "macos")]), phones })
+            shortfalls(&parse_needs([needs]).unwrap(), Offer { device_id: "rt_studio", name: "Mac Studio", facts: &facts(&[("os", "macos")]), phones, makes: &[] })
         };
         let none: [String; 0] = [];
         assert_eq!(why("macos,android>=14,physical", std::slice::from_ref(&pixel)), none);
@@ -700,6 +714,18 @@ mod tests {
         assert_eq!(why("android,android>=14", std::slice::from_ref(&pixel)), ["it has fewer than 2 such phones"]);
         let tablet = example_phone(PhonePlatform::Android, "Tablet", &[("os.version", "15"), ("form", "tablet")]);
         assert_eq!(why("android,android,form=phone", &[pixel, tablet]), none, "the phone is left for the need only it meets");
+    }
+
+    #[test]
+    fn a_computer_that_can_make_a_simulator_meets_a_need_for_any_iphone_but_not_for_a_real_one() {
+        let simulator = DeviceTemplate { platform: PhonePlatform::Ios, name: "iPhone 17".into(), facts: vec![crate::devices::DeviceFact { key: "os.version".into(), value: "27.0".into() }] };
+        let why = |needs: &str| shortfalls(&parse_needs([needs]).unwrap(), Offer { device_id: "rt_studio", name: "Mac Studio", facts: &[], phones: &[], makes: std::slice::from_ref(&simulator) });
+        let none: [String; 0] = [];
+        assert_eq!(why("ios>=18"), none);
+        assert_eq!(why("ios,ios>=17,ios>=18"), none, "one kind can be made more than once");
+        assert_eq!(why("ios,ios>=16,ios>=17,ios>=18"), ["it has fewer than 4 such phones"]);
+        assert_eq!(why("ios,physical"), ["a physical iPhone or iPad is not connected to it"]);
+        assert_eq!(why("ios<27"), ["an iPhone or iPad with iOS earlier than 27 is not connected to it"]);
     }
 
     #[test]

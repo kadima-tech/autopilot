@@ -63,6 +63,7 @@ fn connected(device: &Value) -> Option<Connected> {
             attention: attention.map(str::to_owned),
             facts: facts.into_iter().filter_map(|(key, value)| Some(DeviceFact { key: key.into(), value: value?.into() })).collect(),
             access: None,
+            address: None,
         },
     })
 }

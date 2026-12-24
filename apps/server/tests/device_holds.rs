@@ -69,9 +69,14 @@ impl Bench {
     }
 
     fn attach(&self, lease: &Value) -> tokio::task::JoinHandle<Result<Value, String>> {
+        self.ask(lease, "android-device")
+    }
+
+    fn ask(&self, lease: &Value, needs: &str) -> tokio::task::JoinHandle<Result<Value, String>> {
+        let needs = needs.to_owned();
         let (http, base, token) = (self.server.http.clone(), self.server.base.clone(), lease_token(lease).to_owned());
         tokio::spawn(async move {
-            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "attach_device", "arguments": { "needs": "android-device" } } });
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "attach_device", "arguments": { "needs": needs } } });
             let answer: Value = http.post(format!("{base}/api/mcp")).bearer_auth(token).json(&body).send().await.unwrap().json().await.unwrap();
             let content = answer["result"]["structuredContent"].clone();
             if answer["result"]["isError"] == true { Err(content["error"].to_string()) } else { Ok(content) }
@@ -208,5 +213,127 @@ async fn a_phone_on_another_computer_is_used_through_that_computer_and_a_refused
     assert_eq!(bench.server.call("POST", &format!("/api/attached-devices/{id}/permission"), Some(&json!({ "allowed": "no" }))).await.0, 200);
     bench.order(false).await;
     bench.has("events where run_id = 'far' and payload->>'message' = 'Gave Pixel 9a back: you no longer let agents use it'").await;
+    bench.close().await;
+}
+
+fn template(form: &str) -> Value {
+    json!({ "platform": "android", "name": format!("Android {form} emulator"), "facts": [{ "key": "os.version", "value": "17" }, { "key": "form", "value": form }] })
+}
+
+fn made(name: &str, form: &str, access: Value) -> Value {
+    let template = template(form);
+    json!({ "hardwareId": name, "platform": "android", "physical": false, "name": template["name"], "attention": null, "facts": template["facts"], "access": access, "address": "emulator-5584" })
+}
+
+fn opened(order: &Value, state: &str) -> Value {
+    json!({ "holdId": order["holdId"], "state": state, "installed": [], "updated": [], "idleSeconds": 0, "rebooting": false, "failures": 0, "problem": null })
+}
+
+impl Bench {
+    /// The Mac reports these emulators, and that it can make a phone, a tablet and a foldable.
+    async fn has_made(&mut self, devices: &[Value]) {
+        self.mac.received.clear();
+        self.mac.send(json!({ "type": "phones.report", "phones": devices, "makes": [template("phone"), template("tablet"), template("foldable")] })).await;
+    }
+
+    /// The names of the emulators the Mac is told to keep, once there are this many.
+    async fn asked_for(&mut self, count: usize) -> Vec<String> {
+        for _ in 0..20 {
+            let told = self.mac.received.iter().rev().find(|message| message["type"] == "phones.holds").and_then(|message| message["made"].as_array().cloned()).unwrap_or_default();
+            if told.len() == count {
+                return told.iter().map(|device| device["name"].as_str().unwrap().to_owned()).collect();
+            }
+            self.mac.received.clear();
+            self.mac.until(Some("phones.holds")).await;
+        }
+        panic!("the Mac was never told to keep {count}");
+    }
+
+    async fn is_free(&self) {
+        self.has("attached_devices d where template is not null and not exists (select 1 from device_holds h where h.device_id = d.id)").await;
+    }
+
+    async fn made(&self, state: &str) -> i64 {
+        sqlx::query_scalar("select count(*) from attached_devices where template is not null and state = $1").bind(state).fetch_one(&self.db).await.unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_emulator_is_made_for_the_first_run_that_needs_one_and_kept_for_the_next() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.has_made(&[]).await;
+    let (first, second) = (bench.run("first", true).await, bench.run("second", true).await);
+    let attaching = bench.attach(&first);
+    let name = bench.asked_for(1).await.remove(0);
+    assert!(name.starts_with("ap-"), "{name}");
+    assert_eq!(bench.made("making").await, 1, "it is known before its computer has made it");
+    assert!(!attaching.is_finished());
+
+    bench.has_made(&[made(&name, "phone", Value::Null)]).await;
+    let order = bench.order(true).await;
+    assert_eq!(order["hardwareId"], json!(name));
+    bench.has_made(&[made(&name, "phone", opened(&order, "open"))]).await;
+    let attached = attaching.await.unwrap().unwrap();
+    assert_eq!((&attached["devices"][0]["kind"], &attached["devices"][0]["serial"]), (&json!("emulator"), &json!("emulator-5584")), "{attached}");
+    let id = attached["devices"][0]["id"].as_str().unwrap().to_owned();
+    let reset = format!("/api/attached-devices/{id}/reset");
+    assert_eq!(bench.server.call("POST", &reset, None).await.0, 409);
+
+    complete(&mut bench.mac, &first).await;
+    let order = bench.order(false).await;
+    bench.has_made(&[made(&name, "phone", opened(&order, "cleaned"))]).await;
+    bench.is_free().await;
+    let attaching = bench.attach(&second);
+    let order = bench.order(true).await;
+    assert_eq!((&order["hardwareId"], &order["leaseId"]), (&json!(name), &second["leaseId"]));
+    bench.has_made(&[made(&name, "phone", opened(&order, "open"))]).await;
+    attaching.await.unwrap().unwrap();
+
+    complete(&mut bench.mac, &second).await;
+    let order = bench.order(false).await;
+    bench.has_made(&[made(&name, "phone", opened(&order, "cleaned"))]).await;
+    bench.is_free().await;
+    assert_eq!(bench.server.call("POST", &reset, None).await.0, 200);
+    bench.asked_for(0).await;
+    assert_eq!(bench.made("removing").await, 1, "it counts until its computer has deleted it");
+    bench.has_made(&[]).await;
+    bench.has("runtimes where not exists (select 1 from attached_devices where template is not null)").await;
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fourth_emulator_takes_the_place_of_the_one_unused_longest_and_never_of_one_in_use() {
+    let Some(mut bench) = Bench::open().await else { return };
+    let first = bench.run("first", true).await;
+    for (name, form, days) in [("ap-held", "phone", 9), ("ap-old", "phone", 5), ("ap-new", "phone", 1)] {
+        execute(
+            &bench.db,
+            &format!(
+                "insert into attached_devices (id, parent_id, platform, physical, hardware_id, name, allowed, state, template, used_at)
+                 values ('{name}', '{MAC}', 'android', false, '{name}', 'Android {form} emulator', 'yes', 'ready', '{}', now() - interval '{days} days')",
+                template(form)
+            ),
+        )
+        .await;
+    }
+    execute(&bench.db, &format!("insert into device_holds (id, device_id, run_id, lease_id, state) values ('hold_1', 'ap-held', 'first', '{}', 'held')", first["leaseId"].as_str().unwrap())).await;
+    let all = |names: &[&str]| names.iter().map(|name| made(name, if name.len() > 7 { "tablet" } else { "phone" }, Value::Null)).collect::<Vec<_>>();
+    bench.has_made(&all(&["ap-held", "ap-old", "ap-new"])).await;
+    bench.asked_for(3).await;
+
+    let second = bench.run("second", true).await;
+    let asking = bench.ask(&second, "android-device,form=tablet");
+    let watch = async {
+        assert_eq!(bench.mac.until(Some("phones.holds")).await["made"].as_array().unwrap().iter().map(|device| device["name"].clone()).collect::<Vec<_>>(), [json!("ap-held"), json!("ap-new")]);
+        let (removing, making): (i64, i64) = sqlx::query_as("select count(*) filter (where state = 'removing'), count(*) filter (where state = 'making') from attached_devices").fetch_one(&bench.db).await.unwrap();
+        assert_eq!((removing, making), (1, 0), "the new one waits until the old one is gone");
+        let left = json!({ "type": "phones.report", "phones": all(&["ap-held", "ap-new"]), "makes": [template("phone"), template("tablet")] });
+        bench.mac.send(left).await;
+        bench.asked_for(3).await
+    };
+    let ordered = watch.await;
+    asking.abort();
+    assert_eq!(ordered[..2], ["ap-held", "ap-new"]);
+    bench.has("attached_devices where state = 'making' and name = 'Android tablet emulator'").await;
     bench.close().await;
 }

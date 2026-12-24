@@ -944,6 +944,8 @@ create table if not exists hosts (
   machine_id  text,
   -- What it can make devices with, as last checked: [{driver, ready, problem}].
   drivers     jsonb not null default '[]'::jsonb,
+  -- The emulators and simulators it can make: [{platform, name, facts}].
+  makes       jsonb not null default '[]'::jsonb,
   last_seen   timestamptz,
   created_at  timestamptz not null default now()
 );
@@ -1001,14 +1003,23 @@ create table if not exists attached_devices (
   -- android | ios
   platform     text not null,
   physical     boolean not null,
-  -- The phone's own serial number or UDID.
+  -- The phone's own serial number or UDID; for an emulator or simulator that
+  -- Autopilot made, the name it gave it.
   hardware_id  text not null,
   name         text not null,
   -- May agents use it: ask (nobody has answered) | yes | no
   allowed      text not null default 'ask',
-  -- ready | attention (a person must do something on it) | absent
+  -- ready | attention (a person must do something on it) | absent | making |
+  -- removing. The last two are for made ones: the row is there before the
+  -- device and until its computer says the device is gone.
   state        text not null,
   attention    text,
+  -- What an emulator or simulator was made from; null for a connected phone.
+  template     jsonb,
+  -- What adb and simctl call a running emulator or simulator.
+  address      text,
+  -- When a run last gave it back.
+  used_at      timestamptz not null default now(),
   seen_at      timestamptz not null default now(),
   created_at   timestamptz not null default now(),
   unique (platform, hardware_id)

@@ -8795,6 +8795,25 @@
           "size"
         ]
       },
+      "DeviceFact": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "A dotted name, such as `toolchain.xcode`."
+          },
+          "value": {
+            "type": "string",
+            "description": "A version or name, or `true` when having it is all there is to say."
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "description": "One thing a device has, as its worker measured it.",
+        "x-generated": "rust"
+      },
       "DeviceFactView": {
         "type": "object",
         "properties": {
@@ -8880,6 +8899,32 @@
         "description": "How one device compares with the needs a caller asked about.",
         "x-generated": "rust"
       },
+      "DeviceTemplate": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/PhonePlatform"
+          },
+          "name": {
+            "type": "string",
+            "description": "What it will be called, such as `iPhone 17`."
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceFact"
+            },
+            "description": "What it will have: `os.version`, `model`, `form`, `abi`, `link`."
+          }
+        },
+        "required": [
+          "platform",
+          "name",
+          "facts"
+        ],
+        "description": "An emulator or simulator a computer can make.",
+        "x-generated": "rust"
+      },
       "DeviceVerdict": {
         "type": "string",
         "enum": [
@@ -8944,6 +8989,13 @@
               "$ref": "#/components/schemas/AttachedDeviceView"
             },
             "description": "The phones and tablets last connected to it, ready or not."
+          },
+          "makes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceTemplate"
+            },
+            "description": "The emulators and simulators Autopilot can make on it."
           }
         },
         "required": [
@@ -14947,7 +14999,9 @@
         "enum": [
           "ready",
           "attention",
-          "absent"
+          "absent",
+          "making",
+          "removing"
         ],
         "x-generated": "rust"
       },
@@ -32638,6 +32692,88 @@
                 "example": {
                   "ok": false,
                   "error": "Unknown phone"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/attached-devices/{id}/reset": {
+      "post": {
+        "summary": "Delete an emulator or simulator Autopilot made",
+        "description": "Its computer deletes it, with everything in it. A run that needs one\nlater gets a fresh one. It stays in the list as `removing` until its\ncomputer says that it is gone.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The emulator's or simulator's id, from `attached` in the list of devices.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "phone_2b8e4d7c10"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ComputersWorkDevicesChanged"
+          },
+          "400": {
+            "description": "It is a real phone, which Autopilot never erases.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Autopilot resets only emulators and simulators it made, never a real phone"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "Nothing has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown phone"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A run has it, or it is still being made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "It is being made, or a run is using it. Reset it when that is done."
                 }
               }
             }

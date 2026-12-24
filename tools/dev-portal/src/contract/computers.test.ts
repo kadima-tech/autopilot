@@ -54,6 +54,32 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   assert.equal((await permit(phone.id, "perhaps")).status, 400);
   assert.equal((await permit("phone_nope", "yes")).status, 404);
 
+  const reset = async (phoneId: string) => (await api.call("post", "/api/attached-devices/{id}/reset", { params: { id: phoneId } })).status;
+  assert.deepEqual([await reset(phone.id), await reset("phone_nope")], [400, 404]);
+  const template = { platform: "ios", name: "iPhone 17 simulator", facts: [{ key: "os.version", value: "27.0" }] };
+  const report = (made: Array<Record<string, unknown>>) => worker.send({ type: "phones.report", phones: made, makes: [template] });
+  const orders = () => worker.messages.filter((message) => message.type === "phones.holds").at(-1);
+  report([]);
+  const tapping: string = (await api.run("task.create", { projectId: "proj_notes", title: "Tap it" })).runId;
+  const lease = await worker.lease((lease) => lease.runId === tapping, "the run that wants a simulator");
+  const tool = (name: string, args: Record<string, unknown>) =>
+    api.call("post", "/api/mcp", { body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, token: lease.tools!.token });
+  const attaching = tool("attach_device", { needs: "ios" });
+  const { name } = await worker.waitFor(() => orders()?.made[0], "the order to make a simulator");
+  const simulator = async () => (await phones()).find((device: { physical: boolean }) => !device.physical);
+  assert.equal(await reset((await simulator()).id), 409);
+  const made = (access: unknown) => ({ hardwareId: name, platform: "ios", physical: false, name: template.name, attention: null, facts: template.facts, address: "UDID-1", access });
+  const access = (state: string) => made({ holdId: orders()!.holds[0].holdId, state, installed: [], updated: [], idleSeconds: 0, rebooting: false, failures: 0, problem: null });
+  report([made(null)]);
+  await worker.waitFor(() => orders()?.holds[0]?.open || undefined, "the order to open it");
+  report([access("open")]);
+  assert.equal((await attaching).body.result.structuredContent.status, "attached");
+  await tool("detach_device", {});
+  await worker.waitFor(() => orders()?.holds[0]?.open === false || undefined, "the order to clean it");
+  report([access("cleaned")]);
+  await worker.waitFor(() => orders()?.holds.length === 0 || undefined, "the end of the hold");
+  assert.equal(await reset((await simulator()).id), 200);
+
   const run: string = (await api.run("task.create", { projectId: "proj_notes", title: "Train it", needs: ["gpu"] })).runId;
   const placement = (jobId: string) => api.call("get", "/api/placements/{jobId}", { params: { jobId } });
   let placed = await placement(run);

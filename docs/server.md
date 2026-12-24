@@ -438,13 +438,14 @@ with it on every computer. The API never shows that number.
 `adb track-devices`, which tells each change at once. iPhones and iPads come
 from `devicectl list devices` every 10 seconds, on a Mac with Xcode selected.
 The worker sends everything it sees as `phones.report` when that changes, after
-each hello and once a minute. Emulators and simulators are left out.
+each hello and once a minute. Your own emulators and simulators are left out.
 
 | `state` | Means |
 |---|---|
 | `ready` | It can be used. |
 | `attention` | A person must do something on it first: allow USB debugging, tap Trust, turn on Developer Mode, unlock it. `attention` says which. |
 | `absent` | It is not connected, or its computer is offline. |
+| `making`, `removing` | An emulator or simulator that its computer is making or deleting (next section). |
 
 **Allowed once.** A new phone is `ask`: agents leave it alone until someone
 says yes in Settings under Computers (`POST /api/attached-devices/{id}/permission`).
@@ -476,8 +477,8 @@ word that a phone is closed and cleaned gives the phone to the next run.
 
 **An adb address per run** (`apps/worker/src/phones/relay.rs`). The run's
 `adb`, and Gradle or Flutter with it, talks to a relay that shows the phones
-the run holds and emulators, and leaves `adb kill-server` without effect. It
-notes what is on the phone before and after anything that can install, on disk
+the run holds and the emulators it started itself, and leaves `adb kill-server`
+without effect. It notes what is on the phone before and after anything that can install, on disk
 first, so an app installed with plain `adb` is removed too, also after a
 worker crash. An app that was there before is never removed, even when the run
 installed over it; the run's timeline says so. On an iPhone only `ap device
@@ -485,11 +486,70 @@ install` is tracked. The platform never erases a phone and never changes its
 settings.
 
 **From another computer** a run uses an Android phone through `ap device
-install`, `launch`, `screenshot`, `record` and `logs` alone (`phone.exec`).
+install`, `launch`, `ui`, `tap`, `type`, `screenshot`, `record` and `logs`
+alone (`phone.exec`).
 Files pass through `/api/agent/tools/device-files/{id}`, kept for an hour at
 most. Screenshots and recordings always go that way, so the worker writes no
 file for a run that may be in a sandbox. For an iPhone the run moves to its Mac: `ap env switch --needs
 "ios>=18"` keeps the phone for it before it moves.
+
+### Emulators and simulators
+
+A run that asks for `android-device` or `ios` without `physical` gets an
+emulator or simulator that Autopilot makes, keeps and reuses. It is a row in
+`attached_devices` like a phone, with `template` set, and is held, waited for
+and given back in the same way. Your own emulators and simulators are never
+used, changed, deleted or shown to a run.
+
+**What a computer can make** comes with its `phones.report` (`makes`, kept in
+`hosts.makes`), so placement counts it as something the computer has. A Mac with
+Xcode offers the newest plain iPhone and an iPad of each installed iOS version.
+A computer with the Android emulator and hardware acceleration offers a phone
+and a tablet of each installed system image. Nothing is downloaded for it: an
+agent that needs another Android version installs its image with `sdkmanager`.
+
+**Recorded first, then made.** The server writes the row as `making`, with the
+name the device will have (`ap-…`), and sends the whole list of what should
+exist (`phones.holds`, `made`). The worker makes what is missing and deletes
+only what it wrote down itself and no longer finds in the list
+(`apps/worker/src/phones/made.rs`). What it cannot make or start is reported
+with the reason and tried again, less and less often.
+
+**Three for each computer** (`MAX_MADE`), emulators and simulators together. A run
+gets, in this order: a free one that fits, a new one, or a real phone when the
+computer can make nothing that fits. When all three exist, the free one unused
+longest is deleted first; it counts until the computer says that it is gone. One
+that a run holds is never deleted, so with three in use the run waits.
+
+**Off when idle.** One that no run had for 10 minutes is turned off. It stays on
+disk, and starts again for the next run or to be cleaned.
+
+**Cleaned after every run.** The worker notes the added apps, the files and the
+settings of a new device once, before any run has it, and compares with that when
+a hold ends, also after a crash:
+
+| | Android | iOS |
+|---|---|---|
+| Apps | every app that was not there, however it was installed | the same |
+| Files | in shared storage and `/data/local/tmp` | photos and the Files app |
+| Settings | language, dark mode, text size, animations, rotation, location, proxy, flight mode, display size, accessibility services | language and region, dark mode, contrast, text size, motion and transparency, location, permissions, status bar, keychain |
+
+Changes inside apps that came with the system, and changes made as root, stay.
+After three failed attempts the device is out of use, with the reason and a
+**Reset** button in Settings (`POST /api/attached-devices/{id}/reset`), which
+deletes it. A run that wants its own emulator or simulator factory-fresh uses
+`ap device erase`; a real phone is never erased.
+
+**Tapping and typing.** `ap device ui` lists what is on the screen with the
+place to tap, in pixels of a screenshot. Android has its own tools for this
+(`input`, `uiautomator`), also on a real phone; `input` types plain ASCII only.
+On a simulator the worker installs
+[WebDriverAgent](https://github.com/appium/WebDriverAgent), fetched once as a
+prebuilt release and checked against its digest (`runner.rs`), which listens on
+this computer only. It starts before a run gets the simulator, so the run's app
+stays in front. A real iPhone would need a copy signed with the user's own
+certificate, so there these three steps answer that a simulator or the
+project's own UI tests are the way.
 
 ### Moving a run to another computer
 
