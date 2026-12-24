@@ -6,10 +6,10 @@ pub const TITLE: &str = "Virtual desktop";
 pub const TOGGLE_LABEL: &str = "Run and test apps in a virtual desktop";
 
 pub const EXPLAIN: &str = "When this is on, agents launch, see and click through the app they are testing \
-    inside a throwaway sandbox on the computer the run is on, instead of taking over your screen. \
-    The sandbox is deleted when the run ends. When it is off, runs work as before.";
+    inside a throwaway computer that the run's own computer makes, instead of taking over your screen. \
+    It is deleted when the run ends. When it is off, runs work as before.";
 
-pub const KIND_LABEL: &str = "Sandbox";
+pub const KIND_LABEL: &str = "Computer";
 
 pub const KINDS: [DesktopKind; 3] = DesktopKind::ALL;
 

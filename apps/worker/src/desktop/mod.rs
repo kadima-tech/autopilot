@@ -1,12 +1,7 @@
-#[cfg(all(test, unix))]
-pub(crate) mod fake_engine;
-pub(crate) mod guest;
+mod guest;
 mod kept;
-pub(crate) mod linux;
-pub(crate) mod owner;
-pub(crate) mod prepare;
+mod linux;
 mod rfb;
-pub(crate) mod tart;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,9 +18,9 @@ use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
 
-use linux::Runtime;
-use owner::{Listed, Owner};
-use tart::Tart;
+use crate::engines::containers::{self, Runtime};
+use crate::engines::owner::{Listed, Owner};
+use crate::engines::tart::{self, Tart};
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
@@ -45,7 +40,7 @@ fn name_for(owner: &Owner, run_id: &str) -> String {
 
 pub async fn drivers() -> Vec<HostDriver> {
     futures::future::join_all(DesktopKind::ALL.map(|kind| async move {
-        let problem = match linux::Engine::for_kind(kind) {
+        let problem = match linux::engine_for(kind) {
             Some(engine) => Runtime::usable(engine).await.err(),
             None => Tart::find().err(),
         };
@@ -174,13 +169,13 @@ pub async fn sweep() -> Vec<String> {
     let mut removed = Vec::new();
     if let Ok(tart) = Tart::find() {
         if let Ok(listed) = tart.list().await {
-            for name in left_behind(listed.iter().filter(|vm| vm.name.starts_with(NAME_PREFIX)).map(|vm| Listed::named(&vm.name))) {
+            for name in left_behind(listed.iter().filter(|vm| vm.name.starts_with(NAME_PREFIX)).map(|vm| Listed::named(NAME_PREFIX, &vm.name))) {
                 tart.destroy(&name).await;
                 removed.push(name);
             }
         }
     }
-    for engine in [linux::Engine::Docker, linux::Engine::AppleContainer] {
+    for engine in [containers::Engine::Docker, containers::Engine::AppleContainer] {
         if let Some(runtime) = Runtime::installed(engine) {
             removed.extend(sweep_linux(&runtime).await);
         }
@@ -422,7 +417,7 @@ fn still_preparing(image: &str, size: &str, progress: Result<String, String>) ->
 }
 
 async fn start_linux(name: &str, kind: DesktopKind, image: &str, worktree: Option<&Path>) -> Result<Desktop> {
-    let engine = linux::Engine::for_kind(kind).expect("a Linux kind");
+    let engine = linux::engine_for(kind).expect("a Linux kind");
     let runtime = Runtime::find(engine).await.map_err(|reason| not_started(&reason))?;
     let tag = linux::image_tag(image);
     if !runtime.has_image(&tag).await {
@@ -560,7 +555,7 @@ async fn status(run: &RunEntry, kind: DesktopKind, image: &str) -> Result<Done> 
             if running.is_empty() { String::new() } else { format!(" ({})", running.join(", ")) }
         ));
     } else {
-        let engine = linux::Engine::for_kind(kind).expect("a Linux kind");
+        let engine = linux::engine_for(kind).expect("a Linux kind");
         let runtime = match Runtime::find(engine).await {
             Ok(runtime) => runtime,
             Err(reason) => return Ok(done(format!("{} None can start here: {reason}.", lines[0]))),
@@ -799,11 +794,14 @@ mod tests {
         eprintln!("released: {released:?}");
         assert!(released.is_some());
         let name = desktop_name(run);
-        let left: Vec<String> = match linux::Engine::for_kind(kind) {
+        let left: Vec<String> = match linux::engine_for(kind) {
             Some(engine) => Runtime::installed(engine).unwrap().list().await.unwrap().into_iter().map(|desktop| desktop.name).collect(),
             None => Tart::find().unwrap().list().await.unwrap().into_iter().map(|vm| vm.name).collect(),
         };
-        assert!(!left.contains(&name), "the desktop is deleted");
+        assert_eq!(left.contains(&name), kind.is_linux(), "a Linux desktop is kept for the workstream, a macOS one is deleted");
+        if let Some(engine) = linux::engine_for(kind) {
+            Runtime::installed(engine).unwrap().destroy(&name).await;
+        }
     }
 
     #[tokio::test]

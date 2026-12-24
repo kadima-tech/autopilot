@@ -1,7 +1,6 @@
 use std::path::Path;
 
-use super::NAME_PREFIX;
-use crate::services::engine::random_id;
+use super::random_id;
 
 const STATE_FILE: &str = "owner-id";
 
@@ -31,8 +30,9 @@ impl Listed {
         (!name.is_empty()).then(|| Listed { name: name.to_owned(), owner: Some(owner.to_owned()).filter(|owner| !owner.is_empty()) })
     }
 
-    pub fn named(name: &str) -> Self {
-        let owner = name.strip_prefix(NAME_PREFIX).and_then(|rest| rest.split_once('-')).map(|(owner, _)| owner).filter(|owner| owner.len() == SHORT && is_id(owner));
+    /// Reads the owner from a name that [`Owner::name`] gave.
+    pub fn named(prefix: &str, name: &str) -> Self {
+        let owner = name.strip_prefix(prefix).and_then(|rest| rest.split_once('-')).map(|(owner, _)| owner).filter(|owner| owner.len() == SHORT && is_id(owner));
         Listed { name: name.to_owned(), owner: owner.map(str::to_owned) }
     }
 }
@@ -98,7 +98,8 @@ impl Owner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::name_for;
+
+    const PREFIX: &str = "autopilot-desktop-";
 
     #[test]
     fn a_data_directory_keeps_its_owner_and_shares_it_with_no_other() {
@@ -115,10 +116,10 @@ mod tests {
     #[test]
     fn a_name_says_which_worker_made_a_desktop() {
         let (mine, other) = (Owner::default(), Owner::default());
-        let listed = [name_for(&mine, "run_1"), name_for(&other, "run_2"), "autopilot-desktop-run_1a2b".to_owned(), "autopilot-desktop-run_1-x".to_owned()];
-        assert_eq!(mine.own("desktops", listed.iter().map(|name| Listed::named(name))), [listed[0].clone()]);
-        assert_eq!(Listed::named(&listed[2]).owner, None);
-        assert_eq!(Listed::named(&listed[3]).owner, None);
+        let listed = [mine.name(PREFIX, "run_1"), other.name(PREFIX, "run_2"), "autopilot-desktop-run_1a2b".to_owned(), "autopilot-desktop-run_1-x".to_owned()];
+        assert_eq!(mine.own("desktops", listed.iter().map(|name| Listed::named(PREFIX, name))), [listed[0].clone()]);
+        assert_eq!(Listed::named(PREFIX, &listed[2]).owner, None);
+        assert_eq!(Listed::named(PREFIX, &listed[3]).owner, None);
         assert_eq!(mine.id_in("vm-", &mine.name("vm-", "made_1a")), Some("made_1a"));
         assert_eq!(other.id_in("vm-", &mine.name("vm-", "made_1a")), None);
     }

@@ -22,7 +22,8 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::desktop::linux::{Engine, Power};
+use crate::engines::containers::Engine;
+use crate::engines::Power;
 use crate::state::Shared;
 
 const REPORT_AGAIN: Duration = Duration::from_secs(60);

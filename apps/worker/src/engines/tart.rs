@@ -11,8 +11,8 @@ use autopilot_worker_kit::paths::home_dir;
 use serde_json::Value;
 use tokio::process::{Child, Command};
 
-use super::linux::{last_line, Power};
-use super::prepare;
+use super::containers::last_line;
+use super::{prepare, Power};
 
 pub const SHARE_TAG: &str = "worktree";
 

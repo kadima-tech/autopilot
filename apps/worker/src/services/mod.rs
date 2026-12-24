@@ -10,7 +10,7 @@ use std::time::Duration;
 use autopilot_contracts::project_services::{declaration, ComposeService, Engine, ProjectServicesView, ServiceState, COMPOSE_FILES, IDLE_STOP_SECONDS};
 use serde::{Deserialize, Serialize};
 
-use crate::desktop::owner::Owner;
+use crate::engines::owner::Owner;
 use crate::state::Shared;
 use docker::{ContainerSpec, Docker};
 use engine::{admin_environment, assignment_name, container_name, network_name, password, password_env, ready_command, run_env, scrub, sql_command, Assignment};

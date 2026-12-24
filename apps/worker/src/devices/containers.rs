@@ -10,9 +10,9 @@ use serde_json::Value;
 
 use super::image::Recipe;
 use super::{Boot, DeviceDriver, Found, PREFIX, QUICK, SLOW, TICKET_ENV};
-use crate::desktop::linux::{last_line, state_power, Engine, Power, Runtime};
-use crate::desktop::owner::Owner;
-use crate::desktop::prepare;
+use crate::engines::containers::{last_line, state_power, Engine, Runtime};
+use crate::engines::owner::Owner;
+use crate::engines::{prepare, Power};
 
 const LABEL: &str = "dev.autopilot.device";
 const HOME: &str = "/home/node";

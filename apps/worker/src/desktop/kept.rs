@@ -11,8 +11,10 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::linux::{self, Engine, Power, Runtime};
-use super::owner::{Listed, Owner};
+use super::linux;
+use crate::engines::containers::{Engine, Runtime};
+use crate::engines::owner::{Listed, Owner};
+use crate::engines::Power;
 use super::{destroy, done, rfb, Desktop, Done, Guest, LINUX_BOOT_TIMEOUT};
 
 const STATE_FILE: &str = "kept-desktops.json";
@@ -90,7 +92,7 @@ pub(super) fn restore(data_dir: &Path, installed: impl Fn(Engine) -> Option<Runt
     shelf.owner = Owner::of(data_dir);
     for record in records {
         let Some(kind) = DesktopKind::parse(&record.kind) else { continue };
-        let Some(runtime) = Engine::for_kind(kind).and_then(&installed) else { continue };
+        let Some(runtime) = linux::engine_for(kind).and_then(&installed) else { continue };
         let desktop = Desktop {
             name: record.name.clone(),
             kind,
@@ -395,7 +397,9 @@ async fn input(slot: &Slot, request: &DesktopExec) -> Result<Done> {
 mod tests {
     use super::*;
     #[cfg(unix)]
-    use super::super::{desktop_name, fake_engine::FakeEngine, sweep_linux};
+    use super::super::{desktop_name, sweep_linux};
+    #[cfg(unix)]
+    use crate::engines::fake_engine::FakeEngine;
 
     fn request(op: &str, workstream: &str) -> DesktopExec {
         DesktopExec {
