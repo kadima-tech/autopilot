@@ -18,6 +18,7 @@ mod credential;
 mod desktop;
 mod investigate;
 mod phone;
+mod reach;
 
 const CONFIG_FILE: &str = "autopilot-tool.json";
 
@@ -42,6 +43,7 @@ struct ToolConfig {
     writable: Vec<String>,
 }
 
+#[derive(Clone)]
 struct Auth {
     token: String,
     timeout: Duration,
@@ -741,7 +743,7 @@ async fn await_decision(status_url: &str, approval: &str, auth: &Auth, deadline:
     }
 }
 
-fn json_text(value: &Value, key: &str) -> String {
+pub(crate) fn json_text(value: &Value, key: &str) -> String {
     value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 

@@ -1,13 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+
+use super::far::{local_ports, Conn, Far, Name, Way};
 
 const ADB_PORT: u16 = 5037;
 const PORT_ENV: &str = "ANDROID_ADB_SERVER_PORT";
@@ -42,8 +44,16 @@ struct View {
     held: Mutex<HashMap<String, CancellationToken>>,
     /// The emulators that announced themselves here because the run started them, and whether adb has listed each since.
     own: Mutex<HashMap<String, bool>>,
+    /// The other computers with phones the run holds, by their id.
+    far: Mutex<BTreeMap<String, Arc<Far>>>,
     changed: watch::Sender<()>,
     watching: Arc<dyn Watching>,
+}
+
+/// A device the run may use. One on another computer has two names.
+struct Found {
+    serial: String,
+    far: Option<(Arc<Far>, Name)>,
 }
 
 /// The device a request is for.
@@ -139,23 +149,33 @@ fn read(request: &str) -> Request {
     Request::Through
 }
 
-struct Line {
-    text: String,
-    serial: String,
-    id: Option<String>,
+/// A line of a list adb gives, about one device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Line {
+    pub text: String,
+    pub serial: String,
+    pub id: Option<String>,
+    pub emulated: bool,
 }
 
-fn lines(list: &str) -> Vec<Line> {
+impl Line {
+    /// As `adb devices` has it, without the details.
+    fn short(&self) -> String {
+        format!("{}\t{}", self.serial, self.text.split_whitespace().nth(1).unwrap_or("offline"))
+    }
+}
+
+pub(super) fn lines(list: &str) -> Vec<Line> {
     list.lines()
         .filter_map(|text| {
             let serial = text.split_whitespace().next()?.to_owned();
             let id = text.split_whitespace().find_map(|word| word.strip_prefix("transport_id:")).map(str::to_owned);
-            Some(Line { text: text.to_owned(), serial, id })
+            Some(Line { text: text.to_owned(), serial, id, emulated: false })
         })
         .collect()
 }
 
-async fn read_framed(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<String> {
+pub(super) async fn read_framed(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<String> {
     let mut length = [0; 4];
     from.read_exact(&mut length).await?;
     let length = std::str::from_utf8(&length).ok().and_then(|length| usize::from_str_radix(length, 16).ok()).filter(|length| *length <= MAX_REQUEST);
@@ -164,15 +184,15 @@ async fn read_framed(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Str
     String::from_utf8(text).map_err(|_| std::io::ErrorKind::InvalidData.into())
 }
 
-fn framed(text: &str) -> Vec<u8> {
+pub(super) fn framed(text: &str) -> Vec<u8> {
     [format!("{:04x}", text.len()).as_bytes(), text.as_bytes()].concat()
 }
 
-async fn refuse(client: &mut TcpStream, why: &str) -> std::io::Result<()> {
+async fn refuse(client: &mut (impl AsyncWrite + Unpin), why: &str) -> std::io::Result<()> {
     client.write_all(&[b"FAIL".as_slice(), &framed(why)].concat()).await
 }
 
-async fn okay(from: &mut TcpStream) -> std::io::Result<Result<(), String>> {
+pub(super) async fn okay(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Result<(), String>> {
     let mut status = [0; 4];
     from.read_exact(&mut status).await?;
     Ok(if &status == b"OKAY" { Ok(()) } else { Err(read_framed(from).await.unwrap_or_default()) })
@@ -224,7 +244,31 @@ impl View {
     async fn list(&self) -> std::io::Result<Vec<Line>> {
         let list = lines(&self.ask("host:devices-l").await?.unwrap_or_default());
         self.listed(&list);
-        Ok(list.into_iter().filter(|line| self.shows(&line.serial)).collect())
+        let own = list.into_iter().filter(|line| self.shows(&line.serial)).map(|line| Line { emulated: self.watching.emulated(&line.serial), ..line });
+        Ok(own.chain(self.far_lines().await).collect())
+    }
+
+    fn far(&self) -> Vec<Arc<Far>> {
+        self.far.lock().unwrap_or_else(|p| p.into_inner()).values().cloned().collect()
+    }
+
+    /// The run's phones on other computers, once those have said what they have.
+    async fn far_lines(&self) -> Vec<Line> {
+        let mut all = Vec::new();
+        for far in self.far() {
+            far.heard().await;
+            all.extend(far.lines());
+        }
+        all
+    }
+
+    fn named_far(&self, serial: &str) -> Option<Found> {
+        self.far().into_iter().find_map(|far| far.named(serial).map(|name| Found { serial: name.serial.clone(), far: Some((far, name)) }))
+    }
+
+    /// Why a phone on another computer is missing from the list.
+    fn far_problem(&self) -> Option<String> {
+        self.far().iter().find_map(|far| far.problem()).map(|problem| format!("the computer this run's phone is on cannot be reached now: {problem}"))
     }
 
     /// Whether no device has this serial, so an emulator that is still starting may get it.
@@ -235,27 +279,31 @@ impl View {
     }
 
     /// The one device a request is for, or why there is none.
-    async fn find(&self, pick: &Pick) -> std::io::Result<Result<String, String>> {
+    async fn find(&self, pick: &Pick) -> std::io::Result<Result<Found, String>> {
         if let Pick::Serial(serial) = pick {
-            return Ok(if self.shows(serial) { Ok(serial.clone()) } else { Err(NOT_ATTACHED.into()) });
+            let own = self.shows(serial).then(|| Found { serial: serial.clone(), far: None });
+            return Ok(own.or_else(|| self.named_far(serial)).ok_or_else(|| NOT_ATTACHED.into()));
         }
         let fits = |line: &Line| match pick {
             Pick::Id(id) => line.id.as_ref() == Some(id),
-            Pick::Usb => !self.watching.emulated(&line.serial),
-            Pick::Local => self.watching.emulated(&line.serial),
+            Pick::Usb => !line.emulated,
+            Pick::Local => line.emulated,
             Pick::Any | Pick::Serial(_) => true,
         };
-        let mut found: Vec<String> = self.list().await?.into_iter().filter(fits).map(|line| line.serial).collect();
+        let mut found: Vec<Line> = self.list().await?.into_iter().filter(fits).collect();
         Ok(match found.len() {
-            1 => Ok(found.remove(0)),
-            0 => Err(NONE_ATTACHED.into()),
+            1 => {
+                let serial = found.remove(0).serial;
+                Ok(self.named_far(&serial).filter(|_| !self.shows(&serial)).unwrap_or(Found { serial, far: None }))
+            }
+            0 => Err(self.far_problem().unwrap_or_else(|| NONE_ATTACHED.into())),
             _ => Err("more than one device/emulator".into()),
         })
     }
 }
 
 /// Copies both ways until either side is done or the hold on the phone ends.
-async fn join(mut client: TcpStream, mut server: TcpStream, hold: Option<CancellationToken>) {
+async fn join(mut client: TcpStream, mut server: impl Conn, hold: Option<CancellationToken>) {
     let ended = async {
         match &hold {
             Some(hold) => hold.cancelled().await,
@@ -292,10 +340,12 @@ async fn serve(view: Arc<View>, mut client: TcpStream) -> std::io::Result<()> {
             client.write_all(&[b"OKAY".as_slice(), &framed(&kept.join(","))].concat()).await
         }
         Request::Devices { long } => {
-            let text = shown(&view, &view.ask(if long { "host:devices-l" } else { "host:devices" }).await?.unwrap_or_default());
+            let own = view.ask(if long { "host:devices-l" } else { "host:devices" }).await?.unwrap_or_default();
+            let far = view.far_lines().await;
+            let text = shown(&view, &own) + &far_text(&far, long);
             client.write_all(&[b"OKAY".as_slice(), &framed(&text)].concat()).await
         }
-        Request::Track { .. } => track(&view, client, &request).await,
+        Request::Track { long } => track(&view, client, &request, long).await,
         Request::Transport { pick, numbered } => transport(&view, client, &pick, numbered).await,
         Request::Device { pick, ask } => device(&view, client, pick, &ask).await,
     }
@@ -308,11 +358,15 @@ fn shown(view: &View, list: &str) -> String {
     of_run(view, lines)
 }
 
+fn far_text(lines: &[Line], long: bool) -> String {
+    lines.iter().map(|line| if long { line.text.clone() } else { line.short() } + "\n").collect()
+}
+
 fn of_run(view: &View, lines: Vec<Line>) -> String {
     lines.into_iter().filter(|line| view.shows(&line.serial)).map(|line| line.text + "\n").collect()
 }
 
-async fn track(view: &View, mut client: TcpStream, request: &str) -> std::io::Result<()> {
+async fn track(view: &View, mut client: TcpStream, request: &str, long: bool) -> std::io::Result<()> {
     let mut changed = view.changed.subscribe();
     let mut server = view.connect(request).await?;
     if let Err(why) = okay(&mut server).await? {
@@ -340,7 +394,8 @@ async fn track(view: &View, mut client: TcpStream, request: &str) -> std::io::Re
             Ok(()) = changed.changed() => {}
             _ = leaving.read(&mut gone) => break,
         }
-        let text = shown(view, &last);
+        let far: Vec<Line> = view.far().iter().flat_map(|far| far.lines()).collect();
+        let text = shown(view, &last) + &far_text(&far, long);
         if told.as_ref() != Some(&text) {
             client.write_all(&framed(&text)).await?;
             told = Some(text);
@@ -352,7 +407,8 @@ async fn track(view: &View, mut client: TcpStream, request: &str) -> std::io::Re
 
 async fn transport(view: &View, mut client: TcpStream, pick: &Pick, numbered: bool) -> std::io::Result<()> {
     let serial = match view.find(pick).await? {
-        Ok(serial) => serial,
+        Ok(Found { far: Some((far, name)), .. }) => return far_transport(client, &far, &name, numbered).await,
+        Ok(Found { serial, .. }) => serial,
         Err(why) => return refuse(&mut client, &why).await,
     };
     let hold = view.hold(&serial);
@@ -381,12 +437,106 @@ async fn transport(view: &View, mut client: TcpStream, pick: &Pick, numbered: bo
     Ok(())
 }
 
+/// Asks the adb of another computer; its answer to the request is still to be read.
+async fn far_ask(far: &Far, request: &str) -> Result<Box<dyn Conn>, String> {
+    let mut there = far.way.adb().await?;
+    there.write_all(&framed(request)).await.map_err(|err| err.to_string())?;
+    Ok(there)
+}
+
+async fn far_transport(mut client: TcpStream, far: &Far, name: &Name, numbered: bool) -> std::io::Result<()> {
+    let request = format!("host:{}:{}", if numbered { "tport:serial" } else { "transport" }, name.address);
+    let mut there = match far_ask(far, &request).await {
+        Ok(there) => there,
+        Err(why) => return refuse(&mut client, &why).await,
+    };
+    if let Err(why) = okay(&mut there).await? {
+        return refuse(&mut client, &why).await;
+    }
+    let mut answer = b"OKAY".to_vec();
+    if numbered {
+        answer.extend(far.number(there.read_u64_le().await?).to_le_bytes());
+    }
+    client.write_all(&answer).await?;
+    let mut service = read_framed(&mut client).await?;
+    // adb picks the phone first and then asks for a forwarded port on the same connection.
+    if let Some(ask) = service.strip_prefix("host:") {
+        return far_device(client, far, name, ask).await;
+    }
+    if let Some(asked) = service.strip_prefix("reverse:forward:") {
+        // The phone connects on its own computer, so a port there has to lead to the one here.
+        let Some((on_phone, here)) = asked.rsplit_once(";tcp:").and_then(|(on_phone, port)| Some((on_phone.to_owned(), port.parse().ok()?))) else {
+            return refuse(&mut client, "only tcp ports can be reversed from a phone on another computer").await;
+        };
+        service = match far.way.back(here).await {
+            Ok(port) => format!("reverse:forward:{on_phone};tcp:{port}"),
+            Err(why) => return refuse(&mut client, &why).await,
+        };
+    }
+    there.write_all(&framed(&service)).await?;
+    if service == "reverse:list-forward" {
+        if let Err(why) = okay(&mut there).await? {
+            return refuse(&mut client, &why).await;
+        }
+        let list = local_ports(&read_framed(&mut there).await?, &far.way.here());
+        return client.write_all(&[b"OKAY".as_slice(), &framed(&list)].concat()).await;
+    }
+    join(client, there, None).await;
+    Ok(())
+}
+
+/// The part of `forward:` after its name: whether it may replace one, the port here and the place on the phone.
+fn forwarding(ask: &str) -> Option<(bool, u16, &str)> {
+    let asked = ask.strip_prefix("forward:")?;
+    let (replaces, asked) = asked.strip_prefix("norebind:").map_or((true, asked), |asked| (false, asked));
+    let (here, there) = asked.split_once(';')?;
+    Some((replaces, here.strip_prefix("tcp:")?.parse().ok()?, there))
+}
+
+async fn far_device(mut client: TcpStream, far: &Far, name: &Name, ask: &str) -> std::io::Result<()> {
+    if ask == "get-serialno" {
+        return client.write_all(&[b"OKAY".as_slice(), &framed(&name.serial)].concat()).await;
+    }
+    if ask.starts_with("forward:") {
+        let opened = match forwarding(ask) {
+            Some((false, port, _)) if far.forwards_port(port) => Err(format!("cannot rebind existing socket: tcp:{port}")),
+            Some((_, port, there)) => far.forward(name, port, there).await.map(|opened| (port, opened)),
+            None => Err("only tcp ports can be forwarded to a phone on another computer".into()),
+        };
+        return match opened {
+            Ok((0, port)) => client.write_all(&[b"OKAYOKAY".as_slice(), &framed(&port.to_string())].concat()).await,
+            Ok(_) => client.write_all(b"OKAYOKAY").await,
+            Err(why) => refuse(&mut client, &why).await,
+        };
+    }
+    if let Some(port) = ask.strip_prefix("killforward:tcp:").and_then(|port| port.parse().ok()) {
+        let gone = far.unforward(port);
+        return if gone { client.write_all(b"OKAYOKAY").await } else { refuse(&mut client, &format!("listener 'tcp:{port}' not found")).await };
+    }
+    match far_ask(far, &format!("host-serial:{}:{ask}", name.address)).await {
+        Ok(there) => {
+            join(client, there, None).await;
+            Ok(())
+        }
+        Err(why) => refuse(&mut client, &why).await,
+    }
+}
+
 async fn device(view: &View, mut client: TcpStream, pick: Pick, ask: &str) -> std::io::Result<()> {
     if ask == "list-forward" {
         let all = view.ask("host:list-forward").await?.unwrap_or_default();
-        return client.write_all(&[b"OKAY".as_slice(), &framed(&of_run(view, lines(&all)))].concat()).await;
+        let far: String = view.far().iter().map(|far| far.forwards()).collect();
+        return client.write_all(&[b"OKAY".as_slice(), &framed(&(of_run(view, lines(&all)) + &far))].concat()).await;
+    }
+    if let Some(port) = ask.strip_prefix("killforward:tcp:").and_then(|port| port.parse().ok()) {
+        if view.far().iter().any(|far| far.unforward(port)) {
+            return client.write_all(b"OKAYOKAY").await;
+        }
     }
     if ask == "killforward-all" {
+        for far in view.far() {
+            far.unforward_all();
+        }
         for line in lines(&view.ask("host:list-forward").await?.unwrap_or_default()).into_iter().filter(|line| view.shows(&line.serial)) {
             let local = line.text.split_whitespace().nth(1).unwrap_or_default();
             okay(&mut view.connect(&format!("host-serial:{}:killforward:{local}", line.serial)).await?).await?.ok();
@@ -404,7 +554,8 @@ async fn device(view: &View, mut client: TcpStream, pick: Pick, ask: &str) -> st
         }
     }
     match found {
-        Ok(serial) => {
+        Ok(Found { far: Some((far, name)), .. }) => far_device(client, &far, &name, ask).await,
+        Ok(Found { serial, .. }) => {
             let server = view.connect(&format!("host-serial:{serial}:{ask}")).await?;
             join(client, server, view.hold(&serial)).await;
             Ok(())
@@ -422,7 +573,7 @@ pub fn server_address() -> SocketAddr {
 impl Relay {
     pub async fn open(server: SocketAddr, adb: PathBuf, watching: Arc<dyn Watching>) -> std::io::Result<Relay> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let view = Arc::new(View { server, adb, held: Mutex::default(), own: Mutex::default(), changed: watch::channel(()).0, watching });
+        let view = Arc::new(View { server, adb, held: Mutex::default(), own: Mutex::default(), far: Mutex::default(), changed: watch::channel(()).0, watching });
         let relay = Relay { port: listener.local_addr()?.port(), view: view.clone(), stop: CancellationToken::new() };
         let stop = relay.stop.clone();
         tokio::spawn(async move {
@@ -459,6 +610,22 @@ impl Relay {
         if let Some(hold) = self.view.held.lock().unwrap_or_else(|p| p.into_inner()).remove(serial) {
             hold.cancel();
         }
+        let _ = self.view.changed.send(());
+    }
+}
+
+impl Relay {
+    /// The phones the run holds on other computers now, by computer. `way` makes the way to one that is new.
+    pub fn show_far(&self, computers: BTreeMap<String, Vec<Name>>, way: impl Fn(&str) -> Arc<dyn Way>) {
+        let mut known = self.view.far.lock().unwrap_or_else(|p| p.into_inner());
+        known.retain(|id, _| computers.contains_key(id));
+        for (place, (id, phones)) in computers.into_iter().enumerate() {
+            match known.get(&id) {
+                Some(far) => far.hold(phones),
+                None => drop(known.insert(id.clone(), Far::open(way(&id), place as u64, phones, self.view.changed.clone()))),
+            }
+        }
+        drop(known);
         let _ = self.view.changed.send(());
     }
 }
@@ -642,6 +809,113 @@ mod tests {
         relay.view.listed(&lines(LIST));
         relay.view.listed(&[]);
         assert!(!relay.view.shows("emulator-5554"));
+    }
+
+    /// Another computer, whose relay shows the run's phone there.
+    struct Computer(Option<Relay>);
+
+    #[async_trait::async_trait]
+    impl Way for Computer {
+        async fn adb(&self) -> Result<Box<dyn Conn>, String> {
+            let there = self.0.as_ref().ok_or("it is offline")?;
+            Ok(Box::new(TcpStream::connect(("127.0.0.1", there.port)).await.map_err(|err| err.to_string())?))
+        }
+
+        async fn back(&self, here: u16) -> Result<u16, String> {
+            Ok(here + 1)
+        }
+
+        fn here(&self) -> HashMap<u16, u16> {
+            HashMap::from([(8082, 8081)])
+        }
+    }
+
+    fn name(serial: &str, address: &str) -> Name {
+        Name { serial: serial.into(), address: address.into() }
+    }
+
+    async fn with_far(phone: Name) -> (Arc<Adb>, Relay) {
+        let ((_near, relay), (far, there)) = (open().await, open().await);
+        there.show(&phone.address);
+        let way: Arc<dyn Way> = Arc::new(Computer(Some(there)));
+        relay.show_far(BTreeMap::from([("rt_far".to_owned(), vec![phone])]), |_| way.clone());
+        (far, relay)
+    }
+
+    #[tokio::test]
+    async fn a_phone_on_another_computer_is_in_the_runs_adb_under_its_own_name() {
+        let (far, relay) = with_far(name("ap-1", "emulator-5554")).await;
+        assert_eq!(text(&relay, "host:devices").await, "ap-1\tdevice\n");
+        let listed = lines(&text(&relay, "host:devices-l").await).remove(0);
+        assert_eq!((listed.serial.as_str(), listed.id.as_deref()), ("ap-1", Some("16777219")), "its number is told from those here");
+        for request in ["host:transport:ap-1", "host:transport:emulator-5554", "host:transport-local", "host:transport-id:16777219"] {
+            far.asked();
+            let (mut client, answer) = say(&relay, request).await;
+            answer.unwrap();
+            client.write_all(&framed("shell:id")).await.unwrap();
+            let mut said = [0; 9];
+            client.read_exact(&mut said).await.unwrap();
+            assert_eq!(&said, b"OKAYhello");
+            assert!(far.asked().ends_with(&["host:transport:emulator-5554".into(), "shell:id".into()]), "{request}");
+        }
+        let (mut client, answer) = say(&relay, "host:tport:any").await;
+        answer.unwrap();
+        assert_eq!(client.read_u64_le().await.unwrap(), 16777216 + 7);
+        assert_eq!(say(&relay, "host:transport-usb").await.1, Err(NONE_ATTACHED.into()));
+        assert_eq!(say(&relay, "host:transport:OTHER").await.1, Err(NOT_ATTACHED.into()));
+        assert_eq!(text(&relay, "host-serial:ap-1:get-serialno").await, "ap-1");
+    }
+
+    #[tokio::test]
+    async fn ports_forwarded_to_a_far_phone_open_here_and_close_with_it() {
+        let (far, relay) = with_far(name("ap-1", "emulator-5554")).await;
+        let (mut client, answer) = say(&relay, "host-serial:ap-1:forward:tcp:0;tcp:5000").await;
+        answer.unwrap();
+        okay(&mut client).await.unwrap().unwrap();
+        let port: u16 = read_framed(&mut client).await.unwrap().parse().unwrap();
+        assert_eq!(text(&relay, "host:list-forward").await, format!("ap-1 tcp:{port} tcp:5000\n"));
+        for (ask, listed) in [("host:forward:tcp:0;tcp:6000", 2), ("host:killforward:tcp:", 1)] {
+            let (mut client, answer) = say(&relay, "host:tport:any").await;
+            answer.unwrap();
+            client.read_u64_le().await.unwrap();
+            let last = text(&relay, "host:list-forward").await.lines().last().unwrap().split(['\t', ' ', ':']).nth(2).unwrap().to_owned();
+            client.write_all(&framed(&if ask.ends_with(':') { format!("{ask}{last}") } else { ask.to_owned() })).await.unwrap();
+            okay(&mut client).await.unwrap().unwrap();
+            okay(&mut client).await.unwrap().unwrap();
+            assert_eq!(text(&relay, "host:list-forward").await.lines().count(), listed, "{ask}, after the phone was picked as adb does");
+        }
+        assert!(!far.asked().iter().any(|asked| asked.contains("forward:tcp")), "the port is not opened on the other computer");
+        let mut through = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut said = [0; 5];
+        through.read_exact(&mut said).await.unwrap();
+        assert_eq!(&said, b"hello");
+        assert!(far.asked().contains(&"tcp:5000".to_owned()));
+        assert!(say(&relay, &format!("host-serial:ap-1:forward:norebind:tcp:{port};tcp:1")).await.1.is_err());
+
+        relay.show_far(BTreeMap::from([("rt_far".to_owned(), Vec::new())]), |_| unreachable!("it is known"));
+        assert_eq!(through.read(&mut said).await.unwrap_or(0), 0, "the run no longer has the phone");
+        assert_eq!(text(&relay, "host:list-forward").await, "");
+        assert_eq!(say(&relay, "host:transport:ap-1").await.1, Err(NOT_ATTACHED.into()));
+    }
+
+    #[tokio::test]
+    async fn a_port_reversed_from_a_far_phone_leads_back_to_this_computer() {
+        let (far, relay) = with_far(name("SERIAL1", "MINE")).await;
+        let (mut client, answer) = say(&relay, "host:transport:SERIAL1").await;
+        answer.unwrap();
+        client.write_all(&framed("reverse:forward:tcp:8081;tcp:8081")).await.unwrap();
+        okay(&mut client).await.unwrap().unwrap();
+        assert!(far.asked().contains(&"reverse:forward:tcp:8081;tcp:8082".to_owned()));
+        let list = local_ports("host-19 tcp:8081 tcp:8082\nhost-19 tcp:9 localabstract:x\n", &HashMap::from([(8082, 8081)]));
+        assert_eq!(list, "host-19 tcp:8081 tcp:8081\nhost-19 tcp:9 localabstract:x\n");
+    }
+
+    #[tokio::test]
+    async fn a_tool_hears_why_a_far_phone_is_not_there() {
+        let (_adb, relay) = open().await;
+        relay.show_far(BTreeMap::from([("rt_far".to_owned(), vec![name("SERIAL1", "SERIAL1")])]), |_| Arc::new(Computer(None)));
+        assert!(say(&relay, "host:transport-any").await.1.unwrap_err().contains("it is offline"));
+        assert_eq!(say(&relay, "host:transport:SERIAL1").await.1, Err("it is offline".into()));
     }
 
     #[test]

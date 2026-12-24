@@ -28459,6 +28459,16 @@
         },
         "example": "file_2b7e4c91d0"
       },
+      "AgentDeviceLinkId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The link's id, from the `link_device` tool or a `device.link` message.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "6a1f0c52-8a0e-4c1d-9f35-0b7f4de0a7b1"
+      },
       "AgentWriteApprovalId": {
         "name": "id",
         "in": "path",
@@ -31110,6 +31120,61 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/device_files.rs"
+      }
+    },
+    "/api/agent/tools/device-links/{id}": {
+      "get": {
+        "summary": "Connect one end of a link between two computers",
+        "description": "Upgrades to a WebSocket that carries a link: `ap device exec`, `shell`,\n`cp` and `forward`, and `adb` to a phone on another computer. Both ends\nconnect here, each with its own token that works once: the run's end\nhas it from `link_device`, the other computer from its `device.link`\nmessage. The server passes the bytes on unread and closes both ends\nwith code 4001 and the reason when the run's turn ends.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentDeviceLinkId"
+          }
+        ],
+        "responses": {
+          "101": {
+            "x-unverified": true,
+            "x-unverified-reason": "Needs a run and a second connected worker, which apps/server/tests/reach.rs drives.",
+            "description": "The WebSocket is open."
+          },
+          "401": {
+            "x-unverified": true,
+            "x-unverified-reason": "Needs a WebSocket handshake, which apps/server/tests/reach.rs makes.",
+            "description": "The token is not for this link, or was used before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "The request is not a WebSocket handshake.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Connect to a link with a WebSocket."
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/device_links.rs",
+        "x-websocket": true
       }
     },
     "/api/agent/tools/discovery": {

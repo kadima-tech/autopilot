@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 autopilot-contracts = { path = "../../../crates/contracts" }
 autopilot-platform = { path = "../../../crates/platform" }
+autopilot-reach = { path = "../../../crates/reach" }
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.22"
@@ -21,7 +22,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 futures = "0.3"
-tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
 tokio-util = "0.7"
 
 [dev-dependencies]

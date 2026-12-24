@@ -8,6 +8,7 @@ use autopilot_contracts::phones::{
     AccessState, AttachedDeviceView, DeviceTemplate, MadeDevice, PhoneAccess, PhoneExec, PhoneFile, PhoneOp, PhoneOrder, PhonePlatform, PhoneReport, PhoneState, PhonesHolds, MAX_MADE,
     PHONE_FILE_MISSING,
 };
+use autopilot_contracts::reach::FarPhone;
 use autopilot_contracts::stream::StreamHintKind;
 use futures_util::FutureExt as _;
 use serde_json::{json, Value};
@@ -391,14 +392,14 @@ fn taken_by(known: &[Known], wanted: &[usize]) -> String {
     if each.is_empty() { "Another run is ahead in line".into() } else { listed(&each) }
 }
 
-struct Caller {
-    lease_id: String,
-    run_id: String,
-    runtime_id: String,
+pub(crate) struct Caller {
+    pub lease_id: String,
+    pub run_id: String,
+    pub runtime_id: String,
     needs: Value,
 }
 
-async fn caller(db: &PgPool, token: &str) -> sqlx::Result<Option<Caller>> {
+pub(crate) async fn caller(db: &PgPool, token: &str) -> sqlx::Result<Option<Caller>> {
     let row: Option<(String, String, String, Value)> = sqlx::query_as(
         "select l.id, l.run_id, l.runtime_id, r.needs from leases l join runs r on r.id = l.run_id
           where l.tool_token = $1 and l.status = 'active' and l.expires_at > now() and r.status in ('leased', 'running')",
@@ -410,7 +411,7 @@ async fn caller(db: &PgPool, token: &str) -> sqlx::Result<Option<Caller>> {
 }
 
 const MAKING: &str = "An emulator or simulator is being made for it, which takes a few minutes the first time.";
-const NO_LEASE: &str = "This run no longer holds its computer.";
+pub(crate) const NO_LEASE: &str = "This run no longer holds its computer.";
 
 struct Held {
     id: String,
@@ -504,7 +505,7 @@ pub async fn attach(p: &Planning<'_>, token: &str, needs: Option<&str>) -> Resul
                 return Ok(Err(format!("This run has {} now. Give it back first with `autopilot device detach`, or ask for every phone you need at once.", listed(&names))));
             }
             if mine.iter().all(|held| held.opened) {
-                return attached(db, &caller, &phones).await.map(Ok);
+                return attached(p.hub, &caller, &phones).await.map(Ok);
             }
         }
         if tokio::time::Instant::now() >= until {
@@ -539,15 +540,32 @@ async fn not_there(db: &PgPool, caller: &Caller, wanted: &[Condition], known: &[
     })
 }
 
-async fn attached(db: &PgPool, caller: &Caller, phones: &[(&Held, &AttachedDeviceView)]) -> Result<Value> {
+/// Whether plain `adb` in a run reaches phones on another computer. Its own computer is told about them before the run is.
+async fn far_adb(hub: &WorkerHub, caller: &Caller, phones: &[(&Held, &AttachedDeviceView)]) -> Result<bool> {
+    let far = phones.iter().filter(|(held, phone)| phone.platform == PhonePlatform::Android && held.parent_id != caller.runtime_id).map(|(held, _)| held.parent_id.as_str());
+    let far: Vec<&str> = far.collect();
+    let adb: bool = sqlx::query_scalar("select exists (select 1 from device_facts where device_id = $1 and key = 'toolchain.android-sdk')").bind(&caller.runtime_id).fetch_one(hub.pool()).await?;
+    let reaches = !far.is_empty() && adb && hub.reaches(&caller.runtime_id) && far.iter().all(|parent| hub.reaches(parent));
+    if let Some((conn, ..)) = hub.leasing_connections().into_iter().find(|(_, runtime_id, ..)| reaches && *runtime_id == caller.runtime_id) {
+        send_orders(hub, &caller.runtime_id, conn, false).await?;
+    }
+    Ok(reaches)
+}
+
+async fn attached(hub: &WorkerHub, caller: &Caller, phones: &[(&Held, &AttachedDeviceView)]) -> Result<Value> {
+    let (db, far_adb) = (hub.pool(), far_adb(hub, caller, phones).await?);
     let (mut devices, mut lines) = (Vec::new(), Vec::new());
     for (held, phone) in phones {
         let here = held.parent_id == caller.runtime_id;
         let computer = runtime_name(db, &held.parent_id).await?;
-        let serial = held.serial();
+        // `adb` here knows a phone on another computer by the name no other device has.
+        let serial = if here { held.serial() } else { &held.hardware_id };
         devices.push(json!({ "id": phone.id, "name": phone.name, "platform": phone.platform, "kind": phone.kind(), "serial": serial, "computer": computer, "here": here }));
         let how = match (phone.platform, here) {
             (PhonePlatform::Android, true) => format!("`adb` in this run reaches it and no other phone (serial {serial})."),
+            (PhonePlatform::Android, false) if far_adb => format!(
+                "It is connected to {computer}; `adb` in this run reaches it over the network (serial {serial}), so installs are slower. Ports that `adb forward` and `adb reverse` open are on this computer, as always."
+            ),
             (PhonePlatform::Android, false) => format!("It is connected to {computer}, so `adb` here does not reach it; use the commands below."),
             (PhonePlatform::Ios, _) if phone.physical => format!("Pass its UDID to `xcrun devicectl` and `xcodebuild`: {serial}. Other phones on this computer are not yours to use."),
             (PhonePlatform::Ios, _) => format!("Pass its UDID to `xcrun simctl` and `xcodebuild -destination id=…`: {serial}. Leave the other simulators on this computer alone."),
@@ -644,7 +662,7 @@ pub async fn claimed(db: &PgPool, switch_id: &str) -> sqlx::Result<Vec<String>> 
 }
 
 /// Every hold on a computer's phones, also on one that is away for a moment: a hold left out is over.
-async fn orders(tx: &mut PgConnection, runtime_id: &str) -> sqlx::Result<PhonesHolds> {
+async fn orders(tx: &mut PgConnection, hub: &WorkerHub, runtime_id: &str) -> sqlx::Result<PhonesHolds> {
     let rows = sqlx::query(
         "select h.id, d.platform, d.hardware_id, h.lease_id, h.state = 'held' as open, h.installed
            from device_holds h join attached_devices d on d.id = h.device_id
@@ -666,15 +684,37 @@ async fn orders(tx: &mut PgConnection, runtime_id: &str) -> sqlx::Result<PhonesH
         });
     }
     let made: Vec<(String, Value)> =
-        sqlx::query_as("select hardware_id, template from attached_devices where parent_id = $1 and template is not null and state <> 'removing' order by created_at, id").bind(runtime_id).fetch_all(tx).await?;
+        sqlx::query_as("select hardware_id, template from attached_devices where parent_id = $1 and template is not null and state <> 'removing' order by created_at, id").bind(runtime_id).fetch_all(&mut *tx).await?;
     let made = made.into_iter().filter_map(|(name, template)| Some(MadeDevice { name, template: serde_json::from_value(stored_json(&template)).ok()? }));
-    Ok(PhonesHolds { holds, made: Some(made.collect()) })
+    let made = made.collect();
+    let far = if hub.reaches(runtime_id) { far_phones(tx, runtime_id).await? } else { Vec::new() };
+    Ok(PhonesHolds { holds, made: Some(made), far: far.into_iter().filter(|phone| !hub.lacks_reach(&phone.device_id)).collect() })
+}
+
+/// The Android phones on other computers that runs here can use now.
+async fn far_phones(tx: &mut PgConnection, runtime_id: &str) -> sqlx::Result<Vec<FarPhone>> {
+    let rows: Vec<(String, String, Option<String>, String, String)> = sqlx::query_as(
+        "select h.lease_id, d.hardware_id, d.address, d.parent_id, coalesce(rt.name, '')
+           from device_holds h join attached_devices d on d.id = h.device_id join leases l on l.id = h.lease_id join runtimes rt on rt.id = d.parent_id
+          where l.runtime_id = $1 and d.parent_id <> $1 and d.platform = 'android' and h.state = 'held' and h.opened_at is not null order by h.id",
+    )
+    .bind(runtime_id)
+    .fetch_all(tx)
+    .await?;
+    let phone = |(lease_id, hardware_id, address, device_id, computer): (String, String, Option<String>, String, String)| FarPhone {
+        address: address.unwrap_or_else(|| hardware_id.clone()),
+        lease_id,
+        hardware_id,
+        device_id,
+        computer,
+    };
+    Ok(rows.into_iter().map(phone).collect())
 }
 
 /// Tells a connected computer what it has to do with its phones; `again` also when it was told the same before.
 async fn send_orders(hub: &WorkerHub, runtime_id: &str, conn: u64, again: bool) -> Result<()> {
     let _sending = hub.holds.sending.lock().await;
-    let holds = orders(&mut *hub.pool().acquire().await?, runtime_id).await?;
+    let holds = orders(&mut *hub.pool().acquire().await?, hub, runtime_id).await?;
     let mut message = serde_json::to_value(holds)?;
     message["type"] = json!("phones.holds");
     let text = message.to_string();
@@ -830,7 +870,12 @@ async fn advance(hub: &WorkerHub) -> Result<bool> {
     let mut lost = settle(&mut tx).await?;
     lost.extend(free_idle(&mut tx).await?);
     let busy: bool = sqlx::query_scalar("select exists (select 1 from device_holds) or exists (select 1 from device_waits) or exists (select 1 from attached_devices where state in ('making', 'removing'))").fetch_one(&mut *tx).await?;
-    let parents: Vec<String> = sqlx::query_scalar("select distinct d.parent_id from attached_devices d where d.state in ('making', 'removing') or exists (select 1 from device_holds h where h.device_id = d.id)").fetch_all(&mut *tx).await?;
+    let parents: Vec<String> = sqlx::query_scalar(
+        "select d.parent_id from attached_devices d where d.state in ('making', 'removing') or exists (select 1 from device_holds h where h.device_id = d.id)
+         union select l.runtime_id from device_holds h join leases l on l.id = h.lease_id where h.state = 'held'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     tell(db, lost).await?;
     for (conn, runtime_id, ..) in hub.leasing_connections() {
@@ -878,7 +923,7 @@ pub async fn use_device(p: &Planning<'_>, token: &str, input: &Value) -> Result<
     tell(db, lost).await?;
     let named = text("device");
     let mut fitting = mine.iter().filter_map(|held| known.iter().find(|known| known.phone.id == held.device_id).map(|known| (held, &known.phone))).filter(|(held, phone)| {
-        named.as_ref().is_none_or(|name| phone.id == *name || phone.name.eq_ignore_ascii_case(name) || held.serial() == name)
+        named.as_ref().is_none_or(|name| phone.id == *name || phone.name.eq_ignore_ascii_case(name) || held.serial() == name || held.hardware_id == *name)
     });
     let (Some((held, phone)), other) = (fitting.next(), fitting.next()) else {
         return Ok(Err(match (mine.is_empty(), named) {

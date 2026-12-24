@@ -598,3 +598,62 @@ Takes no arguments.
   }
 }
 ```
+
+## run_on_device
+
+**Run a command on another computer.** Runs one shell command on another of the user's computers while the run stays where it is, and answers with its output and exit code. It runs as the user, outside any checkout, and is stopped when the time is up or the run's turn ends. A computer marked `shared` or `production` is asked for once per run: the answer is then `waiting`. In a shell, `ap device exec` does the same without a time limit, and `ap device shell`, `cp` and `forward` open a shell, copy files and reach ports. For more than a few commands use `switch_computer`.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | no | yes |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `device` | string | yes | Which computer, by name or id as `list_devices` gives them. |
+| `command` | string | yes | The command, as a line for that computer's shell. |
+| `cwd` | string |  | The folder to run it in; the home folder when absent. |
+| `timeoutSeconds` | integer |  | How long it may take: 120 seconds when absent, 600 at most. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "run_on_device",
+    "arguments": {
+      "device": "<device>",
+      "command": "<command>"
+    }
+  }
+}
+```
+
+## link_device
+
+**Connect to another computer.** Opens the connection that `ap device exec`, `shell`, `cp` and `forward` use, for a program that speaks it: a WebSocket path and a token that works once, within 30 seconds. An agent without a shell uses `run_on_device`. The connection ends with the run's turn, and what it started ends with it.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | no | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `device` | string | yes | Which computer, by name or id as `list_devices` gives them; with `phones` also a phone on it. |
+| `phones` | boolean |  | Only for the Android phones the run holds there, through `adb`. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "link_device",
+    "arguments": {
+      "device": "<device>"
+    }
+  }
+}
+```

@@ -26,6 +26,7 @@ computer's part `apps/worker/src/phones`.
 | `Queue`, `Attach`, `MyTurn` | `device_holds.rs` `attach` and `line`: all the phones a run wants or none, oldest first; an older run whose phone is not there keeps nobody waiting |
 | `Open` | `orders` (`phones.holds`, `open: true`), then `holds.rs` `open`, which shows the phone in the run's own adb address (`relay.rs`) |
 | `Detach` | `device_holds.rs` `detach`, and `free_idle` when another run waits |
+| `Reachable` from another computer | the phone's computer opens and closes the access as for its own runs; `far.rs` and `way.rs` only lead the run's `adb` there, over a link ([`../reach`](../reach/README.md)) |
 | `Install` | `relay.rs` for plain `adb`, `verbs.rs` for `ap device install`; `holds.rs` `starts` and `ended` write down what is new on the phone |
 | `Closed` | `holds.rs` `close` cuts every connection, then the report says `closed`; `device_holds.rs` `note_access` makes the hold `cleaning` |
 | `Clean` | `holds.rs` `clean`, then the report says `cleaned`; only that deletes the hold |

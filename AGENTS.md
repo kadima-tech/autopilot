@@ -216,7 +216,8 @@ generated from and checked against this code.
 - Worker (Rust): `pnpm worker:test`, `pnpm worker:clippy`; `pnpm harnesses`
   shows what the worker detects on this machine. `pnpm dev` builds the worker
   before it starts it. What the native app and the worker both need from the
-  OS (secure store, machine id) is in `crates/platform`.
+  OS (secure store, machine id) is in `crates/platform`, the connection
+  between a run and another computer in `crates/reach`.
 - Docs: `pnpm docs:check`; after changing routes, commands, MCP tools, the
   plugin API or the workspace members, `pnpm docs:generate`
 - Contracts: `pnpm contracts:test`, `pnpm contracts:clippy`; after a change

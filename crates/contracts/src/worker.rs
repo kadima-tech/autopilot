@@ -77,6 +77,9 @@ pub struct WorkerCapabilities {
     /// Hands a run over to another computer and takes one over (`run.handoff`, a lease's `handoff`); an older worker must not be sent one.
     #[contract(optional)]
     pub env_switch: Option<bool>,
+    /// Serves links to runs on other computers (`device.link`) and reaches phones on other computers (`phones.holds` with `far`); an older worker must not be sent one.
+    #[contract(optional)]
+    pub reach: Option<bool>,
     /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
     #[contract(optional)]
     pub desktop: Option<bool>,
@@ -745,6 +748,8 @@ pub enum ControlToWorker {
     PhonesHolds(crate::phones::PhonesHolds),
     #[serde(rename = "phone.exec")]
     PhoneExec(crate::phones::PhoneExec),
+    #[serde(rename = "device.link")]
+    DeviceLink(crate::reach::DeviceLink),
     #[serde(rename = "credential.file.write")]
     CredentialFileWrite(CredentialFileWrite),
     #[serde(rename = "desktops.release")]

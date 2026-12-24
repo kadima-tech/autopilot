@@ -16,6 +16,7 @@ use autopilot_contracts::views::ReportedRunUsage;
 use autopilot_contracts::worker::Lease;
 use autopilot_contracts::worker_protocol::{chat_for_lease, lease_message_header, output_unusable, LeaseChat, LeaseContextFile, LeaseGit, LeaseGitForge, LeaseMessageKind, LeaseToolUrls, WorkspaceTransport};
 use autopilot_worker_kit::run::HarnessExit;
+use autopilot_worker_kit::tools::ap::Platform;
 use autopilot_worker_kit::usage_events::{merge_reported_usage, no_usage, reportable_usage};
 use autopilot_worker_kit::{AdapterContext, AdapterResult, RunCredential, RunSink, Task, TaskAttachment};
 use serde_json::{json, Map, Value};
@@ -621,7 +622,7 @@ async fn turn(
         sink.redact(secret);
     }
 
-    let phones = shared.phones.join_run(&lease.lease_id).await;
+    let phones = shared.phones.join_run(&lease.lease_id, tools.as_ref().map(|tools| Platform::of_run(&tools.image_url, &tools.token))).await;
     let mut service_env = services.env;
     service_env.extend(phones.iter().flat_map(|phones: &crate::phones::RunPhones| phones.env.iter().cloned()));
 

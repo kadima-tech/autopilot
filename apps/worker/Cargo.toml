@@ -12,7 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 autopilot-contracts = { path = "../../crates/contracts" }
-autopilot-platform = { path = "../../crates/platform" }
+autopilot-platform = { path = "../../crates/platform", features = ["process"] }
+autopilot-reach = { path = "../../crates/reach" }
 autopilot-worker-kit = { path = "kit" }
 autopilot-worker-harness-antigravity = { path = "plugins/harness-antigravity" }
 autopilot-worker-harness-claude = { path = "plugins/harness-claude" }
@@ -23,6 +24,7 @@ autopilot-worker-harness-opencode = { path = "plugins/harness-opencode" }
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.22"
+bytes = "1"
 crypto_box = "0.9"
 des = "0.8"
 futures = "0.3"
@@ -39,7 +41,7 @@ sha2 = "0.10"
 tempfile = "3"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
-tokio-util = "0.7"
+tokio-util = { version = "0.7", features = ["rt"] }
 
 [lints]
 workspace = true

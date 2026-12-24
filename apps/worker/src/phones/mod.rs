@@ -1,6 +1,7 @@
 mod android;
 mod apple;
 mod emulators;
+mod far;
 mod holds;
 mod made;
 mod relay;
@@ -8,6 +9,7 @@ mod runner;
 mod screen;
 mod simulators;
 mod verbs;
+mod way;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -94,6 +96,7 @@ impl Phones {
 
 /// Does what the control plane wants with the holds on the phones here.
 pub fn follow(shared: &Arc<Shared>, orders: PhonesHolds) {
+    shared.phones.take_far(orders.far);
     shared.phones.take_orders(orders.holds);
     if let Some(made) = orders.made {
         shared.phones.want(made);

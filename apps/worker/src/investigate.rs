@@ -10,6 +10,8 @@ use autopilot_worker_kit::paths::{expand_home, home_dir};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::oneshot;
 
+use crate::guarded::Guarded;
+
 pub type OnLine = Arc<dyn Fn(&str) + Send + Sync>;
 
 fn running() -> &'static Mutex<HashMap<String, oneshot::Sender<()>>> {
@@ -46,7 +48,7 @@ fn answer(request_id: &str, ok: bool, detail: impl Into<String>, output: String,
     }
 }
 
-fn shell(command: &str) -> tokio::process::Command {
+pub fn shell(command: &str) -> tokio::process::Command {
     if cfg!(windows) {
         let mut cmd = tokio::process::Command::new("cmd");
         cmd.arg("/C").arg(command);
@@ -75,22 +77,6 @@ async fn pump(pipe: impl AsyncRead + Unpin, buffer: Arc<Mutex<String>>, on_line:
             on_line(&line);
         }
     }
-}
-
-#[cfg(unix)]
-fn kill_group(child: &mut tokio::process::Child) {
-    if let Some(pid) = child.id() {
-        // SAFETY: the child was spawned with process_group(0), so -pid names the group it leads.
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
-    }
-    let _ = child.start_kill();
-}
-
-#[cfg(not(unix))]
-fn kill_group(child: &mut tokio::process::Child) {
-    let _ = child.start_kill();
 }
 
 fn open_credentials(request: &InvestigateExec, vault_key: Option<&str>) -> Result<Vec<(String, String)>, String> {
@@ -129,17 +115,15 @@ pub async fn handle(request: &InvestigateExec, vault_key: Option<&str>, progress
     secrets.extend(opened.iter().map(|(_, value)| value.clone()));
     let known = Arc::new(secrets);
     let mut command = shell(&request.command);
-    command.current_dir(&cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    command.current_dir(&cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for (name, value) in request.env.iter().flatten() {
         command.env(name, value);
     }
     for (name, value) in &opened {
         command.env(name, value);
     }
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+    let mut running_command = match Guarded::spawn(&mut command) {
+        Ok(command) => command,
         Err(err) => return answer(id, false, format!("Could not start the command: {err}"), String::new(), None),
     };
     let (stop_tx, stop_rx) = oneshot::channel();
@@ -151,8 +135,8 @@ pub async fn handle(request: &InvestigateExec, vault_key: Option<&str>, progress
         let progress = progress.clone();
         Arc::new(move |line: &str| progress(&redact_secrets(line, &known))) as OnLine
     });
-    let stdout = tokio::spawn(pump(child.stdout.take().expect("piped"), buffer.clone(), on_line.clone()));
-    let stderr = tokio::spawn(pump(child.stderr.take().expect("piped"), buffer.clone(), on_line));
+    let stdout = tokio::spawn(pump(running_command.child.stdout.take().expect("piped"), buffer.clone(), on_line.clone()));
+    let stderr = tokio::spawn(pump(running_command.child.stderr.take().expect("piped"), buffer.clone(), on_line));
     let limit = Duration::from_millis(request.timeout_ms.max(1) as u64);
 
     enum End {
@@ -161,13 +145,13 @@ pub async fn handle(request: &InvestigateExec, vault_key: Option<&str>, progress
         Stopped,
     }
     let end = tokio::select! {
-        status = child.wait() => End::Exited(status.ok().and_then(|status| status.code())),
+        status = running_command.child.wait() => End::Exited(status.ok().and_then(|status| status.code())),
         _ = tokio::time::sleep(limit) => End::TimedOut,
         _ = stop_rx => End::Stopped,
     };
     if !matches!(end, End::Exited(_)) {
-        kill_group(&mut child);
-        let _ = child.wait().await;
+        running_command.end();
+        let _ = running_command.child.wait().await;
     }
     running().lock().unwrap_or_else(|p| p.into_inner()).remove(id);
     let _ = tokio::time::timeout(Duration::from_secs(2), async {

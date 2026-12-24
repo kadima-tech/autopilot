@@ -485,13 +485,55 @@ installed over it; the run's timeline says so. On an iPhone only `ap device
 install` is tracked. The platform never erases a phone and never changes its
 settings.
 
-**From another computer** a run uses an Android phone through `ap device
-install`, `launch`, `ui`, `tap`, `type`, `screenshot`, `record` and `logs`
-alone (`phone.exec`).
+**From another computer** a run uses an Android phone through its plain `adb`
+as well (`apps/worker/src/phones/far.rs`). The run's relay shows the phone
+under its serial number, or an emulator under its `ap-…` name, and leads what
+is sent to it over a link (next section) to the relay on the phone's own
+computer, which holds, notes and cleans as for a run there. Ports that `adb
+forward` and `adb reverse` open are on the run's computer. It is slower than
+next to the phone, so placement still prefers that. It needs `adb` on the run's
+computer and a current worker on both; without them the `ap device` commands
+work alone.
+
+`ap device install`, `launch`, `ui`, `tap`, `type`, `screenshot`, `record` and
+`logs` are carried out by the phone's computer (`phone.exec`).
 Files pass through `/api/agent/tools/device-files/{id}`, kept for an hour at
 most. Screenshots and recordings always go that way, so the worker writes no
 file for a run that may be in a sandbox. For an iPhone the run moves to its Mac: `ap env switch --needs
 "ios>=18"` keeps the phone for it before it moves.
+
+### Using another computer without moving
+
+`ap device exec`, `shell`, `cp` and `forward` use another computer for a moment
+while the run and its lease stay where they are (`domain/reach.rs`;
+`verification/reach` is the model). For more than a few commands, `ap env
+switch` moves the run.
+
+**A link** connects the two. The run's `ap` asks for one (`link_device`), the
+server tells the other computer (`device.link`), and both connect to
+`/api/agent/tools/device-links/{id}`, each with a token that works once. The
+server passes the bytes on unread. Neither computer needs to reach the other,
+and large copies do not hold up the heartbeats on the workers' own connection.
+Inside a link many streams run side by side (`crates/reach`, yamux): one per
+command, file or connection.
+
+**It ends with the run's turn.** The server checks the leases every 2 seconds
+and closes the links of one that ended. An end that hears nothing for 30
+seconds gives up by itself, before a lost worker's run can start again. What a
+link started ends with it: a command is killed with everything in its process
+group, also when the worker there dies (`apps/worker/src/guarded.rs`). So a
+server on another computer runs for as long as the `ap device exec` that
+started it. A newer turn of a run is let in only once the older one's work
+there has ended. A server restart ends every link.
+
+**What a command gets**: the user's own rights, their home folder, the
+environment without the worker's own settings and tokens, and an `adb` that
+shows only the phones the run holds there.
+
+**Who may use what.** Agents use the user's approved computers without asking.
+One that is declared `shared` or `production` in Settings under Computers is
+asked for once per run (`approvals`, action `device_reach`). The run's timeline
+says which computers it used.
 
 ### Emulators and simulators
 

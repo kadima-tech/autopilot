@@ -106,6 +106,7 @@ pub mod projector;
 pub mod projects;
 pub mod forge_ci;
 pub mod providers;
+pub mod reach;
 pub mod references;
 pub mod repeat_report;
 pub mod repo_manager;

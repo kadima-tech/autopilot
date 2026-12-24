@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 autopilot-contracts = { path = "../../crates/contracts" }
+autopilot-platform = { path = "../../crates/platform", features = ["process"] }
+autopilot-reach = { path = "../../crates/reach" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"

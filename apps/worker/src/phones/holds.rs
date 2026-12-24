@@ -4,11 +4,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use autopilot_contracts::phones::{AccessState, PhoneAccess, PhoneOrder, PhonePlatform};
+use autopilot_contracts::reach::FarPhone;
+use autopilot_worker_kit::tools::ap::Platform;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use super::apple::Devicectl;
+use super::far::Name;
 use super::relay::{Relay, Watching};
+use super::way::LinkWay;
 use super::{android, Phones};
 
 const CLEAN_AGAIN: Duration = Duration::from_secs(20);
@@ -67,7 +71,9 @@ struct Access {
 pub(super) struct Holds {
     folder: PathBuf,
     accesses: Mutex<HashMap<String, Access>>,
-    relays: Mutex<HashMap<String, Arc<Relay>>>,
+    relays: Mutex<HashMap<String, Joined>>,
+    /// The phones that runs here hold on other computers.
+    far: Mutex<Vec<FarPhone>>,
     /// The last orders from the control plane, until they are followed.
     orders: Mutex<Option<Vec<PhoneOrder>>>,
     /// The holds that are to be open by the last orders.
@@ -76,16 +82,32 @@ pub(super) struct Holds {
     turn: tokio::sync::Mutex<()>,
 }
 
-/// Keeps a run's own adb address open until its turn ends.
+/// A run's own adb address, for its harness and for the links other computers have to it.
+struct Joined {
+    relay: Relay,
+    users: usize,
+    /// Asks the control plane for links; only where the run itself is.
+    platform: Option<Platform>,
+}
+
+/// Keeps a run's own adb address open until its turn or link ends.
 pub struct RunPhones {
     phones: Arc<Phones>,
     lease_id: String,
+    pub port: u16,
     pub env: Vec<(String, String)>,
 }
 
 impl Drop for RunPhones {
     fn drop(&mut self) {
-        lock(&self.phones.holds.relays).remove(&self.lease_id);
+        let mut relays = lock(&self.phones.holds.relays);
+        let last = relays.get_mut(&self.lease_id).is_some_and(|joined| {
+            joined.users -= 1;
+            joined.users == 0
+        });
+        if last {
+            relays.remove(&self.lease_id);
+        }
     }
 }
 
@@ -158,18 +180,21 @@ impl Holds {
 
     /// Cuts every tool off from a phone that is gone. Its run reaches it again once the control plane says it may.
     pub fn hide(&self, address: &str) {
-        for relay in lock(&self.relays).values() {
-            relay.hide(address);
+        for joined in lock(&self.relays).values() {
+            joined.relay.hide(address);
         }
     }
 }
 
 impl Phones {
-    /// Opens a run's own adb address. It shows the phones the run holds, and the emulators it starts itself.
-    pub async fn join_run(self: &Arc<Self>, lease_id: &str) -> Option<RunPhones> {
+    /// Opens a run's own adb address, or shares the one it has here. It shows the phones the run holds, and the emulators it
+    /// starts itself. With the run's `platform` it also shows those it holds on other computers.
+    pub async fn join_run(self: &Arc<Self>, lease_id: &str, platform: Option<Platform>) -> Option<RunPhones> {
+        if let Some(joined) = self.share(lease_id, None) {
+            return Some(joined);
+        }
         let relay = Relay::open(super::relay::server_address(), android::program()?, Arc::new(Keeper(self.clone()))).await.ok()?;
-        let env = relay.env();
-        lock(&self.holds.relays).insert(lease_id.to_owned(), Arc::new(relay));
+        let joined = self.share(lease_id, Some(Joined { relay, users: 0, platform }));
         let open: Vec<String> = lock(&self.holds.accesses)
             .values()
             .filter(|access| access.state == AccessState::Open && access.lease_id == lease_id)
@@ -178,12 +203,40 @@ impl Phones {
         for hardware_id in open {
             self.show(lease_id, &hardware_id);
         }
-        Some(RunPhones { phones: self.clone(), lease_id: lease_id.to_owned(), env })
+        self.show_far();
+        joined
+    }
+
+    fn share(self: &Arc<Self>, lease_id: &str, new: Option<Joined>) -> Option<RunPhones> {
+        let mut relays = lock(&self.holds.relays);
+        if let Some(new) = new {
+            relays.entry(lease_id.to_owned()).or_insert(new);
+        }
+        let joined = relays.get_mut(lease_id)?;
+        joined.users += 1;
+        Some(RunPhones { phones: self.clone(), lease_id: lease_id.to_owned(), port: joined.relay.port, env: joined.relay.env() })
+    }
+
+    pub fn take_far(&self, phones: Vec<FarPhone>) {
+        *lock(&self.holds.far) = phones;
+        self.show_far();
+    }
+
+    fn show_far(&self) {
+        let phones = lock(&self.holds.far).clone();
+        for (lease_id, joined) in lock(&self.holds.relays).iter() {
+            let Some(platform) = &joined.platform else { continue };
+            let mut computers: BTreeMap<String, Vec<Name>> = BTreeMap::new();
+            for phone in phones.iter().filter(|phone| phone.lease_id == *lease_id) {
+                computers.entry(phone.device_id.clone()).or_default().push(Name { serial: phone.hardware_id.clone(), address: phone.address.clone() });
+            }
+            joined.relay.show_far(computers, |device_id| Arc::new(LinkWay::new(platform.clone(), device_id)));
+        }
     }
 
     fn show(&self, lease_id: &str, hardware_id: &str) {
-        if let (Some(relay), Some(address)) = (lock(&self.holds.relays).get(lease_id), self.address(PhonePlatform::Android, hardware_id)) {
-            relay.show(&address);
+        if let (Some(joined), Some(address)) = (lock(&self.holds.relays).get(lease_id), self.address(PhonePlatform::Android, hardware_id)) {
+            joined.relay.show(&address);
         }
     }
 

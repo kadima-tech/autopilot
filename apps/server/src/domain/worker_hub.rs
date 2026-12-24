@@ -7,6 +7,7 @@ use autopilot_contracts::devices::{device_report, known_desktop_kinds, HostDrive
 use autopilot_contracts::handoff::RunHandoff;
 use autopilot_contracts::js;
 use autopilot_contracts::phones::{PhoneExec, PhonesReport};
+use autopilot_contracts::reach::DeviceLink;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
 use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_NOTIFY_CHANNEL};
 use autopilot_contracts::worker::ControlToWorker;
@@ -37,12 +38,13 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 const EXPIRY_TICK: Duration = Duration::from_secs(1);
 const EXPIRY_IDLE: Duration = Duration::from_secs(5);
 const DISPATCH_SWEEP: Duration = Duration::from_secs(5);
-const HEARTBEAT_MS: u64 = 5000;
+pub(crate) const HEARTBEAT_MS: u64 = 5000;
 const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const CREDENTIAL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(30);
+const LINK_TIMEOUT: Duration = Duration::from_secs(25);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -71,6 +73,7 @@ struct Live {
     checkout_on_demand: bool,
     investigate: bool,
     investigate_live: bool,
+    reach: bool,
     credential_files: bool,
 }
 
@@ -177,6 +180,7 @@ pub struct WorkerHub {
     preparing: Mutex<std::collections::HashSet<String>>,
     pub(crate) switches: crate::domain::env_switch::Switches,
     pub(crate) holds: crate::domain::device_holds::Holds,
+    pub links: Arc<crate::domain::reach::Links>,
 }
 
 pub struct RunContext {
@@ -346,6 +350,7 @@ impl WorkerHub {
             preparing: Mutex::default(),
             switches: Default::default(),
             holds: Default::default(),
+            links: Default::default(),
         })
     }
 
@@ -1084,6 +1089,7 @@ impl WorkerHub {
             let flag = |key: &str| advertised.and_then(|caps| caps.get(key)) == Some(&Value::Bool(true));
             let investigate = flag("investigate");
             let investigate_live = flag("investigateLive");
+            let reach = flag("reach");
             state.live.insert(
                 id.to_string(),
                 Live {
@@ -1098,6 +1104,7 @@ impl WorkerHub {
                     checkout_on_demand: flag("checkoutOnDemand"),
                     investigate,
                     investigate_live,
+                    reach,
                     credential_files: flag("credentialFiles"),
                 },
             );
@@ -1703,6 +1710,24 @@ impl WorkerHub {
             message
         };
         self.request_runtime(conn, runtime_id, "using a phone", limit, timeout_detail, message).await
+    }
+
+    /// Whether the worker there is connected and serves links.
+    pub fn reaches(&self, runtime_id: &str) -> bool {
+        let state = self.state();
+        state.open(runtime_id).is_some() && state.live.get(runtime_id).is_some_and(|live| live.approved && live.reach)
+    }
+
+    /// Whether the worker there is connected and too old to serve links. One that is away for a moment is not.
+    pub fn lacks_reach(&self, runtime_id: &str) -> bool {
+        self.state().live.get(runtime_id).is_some_and(|live| !live.reach)
+    }
+
+    pub async fn open_link(&self, runtime_id: &str, link: DeviceLink) -> ExecAnswer {
+        self.request_machine(Some(runtime_id), "connecting to a run", "", LINK_TIMEOUT, "Its worker did not answer.", |request_id| {
+            json!(ControlToWorker::DeviceLink(DeviceLink { request_id: request_id.to_owned(), ..link }))
+        })
+        .await
     }
 
     async fn store_result(&self, kind: &str, runtime_id: &str, message: &Value) -> anyhow::Result<()> {

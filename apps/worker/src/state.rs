@@ -57,6 +57,7 @@ pub struct Shared {
     pub workspace: Mutex<Option<crate::workspace_vault::OpenWorkspace>>,
     pub usage: crate::profile_usage::ProfileUsage,
     pub phones: Arc<crate::phones::Phones>,
+    pub links: crate::reach::Links,
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
 }
 
@@ -81,6 +82,7 @@ impl Shared {
             workspace: Mutex::default(),
             usage: Default::default(),
             phones,
+            links: Default::default(),
             outbox: Mutex::default(),
         }
     }

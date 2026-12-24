@@ -155,7 +155,7 @@ pub(super) async fn run(platform: &Platform, verb: &str, phone: Phone<'_>) -> To
             }
         }
         "logs" => logs(platform, step("logs"), phone.follow).await,
-        _ => return ToolOutcome::usage("device takes list, attach, install, launch, ui, tap, type, screenshot, record, logs, erase or detach"),
+        _ => return ToolOutcome::usage("device takes list, attach, install, launch, ui, tap, type, screenshot, record, logs, erase, detach, exec, shell, cp or forward"),
     };
     match answer {
         Ok(answer) if phone.json => pretty(&answer),
