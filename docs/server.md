@@ -1100,13 +1100,29 @@ start nothing to the TypeScript engine's recorded answers.
   (`agent_threads::ask`) starts a PM's answering turn; a worker's follow-up
   run is `workstream_messages::message_workstream` with the thread on the
   message.
-- **A worker's answer** (`agent_threads::listen_for_run_ends` and
-  `run_ended`): the server listens on the stream channel for a workstream
-  run's end. The run a question was started for
-  (or the first run started after it was asked) answers it with its last
-  agent message, or fails it with why the run ended; the asking PM's or Head
-  of Product's next turn starts (`wake_asker`), and the worker's next
-  waiting question is handed over as a follow-up run (`answerer_free`).
+- **A worker's answer** (`agent_threads::run_over`): the run a question was
+  started for (or the first run started after it was asked) answers it with its
+  last agent message, or fails it with why the run ended, in the transaction
+  that records the ending. Then `run_ended`, which listens on the stream
+  channel, starts the asking PM's or Head of Product's next turn (`wake_asker`)
+  and hands over the worker's next waiting question as a follow-up run
+  (`answerer_free`). `keep_delivering` answers at boot what an older server left
+  open, and every minute hands over questions whose worker is free.
+- **Delegations and their reports** (`domain/delegations.rs`): work that a PM,
+  a run or an MCP client hands over is a row in `delegations` with who asked,
+  written with the claim of the planning action or with the start itself, under
+  a request key. `store::append_workstream_at`, which every workstream event
+  goes through, calls `follow`: a start takes the workstream's delegation up,
+  and `run.completed`, `run.failed`, `run.stalled`, `run.paused` or
+  `run.cancelled` of that run writes the row in `agent_reports` (one per
+  delegation and episode) and the `pm.report` line in the delegator's chat, in
+  the transaction that records the ending. **An ending that must not be reported
+  calls `hand_on` in that same transaction**, as a switch of repository, an
+  investigation that hands over to engineering and a steer do; whoever hands on
+  calls `not_handed_on` when the next run does not start. `recover` reports at
+  boot what was left without a next run. `GET /api/projects/{id}/delegations`
+  and the tool `list_reports` read them. The model is
+  [`verification/delegation`](../verification/delegation/README.md).
 - An invalid tool input answers with zod's issues, but a contract's nested
   issues keep only their code, path and message (`tool_input.rs`).
 

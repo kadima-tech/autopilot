@@ -1850,3 +1850,7 @@ update projects p set configuration = p.configuration || jsonb_build_object('pla
          or exists (select 1 from runs r join workstreams w on w.id = r.workstream_id where r.profile_id = hp.id and w.project_id = p.id)));
 update harness_profiles set settings = settings - '{openshell,openshellImage,openshellPolicy,openshellAllowHosts}'::text[]
  where jsonb_typeof(settings) = 'object' and settings ?| '{openshell,openshellImage,openshellPolicy,openshellAllowHosts}'::text[]
+
+-- migration
+-- Delegated work can end before a workstream is made for it.
+alter table pm_reports alter column workstream_id drop not null

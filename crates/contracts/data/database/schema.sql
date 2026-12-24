@@ -1527,13 +1527,55 @@ create table if not exists agent_exchanges (
 );
 create index if not exists agent_exchanges_thread_idx on agent_exchanges (thread_id, created_at);
 
+-- Work an agent handed to another, and who hears how it ends. It is open while
+-- ended_at is null. run_id is the run whose ending counts; while it is null the
+-- work waits for its next run, and a start of its ticket takes it up. A run
+-- started after an ending opens the next episode.
+create table if not exists delegations (
+ id text primary key,
+ request_key text not null unique,
+ project_id text not null references projects(id) on delete cascade,
+ kind text not null default 'work',
+ title text not null,
+ asker_kind text not null,
+ asker_id text not null,
+ asker_surface text,
+ asker_chat_id text,
+ ticket_id text,
+ workstream_id text references workstreams(id) on delete set null,
+ run_id text,
+ episode int not null default 1,
+ created_at timestamptz not null default now(),
+ ended_at timestamptz,
+ check (kind in ('work','investigation')),
+ check (asker_kind in ('chat','workstream','client'))
+);
+create index if not exists delegations_workstream_idx on delegations (workstream_id);
+create index if not exists delegations_ticket_idx on delegations (ticket_id);
+create index if not exists delegations_asker_idx on delegations (asker_kind, asker_id, created_at desc);
+create index if not exists delegations_project_idx on delegations (project_id, created_at desc);
+-- How an episode of a delegation ended, written with the ending itself. The
+-- primary key is what makes it one report.
+create table if not exists agent_reports (
+ delegation_id text not null references delegations(id) on delete cascade,
+ episode int not null,
+ outcome text not null,
+ summary text not null default '',
+ workstream_id text,
+ run_id text,
+ source_seq bigint,
+ created_at timestamptz not null default now(),
+ primary key (delegation_id, episode),
+ check (outcome in ('done','failed','stalled','cancelled'))
+);
+
 -- One row per reported worker event; the primary key is the dedupe rule.
 -- The report itself is the pm.report row in the PM conversation.
 create table if not exists pm_reports (
  dedupe_key text primary key,
  project_id text not null references projects(id) on delete cascade,
  conversation_id text not null references planning_conversations(id) on delete cascade,
- workstream_id text not null,
+ workstream_id text,
  source_seq bigint not null,
  kind text not null,
  disposition text not null,

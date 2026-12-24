@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 use crate::domain::attachments::{attachment_payloads, with_ticket_images, ImageInput};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::tasks::{create_task_continuing, Continuing};
+use crate::domain::tasks::{create_task_from, Continuing, Origin};
 use crate::domain::views::parse_imported_session;
 use crate::domain::workstream_lifecycle::{archive_keeping_change, row, text};
 
@@ -141,7 +141,8 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         ticket: false,
     };
     let continuing = (archive_source && !investigation).then(|| continuation_of(&ws));
-    let created = match create_task_continuing(reach, &create, actor_id, continuing.as_ref()).await? {
+    let origin = Origin { continuing: continuing.as_ref(), succeeds: archive_source.then_some(workstream_id), ..Origin::default() };
+    let created = match create_task_from(reach, &create, actor_id, &origin).await? {
         Ok(created) => created,
         Err(error) => return Ok(Err(error)),
     };

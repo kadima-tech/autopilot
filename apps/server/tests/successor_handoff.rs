@@ -66,6 +66,21 @@ fn moved_to_app() -> Value {
     json!({ "repoId": "repo_app", "repoName": "app", "fromRepoId": "repo_web", "fromRepoName": "web", "reason": "the ticket is about the app", "requestedAt": "2026-12-14T10:00:00.000Z" })
 }
 
+/// The ticket's delegation by its project manager, on the run that works on it now.
+async fn delegated(db: &PgPool) {
+    for statement in [
+        "insert into planning_conversations (id, project_id, title, kind) values ('pconv_ho', 'proj_ho', 'Project manager', 'pm')",
+        "insert into delegations (id, request_key, project_id, title, asker_kind, asker_id, asker_surface, asker_chat_id, ticket_id, workstream_id, run_id)
+           values ('dlg_ho', 'ho', 'proj_ho', 'Fix sign-in', 'chat', 'pconv_ho', 'planning', 'pconv_ho', 'ptask_ho', 'ws_web', 'run_web')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+}
+
+async fn carrier(db: &PgPool) -> (Option<String>, bool, i64) {
+    sqlx::query_as("select workstream_id, ended_at is null, (select count(*) from agent_reports where delegation_id = d.id) from delegations d where id = 'dlg_ho'").fetch_one(db).await.unwrap()
+}
+
 async fn successor(db: &PgPool) -> Option<(String, Option<String>)> {
     sqlx::query_as("select id, repo_id from workstreams where project_task_id = 'ptask_ho' and id <> 'ws_web' order by created_at desc limit 1").fetch_optional(db).await.unwrap()
 }
@@ -93,6 +108,7 @@ async fn a_run_that_moves_its_ticket_starts_it_in_the_other_repository_at_once_w
     let db = database.pool().await;
     let discovering = json!({ "status": "discovering", "workstreamId": "ws_web", "updatedAt": "2026-12-14T09:00:00.000Z" });
     seed(&db, &database.data_dir(), discovering).await;
+    delegated(&db).await;
     let mut worker = Worker::connect(&server).await;
     admit(&server, &mut worker).await;
 
@@ -109,6 +125,7 @@ async fn a_run_that_moves_its_ticket_starts_it_in_the_other_repository_at_once_w
     assert!(record(&db).await.is_null(), "the discovery the moved run was doing is over, not left as in discovery");
     let pending: i64 = sqlx::query_scalar("select count(*) from approvals where workstream_id = 'ws_web' and status = 'pending'").fetch_one(&db).await.unwrap();
     assert_eq!(pending, 0, "nothing waits on the user");
+    assert_eq!(carrier(&db).await, (Some(next), true, 0), "the delegation moved along, and moving is not an ending");
 
     drop(server);
     db.close().await;
@@ -122,6 +139,7 @@ async fn a_successor_that_cannot_start_leaves_a_card_that_starts_it() {
     let db = database.pool().await;
     let split = json!({ "status": "split_proposed", "summary": "Two packages.", "packages": [{ "title": "a", "risk": "r" }, { "title": "b", "risk": "r" }], "updatedAt": "2026-12-14T09:00:00.000Z" });
     seed(&db, &database.data_dir(), split).await;
+    delegated(&db).await;
     let mut worker = Worker::connect(&server).await;
     admit(&server, &mut worker).await;
 
@@ -130,6 +148,7 @@ async fn a_successor_that_cannot_start_leaves_a_card_that_starts_it() {
     wait_for(&db, "select exists(select 1 from approvals where workstream_id = 'ws_web' and action = 'handoff_start' and status = 'pending')").await;
 
     assert!(successor(&db).await.is_none());
+    assert_eq!(carrier(&db).await, (Some("ws_web".into()), false, 1), "its delegator hears that it stopped");
     assert!(!archived(&db, "ws_web").await, "the workstream stays open with what to do");
     let (title, detail): (String, String) = sqlx::query_as("select title, detail from attention_items where workstream_id = 'ws_web' and kind = 'approval'").fetch_one(&db).await.unwrap();
     assert_eq!(title, "Start this ticket in app");
@@ -146,8 +165,9 @@ async fn a_successor_that_cannot_start_leaves_a_card_that_starts_it() {
     sqlx::query("update project_tasks set discovery = null where id = 'ptask_ho'").execute(&db).await.unwrap();
     let started = command(&server, "approval.resolve", json!({ "approvalId": approval_id, "decision": "approved" })).await;
     assert_eq!(started["ok"], true, "{started}");
-    let (_, repo) = successor(&db).await.expect("the successor started");
+    let (next, repo) = successor(&db).await.expect("the successor started");
     assert_eq!(repo.as_deref(), Some("repo_app"));
+    assert_eq!(carrier(&db).await, (Some(next), true, 1), "and it is open again");
     assert!(archived(&db, "ws_web").await);
     let status: String = sqlx::query_scalar("select status from approvals where id = $1").bind(&approval_id).fetch_one(&db).await.unwrap();
     assert_eq!(status, "approved");

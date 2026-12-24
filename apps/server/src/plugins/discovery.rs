@@ -365,6 +365,8 @@ async fn record_and_release(db: &PgPool, task_id: &str, record: &Value) -> Resul
     let mut tx = db.begin().await?;
     write_record(&mut *tx, task_id, record).await?;
     release_ticket(&mut tx, task_id).await?;
+    let headline = record.get("summary").and_then(Value::as_str).unwrap_or_default();
+    crate::domain::delegations::ticket_parked(&mut tx, task_id, headline).await?;
     tx.commit().await?;
     Ok(())
 }

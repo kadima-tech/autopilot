@@ -154,6 +154,8 @@ async fn a_run_moves_with_its_work_to_the_computer_that_has_what_it_needs() {
     let Some(bench) = Bench::open().await else { return };
     let mut linux = bench.connect(RUNTIME).await;
     let old = bench.run_on(&mut linux, "run_a").await;
+    let delegated = "insert into delegations (id, request_key, project_id, title, asker_kind, asker_id, workstream_id, run_id) values ('dlg_a', 'a', 'proj_sw', 'run_a', 'client', 'mcp_a', 'ws_run_a', 'run_a')";
+    execute(&bench.db, delegated).await;
     let mut mac = bench.connect(MAC).await;
 
     let request = bench.ready(&mut linux, &old).await;
@@ -193,6 +195,8 @@ async fn a_run_moves_with_its_work_to_the_computer_that_has_what_it_needs() {
     wait_for(&bench.db, "select status = 'completed' from runs where id = 'run_a'").await;
     let told: Vec<String> = sqlx::query_scalar("select payload->>'message' from events where run_id = 'run_a' and type = 'run.progress'").fetch_all(&bench.db).await.unwrap();
     assert!(told.iter().any(|line| line == "Moved from rt_parity to rt_mac: sign the build"), "{told:?}");
+    let reports: Vec<(i32, String, String)> = sqlx::query_as("select episode, outcome, summary from agent_reports").fetch_all(&bench.db).await.unwrap();
+    assert_eq!(reports, [(1, "done".into(), "Done.".into())], "one report, from the computer that has the run");
     bench.close().await;
 }
 

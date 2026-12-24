@@ -138,6 +138,28 @@
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
       "assumptions": "verification/reach/README.md",
       "pin": "8533dba3cd77281d9c85e5842054a438e4c581bb"
+    },
+    {
+      "id": "delegation",
+      "title": "Delegation reports",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/delegations.rs",
+        "apps/server/src/domain/agent_threads.rs",
+        "apps/server/src/domain/planning_actions.rs",
+        "apps/server/src/domain/run_completion.rs",
+        "apps/server/src/domain/store.rs",
+        "apps/server/src/domain/tasks.rs",
+        "crates/contracts/src/delegations.rs"
+      ],
+      "files": [
+        "verification/delegation/**",
+        "verification/tlc.sh"
+      ],
+      "check": "verification/delegation/check.sh",
+      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
+      "assumptions": "verification/delegation/README.md",
+      "pin": "4e8627537b461e0b44fc21037f5abcdfb5727807"
     }
   ]
 }
