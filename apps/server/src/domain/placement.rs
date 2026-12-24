@@ -10,7 +10,9 @@ use serde_json::{json, Value};
 use sqlx::{PgPool, Row as _};
 
 use crate::db::{iso, stored_json};
+use crate::domain::device_permission::AskFirst;
 use crate::domain::ids::new_id;
+use crate::domain::made_devices::Stock;
 use crate::domain::model_selection::runtime_offers_model;
 use crate::domain::runtime_capabilities::SCRIPTED;
 use crate::domain::workstream_grant::QueuedRun;
@@ -33,9 +35,31 @@ pub struct Computer {
     pub phones: Vec<AttachedDeviceView>,
     /// The emulators and simulators that can be made on it.
     pub makes: Vec<DeviceTemplate>,
+    /// Null for a computer of the user's own.
+    pub made: Option<MadeFor>,
+    /// It can make containers now.
+    pub makes_devices: bool,
+    /// The computer a run must ask for before it works here: this one, or the host of a made device.
+    pub ask_first: Option<AskFirst>,
+}
+
+/// What a made device is for. No other work runs on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeFor {
+    pub host: String,
+    pub workstreams: Vec<String>,
 }
 
 impl Computer {
+    /// The computer that opens vault items for work here.
+    pub fn keeper(&self) -> &str {
+        self.made.as_ref().map_or(&self.runtime_id, |made| &made.host)
+    }
+
+    fn serves(&self, job: &Job) -> bool {
+        self.made.as_ref().is_none_or(|made| job.run.is_some() && made.workstreams.contains(&job.chat))
+    }
+
     pub fn offer(&self) -> Offer<'_> {
         Offer { device_id: &self.runtime_id, name: &self.name, facts: &self.facts, phones: &self.phones, makes: &self.makes }
     }
@@ -55,8 +79,9 @@ impl Computer {
 
 pub struct Fleet {
     pub computers: Vec<Computer>,
-    /// Approved devices that take no leases now.
+    /// The user's approved computers that take no leases now.
     pub away: Vec<DeviceView>,
+    pub stock: Stock,
 }
 
 /// How far a device got before something was missing; the furthest one explains the wait best.
@@ -70,7 +95,20 @@ pub enum Stage {
     Account,
     Vault,
     Workspace,
+    /// The user does not want the run there.
+    Refused,
+    /// The user must answer first.
+    Permission,
+    /// An older job gets the room first.
+    Owed,
     Claim,
+}
+
+impl Stage {
+    /// Whether the computer can never take the job as it is, so that a new device may be made for it.
+    pub fn is_lasting(self) -> bool {
+        matches!(self, Stage::Tied | Stage::Harness | Stage::Needs | Stage::Refused)
+    }
 }
 
 /// Why one device does not take a job.
@@ -157,6 +195,9 @@ pub fn phone_wait(needs: &[Condition], known: &[(&str, &AttachedDeviceView)]) ->
 impl Fleet {
     /// Why this computer cannot take the job, from what is already known about both.
     pub fn mismatch(&self, job: &Job, computer: &Computer, guesses: &[Condition]) -> Option<Unfit> {
+        if !computer.serves(job) {
+            return Some(Unfit::new(Stage::Tied, "it was made for other work", None));
+        }
         if let Some(tie) = &job.tie {
             if tie.blocked || tie.runtime_id != computer.runtime_id {
                 let reason = if tie.blocked { "the push of its commits must be retried first" } else { "the work is tied to another computer" };
@@ -268,7 +309,7 @@ impl Fleet {
 
     /// Every device and what came of it, for the record.
     pub fn considered(&self, job: &Job, unfit: &[Option<Unfit>], chosen: Option<usize>) -> Vec<ConsideredDevice> {
-        let connected = self.computers.iter().zip(unfit).enumerate().map(|(ix, (computer, unfit))| {
+        let connected = self.computers.iter().zip(unfit).enumerate().filter(|(_, (computer, _))| computer.serves(job)).map(|(ix, (computer, unfit))| {
             let verdict = match unfit {
                 _ if chosen == Some(ix) => DeviceVerdict::Chosen,
                 Some(_) => DeviceVerdict::Unfit,
@@ -286,7 +327,7 @@ impl Fleet {
 
     /// How many abilities only this computer has among the connected ones.
     fn special(&self, computer: &Computer) -> usize {
-        let others: HashSet<String> = self.computers.iter().filter(|other| other.runtime_id != computer.runtime_id).flat_map(abilities).collect();
+        let others: HashSet<String> = self.computers.iter().filter(|other| other.made.is_none() && other.runtime_id != computer.runtime_id).flat_map(abilities).collect();
         abilities(computer).filter(|ability| !others.contains(ability)).count()
     }
 
@@ -298,6 +339,7 @@ impl Fleet {
                 let computer = &self.computers[*ix];
                 Contender {
                     home: home == Some(computer.runtime_id.as_str()),
+                    made: computer.made.is_some(),
                     guesses: job.guesses.iter().filter(|need| need.shortfall(computer.offer()).is_none()).count(),
                     special: self.special(computer),
                     active: computer.active,
@@ -321,6 +363,7 @@ fn abilities(computer: &Computer) -> impl Iterator<Item = String> + '_ {
 
 struct Contender {
     home: bool,
+    made: bool,
     guesses: usize,
     special: usize,
     active: i64,
@@ -334,8 +377,9 @@ fn rank(contenders: &[Contender]) -> (usize, String) {
     }
     let load = |contender: &Contender| contender.active * 1000 / contender.max.max(1);
     type Score<'a> = Box<dyn Fn(&Contender) -> i64 + 'a>;
-    let rules: [(Score<'_>, String); 4] = [
+    let rules: [(Score<'_>, String); 5] = [
         (Box::new(|contender| -i64::from(contender.home)), "It already has this work's checkout and session.".into()),
+        (Box::new(|contender| i64::from(contender.made)), format!("Of the {count} that fit, it is a computer of yours, which comes before one that Autopilot made.")),
         (Box::new(|contender| -(contender.guesses as i64)), format!("Of the {count} that fit, it has the most of what the work probably needs.")),
         (Box::new(|contender| contender.special as i64), format!("Of the {count} that fit, it is the least specialised, so the others stay free for work that needs them.")),
         (Box::new(load), format!("Of the {count} that fit, it is the least busy.")),
@@ -488,6 +532,9 @@ mod tests {
             facts: facts(pairs),
             phones: Vec::new(),
             makes: Vec::new(),
+            made: None,
+            makes_devices: false,
+            ask_first: None,
         }
     }
 
@@ -503,6 +550,7 @@ mod tests {
             facts: facts(pairs),
             attached: Vec::new(),
             makes: Vec::new(),
+            made: None,
         }
     }
 
@@ -545,7 +593,7 @@ mod tests {
 
     #[test]
     fn a_job_that_needs_a_phone_runs_on_the_computer_the_phone_is_connected_to() {
-        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 1, MAC), pixel())], away: Vec::new() };
+        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 1, MAC), pixel())], away: Vec::new(), stock: Stock::default() };
         let fits = |musts: &[&str]| unfit(&fleet, &job(musts, &[]), &[]).iter().map(Option::is_none).collect::<Vec<_>>();
         assert_eq!(fits(&["android>=14+physical"]), [false, true]);
         assert_eq!(fits(&["android", "node"]), [false, true]);
@@ -557,12 +605,12 @@ mod tests {
 
     #[test]
     fn an_android_phone_is_used_from_afar_only_when_its_own_computer_lacks_the_rest() {
-        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 0, MAC), pixel())], away: Vec::new() };
+        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 0, MAC), pixel())], away: Vec::new(), stock: Stock::default() };
         let both = job(&["linux", "android"], &[]);
         assert_eq!(unfit(&fleet, &both, &[]).iter().map(Option::is_none).collect::<Vec<_>>(), [true, false]);
         assert!(fleet.best(&both, &[0], None).1.contains("uses the phone from there"));
         let iphone = AttachedDeviceView { platform: PhonePlatform::Ios, ..pixel() };
-        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 0, MAC), iphone)], away: Vec::new() };
+        let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 0, MAC), iphone)], away: Vec::new(), stock: Stock::default() };
         assert!(unfit(&fleet, &job(&["linux", "ios"], &[]), &[]).iter().all(Option::is_some), "an iPhone is only reached on its own Mac");
     }
 
@@ -570,7 +618,7 @@ mod tests {
     fn a_wait_for_a_phone_says_what_the_user_can_do() {
         let waits = |phone: Option<AttachedDeviceView>| {
             let mac = computer("mac", 0, MAC);
-            let fleet = Fleet { computers: vec![match phone { Some(phone) => with_phone(mac, phone), None => mac }], away: Vec::new() };
+            let fleet = Fleet { computers: vec![match phone { Some(phone) => with_phone(mac, phone), None => mac }], away: Vec::new(), stock: Stock::default() };
             let job = job(&["android>=14"], &[]);
             fleet.waits_for(&job, &unfit(&fleet, &job, &[])).1
         };
@@ -585,7 +633,7 @@ mod tests {
 
     #[test]
     fn a_job_fits_only_a_computer_that_itself_meets_its_needs() {
-        let fleet = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 0, BOX)], away: Vec::new() };
+        let fleet = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 0, BOX)], away: Vec::new(), stock: Stock::default() };
         let fits = |musts: &[&str]| unfit(&fleet, &job(musts, &[]), &[]).iter().map(Option::is_none).collect::<Vec<_>>();
         assert_eq!(fits(&[]), [true, true]);
         assert_eq!(fits(&["macos", "xcode>=16"]), [true, false]);
@@ -596,7 +644,7 @@ mod tests {
     fn a_guess_counts_while_a_free_computer_has_it_and_never_blocks() {
         let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
         let settled = |busy: (i64, i64), musts: &[&str], guesses: &[&str], refused: Option<usize>| {
-            let fleet = Fleet { computers: vec![computer("mac", busy.0, MAC), computer("box", busy.1, BOX)], away: vec![away("rig", &[("gpu.cuda", "12.4")])] };
+            let fleet = Fleet { computers: vec![computer("mac", busy.0, MAC), computer("box", busy.1, BOX)], away: vec![away("rig", &[("gpu.cuda", "12.4")])], stock: Stock::default() };
             let (kept, dropped) = fleet.settle_guesses(&job(musts, guesses), |ix| refused == Some(ix));
             (kept.iter().map(Condition::words).collect::<Vec<_>>(), dropped.iter().map(Condition::words).collect::<Vec<_>>())
         };
@@ -612,7 +660,7 @@ mod tests {
 
     #[test]
     fn the_wait_names_what_is_missing_and_who_has_it() {
-        let fleet = Fleet { computers: vec![computer("box", 0, BOX)], away: vec![away("Mac Studio", MAC)] };
+        let fleet = Fleet { computers: vec![computer("box", 0, BOX)], away: vec![away("Mac Studio", MAC)], stock: Stock::default() };
         let waits = |musts: &[&str]| {
             let job = job(musts, &[]);
             fleet.waits_for(&job, &unfit(&fleet, &job, &[]))
@@ -624,7 +672,7 @@ mod tests {
 
     #[test]
     fn a_tied_job_waits_for_its_computer_unless_that_one_lacks_something() {
-        let fleet = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 0, BOX)], away: Vec::new() };
+        let fleet = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 0, BOX)], away: Vec::new(), stock: Stock::default() };
         let tied = |to: &str, musts: &[&str]| {
             let mut job = job(musts, &[]);
             job.tie = Some(Tie { runtime_id: to.into(), waiting: format!("Waiting for {to}"), blocked: false });
@@ -637,7 +685,7 @@ mod tests {
 
     #[test]
     fn the_best_computer_has_the_work_then_the_guesses_then_the_least_to_lose() {
-        let fleet = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 1, BOX), computer("twin", 0, BOX)], away: Vec::new() };
+        let fleet = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 1, BOX), computer("twin", 0, BOX)], away: Vec::new(), stock: Stock::default() };
         let best = |guesses: &[&str], home: Option<&str>| {
             let (ix, reason) = fleet.best(&job(&[], guesses), &[0, 1, 2], home);
             (fleet.computers[ix].name.as_str(), reason)
@@ -648,7 +696,7 @@ mod tests {
         assert!(name == "mac" && reason.contains("probably needs"), "{name}: {reason}");
         let (name, reason) = best(&[], None);
         assert!(name == "twin" && reason.contains("least busy"), "a plain job leaves the Mac alone and takes the idle twin: {name}: {reason}");
-        let pair = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 1, BOX)], away: Vec::new() };
+        let pair = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 1, BOX)], away: Vec::new(), stock: Stock::default() };
         let (ix, reason) = pair.best(&job(&[], &[]), &[0, 1], None);
         assert!(ix == 1 && reason.contains("least specialised"), "{reason}");
     }

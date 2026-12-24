@@ -18,9 +18,11 @@ use tokio::sync::Notify;
 use crate::db::stored_json;
 use crate::domain::device_files::DeviceFiles;
 use crate::domain::ids::new_id;
+use crate::domain::made_devices;
 use crate::domain::phones::by_parent;
 use crate::domain::placement::phone_wait;
 use crate::domain::planning_actions::Planning;
+use crate::domain::runtimes::OWN;
 use crate::domain::worker_hub::WorkerHub;
 use crate::domain::workstream_lifecycle::{append, runtime_name};
 
@@ -83,6 +85,8 @@ impl Known {
 struct Maker {
     runtime_id: String,
     makes: Vec<DeviceTemplate>,
+    /// How many it may have beside the containers made there.
+    room: usize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -168,14 +172,15 @@ fn line(waiters: &[Waiter], known: &[Known], makers: &[Maker]) -> Vec<Turn> {
         };
         let on_order = |on: &str, make: &[(String, DeviceTemplate)]| ordered.get(on).copied().unwrap_or(0) + make.iter().filter(|(computer, _)| computer == on).count();
         let spare = |ix: &usize, have: &[usize]| known[*ix].spare() && !taken.contains(ix) && !have.contains(ix);
-        let room = |have: &[usize], make: &[(String, DeviceTemplate)]| make.iter().all(|(on, _)| kept(on).iter().filter(|ix| !spare(ix, have)).count() + on_order(on, make) <= MAX_MADE);
+        let most = |on: &str| makers.iter().find(|maker| maker.runtime_id == on).map_or(MAX_MADE, |maker| maker.room);
+        let room = |have: &[usize], make: &[(String, DeviceTemplate)]| make.iter().all(|(on, _)| kept(on).iter().filter(|ix| !spare(ix, have)).count() + on_order(on, make) <= most(on));
         let oldest_out = |have: &[usize], make: &[(String, DeviceTemplate)]| {
             let computers: BTreeSet<&str> = make.iter().map(|(on, _)| on.as_str()).collect();
             let each = computers.into_iter().flat_map(|on| {
                 let all = kept(on);
                 let mut spare: Vec<usize> = all.iter().copied().filter(|ix| spare(ix, have)).collect();
                 spare.sort_by(|a, b| known[*a].used_at.total_cmp(&known[*b].used_at));
-                spare.truncate((all.len() + on_order(on, make)).saturating_sub(MAX_MADE));
+                spare.truncate((all.len() + on_order(on, make)).saturating_sub(most(on)));
                 spare
             });
             each.collect::<Vec<usize>>()
@@ -218,7 +223,7 @@ fn phones_among(needs: &[Condition]) -> Vec<Condition> {
 }
 
 /// Every decision about who has which phone is taken one at a time.
-async fn alone(db: &PgPool) -> sqlx::Result<Transaction<'static, Postgres>> {
+pub(crate) async fn alone(db: &PgPool) -> sqlx::Result<Transaction<'static, Postgres>> {
     let mut tx = db.begin().await?;
     sqlx::query("select pg_advisory_xact_lock(hashtextextended('device_holds', 0))").execute(&mut *tx).await?;
     Ok(tx)
@@ -314,10 +319,12 @@ async fn leave_line(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<()> {
 
 async fn makers(tx: &mut PgConnection) -> sqlx::Result<Vec<Maker>> {
     let rows: Vec<(String, Value)> =
-        sqlx::query_as("select rt.id, h.makes from runtimes rt join hosts h on h.id = rt.host_id where rt.status = 'online' and rt.removed_at is null and h.makes <> '[]'::jsonb order by rt.id")
-            .fetch_all(tx)
+        sqlx::query_as(&format!("select rt.id, h.makes from runtimes rt join hosts h on h.id = rt.host_id where rt.status = 'online' and rt.removed_at is null and h.makes <> '[]'::jsonb and {OWN} order by rt.id"))
+            .fetch_all(&mut *tx)
             .await?;
-    Ok(rows.into_iter().map(|(runtime_id, makes)| Maker { runtime_id, makes: serde_json::from_value(stored_json(&makes)).unwrap_or_default() }).collect())
+    let beside = made_devices::beside_phones(tx).await?;
+    let maker = |(runtime_id, makes): (String, Value)| Maker { room: MAX_MADE.saturating_sub(beside.get(&runtime_id).copied().unwrap_or(0)), makes: serde_json::from_value(stored_json(&makes)).unwrap_or_default(), runtime_id };
+    Ok(rows.into_iter().map(maker).collect())
 }
 
 /// The turn of every run in line, with every phone as it is now. Orders what is still to be made, and what gives way for it.
@@ -325,15 +332,21 @@ async fn turns(tx: &mut PgConnection) -> sqlx::Result<(Vec<(String, Turn)>, Vec<
     let (known, waiters, makers) = (known(&mut *tx).await?, waiters(&mut *tx).await?, makers(&mut *tx).await?);
     let turns = line(&waiters, &known, &makers);
     let mut changed = false;
-    for turn in &turns {
-        let Turn::Makes { make, giving_way } = turn else { continue };
+    for (waiter, turn) in waiters.iter().zip(&turns) {
+        let Turn::Makes { make, giving_way } = turn else {
+            let could = |maker: &&Maker| maker.room < MAX_MADE && maker.makes.iter().any(|template| waiter.needs.iter().any(|need| need.describes(&template.made())));
+            if let (Turn::Waits(_), Some(maker)) = (turn, makers.iter().find(could)) {
+                made_devices::make_room_for_phone(tx, &maker.runtime_id).await?;
+            }
+            continue;
+        };
         for ix in giving_way {
             changed = true;
             sqlx::query("update attached_devices set state = 'removing', attention = null where id = $1").bind(&known[*ix].phone.id).execute(&mut *tx).await?;
         }
         for (on, template) in make {
             let there: i64 = sqlx::query_scalar("select count(*) from attached_devices where parent_id = $1 and template is not null").bind(on).fetch_one(&mut *tx).await?;
-            if there < MAX_MADE as i64 {
+            if there < makers.iter().find(|maker| maker.runtime_id == *on).map_or(MAX_MADE, |maker| maker.room) as i64 {
                 changed = true;
                 order(tx, on, template).await?;
             }
@@ -887,6 +900,11 @@ async fn advance(hub: &WorkerHub) -> Result<bool> {
     Ok(busy)
 }
 
+/// Has the holds looked after now rather than at the next tick.
+pub(crate) fn look(hub: &WorkerHub) {
+    hub.holds.wanted.notify_one();
+}
+
 /// Looks after the holds until the server stops.
 pub async fn run(hub: Arc<WorkerHub>) {
     loop {
@@ -1053,7 +1071,7 @@ mod tests {
     }
 
     fn mac() -> Vec<Maker> {
-        vec![Maker { runtime_id: "mac".into(), makes: vec![template("phone"), template("tablet")] }]
+        vec![Maker { runtime_id: "mac".into(), makes: vec![template("phone"), template("tablet")], room: MAX_MADE }]
     }
 
     #[test]

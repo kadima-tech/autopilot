@@ -1296,6 +1296,8 @@ pub struct RuntimeView {
     pub key_changed_at: Option<String>,
     pub rejected_at: Option<String>,
     pub removed_at: Option<String>,
+    /// The id of the computer that made it for one workstream; null for a computer of the user's own.
+    pub made_by: Option<String>,
 }
 
 #[view]

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use autopilot_contracts::devices::declared_fact;
+use autopilot_contracts::made_devices::MadeTemplateSave;
 use autopilot_contracts::phones::PhonePermission;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -10,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::domain::device_holds::{self, Reset};
 use crate::domain::devices::{self, Declared};
-use crate::domain::{phones, placement};
+use crate::domain::{made_devices, phones, placement};
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
 use crate::state::AppState;
 
@@ -71,9 +72,32 @@ async fn reset(State(state): State<AppState>, Path(id): Path<String>) -> ApiResu
     }
 }
 
+async fn templates(State(state): State<AppState>) -> ApiResult {
+    Ok(ok(&json!({ "templates": made_devices::templates(&state.db).await? })))
+}
+
+async fn save_template(State(state): State<AppState>, JsonBody(body): JsonBody) -> ApiResult {
+    let save: MadeTemplateSave = serde_json::from_value(body).map_err(|err| ApiError::bad_request(err.to_string()))?;
+    made_devices::save_template(&state.db, &save).await?.map_err(ApiError::bad_request)?;
+    state.hub.wake();
+    templates(State(state)).await
+}
+
+async fn delete_template(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    if id == made_devices::BUILT_IN {
+        return Err(ApiError::bad_request("That template comes with Autopilot. Save one with the same name to change it."));
+    }
+    if !made_devices::delete_template(&state.db, &id).await? {
+        return Err(ApiError::not_found("Unknown template"));
+    }
+    templates(State(state)).await
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/devices", get(list))
+        .route("/api/device-templates", get(templates).post(save_template))
+        .route("/api/device-templates/{id}", delete(delete_template))
         .route("/api/placements/{jobId}", get(placement))
         .route("/api/devices/{id}/facts", post(declare))
         .route("/api/devices/{id}/facts/{key}", delete(retract))

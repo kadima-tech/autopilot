@@ -88,6 +88,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
     let config = &shared.config;
     let (active_runs, active_leases) = running(shared);
     WorkerToControl::Hello(Box::new(WorkerHello {
+        ticket: None,
         runtime_id: config.runtime_id.clone(),
         token: config.token.clone(),
         name: shared.name.clone(),
@@ -103,6 +104,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         facts: Some(scan.probed.facts.clone()),
         drivers: Some(scan.drivers.clone()),
         capabilities: WorkerCapabilities {
+            makes_devices: None,
             adapters,
             models: vec![
                 "scripted/deterministic".into(),

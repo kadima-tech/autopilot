@@ -532,8 +532,10 @@ shows only the phones the run holds there.
 
 **Who may use what.** Agents use the user's approved computers without asking.
 One that is declared `shared` or `production` in Settings under Computers is
-asked for once per run (`approvals`, action `device_reach`). The run's timeline
-says which computers it used.
+asked for once per run (`approvals`, action `device_reach`), also before a run
+starts there, moves there or gets a container there. The same answer holds for
+all of these (`domain/device_permission.rs`). A computer the user chose for the
+work needs no question. The run's timeline says which computers it used.
 
 ### Emulators and simulators
 
@@ -592,6 +594,46 @@ this computer only. It starts before a run gets the simulator, so the run's app
 stays in front. A real iPhone would need a copy signed with the user's own
 certificate, so there these three steps answer that a simulator or the
 project's own UI tests are the way.
+
+### Containers made on demand
+
+When none of the user's connected computers can ever take a run, a computer
+with Docker makes a container for it (`domain/made_devices.rs`). The usual
+reason is the need `isolated`: a device that shares nothing with the user's own
+computer. A queue alone makes nothing; the run waits for its turn. The rules
+are those of `verification/routing` and `verification/switch`.
+
+**A device like any other.** The container runs the same worker, so it is a row
+in `runtimes` with its own lease, beside its row in `made_devices`. It connects
+once with a ticket that only its host was given, and chooses its own token and
+key then. It is never given the vault key: its host opens the credentials and
+files that its leases need. Its agents sign in with accounts stored in
+Autopilot, so a run whose account is only signed in on a computer does not
+start there, and says so.
+
+**Recorded first, then made.** The server writes the device and its claim
+together, then sends the host the whole list of what should exist
+(`devices.made`). The host makes what is missing, destroys what it made and no
+longer finds in the list, and reports what it has (`devices.report`). A host
+that never got an answer therefore leaves nothing behind.
+
+**Templates** (`/api/device-templates`) say which image, how large, and what a
+device made from it has. `Linux` comes with Autopilot; its image is built by
+each host. When a new device lacks something its template promised, the
+template is not used until it is saved again.
+
+**It lives as long as its workstream is open**, or as long as the switch that
+wants it. It serves no other work, and is suspended when nothing ran on it for
+10 minutes. Then it is `draining`: work that was never pushed is first packed
+as for a switch (`device.rescue`), so the next run of the workstream continues
+from it. A device that cannot save it is kept for a day. It is `gone` when its
+host no longer has it, which ends a lease it still had in the same transaction.
+
+**Three for each computer**, emulators and simulators counted. On a full host the
+free one unused longest gives way, never one in use. The oldest waiting job gets
+the room: until it has it, no younger job continues on a device of that host.
+
+`tests/made_devices.rs` plays a host through all of this.
 
 ### Moving a run to another computer
 

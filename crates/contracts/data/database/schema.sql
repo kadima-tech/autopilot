@@ -983,6 +983,66 @@ create table if not exists runtimes (
   created_at        timestamptz not null default now()
 );
 
+-- What a host can make a device from. Every project can use one without a
+-- project_id.
+create table if not exists device_templates (
+  id          text primary key,
+  project_id  text,
+  name        text not null,
+  -- docker
+  driver      text not null default 'docker',
+  -- autopilot-device (each host builds it), or an image that starts from it.
+  image       text not null,
+  cpus        integer not null default 2,
+  memory_mb   integer not null default 4096,
+  -- What a device made from it has: [{key, value}]. Never a secret.
+  facts       jsonb not null default '[]'::jsonb,
+  -- Why nothing is made from it any more, such as a fact its device lacked.
+  problem     text,
+  created_at  timestamptz not null default now()
+);
+
+-- A device that a host made on demand; its runtimes row has the same id. The
+-- row is there before the host is told, and the id is never used again.
+create table if not exists made_devices (
+  device_id    text primary key references runtimes(id),
+  -- The computer whose worker made it. It opens vault items for the device.
+  made_by      text not null references runtimes(id),
+  template_id  text not null,
+  template     text not null,
+  driver       text not null,
+  image        text not null,
+  cpus         integer not null,
+  memory_mb    integer not null,
+  -- creating | ready | draining | gone
+  state        text not null default 'creating',
+  -- False while it is suspended.
+  awake        boolean not null default true,
+  -- Lets the worker inside enrol once; null when it has.
+  ticket       text,
+  -- What the host is doing for it.
+  detail       text,
+  -- Why it could not be made or used.
+  problem      text,
+  -- Its unpushed work is safe elsewhere, or there is none: it may be destroyed.
+  saved        boolean not null default false,
+  used_at      timestamptz not null default now(),
+  drained_at   timestamptz,
+  gone_at      timestamptz,
+  created_at   timestamptz not null default now()
+);
+create index if not exists made_devices_host_idx on made_devices (made_by) where state <> 'gone';
+
+-- What a made device exists for. Without a claim or a lease it is drained.
+create table if not exists device_claims (
+  device_id    text not null references made_devices(device_id),
+  -- workstream | switch
+  holder_kind  text not null,
+  holder_id    text not null,
+  created_at   timestamptz not null default now(),
+  primary key (device_id, holder_kind, holder_id)
+);
+
 -- What a device has. device_id is a runtimes id or an attached_devices id.
 create table if not exists device_facts (
   device_id   text not null,
@@ -1116,7 +1176,7 @@ create table if not exists env_switches (
   -- What the agent asked for: [{need, strength, origin, because}].
   needs               jsonb not null,
   why                 text not null default '',
-  -- preparing | ready | committed | rolled_back
+  -- preparing | ready | committed | rolled_back; a rescue is saving first
   status              text not null default 'preparing',
   -- Why it did not move, or what it waits for.
   detail              text,
@@ -1127,6 +1187,11 @@ create table if not exists env_switches (
   package_keys        jsonb,
   ready_at            timestamptz,
   committed_at        timestamptz,
+  -- When the computer was chosen and there, so waiting for either costs no time.
+  chosen_at           timestamptz,
+  -- Set when no agent asked: the work was saved from a made device before it
+  -- was destroyed. It is the token the device sends the package with.
+  rescue_token        text,
   -- The computer that last restored the package, and when its work was handed in.
   landed_runtime_id   text,
   settled_at          timestamptz,

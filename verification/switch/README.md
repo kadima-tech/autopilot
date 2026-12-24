@@ -11,7 +11,7 @@ verification/switch/check.sh commit_two_steps    # one check
 verification/switch/check.sh --list              # the checks and what each must give
 ```
 
-## What the code has, and what is ahead
+## What the code has
 
 | Model action | Code |
 |---|---|
@@ -27,14 +27,18 @@ verification/switch/check.sh --list              # the checks and what each must
 | `Resume` | `handoff.rs` `leave` asks until it is told `moved: false`; `lease.rs` starts the harness again on the same session |
 | `ServerCrash` | the switch, its deadline and the package's keys are in `env_switches`, the package in the data directory; `env_switch.rs` `run` picks open switches up |
 | `Place`, `Connect`, `Expire`, `Interrupt`, `Finish`, `StopStale` | the lease table, in more detail in [`../leases`](../leases/README.md) |
-| `Provision`, `HostCreates`, `HostFailsToCreate`, `NoteGone`, `Drain`, `Destroy`, and `PickTarget` of a device that must be made | **not yet**: no device is made for a run today |
+| `Provision`, and `PickTarget` of a device that must be made | `env_switch.rs` `make`, `made_devices.rs` `create`: the device and the switch's claim on it are one transaction |
+| `HostCreates`, `HostFailsToCreate` | `made_devices.rs` `connected`, and `reported` with a device that `failed` |
+| `NoteGone` | `made_devices.rs` `gone` and `drain_failed`: `lease_fence.rs` `end_with_device` ends the lease in the same transaction |
+| `Drain`, `Destroy` | `made_devices.rs` `settle` drains what nothing claims, `rescue` saves its work, and only then `send_orders` leaves it out of what the host keeps |
 
-The parts that are ahead are the target design; the `-ephemeral` checks and
-the variants with a made device hold its rules. Whoever builds it must keep
-three things the model needs: a device reported gone ends its lease in the
-same step (`gone_keeps_lease`), an aborted create is waited for and then
-destroyed (`forget_on_abort`), and nothing is destroyed while it holds work
-that exists nowhere else (`destroy_without_rescue`).
+The `-ephemeral` checks and the variants with a made device hold three rules
+that the code keeps: a device reported gone ends its lease in the same step
+(`gone_keeps_lease`), an aborted create is waited for and then destroyed
+(`forget_on_abort`), and nothing is destroyed while it holds work that exists
+nowhere else (`destroy_without_rescue`). The code gives up on that last one
+after a day in which the device could not send its work, and says so in the
+workstream.
 
 ## The checks
 

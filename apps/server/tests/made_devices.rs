@@ -1,0 +1,381 @@
+//! A host that makes devices, played by a fake worker: what it is told, and what its answers lead to.
+
+mod support;
+
+use autopilot_contracts::handoff::{open_package, package_digest, seal_package, HandoffRecipient, PACKAGE_DIGEST_HEADER, PACKAGE_KEYS_HEADER};
+use autopilot_contracts::harness_credentials::{create_vault_key, sealed_box_public_key_for};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use support::git::{commit, git};
+use support::worker::{admit_with, answer_probe, complete, execute, gets_no_lease, lease_token, next_lease, run_tool, wait_for, wake, with, Worker, RUNTIME, SETTLE};
+use support::{start, Database, Server};
+
+const DEVICE_TOKEN: &str = "a-token-the-worker-in-the-container-chose-0123456789";
+
+/// A project with one repository, and one computer with Docker that makes containers.
+struct Bench {
+    database: Database,
+    server: Server,
+    db: PgPool,
+    secret: String,
+    key: &'static str,
+    host: Worker,
+}
+
+fn capabilities(more: Value) -> Value {
+    with(&json!({ "protocol": 2, "adapters": ["scripted"], "maxConcurrent": 2, "workspaces": ["shared"], "envSwitch": true }), more)
+}
+
+impl Bench {
+    async fn open() -> Option<Bench> {
+        Self::with_host(json!({ "makesDevices": true })).await
+    }
+
+    async fn with_host(offers: Value) -> Option<Bench> {
+        let database = Database::open().await?;
+        let data_dir = database.data_dir();
+        let source = data_dir.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        git(&source, &["init", "-q", "-b", "main"]);
+        commit(&source, "README.md", "hello\n", "Initial commit");
+        std::fs::create_dir_all(data_dir.join("repos")).unwrap();
+        let mirror = data_dir.join("repos/repo_md.git");
+        git(&data_dir, &["clone", "-q", "--bare", source.to_str().unwrap(), mirror.to_str().unwrap()]);
+        let server = start(&data_dir, &database.url).await;
+        let db = database.pool().await;
+        execute(&db, "insert into projects (id, name, slug) values ('proj_md', 'Made', 'made')").await;
+        execute(&db, &format!("insert into repos (id, project_id, name, mirror_path) values ('repo_md', 'proj_md', 'app', '{}')", mirror.display())).await;
+        let secret = create_vault_key().unwrap();
+        let key: &'static str = Box::leak(sealed_box_public_key_for(&secret).unwrap().into_boxed_str());
+        let mut host = Worker::connect_as(&server, RUNTIME, key, capabilities(offers)).await;
+        admit_with(&server, &mut host, json!({ "name": "Studio", "drivers": [{ "driver": "docker", "ready": true, "problem": null }] })).await;
+        Some(Bench { database, server, db, secret, key, host })
+    }
+
+    async fn queue(&self, id: &str, needs: &[&str]) {
+        for statement in [
+            format!("insert into workstreams (id, project_id, repo_id, title, branch, base_branch, repo_ready) values ('ws_{id}', 'proj_md', 'repo_md', '{id}', 'work/{id}', 'main', true)"),
+            format!("insert into tasks (id, workstream_id, title) values ('task_{id}', 'ws_{id}', 'Task')"),
+        ] {
+            execute(&self.db, &statement).await;
+        }
+        self.again(id, id, needs).await;
+    }
+
+    /// Another run of the same workstream.
+    async fn again(&self, of: &str, id: &str, needs: &[&str]) {
+        let needs: Vec<Value> = needs.iter().map(|need| json!({ "need": need, "strength": "must", "origin": "ticket", "because": null })).collect();
+        execute(&self.db, &format!("insert into runs (id, task_id, workstream_id, adapter, status, needs) values ('{id}', 'task_{of}', 'ws_{of}', 'scripted', 'queued', '{}')", json!(needs))).await;
+        wake(&self.db).await;
+    }
+
+    /// What the host is to have, as the answer to what it says it has.
+    async fn report(&mut self, devices: Value) -> Vec<Value> {
+        self.host.received.clear();
+        self.host.send(json!({ "type": "devices.report", "devices": devices })).await;
+        self.host.until(Some("devices.made")).await;
+        let last = self.host.received.iter().rfind(|frame| frame["type"] == "devices.made").unwrap();
+        last["devices"].as_array().unwrap().clone()
+    }
+
+    async fn device_of(&self, run: &str) -> String {
+        let made = format!("from device_claims c join made_devices m using (device_id) where c.holder_id = 'ws_{run}' and m.state in ('creating', 'ready')");
+        wait_for(&self.db, &format!("select exists (select 1 {made})")).await;
+        sqlx::query_scalar(&format!("select m.device_id {made}")).fetch_one(&self.db).await.unwrap()
+    }
+
+    /// Plays the worker inside a device that says hello.
+    async fn hello(&self, id: &str, hello: Value) -> Worker {
+        let id: &'static str = Box::leak(id.to_owned().into_boxed_str());
+        let mut device = Worker::connect_as(&self.server, id, self.key, capabilities(json!({}))).await;
+        let facts = json!([{ "key": "harness.claude", "value": "2" }, { "key": "harness.codex", "value": "1" }, { "key": "harness.opencode", "value": "1" }, { "key": "toolchain.node", "value": "22.1.0" }, { "key": "toolchain.python", "value": "3.13.5" }]);
+        let hello = with(&json!({ "name": id, "token": DEVICE_TOKEN, "machineId": id, "facts": facts }), hello);
+        device.hello_with(&format!("inc_{id}"), hello).await;
+        device
+    }
+
+    /// The code a device's hello is refused with.
+    async fn refused(&self, id: &str, hello: Value) -> Option<u16> {
+        let mut device = self.hello(id, hello).await;
+        device.until(None).await;
+        device.closed.map(|(code, _)| code)
+    }
+
+    /// Has the host make the device for a run, and connects its worker.
+    async fn start_device(&mut self, run: &str) -> (String, Worker) {
+        let id = self.device_of(run).await;
+        let device = self.admit(&id).await;
+        (id, device)
+    }
+
+    /// Connects the worker of a device with the ticket its host was given.
+    async fn admit(&self, id: &str) -> Worker {
+        let ticket: String = sqlx::query_scalar("select ticket from made_devices where device_id = $1").bind(id).fetch_one(&self.db).await.unwrap();
+        let mut device = self.hello(id, json!({ "ticket": ticket })).await;
+        let ok = device.until(Some("hello.ok")).await;
+        answer_probe(&mut device, &ok).await;
+        device
+    }
+
+    /// A workstream with a device of its own that has finished its run.
+    async fn finished(&mut self, run: &str) -> (String, Worker) {
+        self.queue(run, &["isolated"]).await;
+        let (id, mut device) = self.start_device(run).await;
+        let lease = device.until(Some("lease")).await;
+        assert_eq!(lease["runId"], *run);
+        complete(&mut device, &lease).await;
+        wait_for(&self.db, &format!("select status = 'completed' from runs where id = '{run}'")).await;
+        (id, device)
+    }
+
+    async fn nothing_to_save(&self, device: &mut Worker) {
+        let ask = device.until(Some("device.rescue")).await;
+        device.send(json!({ "type": "workspace.exec.result", "requestId": ask["requestId"], "ok": true, "detail": "nothing to save" })).await;
+    }
+
+    async fn share(&self) {
+        let (status, answer) = self.server.call("POST", &format!("/api/devices/{RUNTIME}/facts"), Some(&json!({ "key": "shared" }))).await;
+        assert_eq!(status, 200, "{answer}");
+    }
+
+    async fn waits(&self, run: &str, text: &str) {
+        wait_for(&self.db, &format!("select coalesce(waiting, '') like '%{text}%' from runs where id = '{run}'")).await;
+    }
+
+    async fn close(self) {
+        drop(self.server);
+        self.db.close().await;
+        self.database.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_no_computer_can_take_gets_a_device_that_lives_as_long_as_its_workstream() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.queue("plain", &[]).await;
+    let lease = next_lease(&mut bench.host).await;
+    assert_eq!(lease["runId"], "plain", "work that fits a computer of the user's own runs there");
+    bench.queue("full", &[]).await;
+    bench.queue("full_too", &[]).await;
+    bench.waits("full", "").await;
+    let made: i64 = sqlx::query_scalar("select count(*) from made_devices").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(made, 0, "a queue alone makes no device");
+
+    bench.queue("run_a", &["isolated"]).await;
+    let id = bench.device_of("run_a").await;
+    let wanted = bench.report(json!([{ "deviceId": id, "state": "making", "detail": "downloading its image" }])).await;
+    assert_eq!((wanted.len(), &wanted[0]["deviceId"], &wanted[0]["driver"], &wanted[0]["image"]), (1, &json!(id), &json!("docker"), &json!("autopilot-device")));
+    bench.waits("run_a", "downloading its image").await;
+
+    let refused = bench.refused(&id, json!({ "ticket": "another" })).await;
+    assert_eq!(refused, Some(4001), "only its own ticket lets a device in");
+    let refused = bench.refused(&id, json!({ "token": support::TOKEN })).await;
+    assert_eq!(refused, Some(4001), "the workers' shared token does not");
+
+    let (_, mut device) = bench.start_device("run_a").await;
+    let lease = device.until(Some("lease")).await;
+    assert_eq!(lease["runId"], "run_a");
+    let ticket: Option<String> = sqlx::query_scalar("select ticket from made_devices where device_id = $1").bind(&id).fetch_one(&bench.db).await.unwrap();
+    assert_eq!(ticket, None, "a ticket works once");
+    complete(&mut device, &lease).await;
+    wait_for(&bench.db, "select status = 'completed' from runs where id = 'run_a'").await;
+
+    bench.queue("other", &["isolated"]).await;
+    let other = bench.device_of("other").await;
+    assert_ne!(other, id, "a device serves one workstream");
+    gets_no_lease(&mut device).await;
+    bench.again("run_a", "run_a2", &["isolated"]).await;
+    let lease = next_lease(&mut device).await;
+    assert_eq!(lease["runId"], "run_a2", "the next run of its workstream is on the same device");
+    let listed = run_tool(&bench.server, lease_token(&lease), "list_devices", json!({})).await.unwrap();
+    let listed: Vec<&str> = listed["devices"].as_array().unwrap().iter().map(|device| device["id"].as_str().unwrap()).collect();
+    assert!(listed.contains(&id.as_str()) && !listed.contains(&other.as_str()), "a device made for other work is not offered: {listed:?}");
+    complete(&mut device, &lease).await;
+    wait_for(&bench.db, "select status = 'completed' from runs where id = 'run_a2'").await;
+
+    execute(&bench.db, "update workstreams set archived = true where id = 'ws_run_a'").await;
+    bench.nothing_to_save(&mut device).await;
+    wait_for(&bench.db, &format!("select saved from made_devices where device_id = '{id}'")).await;
+    let wanted = bench.report(json!([{ "deviceId": id, "state": "running", "detail": null }])).await;
+    assert!(wanted.iter().all(|device| device["deviceId"] != *id), "{wanted:?}");
+    let state: String = sqlx::query_scalar("select state from made_devices where device_id = $1").bind(&id).fetch_one(&bench.db).await.unwrap();
+    assert_eq!(state, "draining", "it is gone when its host says so");
+    bench.report(json!([])).await;
+    wait_for(&bench.db, &format!("select state = 'gone' from made_devices where device_id = '{id}'")).await;
+    let removed: String = sqlx::query_scalar("select approval_state from runtimes where id = $1").bind(&id).fetch_one(&bench.db).await.unwrap();
+    assert_eq!(removed, "removed");
+    let refused = bench.refused(&id, json!({})).await;
+    assert_eq!(refused, Some(4001), "a device that is gone does not come back");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_device_ends_its_lease_and_a_failed_one_says_why() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.queue("run_a", &["isolated"]).await;
+    let (id, mut device) = bench.start_device("run_a").await;
+    device.until(Some("lease")).await;
+    bench.report(json!([{ "deviceId": id, "state": "failed", "detail": "its container is no longer there" }])).await;
+    let (state, lease, run): (String, String, String) = sqlx::query_as(
+        "select m.state, l.status, r.status from made_devices m join leases l on l.runtime_id = m.device_id join runs r on r.id = l.run_id where m.device_id = $1",
+    )
+    .bind(&id)
+    .fetch_one(&bench.db)
+    .await
+    .unwrap();
+    assert_eq!((state.as_str(), lease.as_str(), run.as_str()), ("draining", "expired", "recovering"));
+    let said = "select exists (select 1 from placements where job_id = 'run_a' and device_id is null and reason like 'Could not make a Linux container on Studio: its container is no longer there.%')";
+    wait_for(&bench.db, said).await;
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_a_full_host_the_device_unused_longest_gives_way_for_the_oldest_job() {
+    let Some(mut bench) = Bench::open().await else { return };
+    let (first, mut first_device) = bench.finished("run_a").await;
+    let (second, mut second_device) = bench.finished("run_b").await;
+    execute(&bench.db, &format!("update made_devices set used_at = now() - interval '5 minutes' where device_id = '{first}'")).await;
+    execute(
+        &bench.db,
+        "insert into attached_devices (id, parent_id, platform, physical, hardware_id, name, allowed, state, template) values ('phone_x', 'rt_parity', 'android', false, 'ap-x', 'Pixel', 'yes', 'making', '{}')",
+    )
+    .await;
+
+    bench.queue("run_c", &["isolated"]).await;
+    bench.waits("run_c", "Waiting for room on Studio").await;
+    wait_for(&bench.db, &format!("select state = 'draining' from made_devices where device_id = '{first}'")).await;
+    bench.again("run_b", "run_b2", &["isolated"]).await;
+    gets_no_lease(&mut second_device).await;
+    bench.waits("run_b2", "Waiting for older work").await;
+
+    bench.nothing_to_save(&mut first_device).await;
+    wait_for(&bench.db, &format!("select saved from made_devices where device_id = '{first}'")).await;
+    second_device.received.clear();
+    bench.report(json!([{ "deviceId": second, "state": "running", "detail": null }])).await;
+    let third = bench.device_of("run_c").await;
+    assert!(third != first && third != second);
+    let lease = second_device.until(Some("lease")).await;
+    assert_eq!(lease["runId"], "run_b2", "the younger run goes on once the older one has its room");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_that_was_never_pushed_is_saved_before_a_device_is_destroyed() {
+    let Some(mut bench) = Bench::open().await else { return };
+    let (id, mut device) = bench.finished("run_a").await;
+    let held = "update workstreams set unpushed_runtime_id = '{id}', unpushed_sha = 'abc1234' where id = 'ws_run_a'".replace("{id}", &id);
+    execute(&bench.db, &held).await;
+    execute(&bench.db, "delete from device_claims").await;
+    let ask = device.until(Some("device.rescue")).await;
+    let recipients: Vec<HandoffRecipient> = serde_json::from_value(ask["recipients"].clone()).unwrap();
+    assert_eq!(recipients.iter().map(|one| one.runtime_id.as_str()).collect::<Vec<_>>(), [RUNTIME], "a made device never opens another's work itself");
+    let sealed = seal_package(ask["switchId"].as_str().unwrap(), b"the work", &recipients).unwrap();
+    let put = |token: String| {
+        let url = format!("{}{}", bench.server.base, ask["packageUrl"].as_str().unwrap());
+        let put = bench.server.http.put(url).bearer_auth(token).header(PACKAGE_KEYS_HEADER, serde_json::to_string(&sealed.keys).unwrap());
+        put.header(PACKAGE_DIGEST_HEADER, package_digest(&sealed.bytes)).body(sealed.bytes.clone()).send()
+    };
+    assert_eq!(put("another".into()).await.unwrap().status().as_u16(), 401);
+    assert_eq!(put(ask["token"].as_str().unwrap().to_owned()).await.unwrap().status().as_u16(), 200);
+    let saved: bool = sqlx::query_scalar("select saved from made_devices where device_id = $1").bind(&id).fetch_one(&bench.db).await.unwrap();
+    assert!(!saved, "the device says itself that it is done");
+    device.send(json!({ "type": "workspace.exec.result", "requestId": ask["requestId"], "ok": true, "detail": "saved" })).await;
+    wait_for(&bench.db, &format!("select saved from made_devices where device_id = '{id}'")).await;
+    bench.report(json!([])).await;
+    wait_for(&bench.db, "select unpushed_runtime_id is null from workstreams where id = 'ws_run_a'").await;
+
+    bench.again("run_a", "run_a2", &[]).await;
+    let lease = next_lease(&mut bench.host).await;
+    let handoff = &lease["handoff"];
+    assert_eq!((&lease["runId"], &handoff["switchId"]), (&json!("run_a2"), &ask["switchId"]), "{lease}");
+    let url = format!("{}{}", bench.server.base, handoff["packageUrl"].as_str().unwrap());
+    let bytes = bench.server.http.get(url).bearer_auth(lease_token(&lease)).send().await.unwrap().bytes().await.unwrap();
+    let key = serde_json::from_value(handoff["key"].clone()).unwrap();
+    assert_eq!(open_package(handoff["switchId"].as_str().unwrap(), &bytes, &key, &bench.secret).unwrap(), b"the work");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_makes_no_devices_is_asked_for_too() {
+    let Some(bench) = Bench::with_host(json!({})).await else { return };
+    bench.share().await;
+    bench.queue("run_a", &[]).await;
+    wait_for(&bench.db, "select exists (select 1 from approvals where run_id = 'run_a' and action = 'device_reach')").await;
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_asks_once_before_it_starts_on_a_shared_computer() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.share().await;
+    bench.queue("run_a", &[]).await;
+    bench.waits("run_a", "Studio is marked shared, so the user is asked first.").await;
+    gets_no_lease(&mut bench.host).await;
+    let asked: Vec<String> = sqlx::query_scalar("select id from approvals where run_id = 'run_a' and action = 'device_reach'").fetch_all(&bench.db).await.unwrap();
+    assert_eq!(asked.len(), 1);
+    execute(&bench.db, &format!("update approvals set status = 'approved' where id = '{}'", asked[0])).await;
+    wake(&bench.db).await;
+    assert_eq!(next_lease(&mut bench.host).await["runId"], "run_a");
+
+    bench.queue("run_b", &[]).await;
+    wait_for(&bench.db, "select exists (select 1 from approvals where run_id = 'run_b')").await;
+    execute(&bench.db, "update approvals set status = 'rejected' where run_id = 'run_b'").await;
+    wake(&bench.db).await;
+    bench.waits("run_b", "The user does not want this run to use Studio").await;
+    let made: i64 = sqlx::query_scalar("select count(*) from made_devices").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(made, 0, "a container on that computer is using it too");
+
+    execute(&bench.db, "insert into workstreams (id, project_id, repo_id, title, branch, base_branch, repo_ready, required_runtime_id) values ('ws_pinned', 'proj_md', 'repo_md', 'p', 'work/p', 'main', true, 'rt_parity')").await;
+    execute(&bench.db, "insert into tasks (id, workstream_id, title) values ('task_pinned', 'ws_pinned', 'Task')").await;
+    bench.again("pinned", "pinned", &[]).await;
+    assert_eq!(next_lease(&mut bench.host).await["runId"], "pinned", "the user chose that computer for it already");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_moves_to_a_device_that_is_made_for_it_and_an_ended_switch_cleans_it_up() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.queue("run_a", &[]).await;
+    let lease = next_lease(&mut bench.host).await;
+    let token = lease_token(&lease).to_owned();
+    let (base, http) = (bench.server.base.clone(), bench.server.http.clone());
+    let asking = tokio::spawn(async move {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "switch_computer", "arguments": { "needs": "isolated", "why": "try it safely" } } });
+        http.post(format!("{base}/api/mcp")).bearer_auth(token).json(&body).send().await.unwrap().json::<Value>().await.unwrap()
+    });
+    wait_for(&bench.db, "select exists (select 1 from device_claims where holder_kind = 'switch')").await;
+    let id: String = sqlx::query_scalar("select device_id from device_claims").fetch_one(&bench.db).await.unwrap();
+    let mut device = bench.admit(&id).await;
+    let request = bench.host.until(Some("run.handoff")).await;
+    bench.host.send(json!({ "type": "workspace.exec.result", "requestId": request["requestId"], "ok": true, "detail": "" })).await;
+    let answer = asking.await.unwrap();
+    assert_eq!(answer["result"]["structuredContent"]["status"], "ready", "{answer}");
+
+    let recipients: Vec<HandoffRecipient> = serde_json::from_value(request["recipients"].clone()).unwrap();
+    let sealed = seal_package(request["switchId"].as_str().unwrap(), b"the work", &recipients).unwrap();
+    let url = format!("{}{}", bench.server.base, request["packageUrl"].as_str().unwrap());
+    let put = bench.server.http.put(url).bearer_auth(lease_token(&lease)).header(PACKAGE_KEYS_HEADER, serde_json::to_string(&sealed.keys).unwrap());
+    let moved: Value = put.header(PACKAGE_DIGEST_HEADER, package_digest(&sealed.bytes)).body(sealed.bytes.clone()).send().await.unwrap().json().await.unwrap();
+    assert_eq!(moved["moved"], true, "{moved}");
+    let new = device.until(Some("lease")).await;
+    assert_eq!((&new["runId"], new["epoch"].as_i64()), (&json!("run_a"), Some(2)));
+    let key = serde_json::from_value(new["handoff"]["key"].clone()).unwrap();
+    assert!(open_package(request["switchId"].as_str().unwrap(), &sealed.bytes, &key, &bench.secret).is_ok(), "the key is the host's, which opens it for the device");
+    let claims: Vec<(String, String)> = sqlx::query_as("select holder_kind, holder_id from device_claims").fetch_all(&bench.db).await.unwrap();
+    assert_eq!(claims, [("workstream".to_owned(), "ws_run_a".to_owned())]);
+
+    bench.queue("run_b", &[]).await;
+    let lease = next_lease(&mut bench.host).await;
+    execute(&bench.db, "update leases set status = 'active'").await;
+    let (server, token) = (&bench.server, lease_token(&lease).to_owned());
+    let waiting = tokio::time::timeout(SETTLE * 10, run_tool(server, &token, "switch_computer", json!({ "needs": "isolated", "why": "x" }))).await;
+    assert!(waiting.is_err(), "it waits for its container");
+    wait_for(&bench.db, "select exists (select 1 from device_claims where holder_kind = 'switch')").await;
+    let second: String = sqlx::query_scalar("select device_id from device_claims where holder_kind = 'switch'").fetch_one(&bench.db).await.unwrap();
+    complete(&mut bench.host, &lease).await;
+    wait_for(&bench.db, &format!("select state <> 'creating' from made_devices where device_id = '{second}'")).await;
+    let wanted = bench.report(json!([])).await;
+    assert!(wanted.iter().all(|device| device["deviceId"] != *second), "nobody waits for it any more: {wanted:?}");
+    bench.close().await;
+}

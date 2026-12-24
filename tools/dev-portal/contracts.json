@@ -10149,6 +10149,43 @@
       ],
       "description": "Register this native app as a trusted client device (idempotent by key)."
     },
+    "DeviceRescue": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "workstreamId": {
+          "type": "string"
+        },
+        "switchId": {
+          "type": "string",
+          "description": "Names the package, as a switch does."
+        },
+        "packageUrl": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string",
+          "description": "The bearer token for this one package."
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/HandoffRecipient"
+          }
+        }
+      },
+      "required": [
+        "requestId",
+        "workstreamId",
+        "switchId",
+        "packageUrl",
+        "token",
+        "recipients"
+      ],
+      "description": "Asks a made device to send the work that was never pushed before it is destroyed. It answers with `workspace.exec.result` when the control plane has the package, or when there is nothing to save."
+    },
     "DeviceTemplate": {
       "type": "object",
       "properties": {
@@ -10244,6 +10281,17 @@
             "$ref": "#/components/schemas/DeviceTemplate"
           },
           "description": "The emulators and simulators Autopilot can make on it."
+        },
+        "made": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/MadeDeviceView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for a computer that its user connected."
         }
       },
       "required": [
@@ -10254,9 +10302,40 @@
         "lastSeen",
         "approvalState",
         "host",
-        "facts"
+        "facts",
+        "made"
       ],
       "description": "A place a harness runs. Its id is the runtime's id."
+    },
+    "DevicesMade": {
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WantedDevice"
+          }
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "description": "Every device the server wants on a host. The host makes one that is missing and destroys one it made that is not listed."
+    },
+    "DevicesReport": {
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FoundDevice"
+          }
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "description": "Every device a host made that is still there, and those it is making."
     },
     "Diffstat": {
       "type": "object",
@@ -12009,6 +12088,43 @@
         "workstreamId"
       ],
       "description": "Continue in a new workstream seeded with this one's transcript; the source is archived. Omitted harness, model or account keeps the last run's."
+    },
+    "FoundDevice": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/components/schemas/FoundState"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the host is doing for it, or why it failed."
+        }
+      },
+      "required": [
+        "deviceId",
+        "state",
+        "detail"
+      ]
+    },
+    "FoundState": {
+      "type": "string",
+      "enum": [
+        "making",
+        "running",
+        "asleep",
+        "failed"
+      ],
+      "description": "How a host finds a device it made."
     },
     "GitCommit": {
       "type": "object",
@@ -16764,6 +16880,164 @@
         "template"
       ],
       "description": "An emulator or simulator the server wants to exist on a computer."
+    },
+    "MadeDeviceView": {
+      "type": "object",
+      "properties": {
+        "madeBy": {
+          "type": "string",
+          "description": "The id of the device whose worker made it."
+        },
+        "template": {
+          "type": "string",
+          "description": "The template's name."
+        },
+        "state": {
+          "$ref": "#/components/schemas/MadeState"
+        },
+        "awake": {
+          "type": "boolean",
+          "description": "False while it is suspended because nothing runs on it."
+        },
+        "workstream": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The title of the workstream it was made for."
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What is happening to it, or what went wrong."
+        }
+      },
+      "required": [
+        "madeBy",
+        "template",
+        "state",
+        "awake",
+        "workstream",
+        "detail"
+      ],
+      "description": "That Autopilot made a device, and from what."
+    },
+    "MadeState": {
+      "type": "string",
+      "enum": [
+        "creating",
+        "ready",
+        "draining",
+        "gone"
+      ],
+      "description": "Where a device that Autopilot made is in its life."
+    },
+    "MadeTemplateSave": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "cpus": {
+          "type": "integer"
+        },
+        "memoryMb": {
+          "type": "integer"
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What a device made from it has, as `key` or `key=value`."
+        }
+      },
+      "required": [
+        "name",
+        "image"
+      ],
+      "description": "A template as a person writes it down."
+    },
+    "MadeTemplateView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for a template every project can use."
+        },
+        "name": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string",
+          "description": "`autopilot-device`, or an image that starts from it."
+        },
+        "cpus": {
+          "type": "integer"
+        },
+        "memoryMb": {
+          "type": "integer"
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DeviceFact"
+          },
+          "description": "What a device made from it has."
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why nothing is made from it any more; null while it works."
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "driver",
+        "image",
+        "cpus",
+        "memoryMb",
+        "facts",
+        "problem"
+      ],
+      "description": "What a host can make a device from."
     },
     "McpCallOutcome": {
       "type": "string",
@@ -29784,6 +30058,17 @@
               "type": "null"
             }
           ]
+        },
+        "madeBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The id of the computer that made it for one workstream; null for a computer of the user's own."
         }
       },
       "required": [
@@ -29807,7 +30092,8 @@
         "approvedAt",
         "keyChangedAt",
         "rejectedAt",
-        "removedAt"
+        "removedAt",
+        "madeBy"
       ]
     },
     "SandboxId": {
@@ -33628,6 +33914,55 @@
       ],
       "description": "What the app is showing when the user speaks, so \"this ticket\" and \"the board\" have something to refer to."
     },
+    "WantedDevice": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "cpus": {
+          "type": "integer"
+        },
+        "memoryMb": {
+          "type": "integer"
+        },
+        "awake": {
+          "type": "boolean",
+          "description": "False when it must be suspended."
+        },
+        "ticket": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lets the worker inside enrol once; null when it has."
+        }
+      },
+      "required": [
+        "deviceId",
+        "name",
+        "driver",
+        "image",
+        "cpus",
+        "memoryMb",
+        "awake",
+        "ticket"
+      ],
+      "description": "One device the server wants on a host."
+    },
     "WidgetKind": {
       "type": "string",
       "enum": [
@@ -33985,6 +34320,10 @@
           "type": "boolean",
           "description": "Serves links to runs on other computers (`device.link`) and reaches phones on other computers (`phones.holds` with `far`); an older worker must not be sent one."
         },
+        "makesDevices": {
+          "type": "boolean",
+          "description": "Makes devices on this computer (`devices.made`) and opens vault items for them; an older worker must not be sent one."
+        },
         "desktop": {
           "type": "boolean",
           "description": "Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one."
@@ -34074,6 +34413,10 @@
             "$ref": "#/components/schemas/DeviceFact"
           },
           "description": "What the probe manifest found on this computer; absent for a worker that does not probe."
+        },
+        "ticket": {
+          "type": "string",
+          "description": "The ticket a made device enrols with, once, together with the token it chose for itself."
         },
         "drivers": {
           "type": "array",

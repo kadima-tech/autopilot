@@ -80,6 +80,9 @@ pub struct WorkerCapabilities {
     /// Serves links to runs on other computers (`device.link`) and reaches phones on other computers (`phones.holds` with `far`); an older worker must not be sent one.
     #[contract(optional)]
     pub reach: Option<bool>,
+    /// Makes devices on this computer (`devices.made`) and opens vault items for them; an older worker must not be sent one.
+    #[contract(optional)]
+    pub makes_devices: Option<bool>,
     /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
     #[contract(optional)]
     pub desktop: Option<bool>,
@@ -124,6 +127,9 @@ pub struct WorkerHello {
     /// What the probe manifest found on this computer; absent for a worker that does not probe.
     #[contract(optional)]
     pub facts: Option<Vec<crate::devices::DeviceFact>>,
+    /// The ticket a made device enrols with, once, together with the token it chose for itself.
+    #[contract(optional)]
+    pub ticket: Option<String>,
     /// What this host can make devices with, and why not where it cannot.
     #[contract(optional)]
     pub drivers: Option<Vec<crate::devices::HostDriver>>,
@@ -341,6 +347,8 @@ pub enum WorkerToControl {
     ServicesReport(crate::project_services::ProjectServicesView),
     #[serde(rename = "phones.report")]
     PhonesReport(crate::phones::PhonesReport),
+    #[serde(rename = "devices.report")]
+    DevicesReport(crate::made_devices::DevicesReport),
 }
 
 /// The encrypted material an approved runtime receives on connect and when the vault changes.
@@ -750,6 +758,10 @@ pub enum ControlToWorker {
     PhoneExec(crate::phones::PhoneExec),
     #[serde(rename = "device.link")]
     DeviceLink(crate::reach::DeviceLink),
+    #[serde(rename = "devices.made")]
+    DevicesMade(crate::made_devices::DevicesMade),
+    #[serde(rename = "device.rescue")]
+    DeviceRescue(crate::made_devices::DeviceRescue),
     #[serde(rename = "credential.file.write")]
     CredentialFileWrite(CredentialFileWrite),
     #[serde(rename = "desktops.release")]

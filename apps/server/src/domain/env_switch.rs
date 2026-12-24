@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use autopilot_contracts::handoff::{package_digest, HandoffAnswer, HandoffRecipient, LeaseHandoff, PackageKeys, RunHandoff, PACKAGE_DAYS};
+use autopilot_contracts::made_devices::{MadeState, MadeTemplateView};
 use autopilot_contracts::needs::{self, listed, parse_needs, Condition, Need, NeedOrigin, NeedStrength};
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
@@ -15,13 +16,16 @@ use tokio::sync::Notify;
 use crate::db::stored_json;
 use crate::domain::checkout_provisioning::{end_lease, provision_for};
 use crate::domain::device_holds;
-use crate::domain::dispatch::{elsewhere, Elsewhere};
+use crate::domain::made_devices::{self, share_out, For, Share, Wanting};
+use crate::domain::device_permission;
+use crate::domain::dispatch::{elsewhere, Elsewhere, Way};
 use crate::domain::git_http::same_token;
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::{give_up, Lease};
 use crate::domain::placement::{record_placed, Computer, Placed};
 use crate::domain::planning_actions::Planning;
 use crate::domain::repo_manager::{home_path, mirror_path, Mirrors, GIT_NETWORK_TIMEOUT_MS};
+use crate::domain::runtimes::OWN;
 use crate::domain::worker_hub::{ExecRequest, WorkerHub};
 use crate::domain::workstream_grant::{move_run, Moving};
 use crate::domain::workstream_lifecycle::{append, runtime_name};
@@ -33,6 +37,8 @@ use crate::profile_scope;
 pub const CAPABILITY: &str = "envSwitch";
 const MAX_PER_RUN: i64 = 5;
 const PREPARE_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// A new container may first need an image, which takes a while once per host.
+const MAKE_LIMIT: Duration = Duration::from_secs(60 * 60);
 const READY_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// How long a harness may take to end its turn once the other computer is ready.
 const TURN_GRACE: Duration = Duration::from_secs(60);
@@ -41,6 +47,8 @@ const ANSWER_TICK: Duration = Duration::from_millis(400);
 const OPEN_TICK: Duration = Duration::from_secs(2);
 const IDLE_TICK: Duration = Duration::from_secs(60);
 const PACKAGES: &str = "handoffs";
+/// The status of work that a made device is still sending.
+const RESCUING: &str = "rescuing";
 
 /// The switches this process is working on.
 #[derive(Default)]
@@ -83,7 +91,7 @@ struct Switch {
     held: bool,
 }
 
-const SWITCH: &str = "select s.*, extract(epoch from now() - coalesce(s.ready_at, s.created_at))::float8 as age,
+const SWITCH: &str = "select s.*, extract(epoch from now() - coalesce(s.ready_at, s.chosen_at, s.created_at))::float8 as age,
         exists (select 1 from leases l join runs r on r.id = l.run_id where l.id = s.lease_id and l.status = 'active' and r.status in ('leased','running')) as held
    from env_switches s";
 
@@ -206,7 +214,7 @@ pub async fn request(p: &Planning<'_>, token: &str, needs: &str, why: &str) -> R
     if repo_id.is_none_or(|id| id.is_empty()) {
         return Ok(Err("This run has no repository checkout to continue elsewhere. Use `autopilot investigate` to look at another computer, or `autopilot delegate --needs …` for work there.".into()));
     }
-    let moved: i64 = sqlx::query_scalar("select count(*) from env_switches where run_id = $1 and status = 'committed'").bind(&run_id).fetch_one(db).await?;
+    let moved: i64 = sqlx::query_scalar("select count(*) from env_switches where run_id = $1 and status = 'committed' and rescue_token is null").bind(&run_id).fetch_one(db).await?;
     if moved >= MAX_PER_RUN {
         return Ok(Err(format!("This run has moved {moved} times already. Finish what you can here, and say in your summary what is left for another computer.")));
     }
@@ -222,8 +230,12 @@ pub async fn request(p: &Planning<'_>, token: &str, needs: &str, why: &str) -> R
             return Ok(Err(format!("The worker on {} is too old to hand a run over; it updates itself to the latest main, or the user updates it.", here.name)));
         }
     }
-    if found.unfit.iter().all(Option::is_some) {
-        return Ok(Err(nowhere(&found)));
+    if found.unfit.iter().all(Option::is_some) && found.to_ask().is_none() {
+        match found.way(hub).await {
+            Way::None => return Ok(Err(nowhere(&found))),
+            Way::Blocked(unfit) => return Ok(Err(format!("{} So this run stays here.", unfit.waiting.unwrap_or(unfit.reason)))),
+            Way::Coming(_) | Way::New(_) | Way::Ask(_) => {}
+        }
     }
     let id = new_id("switch");
     let opened: Option<String> = sqlx::query_scalar(
@@ -353,9 +365,27 @@ async fn advance(hub: &Arc<WorkerHub>, switch: Switch) -> Result<()> {
             _ => Ok(()),
         };
     }
-    if switch.age > PREPARE_LIMIT {
+    let making = match &switch.to {
+        Some(to) => made_devices::state_of(hub.pool(), to).await?,
+        None => None,
+    };
+    let limit = if matches!(making, Some((MadeState::Creating, _))) { MAKE_LIMIT } else { PREPARE_LIMIT };
+    if switch.age > limit {
         let detail = switch.detail.clone().unwrap_or_else(|| "the other computer was not ready within 15 minutes".into());
         return roll_back(hub, &switch, &detail).await;
+    }
+    if let (Some((state, doing)), Some(to)) = (&making, &switch.to) {
+        if matches!(state, MadeState::Draining | MadeState::Gone) {
+            return roll_back(hub, &switch, doing).await;
+        }
+        if connected(to).is_none() {
+            return Ok(say(hub.pool(), &switch, Some(doing)).await?);
+        }
+        if switch.detail.is_some() {
+            sqlx::query("update env_switches set chosen_at = now(), detail = null where id = $1").bind(&switch.id).execute(hub.pool()).await?;
+            hub.switches.wanted.notify_one();
+            return Ok(());
+        }
     }
     let to = match switch.to.clone().filter(|to| connected(to).is_some()) {
         Some(to) => to,
@@ -408,7 +438,7 @@ async fn choose(hub: &WorkerHub, switch: &Switch) -> Result<Option<String>> {
             say(db, switch, Some(&waits)).await?;
             return Ok(None);
         }
-        let kept: Option<String> = sqlx::query_scalar("update env_switches set to_runtime_id = $2, detail = null where id = $1 and status = 'preparing' returning id")
+        let kept: Option<String> = sqlx::query_scalar("update env_switches set to_runtime_id = $2, detail = null, chosen_at = now() where id = $1 and status = 'preparing' returning id")
             .bind(&switch.id)
             .bind(&to)
             .fetch_optional(db)
@@ -416,15 +446,54 @@ async fn choose(hub: &WorkerHub, switch: &Switch) -> Result<Option<String>> {
         return Ok(kept.map(|_| to));
     }
     if found.unfit.iter().all(Option::is_some) {
-        roll_back(hub, switch, &nowhere(&found)).await?;
+        let way = found.way(hub).await;
+        let first = found.to_ask().or(if let Way::Ask(first) = &way { Some(first) } else { None });
+        if let Some(first) = first {
+            device_permission::ask(db, &switch.run_id, first, "work on").await?;
+            say(db, switch, Some(&first.waiting())).await?;
+            return Ok(None);
+        }
+        match way {
+            Way::New(hosts) => make(hub, switch, &found, hosts).await?,
+            Way::Coming(doing) => say(db, switch, Some(&doing)).await?,
+            Way::Blocked(unfit) => roll_back(hub, switch, &unfit.waiting.unwrap_or(unfit.reason)).await?,
+            Way::None | Way::Ask(_) => roll_back(hub, switch, &nowhere(&found)).await?,
+        }
     } else {
         say(db, switch, Some(&found.fleet.waits_for(&found.job, &found.unfit).1)).await?;
     }
     Ok(None)
 }
 
+/// Has a host make the device it moves to, once there is room for one.
+async fn make(hub: &WorkerHub, switch: &Switch, found: &Elsewhere, hosts: Vec<(String, MadeTemplateView)>) -> Result<()> {
+    let db = hub.pool();
+    let want = Wanting { job: 0, workstream: switch.workstream_id.clone(), hosts: hosts.iter().map(|(host, _)| host.clone()).collect() };
+    let share = share_out(&[want], &found.fleet.stock.rooms, &[]).0.pop();
+    if let Some(Share::GivesWay { spare, .. }) = &share {
+        made_devices::give_way(hub, spare).await?;
+    }
+    if let Some(Share::Make { host }) = &share {
+        let template = hosts.iter().find(|(on, _)| on == host).map(|(_, template)| template);
+        let made = match template {
+            Some(template) => made_devices::create(hub, host, template, For::Switch(&switch.id)).await?,
+            None => None,
+        };
+        if let Some(id) = made {
+            sqlx::query("update env_switches set to_runtime_id = $2, detail = $3, chosen_at = now() where id = $1 and status = 'preparing'")
+                .bind(&switch.id)
+                .bind(&id)
+                .bind(format!("Making a container on {}.", runtime_name(db, host).await?))
+                .execute(db)
+                .await?;
+            return Ok(());
+        }
+    }
+    Ok(say(db, switch, Some("Waiting for room for a new container.")).await?)
+}
+
 async fn prepare(hub: &WorkerHub, switch: &Switch, to: &str) -> Result<Result<(), String>> {
-    let Some(runtime) = hub.verify_runtimes().await?.into_iter().find(|runtime| runtime.runtime_id == to) else { return Ok(Err("it went offline".into())) };
+    let Some(runtime) = hub.lease_takers().await?.into_iter().find(|runtime| runtime.runtime_id == to) else { return Ok(Err("it went offline".into())) };
     let context = hub.run_context();
     let limit = PREPARE_LIMIT.saturating_sub(switch.age).as_millis() as u64;
     let (lease_id, checkout) = match provision_for(hub.pool(), &context.plugin_host, &context.data_dir, &switch.workstream_id, &runtime, limit.max(1)).await? {
@@ -453,10 +522,14 @@ pub fn package_url(switch_id: &str) -> String {
     format!("/api/worker/handoffs/{switch_id}")
 }
 
-/// Every approved computer: whichever takes the run next must be able to open the work.
-async fn recipients(db: &PgPool) -> sqlx::Result<Vec<HandoffRecipient>> {
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("select id, public_key from runtimes where approval_state = 'approved' and removed_at is null and coalesce(public_key, '') <> '' order by id").fetch_all(db).await?;
+/// Every approved computer: whichever takes the run next must be able to open the work. The host of a made device opens it there.
+pub async fn recipients(db: &PgPool) -> sqlx::Result<Vec<HandoffRecipient>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        &format!("select id, public_key from runtimes rt where approval_state = 'approved' and removed_at is null and coalesce(public_key, '') <> ''
+            and {OWN} order by id"),
+    )
+    .fetch_all(db)
+    .await?;
     Ok(rows.into_iter().map(|(runtime_id, public_key)| HandoffRecipient { runtime_id, public_key }).collect())
 }
 
@@ -497,7 +570,7 @@ fn stays(detail: Option<String>) -> HandoffAnswer {
 
 /// Whether this token is the one of the lease that asked for the switch.
 pub async fn asked_with(db: &PgPool, switch_id: &str, token: &str) -> sqlx::Result<bool> {
-    let stored: Option<Option<String>> = sqlx::query_scalar("select l.tool_token from env_switches s join leases l on l.id = s.lease_id where s.id = $1")
+    let stored: Option<Option<String>> = sqlx::query_scalar("select coalesce(s.rescue_token, l.tool_token) from env_switches s join leases l on l.id = s.lease_id where s.id = $1")
         .bind(switch_id)
         .fetch_optional(db)
         .await?;
@@ -531,6 +604,20 @@ pub async fn hand_over(hub: &Arc<WorkerHub>, switch_id: &str, token: &str, keys:
     }
     let Some(_held) = Held::take(&hub.switches.committing, switch_id) else { return Ok(Ok(HandoffAnswer { moved: None, reason: None })) };
     let Some(switch) = Switch::load(db, switch_id).await? else { return Ok(Err(PackageRefusal::Unauthorized)) };
+    if switch.status == RESCUING {
+        if package_digest(bytes) != digest {
+            return Ok(Err(PackageRefusal::Damaged));
+        }
+        store_package(&hub.run_context().data_dir, switch_id, bytes).await?;
+        sqlx::query("update env_switches set status = 'committed', committed_at = now(), package_sha256 = $2, package_keys = $3 where id = $1 and status = $4")
+            .bind(switch_id)
+            .bind(digest)
+            .bind(json!(keys))
+            .bind(RESCUING)
+            .execute(db)
+            .await?;
+        return Ok(Ok(HandoffAnswer { moved: Some(true), reason: None }));
+    }
     if !switch.open() {
         told(db, switch_id).await?;
         return Ok(Ok(if switch.status == "committed" { HandoffAnswer { moved: Some(true), reason: None } } else { stays(switch.detail) }));
@@ -621,6 +708,30 @@ async fn clean_shared_checkout(hub: &WorkerHub, workstream_id: &str) {
     }
 }
 
+/// Expects the unpushed work of a made device. Once it is here, whoever continues the workstream restores it as after a switch.
+pub async fn open_rescue(db: &PgPool, id: &str, run_id: &str, workstream_id: &str, lease_id: &str, from: &str, token: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "insert into env_switches (id, run_id, workstream_id, lease_id, from_runtime_id, needs, why, status, rescue_token, told)
+         values ($1, $2, $3, $4, $5, '[]', 'the device it was on was deleted', $6, $7, true)",
+    )
+    .bind(id)
+    .bind(run_id)
+    .bind(workstream_id)
+    .bind(lease_id)
+    .bind(from)
+    .bind(RESCUING)
+    .bind(token)
+    .execute(db)
+    .await
+    .map(drop)
+}
+
+/// Stops expecting it, and says whether it came.
+pub async fn close_rescue(db: &PgPool, id: &str) -> sqlx::Result<bool> {
+    let dropped = sqlx::query("delete from env_switches where id = $1 and status = $2").bind(id).bind(RESCUING).execute(db).await?;
+    Ok(dropped.rows_affected() == 0)
+}
+
 /// Work that moved and that no computer has finished since.
 pub struct Pending {
     id: String,
@@ -660,14 +771,14 @@ pub async fn pending(db: &PgPool, workstream_id: &str, runtime_id: &str) -> sqlx
 impl Pending {
     /// Or what the run waits for instead.
     pub fn can_land_on(&self, computer: &Computer) -> Result<(), String> {
-        if computer.can(CAPABILITY) && self.keys.contains_key(&computer.runtime_id) {
+        if computer.can(CAPABILITY) && self.keys.contains_key(computer.keeper()) {
             return Ok(());
         }
         Err("Waiting for a computer that was approved when this run moved, and whose worker is up to date: only those can open its unpushed work.".into())
     }
 
     pub async fn handoff(self, db: &PgPool, runtime_id: &str) -> Result<LeaseHandoff> {
-        let key = self.keys.get(runtime_id).cloned().ok_or_else(|| anyhow::anyhow!("the moved work is not sealed to this computer"))?;
+        let key = self.keys.get(&made_devices::keeper(db, runtime_id).await?).cloned().ok_or_else(|| anyhow::anyhow!("the moved work is not sealed to this computer"))?;
         Ok(LeaseHandoff {
             package_url: package_url(&self.id),
             key,
@@ -715,7 +826,7 @@ pub async fn settle(hub: &WorkerHub, lease: &Lease) -> Result<()> {
         .execute(db)
         .await?;
     let latest: Option<Value> = sqlx::query_scalar(
-        "select s.needs from env_switches s join runs r on r.id = s.run_id where s.run_id = $1 and s.status = 'committed' and r.status = 'completed' order by s.committed_at desc limit 1",
+        "select s.needs from env_switches s join runs r on r.id = s.run_id where s.run_id = $1 and s.status = 'committed' and s.rescue_token is null and r.status = 'completed' order by s.committed_at desc limit 1",
     )
     .bind(&lease.run_id)
     .fetch_optional(db)

@@ -38,14 +38,19 @@ fn view(row: &PgRow) -> sqlx::Result<RuntimeView> {
         key_changed_at: iso_opt(row.try_get("key_changed_at")?),
         rejected_at: iso_opt(row.try_get("rejected_at")?),
         removed_at: iso_opt(row.try_get("removed_at")?),
+        made_by: row.try_get("made_by")?,
     })
 }
+
+/// Leaves out of `runtimes rt` what Autopilot made for one workstream.
+pub const OWN: &str = "not exists (select 1 from made_devices m where m.device_id = rt.id)";
 
 pub async fn list(db: &PgPool) -> anyhow::Result<Vec<RuntimeView>> {
     crate::plugins::refresh_harness_registry(db).await?;
     let rows = sqlx::query(
-        "select rt.*, (select count(*)::int from leases l where l.runtime_id = rt.id and l.status = 'active') as active_runs
-           from runtimes rt order by rt.created_at asc",
+        "select rt.*, m.made_by, (select count(*)::int from leases l where l.runtime_id = rt.id and l.status = 'active') as active_runs
+           from runtimes rt left join made_devices m on m.device_id = rt.id
+          where m.gone_at is null or m.gone_at > now() - interval '7 days' order by rt.created_at asc",
     )
     .fetch_all(db)
     .await?;
