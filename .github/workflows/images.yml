@@ -83,6 +83,21 @@ jobs:
       - run: cargo test -p 'autopilot-worker*' -p autopilot-platform -p autopilot-reach
       - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform -p autopilot-reach --all-targets -- -D warnings
 
+  # The worker's encrypted workspace on macOS: its tests create, compact and
+  # move real sparsebundles with hdiutil, which no Linux runner has.
+  # `publish` does not wait for it: hosted Macs are sometimes all taken, and the
+  # images are Linux.
+  worker-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test -p autopilot-worker workspace_vault
+
   # The worker on Windows (docs/windows-runtime.md), cross-built on the
   # Linux runner like every other job: cargo-xwin links against the MSVC CRT
   # and Windows SDK it downloads (cached below), with clang and lld. The
