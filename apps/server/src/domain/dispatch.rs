@@ -2,7 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use autopilot_contracts::computers::agents_per_computer;
+use autopilot_contracts::devices::DeviceView;
+use autopilot_contracts::made_devices::{MadeState, MadeTemplateView, DOCKER_DRIVER};
 use autopilot_contracts::needs::{Condition, ConsideredDevice, Need, PreferredDevice};
+use autopilot_contracts::phones::MAX_MADE;
 use autopilot_contracts::project_services::docker_readiness;
 use autopilot_contracts::stream::chat_hint;
 use autopilot_contracts::voice::VOICE_CHAT_ID;
@@ -11,12 +14,14 @@ use sqlx::{PgPool, Row};
 
 use crate::domain::design_agent::{self, DesignLeaseContext, DESIGN};
 use crate::domain::devices;
+use crate::domain::device_permission::{self, AskFirst};
 use crate::domain::env_switch;
+use crate::domain::made_devices::{self, share_out, For, Made, Share, Stock, Wanting};
 use crate::domain::node_turns;
-use crate::domain::placement::{self, Computer, Fleet, Job, Placed, Stage, Unfit};
+use crate::domain::placement::{self, Computer, Fleet, Job, MadeFor, Placed, Stage, Unfit};
 use crate::domain::planning_turns;
 use crate::domain::project_task_start::{self, agent_capacity_refusal};
-use crate::domain::runtime_capabilities::offered_capabilities;
+use crate::domain::runtime_capabilities::{offered_capabilities, SCRIPTED};
 use crate::domain::supervisor_turns::{self, SUPERVISOR};
 use crate::domain::turn_store::running_per_runtime;
 use crate::domain::worker_hub::WorkerHub;
@@ -57,10 +62,12 @@ fn chat_surfaces() -> Vec<&'static str> {
 async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
     let connections = hub.leasing_connections();
     let db = hub.db();
-    let mut devices = devices::approved(db).await?;
+    let (mut made, mut devices): (Vec<DeviceView>, Vec<DeviceView>) = devices::approved(db).await?.into_iter().partition(|device| device.made.is_some());
+    let asks: HashMap<String, AskFirst> = devices.iter().filter_map(|device| Some((device.id.clone(), AskFirst::of(device)?))).collect();
     if connections.is_empty() {
-        return Ok(Fleet { computers: Vec::new(), away: devices });
+        return Ok(Fleet { computers: Vec::new(), away: devices, stock: Stock::default() });
     }
+    let stock = made_devices::stock(db).await?;
     crate::plugins::refresh_harness_registry(db).await?;
     let ids: Vec<&str> = connections.iter().map(|(_, id, ..)| id.as_str()).collect();
     let rows = sqlx::query("select id, max_concurrent, capabilities from runtimes where id = any($1)").bind(&ids).fetch_all(db).await?;
@@ -83,36 +90,45 @@ async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
 
     let computers = connections
         .into_iter()
-        .map(|(conn, runtime_id, incarnation, git)| {
+        .filter_map(|(conn, runtime_id, incarnation, git)| {
             let (setting, reported) = runtimes.get(&runtime_id).cloned().unwrap_or((None, Value::Null));
             let capabilities = crate::db::stored_json(&reported);
             let offered = offered_capabilities(&capabilities);
-            let device = devices.iter().position(|device| device.id == runtime_id).map(|at| devices.remove(at));
-            let (facts, phones, makes) = device.as_ref().map(|device| (device.facts.clone(), device.attached.clone(), device.makes.clone())).unwrap_or_default();
+            let taken = |from: &mut Vec<DeviceView>| from.iter().position(|device| device.id == runtime_id).map(|at| from.remove(at));
+            let device = taken(&mut devices).or_else(|| taken(&mut made))?;
+            let made = stock.made.iter().find(|made| made.device_id == runtime_id).map(|made| MadeFor { host: made.made_by.clone(), workstreams: made.workstreams.clone() });
+            let docker = device.host.as_ref().is_some_and(|host| host.drivers.iter().any(|driver| driver.driver == DOCKER_DRIVER && driver.ready));
+            if made.is_some() != device.made.is_some() {
+                return None;
+            }
             let held = |counts: &HashMap<String, i64>| counts.get(&runtime_id).copied().unwrap_or(0);
-            Computer {
+            Some(Computer {
                 max: agents_per_computer(setting.map(Value::from).as_ref(), Some(&capabilities), deployment_default.as_ref()),
                 active: held(&leases) + held(&turns) + held(&nodes) + held(&expected),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
                 docker_problem: docker_readiness(&capabilities).err(),
-                name: device.as_ref().map(|device| device.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| runtime_id.clone()),
-                facts,
-                phones,
-                makes,
+                name: if device.name.is_empty() { runtime_id.clone() } else { device.name },
+                facts: device.facts,
+                phones: device.attached,
+                makes: device.makes,
+                makes_devices: made.is_none() && docker && capabilities.get(made_devices::CAPABILITY) == Some(&Value::Bool(true)),
+                ask_first: asks.get(made.as_ref().map_or(&runtime_id, |made| &made.host)).cloned(),
+                made,
                 capabilities,
                 git,
                 conn,
                 runtime_id,
                 incarnation,
-            }
+            })
         })
         .collect();
-    Ok(Fleet { computers, away: devices })
+    Ok(Fleet { computers, away: devices, stock })
 }
 
 pub async fn capacity_refusal(hub: &WorkerHub) -> Result<Option<String>> {
-    let computers = fleet(hub).await?.computers;
+    let mut computers = fleet(hub).await?.computers;
+    computers.retain(|computer| computer.made.is_none());
     if computers.is_empty() {
         return Ok(None);
     }
@@ -230,6 +246,16 @@ impl Elsewhere {
         (!free.is_empty()).then(|| self.fleet.best(&self.job, &free, None))
     }
 
+    /// How a device can be made for it, when no computer will ever do.
+    pub async fn way(&self, hub: &WorkerHub) -> Way {
+        way(hub, &self.fleet, &self.job, &self.unfit).await
+    }
+
+    /// The first computer that would do if the user allowed it, when none does without asking.
+    pub fn to_ask(&self) -> Option<&AskFirst> {
+        to_ask(&self.fleet, &self.unfit)
+    }
+
     pub fn considered(&self, chosen: Option<usize>) -> Vec<ConsideredDevice> {
         self.fleet.considered(&self.job, &self.unfit, chosen)
     }
@@ -259,6 +285,111 @@ pub async fn elsewhere(hub: &WorkerHub, run_id: &str, needs: &[Need], from: &str
     Ok(Some(Elsewhere { fleet, job, unfit }))
 }
 
+fn to_ask<'a>(fleet: &'a Fleet, unfit: &[Option<Unfit>]) -> Option<&'a AskFirst> {
+    if unfit.iter().any(Option::is_none) {
+        return None;
+    }
+    let asks = fleet.computers.iter().zip(unfit).filter(|(_, unfit)| unfit.as_ref().is_some_and(|unfit| unfit.stage == Stage::Permission));
+    asks.max_by_key(|(computer, _)| computer.has_room()).and_then(|(computer, _)| computer.ask_first.as_ref())
+}
+
+/// How a job that no connected computer can ever take gets a device made for it.
+pub enum Way {
+    /// It needs none, or none would do.
+    None,
+    /// Its own device is there but not ready, for this reason; it is woken when it was suspended.
+    Coming(String),
+    /// The best template on each host that can make one now.
+    New(Vec<(String, MadeTemplateView)>),
+    /// The user must allow the host first.
+    Ask(AskFirst),
+    /// Only something about the job itself is in the way.
+    Blocked(Unfit),
+}
+
+/// The device a template would give on this host, seen as a computer. Its host opens the vault for it, so it has the host's id.
+fn imagined(host: &Computer, template: &MadeTemplateView, job: &Job) -> Computer {
+    let facts = template.promised(host.facts.iter().find(|fact| fact.key == "arch").map_or("", |fact| &fact.value));
+    let harnesses = facts.iter().filter_map(|fact| fact.key.strip_prefix("harness.")).chain([SCRIPTED]).map(|adapter| json!(adapter)).collect();
+    Computer {
+        conn: host.conn,
+        runtime_id: host.runtime_id.clone(),
+        name: template.name.clone(),
+        incarnation: None,
+        git: true,
+        forge_workspace: true,
+        max: 1,
+        active: 0,
+        adapters: harnesses,
+        docker_problem: Some("there is no Docker inside a container".into()),
+        capabilities: json!({ env_switch::CAPABILITY: true }),
+        facts,
+        phones: Vec::new(),
+        makes: Vec::new(),
+        made: Some(MadeFor { host: host.runtime_id.clone(), workstreams: vec![job.chat.clone()] }),
+        makes_devices: false,
+        ask_first: host.ask_first.clone(),
+    }
+}
+
+async fn way(hub: &WorkerHub, fleet: &Fleet, job: &Job, unfit: &[Option<Unfit>]) -> Way {
+    let Some(run) = job.run.as_ref().filter(|run| !run.question) else { return Way::None };
+    let own = || fleet.stock.made.iter().filter(|made| made.workstreams.contains(&job.chat) && made.state != MadeState::Draining);
+    if let Some(tie) = &job.tie {
+        let Some(made) = fleet.stock.made.iter().find(|made| made.device_id == tie.runtime_id && !tie.blocked) else { return Way::None };
+        return coming(hub, fleet, made).await;
+    }
+    if !unfit.iter().all(|unfit| unfit.as_ref().is_some_and(|unfit| unfit.stage.is_lasting())) || job.musts.iter().any(|need| need.named_device().is_some()) {
+        return Way::None;
+    }
+    let mut hosts: Vec<(String, MadeTemplateView)> = Vec::new();
+    let (mut ask, mut blocked): (Option<AskFirst>, Option<Unfit>) = (None, None);
+    for host in fleet.computers.iter().filter(|computer| computer.makes_devices) {
+        let templates = fleet.stock.templates.iter().filter(|template| template.project_id.as_ref().is_none_or(|project| *project == run.project_id));
+        for template in templates {
+            let device = imagined(host, template, job);
+            if fleet.mismatch(job, &device, &[]).is_some() {
+                continue;
+            }
+            if let Some(made) = own().find(|made| made.template_id == template.id) {
+                return coming(hub, fleet, made).await;
+            }
+            match workstream_grant::refusal(hub, &device, run).await {
+                Some(unfit) if unfit.stage == Stage::Permission => ask = ask.or_else(|| host.ask_first.clone()),
+                Some(unfit) => blocked = blocked.or(Some(unfit)),
+                None => match fleet.stock.failed.get(&(template.id.clone(), host.runtime_id.clone())) {
+                    Some(problem) => {
+                        let waiting = format!("Could not make a {} container on {}: {problem}. It is tried again in a few minutes.", template.name, host.name);
+                        blocked = blocked.or(Some(Unfit::new(Stage::Claim, problem.clone(), Some(waiting))));
+                    }
+                    None => {
+                        hosts.push((host.runtime_id.clone(), template.clone()));
+                        break;
+                    }
+                },
+            }
+        }
+    }
+    match (hosts.is_empty(), ask, blocked) {
+        (false, ..) => Way::New(hosts),
+        (_, Some(ask), _) => Way::Ask(ask),
+        (_, _, Some(blocked)) => Way::Blocked(blocked),
+        _ => Way::None,
+    }
+}
+
+async fn coming(hub: &WorkerHub, fleet: &Fleet, made: &Made) -> Way {
+    if fleet.computers.iter().any(|computer| computer.runtime_id == made.device_id) {
+        return Way::None;
+    }
+    if !made.awake {
+        if let Err(err) = made_devices::wake(hub, &made.device_id).await {
+            eprintln!("[server] could not wake {}: {err}", made.device_id);
+        }
+    }
+    Way::Coming(made.doing())
+}
+
 struct Pass<'a> {
     hub: &'a WorkerHub,
     fleet: Fleet,
@@ -268,6 +399,10 @@ struct Pass<'a> {
     /// Jobs that left the queue in this pass.
     placed: HashSet<usize>,
     granted: Vec<usize>,
+    /// The hosts whose next free room is for this waiting job or an older one.
+    owed: HashMap<String, usize>,
+    /// What a job waits for that gets a device made for it.
+    making: HashMap<usize, String>,
 }
 
 impl Pass<'_> {
@@ -275,7 +410,70 @@ impl Pass<'_> {
         self.fleet.settle_guesses(&self.jobs[job], |computer| matches!(self.checked.get(&(job, computer)), Some(Some(_))))
     }
 
+    /// A made device goes to no job younger than one that waits for room on its host.
+    fn is_owed(&self, job: usize, computer: usize) -> bool {
+        self.fleet.computers[computer].made.as_ref().and_then(|made| self.owed.get(&made.host)).is_some_and(|older| *older < job)
+    }
+
+    /// Asks for the computers that need permission, and gives every waiting job that only a new device can serve its share
+    /// of the hosts' room, oldest first.
+    async fn provide(&mut self) -> Result<()> {
+        if !self.fleet.computers.iter().any(|computer| computer.makes_devices || computer.ask_first.is_some()) && self.fleet.stock.made.is_empty() {
+            return Ok(());
+        }
+        let mut waiting: Vec<usize> = (0..self.jobs.len()).filter(|job| self.jobs[*job].run.is_some()).collect();
+        waiting.sort_by(|a, b| self.jobs[*a].queued_at.total_cmp(&self.jobs[*b].queued_at));
+        let queued: Vec<String> = waiting.iter().map(|job| self.jobs[*job].chat.clone()).collect();
+        let (mut wanting, mut templates) = (Vec::new(), Vec::new());
+        for (place, job) in waiting.iter().copied().enumerate() {
+            let mut unfit = Vec::with_capacity(self.fleet.computers.len());
+            for computer in 0..self.fleet.computers.len() {
+                unfit.push(self.unfit(job, computer).await);
+            }
+            let wanted = &self.jobs[job];
+            let found = profile_scope::for_owner(self.hub.db(), &wanted.id, way(self.hub, &self.fleet, wanted, &unfit)).await?;
+            if let Some(ask) = to_ask(&self.fleet, &unfit).or(if let Way::Ask(ask) = &found { Some(ask) } else { None }) {
+                device_permission::ask(self.hub.db(), &wanted.id, ask, "work on").await?;
+            }
+            match found {
+                Way::None => {}
+                Way::Coming(doing) => drop(self.making.insert(job, doing)),
+                Way::Ask(ask) => drop(self.making.insert(job, ask.waiting())),
+                Way::Blocked(unfit) => drop(self.making.insert(job, unfit.waiting.unwrap_or(unfit.reason))),
+                Way::New(hosts) => {
+                    wanting.push(Wanting { job: place, workstream: wanted.chat.clone(), hosts: hosts.iter().map(|(host, _)| host.clone()).collect() });
+                    templates.push(hosts);
+                }
+            }
+        }
+        let (shares, owed) = share_out(&wanting, &self.fleet.stock.rooms, &queued);
+        self.owed = owed.into_iter().map(|(host, place)| (host, waiting[place])).collect();
+        for ((want, templates), share) in wanting.iter().zip(templates).zip(shares) {
+            let name = |host: &str| self.fleet.computers.iter().find(|computer| computer.runtime_id == host).map_or(host, |computer| &computer.name).to_owned();
+            let full = |host: &str| format!("Waiting for room on {}, which has the {MAX_MADE} devices it may have. The one unused longest gives way.", name(host));
+            let text = match share {
+                Share::Make { host } => {
+                    let template = templates.iter().find(|(on, _)| *on == host).map(|(_, template)| template);
+                    if let Some(template) = template {
+                        made_devices::create(self.hub, &host, template, For::Workstream(&want.workstream)).await?;
+                    }
+                    format!("Making a {} container for it on {}.", template.map_or("new", |template| &template.name), name(&host))
+                }
+                Share::GivesWay { host, spare } => {
+                    made_devices::give_way(self.hub, &spare).await?;
+                    full(&host)
+                }
+                Share::Waits => full(want.hosts.first().map_or("", String::as_str)),
+            };
+            self.making.insert(waiting[want.job], text);
+        }
+        Ok(())
+    }
+
     fn known(&self, job: usize, computer: usize, guesses: &[Condition]) -> Option<Unfit> {
+        if self.is_owed(job, computer) {
+            return Some(Unfit::new(Stage::Owed, "older work gets the room on its host first", Some("Waiting for older work, which gets the room for a container first.".into())));
+        }
         self.fleet.mismatch(&self.jobs[job], &self.fleet.computers[computer], guesses).or_else(|| self.checked.get(&(job, computer)).cloned().flatten())
     }
 
@@ -372,6 +570,9 @@ impl Pass<'_> {
         if let Err(err) = placement::record_placed(self.hub.db(), &self.jobs[job], &placed).await {
             eprintln!("[server] could not record why {} runs on {runtime_id}: {err:#}", self.jobs[job].id);
         }
+        if self.jobs[job].kind == WORKSTREAM {
+            made_devices::placed(self.hub.db(), &self.jobs[job].chat, &runtime_id).await?;
+        }
         if self.jobs[job].kind == DESIGN {
             design_agent::announce_lease(self.hub.db(), &lease).await?;
         }
@@ -388,7 +589,10 @@ impl Pass<'_> {
             let (guesses, dropped) = self.guesses(ix);
             let unfit: Vec<Option<Unfit>> = (0..self.fleet.computers.len()).map(|computer| self.known(ix, computer, &guesses)).collect();
             let job = &self.jobs[ix];
-            let (shown, reason) = self.fleet.waits_for(job, &unfit);
+            let (shown, reason) = match self.making.get(&ix) {
+                Some(doing) => (Some(doing.clone()), doing.clone()),
+                None => self.fleet.waits_for(job, &unfit),
+            };
             if shown != job.waiting {
                 note_waiting(self.hub.db(), job, shown.as_deref()).await?;
             }
@@ -405,7 +609,8 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
         jobs.retain(|job| !job.musts.is_empty());
     }
     let granted = vec![0; fleet.computers.len()];
-    let mut pass = Pass { hub, fleet, jobs, checked: HashMap::new(), placed: HashSet::new(), granted };
+    let mut pass = Pass { hub, fleet, jobs, checked: HashMap::new(), placed: HashSet::new(), granted, owed: HashMap::new(), making: HashMap::new() };
+    pass.provide().await?;
     let ranked = ranking_decides();
     let mut any = false;
     while let Some(granted) = pass.grant_one(ranked).await? {

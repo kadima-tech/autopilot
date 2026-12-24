@@ -86,7 +86,8 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
         }
         "list_devices" => {
             mcp_access::require_any_project(db, client, "project:read").await?;
-            devices::against(&devices::approved(db).await?, text(input, "needs")).map_err(|error| McpRefusal(error).into())
+            let token = run_token().await.ok();
+            devices::against(&devices::open_to(db, token.as_deref()).await?, text(input, "needs")).map_err(|error| McpRefusal(error).into())
         }
         _ => bail!(McpRefusal("Unknown tool.".into())),
     }

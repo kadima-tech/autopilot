@@ -91,10 +91,20 @@ pub async fn active_run_for_token(db: &PgPool, token: &str, finished_error: &str
     .fetch_optional(db)
     .await?;
     let Some(lease) = lease.map(|row| node_row(&row)) else { return Ok(Err(Refusal::new("This run token is invalid or expired"))) };
-    let run = sqlx::query("select * from runs where id = $1").bind(text_field(&lease, "run_id")).fetch_optional(db).await?;
+    run_of(db, &text_field(&lease, "run_id"), lease, |status| if run_is_live(status) { Ok(()) } else { Err(finished_error) }).await
+}
+
+/// A run that waits for a computer, or has one, as an approval needs it.
+pub async fn run_without_lease(db: &PgPool, run_id: &str) -> sqlx::Result<std::result::Result<AgentRun, Refusal>> {
+    let over = |status: Option<&str>| if matches!(status, Some("completed" | "failed" | "cancelled")) { Err("This run is over.") } else { Ok(()) };
+    run_of(db, run_id, Map::new(), over).await
+}
+
+async fn run_of<'a>(db: &PgPool, run_id: &str, lease: Map<String, Value>, check: impl FnOnce(Option<&str>) -> std::result::Result<(), &'a str>) -> sqlx::Result<std::result::Result<AgentRun, Refusal>> {
+    let run = sqlx::query("select * from runs where id = $1").bind(run_id).fetch_optional(db).await?;
     let Some(run) = run.map(|row| node_row(&row)) else { return Ok(Err(Refusal::new("The run for this token no longer exists"))) };
-    if !run_is_live(run.get("status").and_then(Value::as_str)) {
-        return Ok(Err(Refusal::new(finished_error)));
+    if let Err(error) = check(run.get("status").and_then(Value::as_str)) {
+        return Ok(Err(Refusal::new(error)));
     }
     let ws = sqlx::query("select * from workstreams where id = $1").bind(text_field(&run, "workstream_id")).fetch_optional(db).await?;
     let Some(ws) = ws.map(|row| node_row(&row)) else { return Ok(Err(Refusal::new("Unknown workstream"))) };

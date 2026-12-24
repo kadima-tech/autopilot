@@ -80,6 +80,15 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   await worker.waitFor(() => orders()?.holds.length === 0 || undefined, "the end of the hold");
   assert.equal(await reset((await simulator()).id), 200);
 
+  const templates = await api.call("get", "/api/device-templates");
+  assert.deepEqual(templates.body.templates.map((template: { name: string }) => template.name), ["Linux"]);
+  const save = (body: unknown) => api.call("post", "/api/device-templates", { body });
+  const saved = await save({ name: "Android", image: "registry.example.com/team/android:3", facts: ["toolchain.java=21"] });
+  assert.equal(saved.status, 200);
+  assert.equal((await save({ name: "Android", image: "--privileged" })).status, 400);
+  const drop = async (id: string) => (await api.call("delete", "/api/device-templates/{id}", { params: { id } })).status;
+  assert.deepEqual([await drop(saved.body.templates[1].id), await drop("template_linux"), await drop("template_nope")], [200, 400, 404]);
+
   const run: string = (await api.run("task.create", { projectId: "proj_notes", title: "Train it", needs: ["gpu"] })).runId;
   const placement = (jobId: string) => api.call("get", "/api/placements/{jobId}", { params: { jobId } });
   let placed = await placement(run);

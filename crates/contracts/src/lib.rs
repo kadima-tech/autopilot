@@ -47,6 +47,7 @@ pub mod harness_settings;
 pub mod harnesses;
 pub mod initiatives;
 pub mod investigate;
+pub mod made_devices;
 pub mod mcp;
 pub mod memory;
 pub mod memory_content;

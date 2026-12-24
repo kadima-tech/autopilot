@@ -6,6 +6,7 @@ use std::time::Duration;
 use autopilot_contracts::devices::{device_report, known_desktop_kinds, HostDriver};
 use autopilot_contracts::handoff::RunHandoff;
 use autopilot_contracts::js;
+use autopilot_contracts::made_devices::DeviceRescue;
 use autopilot_contracts::phones::{PhoneExec, PhonesReport};
 use autopilot_contracts::reach::DeviceLink;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
@@ -22,7 +23,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use crate::auth::{worker_authorized, AuthConfig};
 use crate::domain::credential_broker::{self, broker_usage_profiles};
 use crate::domain::design_agent;
-use crate::domain::{devices, dispatch, node_turns};
+use crate::domain::{devices, dispatch, made_devices, node_turns};
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
 use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
@@ -44,6 +45,7 @@ const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const CREDENTIAL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(30);
+const SUSPENDED_CLOSE: u16 = 4005;
 const LINK_TIMEOUT: Duration = Duration::from_secs(25);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
@@ -75,6 +77,8 @@ struct Live {
     investigate_live: bool,
     reach: bool,
     credential_files: bool,
+    /// A device that Autopilot made; it takes only runs of its own workstream.
+    made: bool,
 }
 
 impl Live {
@@ -96,6 +100,7 @@ pub struct VerifyRuntime {
     pub forge_workspace: bool,
     pub checkout_on_demand: bool,
     pub public_key: Option<String>,
+    pub made: bool,
 }
 
 pub struct ExecRequest<'a> {
@@ -160,7 +165,7 @@ impl State {
         self.open("rt_local").or_else(|| {
             self.live
                 .iter()
-                .filter(|(_, live)| self.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .filter(|(_, live)| !live.made && self.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
                 .min_by_key(|(_, live)| live.since)
                 .map(|(id, live)| (id.clone(), live.conn))
         })
@@ -181,6 +186,7 @@ pub struct WorkerHub {
     pub(crate) switches: crate::domain::env_switch::Switches,
     pub(crate) holds: crate::domain::device_holds::Holds,
     pub links: Arc<crate::domain::reach::Links>,
+    pub(crate) making: crate::domain::made_devices::Making,
 }
 
 pub struct RunContext {
@@ -351,6 +357,7 @@ impl WorkerHub {
             switches: Default::default(),
             holds: Default::default(),
             links: Default::default(),
+            making: Default::default(),
         })
     }
 
@@ -486,7 +493,12 @@ impl WorkerHub {
         }
     }
 
+    /// The user's computers that take leases.
     pub async fn verify_runtimes(&self) -> anyhow::Result<Vec<VerifyRuntime>> {
+        Ok(self.lease_takers().await?.into_iter().filter(|runtime| !runtime.made).collect())
+    }
+
+    pub async fn lease_takers(&self) -> anyhow::Result<Vec<VerifyRuntime>> {
         let mut open: Vec<(String, u64, VerifyRuntime)> = {
             let state = self.state();
             state
@@ -501,6 +513,7 @@ impl WorkerHub {
                         forge_workspace: live.forge_workspace,
                         checkout_on_demand: live.checkout_on_demand,
                         public_key: None,
+                        made: live.made,
                     };
                     (id.clone(), live.since, runtime)
                 })
@@ -1000,13 +1013,18 @@ impl WorkerHub {
 
     async fn hello(&self, conn: u64, message: &Value) -> anyhow::Result<()> {
         let runtime_id = message.get("runtimeId").and_then(Value::as_str);
+        let presented = text_or(message.get("token"), "");
+        let made = match runtime_id {
+            Some(id) => made_devices::admit(&self.db, id, message, &presented).await?,
+            None => None,
+        };
         let runtime: Option<PgRow> = match runtime_id {
             Some(id) => sqlx::query("select * from runtimes where id = $1").bind(id).fetch_optional(&self.db).await?,
             None => None,
         };
         let stored_token = runtime.as_ref().map(|row| row.try_get::<Option<String>, _>("token")).transpose()?.map(Option::unwrap_or_default);
-        let presented = text_or(message.get("token"), "");
-        let Some(id) = runtime_id.filter(|id| RUNTIME_ID.is_match(id) && worker_authorized(&self.auth, &presented, stored_token.as_deref())) else {
+        let authorized = made.unwrap_or_else(|| worker_authorized(&self.auth, &presented, stored_token.as_deref()));
+        let Some(id) = runtime_id.filter(|id| RUNTIME_ID.is_match(id) && authorized) else {
             self.error(conn, "invalid runtime credentials");
             self.close(conn, 4001, "unauthorized");
             return Ok(());
@@ -1078,6 +1096,9 @@ impl WorkerHub {
         if let Err(err) = devices::record_report(&self.db, id, &report).await {
             eprintln!("[server] could not record what runtime {id} has: {err}");
         }
+        if made.is_some() {
+            made_devices::connected(self, id, &report).await?;
+        }
 
         let advertised = message.get("capabilities");
         let heartbeat_ms = {
@@ -1106,6 +1127,7 @@ impl WorkerHub {
                     investigate_live,
                     reach,
                     credential_files: flag("credentialFiles"),
+                    made: made.is_some(),
                 },
             );
             json!(HEARTBEAT_MS)
@@ -1185,7 +1207,8 @@ impl WorkerHub {
         let mut delivery = Map::new();
         delivery.insert("vaultKey".into(), vault_envelope_for_runtime(&self.db, runtime_id, fingerprint).await?);
         delivery.insert("credentials".into(), Value::Array(credential_probes_for_runtime(&self.db, runtime_id, fingerprint).await?));
-        delivery.insert("brokerProfiles".into(), Value::Array(broker_usage_profiles(&self.db).await?));
+        let made = self.state().live.get(runtime_id).is_some_and(|live| live.made);
+        delivery.insert("brokerProfiles".into(), Value::Array(if made { Vec::new() } else { broker_usage_profiles(&self.db).await? }));
         Ok(delivery)
     }
 
@@ -1405,7 +1428,7 @@ impl WorkerHub {
         let target = {
             let state = self.state();
             let open = |id: &str| state.live.get(id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| (id.to_string(), live.conn, live.mode));
-            let first = || state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).min_by_key(|(_, live)| live.since).map(|(id, live)| (id.clone(), live.conn, live.mode));
+            let first = || state.live.iter().filter(|(_, live)| !live.made && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).min_by_key(|(_, live)| live.since).map(|(id, live)| (id.clone(), live.conn, live.mode));
             match request.runtime_id.and_then(open) {
                 Some(found) => Some((found, true)),
                 None => open("rt_local").or_else(first).map(|found| (found, false)),
@@ -1677,8 +1700,16 @@ impl WorkerHub {
                 if approved { crate::domain::project_services::record_report(&self.db, runtime_id, message).await } else { Ok(()) }
             }
             "phones.report" => {
-                let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
+                let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved && !live.made);
                 if approved { self.phones_reported(runtime_id, conn, message).await } else { Ok(()) }
+            }
+            "devices.report" => {
+                let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved && !live.made);
+                match serde_json::from_value(message.clone()) {
+                    Ok(report) if approved => made_devices::reported(self, runtime_id, conn, report).await,
+                    Ok(_) => Ok(()),
+                    Err(err) => Err(err.into()),
+                }
             }
             _ => return false,
         };
@@ -1694,6 +1725,25 @@ impl WorkerHub {
             self.wake();
         }
         crate::domain::device_holds::reported(self, runtime_id, conn, &report.phones).await
+    }
+
+    pub(crate) fn is_open(&self, runtime_id: &str) -> bool {
+        self.state().open(runtime_id).is_some()
+    }
+
+    /// Lets go of a made device that is about to be suspended.
+    pub(crate) fn put_to_sleep(&self, runtime_id: &str) {
+        let conn = self.state().live.get(runtime_id).filter(|live| live.made).map(|live| live.conn);
+        if let Some(conn) = conn {
+            self.close(conn, SUSPENDED_CLOSE, "suspended until it is needed");
+        }
+    }
+
+    pub(crate) async fn rescue_work(&self, runtime_id: &str, ask: DeviceRescue, limit: Duration) -> ExecAnswer {
+        self.request_machine(Some(runtime_id), "saving its work", "", limit, "It did not send its work in time.", |request_id| {
+            json!(ControlToWorker::DeviceRescue(DeviceRescue { request_id: request_id.to_owned(), ..ask }))
+        })
+        .await
     }
 
     pub fn device_files(&self) -> &crate::domain::device_files::DeviceFiles {

@@ -9,7 +9,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::{iso, iso_opt};
-use crate::domain::phones;
+use crate::domain::{made_devices, phones};
 
 pub fn host_id(device_id: &str) -> String {
     format!("host_{device_id}")
@@ -18,6 +18,11 @@ pub fn host_id(device_id: &str) -> String {
 pub async fn record_report(db: &PgPool, device_id: &str, report: &DeviceReport) -> sqlx::Result<()> {
     let host = host_id(device_id);
     let mut tx = db.begin().await?;
+    let made: bool = sqlx::query_scalar("select exists (select 1 from made_devices where device_id = $1)").bind(device_id).fetch_one(&mut *tx).await?;
+    if made {
+        record_facts(&mut tx, device_id, &report.facts).await?;
+        return tx.commit().await;
+    }
     sqlx::query(
         "insert into hosts (id, name, machine_id, drivers, last_seen)
          select $2, name, machine_id, $3::jsonb, now() from runtimes where id = $1
@@ -109,6 +114,7 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
     let mut conn = db.acquire().await?;
     let mut facts = facts_of(&mut conn, &ids).await?;
     let mut attached = phones::by_parent(&mut conn).await?;
+    let mut made = made_devices::views(&mut conn).await?;
     drop(conn);
     rows.iter()
         .zip(&ids)
@@ -116,6 +122,8 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
             let kind: String = row.try_get("kind")?;
             let status: Option<String> = row.try_get("status")?;
             let approval: Option<String> = row.try_get("approval_state")?;
+            let made = made.remove(id);
+            let makes = row.try_get::<Option<Value>, _>("makes")?.filter(|_| made.is_none());
             Ok(DeviceView {
                 id: id.clone(),
                 name: row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
@@ -123,10 +131,11 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
                 online: status.as_deref() == Some("online"),
                 last_seen: iso_opt(row.try_get("last_seen")?),
                 approval_state: approval.as_deref().and_then(RuntimeApprovalState::parse).unwrap_or_default(),
-                host: host_view(row)?,
+                host: host_view(row)?.map(|host| if made.is_some() { DeviceHostView { drivers: Vec::new(), ..host } } else { host }),
                 facts: facts.remove(id).unwrap_or_default(),
                 attached: attached.remove(id).unwrap_or_default(),
-                makes: row.try_get::<Option<Value>, _>("makes")?.and_then(|makes| serde_json::from_value(crate::db::stored_json(&makes)).ok()).unwrap_or_default(),
+                makes: makes.and_then(|makes| serde_json::from_value(crate::db::stored_json(&makes)).ok()).unwrap_or_default(),
+                made,
             })
         })
         .collect()
@@ -134,6 +143,12 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
 
 pub async fn approved(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
     Ok(list(db).await?.into_iter().filter(|device| device.approval_state.can_receive_leases()).collect())
+}
+
+/// The approved devices without those made for other work than that of the run that holds this token.
+pub async fn open_to(db: &PgPool, token: Option<&str>) -> sqlx::Result<Vec<DeviceView>> {
+    let own = made_devices::of_run(db, token).await?;
+    Ok(approved(db).await?.into_iter().filter(|device| device.made.is_none() || own.contains(&device.id)).collect())
 }
 
 pub enum Declared {

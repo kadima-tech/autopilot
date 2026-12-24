@@ -4,7 +4,7 @@ use std::sync::{LazyLock, Mutex};
 use anyhow::Result;
 use autopilot_contracts::credential_files::CREDENTIAL_FILE_TOOL;
 use autopilot_contracts::credential_broker::{profile_billing_mode, project_billing_mode};
-use autopilot_contracts::needs::Need;
+use autopilot_contracts::needs::{listed, Condition, Need, NeedOrigin, NeedStrength};
 use autopilot_contracts::project_mcps::project_mcp_agent;
 use autopilot_contracts::stream::chat_hint;
 use autopilot_contracts::views::{project_harness_policy, WorkstreamKind};
@@ -30,6 +30,8 @@ use crate::domain::harness_resolver::{asks_for_open_shell, check_harness_access,
 use crate::domain::harness_session::resume_session_id;
 use crate::domain::ids::{new_id, random_uuid};
 use crate::domain::investigations::investigate_prompt;
+use crate::domain::configuration::stored_credential_names;
+use crate::domain::device_permission::{self, Answer};
 use crate::domain::env_switch;
 use crate::domain::lease_fence::{self, open_lease, park_run, NewLease};
 use crate::domain::memory::{get_or_create_injection, select_for_task, InjectionInput};
@@ -45,6 +47,7 @@ use crate::domain::repo_manager::{base_ref_for, base_refs_for, delete_ref, has_r
 use crate::domain::repo_switch::{project_repos, repo_switch_offered, repo_switch_prompt};
 use crate::domain::run_checkpoint::{read_run_checkpoint, record_run_recovery, safe_point_of, save_run_checkpoint, CheckpointIdentity, RunIdentity, MAX_RUN_RECOVERIES};
 use crate::domain::run_context_snapshot::{capture_run_context_snapshot, RunContextInput, RunContextRepository};
+use crate::domain::runtime_capabilities::SCRIPTED;
 use crate::domain::run_task_snapshot::{capture_run_task_snapshot, ticket_brief_prompt};
 use crate::domain::store::append_workstream;
 use crate::domain::agent_threads::QUESTION_RUN_MODE;
@@ -66,6 +69,9 @@ const CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws
 pub const PROJECT_VAULT_WAIT: &str =
     "This repository has project vault files, and no connected computer can open the vault yet. Approve the computer in Settings and rewrap the vault, and the run starts.";
 
+const MADE_ACCOUNT_WAIT: &str =
+    "Waiting for an account that a new container can sign in with: it never gets the sign-ins on your computers. Add a token, key or subscription to this run's account in Settings.";
+
 const OPENSHELL_WAIT: &str = "Waiting for a computer with a usable OpenShell gateway, which this run's account asks for. Install it from the harness panel's OpenShell row, or turn the setting off.";
 
 /// What placement knows about a queued run without claiming it.
@@ -73,8 +79,10 @@ pub struct QueuedRun {
     pub model: Option<String>,
     pub question: bool,
     pub needs: Vec<Need>,
+    id: String,
+    adapter: String,
     profile_id: Option<String>,
-    project_id: String,
+    pub project_id: String,
     repo_id: Option<String>,
     tied_to: Option<String>,
     unpushed_on: Option<String>,
@@ -93,6 +101,8 @@ impl QueuedRun {
             model: text(run, "model"),
             question,
             needs: if question { Vec::new() } else { serde_json::from_value(needs).unwrap_or_default() },
+            id: text_or(run, "id", ""),
+            adapter: text_or(run, "adapter", ""),
             profile_id: id(run, "profile_id"),
             project_id: text_or(run, "ws_project_id", ""),
             repo_id: id(run, "ws_repo_id"),
@@ -134,6 +144,17 @@ impl QueuedRun {
         self.tied_to.as_ref().map(|tied| Tie { runtime_id: tied.clone(), waiting: pinned_wait_reason(&known(tied).0), blocked: false })
     }
 
+    /// The secrets it needs from the project's credential store.
+    fn secrets(&self) -> Vec<String> {
+        self.needs.iter().filter(|need| need.strength == NeedStrength::Must).filter_map(Need::condition).filter_map(|need| need.secret().map(str::to_owned)).collect()
+    }
+
+    /// Whether the user chose this computer for it, or its work is there already.
+    fn chosen(&self, computer: &Computer) -> bool {
+        let named = |need: Condition| need.names(&computer.runtime_id, &computer.name);
+        self.named().any(|id| *id == computer.runtime_id) || self.needs.iter().filter(|need| need.origin == NeedOrigin::User).filter_map(Need::condition).any(named)
+    }
+
     fn may_run_on(&self, runtime_id: &str) -> bool {
         self.question || (self.push_refused.is_none() || self.unpushed_on.is_none()) && self.named().all(|named| named == runtime_id)
     }
@@ -165,8 +186,20 @@ async fn clear(db: &PgPool, context: &RunContext, computer: &Computer, run: &Que
         return refused(Stage::Account, "it cannot open this account's credential", credential_unavailable_reason(&resolved.error.unwrap_or_default()));
     }
     let credential = resolved.credential;
+    if computer.made.is_some() && run.adapter != SCRIPTED && credential.is_null() && !has_subscription(db, run.profile_id.as_deref()).await? {
+        return refused(Stage::Account, "it has no sign-in of its own", MADE_ACCOUNT_WAIT.to_owned());
+    }
     if run.question {
         return Ok(Ok(Clear { credential, mode: "scratch" }));
+    }
+    let secrets = run.secrets();
+    if !secrets.is_empty() {
+        let stored = stored_credential_names(db, &run.project_id).await?;
+        let missing: Vec<String> = secrets.into_iter().filter(|name| !stored.contains(name)).collect();
+        if !missing.is_empty() {
+            let names = listed(&missing);
+            return refused(Stage::Vault, &format!("{names} is not stored"), format!("Waiting for {names}: store it in the project's credentials, or change what the work needs."));
+        }
     }
     if let Some(repo_id) = repo_id.filter(|_| computer.git) {
         if !can_open_project_files(db, &computer.runtime_id, repo_id).await? {
@@ -184,17 +217,24 @@ async fn clear(db: &PgPool, context: &RunContext, computer: &Computer, run: &Que
         Some(repo_id) => forge_access(db, context, computer, repo_id).await?,
         None => (false, false),
     };
-    let claim = decide_workspace_claim(&WorkspaceClaimInput {
+    let mode = match decide_workspace_claim(&WorkspaceClaimInput {
         fixed: run.fixed_mode,
         git_transport: computer.git,
         forge_workspace: computer.forge_workspace,
         forge_provider,
         forge_credential,
-    });
-    match claim {
-        WorkspaceClaim::Skip(skip) => refused(Stage::Workspace, "it cannot continue this workstream's checkout", workspace_wait_reason(skip).to_owned()),
-        WorkspaceClaim::Mode(mode) => Ok(Ok(Clear { credential, mode })),
+    }) {
+        WorkspaceClaim::Skip(skip) => return refused(Stage::Workspace, "it cannot continue this workstream's checkout", workspace_wait_reason(skip).to_owned()),
+        WorkspaceClaim::Mode(mode) => mode,
+    };
+    if let Some(first) = computer.ask_first.as_ref().filter(|_| !run.chosen(computer)) {
+        match device_permission::answer(db, &run.id, first).await? {
+            Answer::Allowed => {}
+            Answer::Refused(why) => return refused(Stage::Refused, "the user does not want this run there", format!("{why}. It waits for another computer.")),
+            Answer::NotAsked | Answer::Waiting => return refused(Stage::Permission, &format!("the user is asked first, because {} is marked {}", first.name, first.kind), first.waiting()),
+        }
     }
+    Ok(Ok(Clear { credential, mode }))
 }
 
 /// Why this computer cannot take the run, without claiming it. An error is left for the claim, which fails the run with it.
@@ -311,7 +351,9 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, computer: &Compu
         let checkpoint = read_run_checkpoint(&mut *db.acquire().await?, &run_id).await?;
         if let Some(checkpoint) = checkpoint.filter(|checkpoint| checkpoint.recoveries >= MAX_RUN_RECOVERIES) {
             if checkpoint.parked_reason.is_none() {
-                park_run(db, &identity(run), &checkpoint, "automatic recovery is exhausted").await?;
+                let mut tx = db.begin().await?;
+                park_run(&mut tx, &identity(run), &checkpoint, "automatic recovery is exhausted").await?;
+                tx.commit().await?;
             }
             return Ok(None);
         }
@@ -393,6 +435,11 @@ pub fn docker_wait_reason(computer: &str, problem: &str) -> String {
 async fn can_open_project_files(db: &PgPool, runtime_id: &str, repo_id: &str) -> Result<bool, GrantError> {
     let stored: Option<i32> = sqlx::query_scalar("select 1 from project_vault_files where repo_id = $1 limit 1").bind(repo_id).fetch_optional(db).await?;
     Ok(stored.is_none() || runtime_vault_access_ok(db, runtime_id).await?)
+}
+
+async fn has_subscription(db: &PgPool, profile_id: Option<&str>) -> Result<bool, GrantError> {
+    let known: Option<i32> = sqlx::query_scalar("select 1 from broker_accounts where profile_id = $1 and status = 'active' limit 1").bind(profile_id).fetch_optional(db).await?;
+    Ok(known.is_some())
 }
 
 async fn forge_access(db: &PgPool, context: &RunContext, computer: &Computer, repo_id: &str) -> Result<(bool, bool), GrantError> {

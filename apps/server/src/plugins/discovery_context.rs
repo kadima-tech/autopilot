@@ -5,6 +5,7 @@ use sqlx::PgPool;
 
 use crate::domain::app_settings::effective_configuration;
 use crate::domain::project_playbook::{playbook_prompt, playbook_records, project_playbook};
+use crate::domain::runtimes::OWN;
 
 pub const PROJECT_STATE_HEADING: &str = "## Project state (from the control plane)";
 const ROWS_MAX: i64 = 15;
@@ -86,7 +87,7 @@ pub async fn project_state(db: &PgPool, project_id: &str, task_id: &str) -> Resu
         .collect();
 
     let computers: Vec<ComputerRow> = sqlx::query_as(
-        "select id, name, os, arch, approval_state, last_seen::text from runtimes where removed_at is null order by name asc limit $1",
+        &format!("select id, name, os, arch, approval_state, last_seen::text from runtimes rt where {OWN} and removed_at is null order by name asc limit $1"),
     )
     .bind(ROWS_MAX)
     .fetch_all(db)

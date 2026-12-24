@@ -193,6 +193,7 @@ paths:
                       - { key: access.gcloud, value: my-project, source: declared, checkedAt: "2026-12-23T09:00:00.000Z" }
                       - { key: os, value: macos, source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
                       - { key: toolchain.xcode, value: "16.2", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
+                    made: null
                     attached:
                       - id: phone_7d0c1f2a9b
                         name: Pixel 9a
@@ -206,6 +207,79 @@ paths:
                         facts:
                           - { key: os.version, value: "17", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
                           - { key: physical, value: "true", source: probed, checkedAt: "2026-12-23T10:00:00.000Z" }
+                  - id: made_c41b23b616
+                    name: Linux b616
+                    kind: container
+                    online: true
+                    lastSeen: "2026-12-23T10:00:00.000Z"
+                    approvalState: approved
+                    host: null
+                    made: { madeBy: rt_mac_studio, template: Linux, state: ready, awake: true, workstream: Try the installer, detail: null }
+                    facts:
+                      - { key: isolated, value: "true", source: template, checkedAt: "2026-12-23T10:00:00.000Z" }
+                    attached: []
+
+  /api/device-templates:
+    get:
+      summary: List what computers can make devices from
+      description: |
+        A run that no computer can ever take gets a container made from the
+        first template that fits, on a computer whose worker makes devices.
+        `problem` says why a template is not used any more.
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersTemplates"
+    post:
+      summary: Save a device template
+      description: |
+        Adds a template, or replaces the one with the same name in the same
+        project. Devices that exist stay as they are. The image starts from
+        `autopilot-device`, which each computer builds itself. `facts` is what
+        a device made from it has, as `key` or `key=value`; when a new device
+        turns out to lack one, the template is not used until it is saved
+        again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MadeTemplateSave" }
+            example: { name: Android, image: "registry.example.com/team/android:3", cpus: 4, memoryMb: 8192, facts: [toolchain.java=21] }
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersTemplates"
+        "400":
+          description: The name, image, size or a fact cannot be used, or no project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Name an image as Docker does, such as registry.example.com/team/android:3." }
+
+  /api/device-templates/{id}:
+    delete:
+      summary: Delete a device template
+      description: Nothing new is made from it. Devices that exist stay as they are.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The template's id.
+          schema: { type: string }
+          example: template_5b0e9c1d7a
+      responses:
+        "200":
+          $ref: "#/components/responses/ComputersTemplates"
+        "400":
+          description: It is the template that comes with Autopilot.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "That template comes with Autopilot. Save one with the same name to change it." }
+        "404":
+          description: No template has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown template }
 
   /api/placements/{jobId}:
     get:
@@ -511,6 +585,7 @@ paths:
                     keyChangedAt: null
                     rejectedAt: null
                     removedAt: null
+                    madeBy: null
 
   /api/runtimes/{id}/approve:
     post:
@@ -642,6 +717,28 @@ components:
           example:
             ok: true
             devices: [*workDevice]
+    ComputersTemplates:
+      description: Every template as it is now.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              templates: { type: array, items: { $ref: "#/components/schemas/MadeTemplateView" } }
+            required: [templates]
+          example:
+            templates:
+              - id: template_linux
+                projectId: null
+                name: Linux
+                driver: docker
+                image: autopilot-device
+                cpus: 2
+                memoryMb: 4096
+                facts:
+                  - { key: harness.claude, value: "true" }
+                  - { key: toolchain.node, value: "22" }
+                problem: null
     ComputersUnknownWorkDevice:
       description: No device has that id.
       content:

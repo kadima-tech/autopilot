@@ -321,7 +321,7 @@ async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &Valu
             propose_work(p, client, &task, objective.as_deref(), risk, &reason, &key).await
         }
         "create_project" => create_project(p, client, input).await,
-        _ => toolbelt::dispatch(p, client, name, input).await,
+        _ => toolbelt::dispatch(p, client, name, input).boxed().await,
     }
 }
 

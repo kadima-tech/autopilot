@@ -13,6 +13,7 @@ use sqlx::{PgPool, Row};
 
 use crate::db::{iso_opt, stored_object as object};
 use crate::domain::ids::new_id;
+use crate::domain::runtimes::OWN;
 use crate::domain::settings_audit::{self, AuditInput};
 
 pub type Outcome = Result<Value, String>;
@@ -149,7 +150,7 @@ pub async fn overview(db: &PgPool, owner: &str) -> sqlx::Result<Value> {
     let projects: Vec<(String, String, Option<Value>)> =
         sqlx::query_as("select id, name, configuration from projects where owner_profile_id = $1 order by name asc").bind(owner).fetch_all(db).await?;
     let computers: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "select id, name, status from runtimes where approval_state = 'approved' and removed_at is null order by name asc",
+        &format!("select id, name, status from runtimes rt where {OWN} and approval_state = 'approved' and removed_at is null order by name asc"),
     )
     .fetch_all(db)
     .await?;

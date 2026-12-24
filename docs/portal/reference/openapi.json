@@ -8996,6 +8996,17 @@
               "$ref": "#/components/schemas/DeviceTemplate"
             },
             "description": "The emulators and simulators Autopilot can make on it."
+          },
+          "made": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MadeDeviceView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a computer that its user connected."
           }
         },
         "required": [
@@ -9006,7 +9017,8 @@
           "lastSeen",
           "approvalState",
           "host",
-          "facts"
+          "facts",
+          "made"
         ],
         "description": "A place a harness runs. Its id is the runtime's id.",
         "x-generated": "rust"
@@ -12529,6 +12541,168 @@
           "text",
           "mark"
         ],
+        "x-generated": "rust"
+      },
+      "MadeDeviceView": {
+        "type": "object",
+        "properties": {
+          "madeBy": {
+            "type": "string",
+            "description": "The id of the device whose worker made it."
+          },
+          "template": {
+            "type": "string",
+            "description": "The template's name."
+          },
+          "state": {
+            "$ref": "#/components/schemas/MadeState"
+          },
+          "awake": {
+            "type": "boolean",
+            "description": "False while it is suspended because nothing runs on it."
+          },
+          "workstream": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of the workstream it was made for."
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is happening to it, or what went wrong."
+          }
+        },
+        "required": [
+          "madeBy",
+          "template",
+          "state",
+          "awake",
+          "workstream",
+          "detail"
+        ],
+        "description": "That Autopilot made a device, and from what.",
+        "x-generated": "rust"
+      },
+      "MadeState": {
+        "type": "string",
+        "enum": [
+          "creating",
+          "ready",
+          "draining",
+          "gone"
+        ],
+        "description": "Where a device that Autopilot made is in its life.",
+        "x-generated": "rust"
+      },
+      "MadeTemplateSave": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "cpus": {
+            "type": "integer"
+          },
+          "memoryMb": {
+            "type": "integer"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a device made from it has, as `key` or `key=value`."
+          }
+        },
+        "required": [
+          "name",
+          "image"
+        ],
+        "description": "A template as a person writes it down.",
+        "x-generated": "rust"
+      },
+      "MadeTemplateView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a template every project can use."
+          },
+          "name": {
+            "type": "string"
+          },
+          "driver": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "description": "`autopilot-device`, or an image that starts from it."
+          },
+          "cpus": {
+            "type": "integer"
+          },
+          "memoryMb": {
+            "type": "integer"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceFact"
+            },
+            "description": "What a device made from it has."
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nothing is made from it any more; null while it works."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "driver",
+          "image",
+          "cpus",
+          "memoryMb",
+          "facts",
+          "problem"
+        ],
+        "description": "What a host can make a device from.",
         "x-generated": "rust"
       },
       "McpCallRow": {
@@ -22141,6 +22315,17 @@
                 "type": "null"
               }
             ]
+          },
+          "madeBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of the computer that made it for one workstream; null for a computer of the user's own."
           }
         },
         "required": [
@@ -22164,7 +22349,8 @@
           "approvedAt",
           "keyChangedAt",
           "rejectedAt",
-          "removedAt"
+          "removedAt",
+          "madeBy"
         ],
         "x-generated": "rust"
       },
@@ -27452,7 +27638,53 @@
                   "approvedAt": null,
                   "keyChangedAt": null,
                   "rejectedAt": null,
-                  "removedAt": null
+                  "removedAt": null,
+                  "madeBy": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ComputersTemplates": {
+        "description": "Every template as it is now.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "templates": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MadeTemplateView"
+                  }
+                }
+              },
+              "required": [
+                "templates"
+              ]
+            },
+            "example": {
+              "templates": [
+                {
+                  "id": "template_linux",
+                  "projectId": null,
+                  "name": "Linux",
+                  "driver": "docker",
+                  "image": "autopilot-device",
+                  "cpus": 2,
+                  "memoryMb": 4096,
+                  "facts": [
+                    {
+                      "key": "harness.claude",
+                      "value": "true"
+                    },
+                    {
+                      "key": "toolchain.node",
+                      "value": "22"
+                    }
+                  ],
+                  "problem": null
                 }
               ]
             }
@@ -27570,6 +27802,7 @@
                       "checkedAt": "2026-12-23T10:00:00.000Z"
                     }
                   ],
+                  "made": null,
                   "attached": [
                     {
                       "id": "phone_7d0c1f2a9b",
@@ -36524,6 +36757,161 @@
         ]
       }
     },
+    "/api/device-templates": {
+      "get": {
+        "summary": "List what computers can make devices from",
+        "description": "A run that no computer can ever take gets a container made from the\nfirst template that fits, on a computer whose worker makes devices.\n`problem` says why a template is not used any more.\n",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ComputersTemplates"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Save a device template",
+        "description": "Adds a template, or replaces the one with the same name in the same\nproject. Devices that exist stay as they are. The image starts from\n`autopilot-device`, which each computer builds itself. `facts` is what\na device made from it has, as `key` or `key=value`; when a new device\nturns out to lack one, the template is not used until it is saved\nagain.\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MadeTemplateSave"
+              },
+              "example": {
+                "name": "Android",
+                "image": "registry.example.com/team/android:3",
+                "cpus": 4,
+                "memoryMb": 8192,
+                "facts": [
+                  "toolchain.java=21"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ComputersTemplates"
+          },
+          "400": {
+            "description": "The name, image, size or a fact cannot be used, or no project has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Name an image as Docker does, such as registry.example.com/team/android:3."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/device-templates/{id}": {
+      "delete": {
+        "summary": "Delete a device template",
+        "description": "Nothing new is made from it. Devices that exist stay as they are.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The template's id.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "template_5b0e9c1d7a"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ComputersTemplates"
+          },
+          "400": {
+            "description": "It is the template that comes with Autopilot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "That template comes with Autopilot. Save one with the same name to change it."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No template has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown template"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
     "/api/devices": {
       "get": {
         "summary": "List devices",
@@ -36616,6 +37004,7 @@
                           "checkedAt": "2026-12-23T10:00:00.000Z"
                         }
                       ],
+                      "made": null,
                       "attached": [
                         {
                           "id": "phone_7d0c1f2a9b",
@@ -36643,6 +37032,32 @@
                           ]
                         }
                       ]
+                    },
+                    {
+                      "id": "made_c41b23b616",
+                      "name": "Linux b616",
+                      "kind": "container",
+                      "online": true,
+                      "lastSeen": "2026-12-23T10:00:00.000Z",
+                      "approvalState": "approved",
+                      "host": null,
+                      "made": {
+                        "madeBy": "rt_mac_studio",
+                        "template": "Linux",
+                        "state": "ready",
+                        "awake": true,
+                        "workstream": "Try the installer",
+                        "detail": null
+                      },
+                      "facts": [
+                        {
+                          "key": "isolated",
+                          "value": "true",
+                          "source": "template",
+                          "checkedAt": "2026-12-23T10:00:00.000Z"
+                        }
+                      ],
+                      "attached": []
                     }
                   ]
                 }
@@ -45408,7 +45823,8 @@
                       "approvedAt": null,
                       "keyChangedAt": null,
                       "rejectedAt": null,
-                      "removedAt": null
+                      "removedAt": null,
+                      "madeBy": null
                     }
                   ]
                 }

@@ -226,6 +226,7 @@ const ANY_ANDROID: &str = "android-device";
 const PHONE_KEYS: [&str; 5] = [PHYSICAL, "form", "model", "abi", "link"];
 
 const DEVICE_KEY: &str = "device";
+const SECRET_KEY: &str = "secret";
 const MAX_NEED: usize = 200;
 /// The most needs one job may state.
 pub const MAX_NEEDS: usize = 20;
@@ -299,7 +300,25 @@ impl Condition {
         Condition { key: DEVICE_KEY.into(), wanted: Some((Comparison::Is, id.into())), phone: Vec::new() }
     }
 
-    /// `macos`, `xcode>=16`, `docker`, `access:gcloud/my-project`, `device:mac-studio`, or any fact by its own name; or
+    /// The stored project secret it asks for. No device has one; the control plane knows which can open it.
+    pub fn secret(&self) -> Option<&str> {
+        let (_, name) = self.wanted.as_ref().filter(|_| self.key == SECRET_KEY)?;
+        Some(name)
+    }
+
+    /// The device it names, by id or name.
+    pub fn named_device(&self) -> Option<&str> {
+        let (_, name) = self.wanted.as_ref().filter(|_| self.key == DEVICE_KEY)?;
+        Some(name)
+    }
+
+    /// Whether it names this device.
+    pub fn names(&self, device_id: &str, device_name: &str) -> bool {
+        let slug = |text: &str| text.trim().to_lowercase().replace(char::is_whitespace, "-");
+        self.named_device().is_some_and(|wanted| wanted == device_id || slug(wanted) == slug(device_name))
+    }
+
+    /// `macos`, `xcode>=16`, `docker`, `access:gcloud/my-project`, `secret:ANDROID_KEYSTORE`, `device:mac-studio`, or any fact by its own name; or
     /// one phone with all it must have, such as `ios>=18+physical`.
     pub fn parse(text: &str) -> Result<Condition, String> {
         let mut parts = text.split('+');
@@ -328,7 +347,7 @@ impl Condition {
                     let (name, value) = target.split_once('/').map_or((target, None), |(name, value)| (name, Some(value)));
                     return Condition::of(&format!("access.{name}"), value.map(|value| (Comparison::Is, value.to_owned())), refused);
                 }
-                Some((DEVICE_KEY, device)) => return Condition::of(DEVICE_KEY, Some((Comparison::Is, device.to_owned())), refused),
+                Some((key @ (DEVICE_KEY | SECRET_KEY), name)) => return Condition::of(key, Some((Comparison::Is, name.to_owned())), refused),
                 _ => (text, None),
             },
         };
@@ -344,7 +363,7 @@ impl Condition {
             (None, wanted) => wanted.map(|(comparison, value)| (comparison, if key == "os" { fact_os(&value.to_lowercase()) } else { value })),
         };
         let compares = |(comparison, value): &(Comparison, String)| !value.is_empty() && (*comparison == Comparison::Is || version(value).is_some());
-        if !NEED_KEY.is_match(&key) || !wanted.as_ref().is_none_or(compares) || (key == DEVICE_KEY && wanted.is_none()) {
+        if !NEED_KEY.is_match(&key) || !wanted.as_ref().is_none_or(compares) || (matches!(key.as_str(), DEVICE_KEY | SECRET_KEY) && !matches!(wanted, Some((Comparison::Is, _)))) {
             return Err(refused());
         }
         Ok(Condition { key, wanted, phone: Vec::new() })
@@ -384,11 +403,11 @@ impl Condition {
             return self.no_phone(offer);
         }
         let (device_id, device_name, facts) = (offer.device_id, offer.name, offer.facts);
-        if self.key == DEVICE_KEY {
-            let slug = |text: &str| text.trim().to_lowercase().replace(char::is_whitespace, "-");
-            let wanted = self.wanted.as_ref().map(|(_, value)| value.as_str()).unwrap_or_default();
-            let named = wanted == device_id || slug(wanted) == slug(device_name);
-            return (!named).then(|| "it is another computer".to_owned());
+        if self.secret().is_some() {
+            return None;
+        }
+        if self.named_device().is_some() {
+            return (!self.names(device_id, device_name)).then(|| "it is another computer".to_owned());
         }
         let Some(fact) = facts.iter().find(|fact| fact.key == self.key) else { return Some(format!("it has no {}", self.subject())) };
         if self.holds(&fact.value) {
@@ -474,6 +493,7 @@ impl Condition {
             None => self.subject(),
             Some((_, value)) if self.key == "os" => system(value).to_owned(),
             Some((_, value)) if self.key == DEVICE_KEY => value.clone(),
+            Some((_, value)) if self.key == SECRET_KEY => format!("the stored secret {value}"),
             Some((Comparison::Is, value)) => format!("{} {value}", self.subject()),
             Some((Comparison::AtLeast, value)) => format!("{} {value} or later", self.subject()),
             Some((Comparison::AtMost, value)) => format!("{} {value} or earlier", self.subject()),
@@ -617,6 +637,15 @@ mod tests {
 
     fn why(need: &str, pairs: &[(&str, &str)]) -> Option<String> {
         Condition::parse(need).unwrap().shortfall(Offer { device_id: "rt_studio", name: "Mac Studio", facts: &facts(pairs), phones: &[], makes: &[] })
+    }
+
+    #[test]
+    fn a_secret_is_named_and_left_to_the_control_plane() {
+        let need = Condition::parse("secret:ANDROID_KEYSTORE").unwrap();
+        assert_eq!((need.secret(), need.words().as_str()), (Some("ANDROID_KEYSTORE"), "the stored secret ANDROID_KEYSTORE"));
+        assert_eq!(Condition::parse(&need.to_string()), Ok(need.clone()));
+        assert!(need.shortfall(Offer { device_id: "rt", name: "Mac", facts: &[], phones: &[], makes: &[] }).is_none());
+        assert!(Condition::parse("secret").is_err() && Condition::parse("secret>=2").is_err());
     }
 
     #[test]

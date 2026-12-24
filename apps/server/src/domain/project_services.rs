@@ -8,6 +8,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::domain::repo_manager::git;
+use crate::domain::runtimes::OWN;
 
 pub async fn record_report(db: &PgPool, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
     let report: ProjectServicesView = serde_json::from_value(message.clone())?;
@@ -93,7 +94,7 @@ type RuntimeRow = (String, Option<String>, Option<String>, Option<Value>);
 
 pub async fn computers(db: &PgPool) -> anyhow::Result<Vec<ServiceComputerView>> {
     let rows: Vec<RuntimeRow> = sqlx::query_as(
-        "select id, name, status, capabilities from runtimes where approval_state = 'approved' and removed_at is null order by name asc, id asc",
+        &format!("select id, name, status, capabilities from runtimes rt where {OWN} and approval_state = 'approved' and removed_at is null order by name asc, id asc"),
     )
     .fetch_all(db)
     .await?;

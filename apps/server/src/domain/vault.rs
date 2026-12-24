@@ -320,6 +320,7 @@ mod tests {
             key_changed_at: None,
             rejected_at: None,
             removed_at: None,
+            made_by: None,
         };
         let accounts: BTreeSet<String> = accounts.iter().map(|id| id.to_string()).collect();
         runtime_harness_summaries(&[runtime], &accounts).remove("rt_1").unwrap()

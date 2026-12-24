@@ -1815,3 +1815,12 @@ alter table hosts add column if not exists makes jsonb not null default '[]'::js
 alter table attached_devices add column if not exists template jsonb;
 alter table attached_devices add column if not exists address text;
 alter table attached_devices add column if not exists used_at timestamptz not null default now()
+
+-- migration
+-- Hosts make devices on demand. A switch counts its time from when its
+-- computer was there, and the work of a made device is saved as one.
+alter table env_switches add column if not exists chosen_at timestamptz;
+alter table env_switches add column if not exists rescue_token text;
+insert into device_templates (id, name, image, facts) values ('template_linux', 'Linux', 'autopilot-device',
+  '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"22"},{"key":"toolchain.python","value":"3"}]')
+on conflict (id) do update set problem = null

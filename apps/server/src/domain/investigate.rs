@@ -25,6 +25,7 @@ use crate::domain::harness_credentials::runtime_vault_access;
 use crate::domain::ids::new_id;
 use crate::domain::investigations::{audit, names, target_cwd, targets as target_views, text};
 use crate::domain::runtime_capabilities::offered_capabilities;
+use crate::domain::runtimes::OWN;
 use crate::domain::store::append_workstream;
 use crate::domain::user_computer::{user_machine, user_runtime};
 use crate::domain::worker_hub::{InvestigateRequest, WorkerHub};
@@ -340,7 +341,7 @@ impl Investigate<'_> {
     async fn targets(&self, run: &AgentRun) -> Result<ToolAnswer> {
         let (_, configuration) = project(self.db, &run.project_id).await?;
         let online = self.hub.online_runtime_ids();
-        let runtimes = rows(self.db, "select id, name, os, arch, capabilities from runtimes where approval_state = 'approved' and removed_at is null order by name asc", &[]).await?;
+        let runtimes = rows(self.db, &format!("select id, name, os, arch, capabilities from runtimes rt where {OWN} and approval_state = 'approved' and removed_at is null order by name asc"), &[]).await?;
         let target_rows = sqlx::query("select * from investigation_targets where project_id = $1 and state <> 'revoked' order by created_at asc")
             .bind(&run.project_id)
             .fetch_all(self.db)
@@ -390,7 +391,7 @@ impl Investigate<'_> {
 
     async fn resolve_computer(&self, value: &str, run: &AgentRun) -> Result<std::result::Result<(String, String), String>> {
         let rows: Vec<(String, Option<String>)> =
-            sqlx::query_as("select id, name from runtimes where approval_state = 'approved' and removed_at is null order by name asc").fetch_all(self.db).await?;
+            sqlx::query_as(&format!("select id, name from runtimes rt where {OWN} and approval_state = 'approved' and removed_at is null order by name asc")).fetch_all(self.db).await?;
         if value == USER_COMPUTER_HAS_NO_WORKER {
             return Ok(Err(NO_WORKER_ON_USER_COMPUTER.into()));
         }

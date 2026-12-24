@@ -10,7 +10,7 @@ verification/routing/check.sh one_turn        # one check
 verification/routing/check.sh --list          # the checks and what each must give
 ```
 
-## What the code has, and what is ahead
+## What the code has
 
 | Part of the model | In the code |
 |---|---|
@@ -18,13 +18,14 @@ verification/routing/check.sh --list          # the checks and what each must gi
 | Oldest first within a kind, kinds in turn on each device (`Overtakes`, `ItsTurn`, `NextTurn`) | yes: `dispatch.rs` `claimant`, `worker_hub.rs` `turn` |
 | Guesses are dropped when no free device meets them (`DropGuess`) | yes: `Fleet::settle_guesses` |
 | A job nothing can run is told so (`Tell`) | yes: `Fleet::waits_for`, `dispatch.rs` `explain` |
-| Made devices: quota, warm reuse, eviction (`Create`, `Evict`, `Destroyed`, `OwedRoom`) | **not yet**: no device is made for a job today |
+| Made devices: quota, warm reuse, eviction (`Create`, `Evict`, `Destroyed`, `OwedRoom`) | yes: `made_devices.rs` `share_out` decides, `create` checks the quota again under a lock, `give_way` and `gone` are `Evict` and `Destroyed`; `dispatch.rs` `provide` and `is_owed` |
 | The phone on a cable (`plugged`, `PhoneHost`) | yes: `domain/phones.rs` keeps what the worker sees, and `Fleet::lacks` asks for a phone on the computer itself |
 
-The parts that are ahead are the target design. Whoever builds them starts
-from the rules here: in particular `younger_takes_room`, which TLC found, says
-an older job that waits for room on a full host gets it before a younger job
-reuses the warm device there.
+A made device in the code serves one workstream, where the model lets every job
+whose needs it meets reuse it. So a job finds fewer warm devices than here and
+nothing else changes: one of another workstream is a device it cannot use, and
+an idle one still gives way to the oldest job that needs its room. Emulators
+and simulators take room on the same host and give way by the same rule.
 
 ## The checks
 

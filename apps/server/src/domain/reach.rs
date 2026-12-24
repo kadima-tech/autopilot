@@ -9,7 +9,7 @@ use autopilot_contracts::devices::DeviceView;
 use autopilot_contracts::investigate::{cap_investigation_output, INVESTIGATION_OUTPUT_LIMIT};
 use autopilot_contracts::needs::listed;
 use autopilot_contracts::phones::{AttachedDeviceView, PhonePlatform};
-use autopilot_contracts::reach::{asks_first, DeviceLink, ReachCommand, LINK_ROUTE};
+use autopilot_contracts::reach::{DeviceLink, ReachCommand, LINK_ROUTE};
 use autopilot_reach::mux::Mux;
 use autopilot_reach::near::{exec, Exec};
 use autopilot_reach::wire::{join, pair, socket, End, Wire};
@@ -18,10 +18,8 @@ use sqlx::PgPool;
 use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{mpsc, Notify};
 
-use crate::db::stored_json;
-use crate::domain::access_grants::request_approval;
-use crate::domain::agent_tools::active_run_for_token;
 use crate::domain::device_holds::{caller, Caller, NO_LEASE};
+use crate::domain::device_permission::{self, Answer, AskFirst};
 use crate::domain::devices;
 use crate::domain::git_http::same_token;
 use crate::domain::ids::random_uuid;
@@ -30,7 +28,6 @@ use crate::domain::worker_hub::WorkerHub;
 use crate::domain::workstream_lifecycle::append;
 use crate::ws::Socket;
 
-const ACTION: &str = "device_reach";
 /// How long both ends may take to connect.
 const MEET_LIMIT: Duration = Duration::from_secs(30);
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
@@ -224,32 +221,14 @@ async fn destination<'a>(db: &PgPool, caller: &Caller, all: &'a [DeviceView], na
     Ok(Ok(computer))
 }
 
-/// Asks the user before a run reaches a computer that is shared or in production, once for each run.
-async fn permission(p: &Planning<'_>, token: &str, computer: &DeviceView) -> Result<Result<Option<String>, String>> {
-    let Some(kind) = asks_first(computer) else { return Ok(Ok(None)) };
-    let run = match active_run_for_token(p.db(), token, NO_LEASE).await? {
-        Ok(run) => run,
-        Err(refusal) => return Ok(Err(refusal.error)),
-    };
-    let mut tx = p.db().begin().await?;
-    sqlx::query("select pg_advisory_xact_lock(hashtextextended('device_reach:' || $1, 0))").bind(&run.run_id).execute(&mut *tx).await?;
-    let asked: Vec<(String, Value, Option<String>)> =
-        sqlx::query_as("select status, scope, note from approvals where run_id = $1 and action = $2 order by requested_at desc").bind(&run.run_id).bind(ACTION).fetch_all(&mut *tx).await?;
-    let waiting = Ok(Ok(Some(format!("{} is marked {kind}, so the user is asked first.", computer.name))));
-    match asked.iter().find(|(_, scope, _)| stored_json(scope)["deviceId"] == computer.id.as_str()) {
-        Some((status, ..)) if status == "approved" => return Ok(Ok(None)),
-        Some((status, ..)) if status == "pending" => return waiting,
-        Some((_, _, note)) => {
-            let note = note.as_deref().filter(|note| !note.trim().is_empty()).map(|note| format!(": {note}")).unwrap_or_default();
-            return Ok(Err(format!("The user does not want this run to use {}{note}", computer.name)));
-        }
-        None => {}
-    }
-    let detail = format!("The agent wants to run commands on {}, which is marked {kind}. This counts for this run only.", computer.name);
-    let scope = json!({ "deviceId": computer.id, "approveLabel": "Allow for this run", "declineLabel": "Don't allow", "alwaysAsk": true });
-    request_approval(&mut tx, &run, ACTION, &format!("Use {}?", computer.name), &detail, scope).await?;
-    tx.commit().await?;
-    waiting
+/// Asks the user before a run reaches a computer that is shared or in production.
+async fn permission(p: &Planning<'_>, run_id: &str, computer: &DeviceView) -> Result<Result<Option<String>, String>> {
+    let Some(first) = AskFirst::of(computer) else { return Ok(Ok(None)) };
+    Ok(match device_permission::ask(p.db(), run_id, &first, "run commands on").await? {
+        Answer::Allowed => Ok(None),
+        Answer::Refused(why) => Err(why),
+        Answer::Waiting | Answer::NotAsked => Ok(Some(first.waiting())),
+    })
 }
 
 enum Opened {
@@ -261,7 +240,7 @@ enum Opened {
 async fn open(p: &Planning<'_>, token: &str, name: &str, phones: bool) -> Result<Result<Opened, String>> {
     let db = p.db();
     let Some(caller) = caller(db, token).await? else { return Ok(Err(NO_LEASE.into())) };
-    let all = devices::approved(db).await?;
+    let all = devices::open_to(db, Some(token)).await?;
     let computer = match destination(db, &caller, &all, name, phones).await? {
         Ok(computer) => computer,
         Err(problem) => return Ok(Err(problem)),
@@ -273,7 +252,7 @@ async fn open(p: &Planning<'_>, token: &str, name: &str, phones: bool) -> Result
         return Ok(Err(format!("The worker on {} is too old for this; it updates itself to the latest main, or the user updates it.", computer.name)));
     }
     if !phones && computer.id != caller.runtime_id {
-        match permission(p, token, computer).await? {
+        match permission(p, &caller.run_id, computer).await? {
             Ok(None) => {}
             Ok(Some(message)) => return Ok(Ok(Opened::Waits(message))),
             Err(problem) => return Ok(Err(problem)),
@@ -375,6 +354,7 @@ pub async fn run_on_device(p: &Planning<'_>, token: &str, name: &str, command: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_contracts::reach::asks_first;
     use autopilot_contracts::devices::{DeviceFactView, FactSource};
     use autopilot_contracts::phones::example_phone;
     use autopilot_contracts::reach::LINK_SILENCE_SECONDS;

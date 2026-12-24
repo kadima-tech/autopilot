@@ -101,6 +101,7 @@ async fn run() -> Result<()> {
     tokio::spawn(hub.clone().run_dispatch());
     tokio::spawn(autopilot_server::domain::env_switch::run(hub.clone()));
     tokio::spawn(autopilot_server::domain::device_holds::run(hub.clone()));
+    tokio::spawn(autopilot_server::domain::made_devices::run(hub.clone()));
     tokio::spawn(autopilot_server::domain::reach::run(hub.clone()));
     hub.wake();
 

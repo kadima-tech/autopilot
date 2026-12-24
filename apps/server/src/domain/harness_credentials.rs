@@ -13,9 +13,10 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::db::iso;
 use crate::domain::ids::new_id;
+use crate::domain::runtimes::OWN;
 use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::vault::{self, INSTALL_VAULT_ID};
-use crate::domain::credential_broker;
+use crate::domain::{credential_broker, made_devices};
 use crate::plugins::refresh_harness_registry;
 use crate::profile_scope::current;
 
@@ -42,6 +43,8 @@ pub async fn credential_summaries(db: &PgPool) -> sqlx::Result<HashMap<String, V
 }
 
 pub async fn runtime_vault_access(db: &PgPool, runtime_id: &str, vault_id: &str) -> sqlx::Result<Option<String>> {
+    let keeper = made_devices::keeper(db, runtime_id).await?;
+    let runtime_id = keeper.as_str();
     let runtime: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("select approval_state, fingerprint from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
     let fingerprint = match runtime {
@@ -164,8 +167,13 @@ pub async fn credential_probes_for_runtime(db: &PgPool, runtime_id: &str, finger
 async fn validate_recipients(db: &PgPool, recipients: &[VaultRecipient]) -> sqlx::Result<Result<Vec<VaultRecipient>, String>> {
     let mut seen = HashSet::new();
     let mut checked = Vec::new();
+    let made: Vec<String> = sqlx::query_scalar("select device_id from made_devices where state <> 'gone'").fetch_all(db).await?;
     for candidate in recipients {
         let id = js::trim(&candidate.id).to_string();
+        // Its host opens vault items for a made device; the key itself never goes there.
+        if candidate.kind == VaultRecipientKind::Runtime && made.contains(&id) {
+            continue;
+        }
         if id.is_empty() || js::length(&candidate.id) > 200 || !candidate.envelope.valid() {
             return Ok(Err("a wrapped vault key is malformed".into()));
         }
@@ -263,9 +271,10 @@ pub async fn vault_accepts_secrets(db: &PgPool) -> sqlx::Result<Result<VaultView
         return Ok(Err("Create the vault in the native app before attaching a credential".into()));
     };
     let approved: Vec<(String, String)> = sqlx::query_as(
-        "select 'runtime', id from runtimes where approval_state = 'approved' and public_key is not null
+        &format!("select 'runtime', id from runtimes rt where approval_state = 'approved' and public_key is not null
+            and {OWN}
          union all
-         select 'device', id from client_devices where approval_state = 'approved' and public_key is not null",
+         select 'device', id from client_devices where approval_state = 'approved' and public_key is not null"),
     )
     .fetch_all(db)
     .await?;

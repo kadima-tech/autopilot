@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgExecutor, PgPool, Row};
 
-use crate::domain::device_holds;
+use crate::domain::{device_holds, made_devices};
 use crate::domain::projector::lock_workstream;
 use crate::domain::run_checkpoint::{
     mark_run_resumed, park_run_checkpoint, parked_reason, record_run_interruption, safe_point_of, RunCheckpoint, RunIdentity,
@@ -103,6 +103,7 @@ pub async fn move_lease(db: &PgPool, switch_id: &str, next: &NewLease<'_>, needs
     if !device_holds::arrive(&mut tx, switch_id, next.lease_id, next.runtime_id, needs).await? {
         return Ok(None);
     }
+    made_devices::moved(&mut tx, &workstream_id, &from, next.runtime_id).await?;
     let held: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("select rt.name, w.unpushed_sha from workstreams w left join runtimes rt on rt.id = w.unpushed_runtime_id where w.id = $1 and w.unpushed_runtime_id = $2")
             .bind(&workstream_id)
@@ -124,7 +125,9 @@ pub async fn give_up(db: &PgPool, run_id: &str, reason: &str) -> Result<()> {
         .fetch_optional(db)
         .await?;
     let Some(row) = row else { return Ok(()) };
-    interrupt_lease(db, row.try_get("lease_id")?, &to_run(&row)?.identity, reason).await
+    let mut tx = db.begin().await?;
+    interrupt_lease(&mut tx, row.try_get("lease_id")?, &to_run(&row)?.identity, reason).await?;
+    Ok(tx.commit().await?)
 }
 
 pub struct Fence<'a> {
@@ -273,10 +276,8 @@ fn is_finished(status: &str) -> bool {
     matches!(status, "completed" | "failed" | "cancelled")
 }
 
-async fn note_interruption(db: &PgPool, run: &RunIdentity, reason: &str, lease_kept: bool) -> Result<(RunCheckpoint, bool)> {
-    let mut conn = db.acquire().await?;
-    let checkpoint = record_run_interruption(&mut conn, run).await?;
-    drop(conn);
+async fn note_interruption(tx: &mut PgConnection, run: &RunIdentity, reason: &str, lease_kept: bool) -> Result<(RunCheckpoint, bool)> {
+    let checkpoint = record_run_interruption(&mut *tx, run).await?;
     let recoverable = checkpoint.recoveries < MAX_RUN_RECOVERIES;
     let payload = json!({
         "runId": checkpoint.run_id,
@@ -291,14 +292,13 @@ async fn note_interruption(db: &PgPool, run: &RunIdentity, reason: &str, lease_k
         "stepsDone": checkpoint.steps_done,
         "stepsTotal": checkpoint.steps_total,
     });
-    append(db, &run.workstream_id, "run.interrupted", payload).await?;
+    append_workstream(tx, &run.workstream_id, &[("run.interrupted", payload)], SYSTEM).await?;
     Ok((checkpoint, recoverable))
 }
 
-pub(crate) async fn park_run(db: &PgPool, run: &RunIdentity, checkpoint: &RunCheckpoint, reason: &str) -> Result<()> {
+pub(crate) async fn park_run(tx: &mut PgConnection, run: &RunIdentity, checkpoint: &RunCheckpoint, reason: &str) -> Result<()> {
     let parked = parked_reason(checkpoint, reason);
-    let mut tx = db.begin().await?;
-    lock_workstream(&mut tx, &run.workstream_id).await?;
+    lock_workstream(&mut *tx, &run.workstream_id).await?;
     let parking: Option<String> = sqlx::query_scalar(
         "update runs set runtime_id = null, error = $2, waiting = null, finished_at = now()
           where id = $1 and status not in ('completed','failed','cancelled') returning id",
@@ -308,33 +308,44 @@ pub(crate) async fn park_run(db: &PgPool, run: &RunIdentity, checkpoint: &RunChe
     .fetch_optional(&mut *tx)
     .await?;
     if parking.is_some() {
-        park_run_checkpoint(&mut tx, &run.id, &parked).await?;
-        append_workstream(&mut tx, &run.workstream_id, &[("run.stalled", json!({ "runId": run.id, "reason": parked }))], SYSTEM).await?;
+        park_run_checkpoint(&mut *tx, &run.id, &parked).await?;
+        append_workstream(tx, &run.workstream_id, &[("run.stalled", json!({ "runId": run.id, "reason": parked }))], SYSTEM).await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 
-async fn interrupt_lease(db: &PgPool, lease_id: &str, run: &RunIdentity, reason: &str) -> Result<()> {
-    let ended = sqlx::query("update leases set status = 'expired' where id = $1 and status = 'active'").bind(lease_id).execute(db).await?;
+/// Ends the leases of a device that is gone, as part of the transaction that says it is.
+pub async fn end_with_device(tx: &mut PgConnection, runtime_id: &str, reason: &str) -> Result<()> {
+    let rows = sqlx::query(&format!("select {RUN_COLUMNS}, l.id as lease_id from leases l join runs r on r.id = l.run_id where l.runtime_id = $1 and l.status = 'active'"))
+        .bind(runtime_id)
+        .fetch_all(&mut *tx)
+        .await?;
+    for row in rows {
+        interrupt_lease(tx, row.try_get("lease_id")?, &to_run(&row)?.identity, reason).await?;
+    }
+    Ok(())
+}
+
+async fn interrupt_lease(tx: &mut PgConnection, lease_id: &str, run: &RunIdentity, reason: &str) -> Result<()> {
+    let ended = sqlx::query("update leases set status = 'expired' where id = $1 and status = 'active'").bind(lease_id).execute(&mut *tx).await?;
     if ended.rows_affected() == 1 {
-        interrupt_run(db, run, reason).await?;
+        interrupt_run(tx, run, reason).await?;
     }
     Ok(())
 }
 
-async fn interrupt_run(db: &PgPool, run: &RunIdentity, reason: &str) -> Result<()> {
-    let (checkpoint, recoverable) = note_interruption(db, run, reason, false).await?;
+async fn interrupt_run(tx: &mut PgConnection, run: &RunIdentity, reason: &str) -> Result<()> {
+    let (checkpoint, recoverable) = note_interruption(&mut *tx, run, reason, false).await?;
     if recoverable {
         sqlx::query(
             "update runs set runtime_id = null, error = null, waiting = null, finished_at = null
               where id = $1 and status not in ('completed','failed','cancelled')",
         )
         .bind(&run.id)
-        .execute(db)
+        .execute(tx)
         .await?;
     } else {
-        park_run(db, run, &checkpoint, reason).await?;
+        park_run(tx, run, &checkpoint, reason).await?;
     }
     Ok(())
 }
@@ -365,7 +376,9 @@ pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
         if is_finished(&run.status) {
             continue;
         }
-        interrupt_run(db, &run.identity, "lease expired — worker stopped heartbeating").await?;
+        let mut tx = db.begin().await?;
+        interrupt_run(&mut tx, &run.identity, "lease expired — worker stopped heartbeating").await?;
+        tx.commit().await?;
         announce_runtime(db).await?;
         ended.push(Ended { runtime_id, workstream_id: run.identity.workstream_id });
     }
@@ -393,11 +406,15 @@ pub async fn recover(db: &PgPool, reason: &str) -> Result<Recovered> {
                     taken.push(completion);
                     continue;
                 }
-                interrupt_run(db, &run.identity, reason).await?;
+                let mut tx = db.begin().await?;
+                interrupt_run(&mut tx, &run.identity, reason).await?;
+                tx.commit().await?;
             }
             Some(lease_id) => {
-                note_interruption(db, &run.identity, reason, true).await?;
-                renew_lease(&mut *db.acquire().await?, &lease_id).await?;
+                let mut tx = db.begin().await?;
+                note_interruption(&mut tx, &run.identity, reason, true).await?;
+                renew_lease(&mut tx, &lease_id).await?;
+                tx.commit().await?;
             }
         }
         marked += 1;
@@ -443,22 +460,25 @@ pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, run
         let run = to_run(row)?;
         let lease_id: String = row.try_get("lease_id")?;
         let lease_incarnation: Option<String> = row.try_get::<Option<String>, _>("lease_incarnation")?.filter(|value| !value.is_empty());
-        if let (Some(held), Some(incoming)) = (lease_incarnation.as_deref(), incarnation.filter(|value| !value.is_empty())) {
-            if held != incoming {
-                interrupt_lease(db, &lease_id, &run.identity, "the worker restarted while this run was in flight").await?;
-                continue;
+        let restarted = lease_incarnation.as_deref().zip(incarnation.filter(|value| !value.is_empty())).is_some_and(|(held, incoming)| held != incoming);
+        let over = if restarted {
+            Some("the worker restarted while this run was in flight")
+        } else if !running.has(&lease_id, &run.identity.id) {
+            Some("the worker no longer has this run in flight")
+        } else if row.try_get::<bool, _>("lapsed")? {
+            Some("the lease expired while the worker was away")
+        } else {
+            None
+        };
+        let mut tx = db.begin().await?;
+        match over {
+            Some(reason) => interrupt_lease(&mut tx, &lease_id, &run.identity, reason).await?,
+            None => {
+                renew_lease(&mut tx, &lease_id).await?;
+                adopted += 1;
             }
         }
-        if !running.has(&lease_id, &run.identity.id) {
-            interrupt_lease(db, &lease_id, &run.identity, "the worker no longer has this run in flight").await?;
-            continue;
-        }
-        if row.try_get::<bool, _>("lapsed")? {
-            interrupt_lease(db, &lease_id, &run.identity, "the lease expired while the worker was away").await?;
-            continue;
-        }
-        renew_lease(&mut *db.acquire().await?, &lease_id).await?;
-        adopted += 1;
+        tx.commit().await?;
     }
     Ok(adopted)
 }
