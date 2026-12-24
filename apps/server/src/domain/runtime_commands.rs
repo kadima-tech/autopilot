@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use crate::domain::commands::{done, refused};
 use crate::domain::worker_hub::{ExecAnswer, WorkerHub};
 
-pub const COMMANDS: &[&str] = &["sandbox.install", "harness.install", "harness.models.refresh"];
+pub const COMMANDS: &[&str] = &["harness.install", "harness.models.refresh"];
 
 fn answer(outcome: ExecAnswer, fallback: &str) -> Value {
     if !outcome.ok {
@@ -16,7 +16,6 @@ fn answer(outcome: ExecAnswer, fallback: &str) -> Value {
 
 pub async fn execute(hub: &WorkerHub, command: &CommandInput) -> Value {
     match command {
-        CommandInput::SandboxInstall(input) => answer(hub.install_sandbox(input.runtime_id.as_deref()).await, ""),
         CommandInput::HarnessInstall(input) => answer(hub.install_harness(&input.runtime_id, &input.harness_id).await, ""),
         CommandInput::HarnessModelsRefresh(input) => {
             answer(hub.refresh_models(input.harness_id.as_deref(), input.runtime_id.as_deref()).await, "Model list refreshed.")

@@ -4,16 +4,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use autopilot_contracts::devices::HostDriver;
-use autopilot_contracts::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
+use autopilot_contracts::harness::{DetectedHarness, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
 use autopilot_contracts::made_devices::{DevicesMade, Driver};
 use autopilot_contracts::project_services::DockerCheck;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
 use autopilot_contracts::worker::{
-    CredentialsReport, HarnessInstallResult, HelloOk, Lease, ModelsRefreshResult, SandboxInstallResult, VaultDelivery, WorkerCapabilities, WorkerHello,
+    CredentialsReport, HarnessInstallResult, HelloOk, Lease, ModelsRefreshResult, VaultDelivery, WorkerCapabilities, WorkerHello,
     WorkerToControl, WorkspaceProbe,
 };
 use autopilot_contracts::worker_protocol::{WorkspaceTransport, WORKER_PROTOCOL_VERSION};
-use autopilot_worker_kit::openshell::{detect_openshell, sandbox_signature};
 use autopilot_worker_kit::probes::{probed, Probed};
 use futures::{SinkExt, StreamExt};
 use indexmap::IndexMap;
@@ -33,7 +32,6 @@ struct Scan {
     harnesses: Vec<DetectedHarness>,
     candidates: Vec<HarnessConfigCandidate>,
     instances: Vec<HarnessInstance>,
-    sandbox: DetectedSandbox,
     docker: DockerCheck,
     drivers: Vec<HostDriver>,
     probed: Probed,
@@ -46,7 +44,6 @@ impl Scan {
             harness_signature(&self.harnesses),
             candidates_signature(&self.candidates),
             instance_signature(&self.instances),
-            sandbox_signature(Some(&self.sandbox)),
             crate::services::check::signature(&self.docker),
             format!("{:?}", self.drivers),
             format!("{:?}", self.probed),
@@ -59,7 +56,6 @@ impl Scan {
 struct Session {
     last_signature: Mutex<String>,
     shared_workspace: Mutex<Option<bool>>,
-    sandbox_installing: AtomicBool,
     harness_installs: Mutex<HashSet<String>>,
     plugins_noted: AtomicBool,
 }
@@ -71,12 +67,11 @@ pub fn send(shared: &Shared, message: WorkerToControl) {
 }
 
 async fn scan(shared: &Shared, force: bool, model_only: Option<&str>) -> Scan {
-    let (harnesses, sandbox, docker, drivers, probed) =
-        tokio::join!(detect_harnesses(force), detect_openshell(force), crate::services::check::check(), crate::desktop::drivers(), probed());
+    let (harnesses, docker, drivers, probed) = tokio::join!(detect_harnesses(force), crate::services::check::check(), crate::desktop::drivers(), probed());
     let candidates = detect_config_candidates();
     let instances = attach_usage(detect_instances(&harnesses, &candidates, &shared.config.runtime_id).await).await;
     let (harnesses, catalogs) = attach_model_catalogs(harnesses, &instances, force, model_only).await;
-    Scan { harnesses, candidates, instances, sandbox, docker, drivers, probed, catalogs }
+    Scan { harnesses, candidates, instances, docker, drivers, probed, catalogs }
 }
 
 fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
@@ -116,7 +111,6 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             max_concurrent: (config.max_concurrent > 0).then_some(config.max_concurrent),
             harnesses: Some(scan.harnesses.clone()),
             config_candidates: Some(scan.candidates.clone()),
-            sandbox: Some(Some(scan.sandbox.clone())),
             instances: Some(scan.instances.clone()),
             protocol: Some(WORKER_PROTOCOL_VERSION),
             supervisor_chat: Some(true),
@@ -293,29 +287,6 @@ async fn handle_harness_install(shared: Arc<Shared>, session: Arc<Session>, requ
     shared.log(&format!("harness install {harness_id}: {}", result.detail));
     send(&shared, WorkerToControl::HarnessInstallResult(HarnessInstallResult { request_id, ok: result.ok, detail: result.detail }));
     session.harness_installs.lock().unwrap_or_else(|p| p.into_inner()).remove(&harness_id);
-}
-
-async fn handle_sandbox_install(shared: Arc<Shared>, session: Arc<Session>, request_id: String) {
-    if request_id.is_empty() {
-        return;
-    }
-    if session.sandbox_installing.swap(true, Ordering::SeqCst) {
-        let detail = "An OpenShell installation is already running on this runtime.".to_owned();
-        send(&shared, WorkerToControl::SandboxInstallResult(SandboxInstallResult { request_id, ok: false, detail, sandbox: None }));
-        return;
-    }
-    shared.log("installing OpenShell at the control plane's request");
-    let result = crate::install::install_openshell().await;
-    let sandbox = detect_openshell(false).await;
-    send(
-        &shared,
-        WorkerToControl::SandboxInstallResult(SandboxInstallResult { request_id, ok: result.ok, detail: result.detail.clone(), sandbox: Some(Some(sandbox)) }),
-    );
-    shared.log(&format!("OpenShell install {}: {}", if result.ok { "finished" } else { "failed" }, result.detail));
-    session.sandbox_installing.store(false, Ordering::SeqCst);
-    if result.ok {
-        register(&shared, &session, true).await;
-    }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(shared: &Shared, kind: &str, message: Value) -> Option<T> {
@@ -520,9 +491,6 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 }
                 tokio::spawn(handle_lease(shared.clone(), lease));
             }
-        }
-        "sandbox.install" => {
-            tokio::spawn(handle_sandbox_install(shared.clone(), session.clone(), text_field(&message, "requestId")));
         }
         "harness.install" => {
             tokio::spawn(handle_harness_install(shared.clone(), session.clone(), text_field(&message, "requestId"), text_field(&message, "harnessId")));

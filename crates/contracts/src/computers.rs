@@ -285,14 +285,14 @@ mod tests {
         assert_eq!(os_label(Some("macos")).as_deref(), Some("macOS"));
         assert_eq!(process_platform("windows"), "win32");
         assert_eq!(process_platform("linux"), "linux");
-        assert_eq!(platform_limits(Some("windows")).len(), 2);
+        assert_eq!(platform_limits(Some("windows")).len(), 1);
         assert_eq!(os_label(Some("freebsd")).as_deref(), Some("freebsd"));
         assert_eq!(os_label(Some(" ")), None);
         let ids: Vec<String> = platform_limits(Some("win32")).into_iter().map(|limit| limit.id).collect();
-        assert_eq!(ids, ["workspace-encryption", "openshell"]);
-        assert!(platform_limit_reason("win32", "openshell").is_some_and(|reason| reason.contains("no Windows build")));
+        assert_eq!(ids, ["workspace-encryption"]);
+        assert!(platform_limit_reason("win32", "workspace-encryption").is_some());
         assert!(platform_limits(Some("darwin")).is_empty());
-        assert_eq!(platform_limit_reason("darwin", "openshell"), None);
+        assert_eq!(platform_limit_reason("darwin", "workspace-encryption"), None);
     }
 
     #[test]

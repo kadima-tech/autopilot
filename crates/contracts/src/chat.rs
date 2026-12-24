@@ -130,7 +130,6 @@ pub enum HarnessQualify {
 /// How a surface picks its harness.
 #[view]
 pub struct HarnessPolicySpec {
-    pub allow_open_shell: bool,
     pub allow_per_turn_override: bool,
     /// Design filters candidates by mode/skill-pack support before the global order applies.
     #[contract(optional)]

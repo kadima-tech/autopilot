@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's contract in [`crates/contracts/src/commands.rs`](../../../crates/contracts/src/commands.rs); a field with a default may be left out. An unknown type is refused with `400`.
 
-105 command types.
+104 command types.
 
 | Group | Commands |
 | --- | --- |
@@ -24,7 +24,6 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | [app](#app) | `app.settings.update`, `app.update` |
 | [plugin](#plugin) | `plugin.install`, `plugin.enable`, `plugin.disable`, `plugin.uninstall` |
 | [layout](#layout) | `layout.save`, `layout.reset` |
-| [sandbox](#sandbox) | `sandbox.install` |
 | [note](#note) | `note.capture`, `note.capture.resolve`, `note.capture.retry`, `note.capture.ack` |
 | [chat](#chat) | `chat.send`, `chat.stop`, `chat.harness.select`, `chat.pending.update`, `chat.pending.remove`, `chat.pending.deliver`, `chat.decide` |
 | [environment](#environment) | `environment.declare`, `environment.detect`, `environment.release` |
@@ -1094,14 +1093,6 @@ Add a plugin to the workspace, or replace the installed version of it.
 ### layout.reset
 
 No payload fields.
-
-## sandbox
-
-### sandbox.install
-
-| Field | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `runtimeId` | string |  |  | Runtime that should install the sandbox. Defaults to the local runtime. Not empty. |
 
 ## note
 

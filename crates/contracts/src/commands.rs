@@ -1047,13 +1047,6 @@ pub struct LayoutSave {
 }
 
 #[contract]
-pub struct SandboxInstall {
-    /// Runtime that should install the sandbox. Defaults to the local runtime.
-    #[contract(id)]
-    pub runtime_id: Option<String>,
-}
-
-#[contract]
 pub struct ProjectNoteTransfer {
     #[contract(id)]
     pub project_id: String,
@@ -1480,7 +1473,6 @@ payloads! {
         "plugin.uninstall" => PluginUninstall(PluginRef),
         "layout.save" => LayoutSave(LayoutSave),
         "layout.reset" => LayoutReset(Empty),
-        "sandbox.install" => SandboxInstall(SandboxInstall),
         /// Move a filed note to another project.
         ///
         /// The note keeps its body, author and capture time. The source project stops listing it

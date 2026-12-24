@@ -55,9 +55,6 @@ pub const FULL_ACCESS: &str = "danger-full-access";
 
 /// The configured sandbox wins; otherwise a harness runs with full access unless the project opted into guardrails.
 pub async fn sandbox_mode(ctx: &crate::AdapterContext, harness: &str, configured: Option<String>) -> Option<String> {
-    if crate::openshell::openshell_enabled(ctx) {
-        return Some(FULL_ACCESS.to_owned());
-    }
     if configured.is_some() {
         return configured;
     }

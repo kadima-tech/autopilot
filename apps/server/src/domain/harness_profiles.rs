@@ -370,9 +370,8 @@ mod tests {
     #[test]
     fn settings_are_coerced_and_unknown_keys_refused() {
         crate::plugins::register_builtin_harnesses();
-        let input = json!({ "openshell": "true", "model": 5, "approvalPolicy": "x" });
+        let input = json!({ "model": 5, "approvalPolicy": "x" });
         let settings = resolve_settings("claude", input.as_object()).unwrap();
-        assert_eq!(settings["openshell"], json!(true));
         assert_eq!(settings["model"], json!("5"));
         assert!(!settings.contains_key("approvalPolicy"));
         let typo = json!({ "modle": "x" });

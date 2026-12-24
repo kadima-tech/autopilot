@@ -14,7 +14,7 @@ use autopilot_worker_kit::models::ModelProbe;
 use autopilot_worker_kit::sessions::SessionFile;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, Env, WorkerHarness, WorkerPlugin};
 
-pub use approvals::{base_settings, claude_run_settings};
+pub use approvals::claude_run_settings;
 pub use credentials::{claude_keychain_service, claude_run_config_env, pick_claude_credential_blob};
 
 const DEFINITION: &str = include_str!("../../../../../plugins/harness-claude/definition.json");

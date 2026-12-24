@@ -3,6 +3,11 @@
 Status: research report, 2026-12-07. Recommendation: **small pilot** (see the end).
 No product behaviour changes in this ticket.
 
+*Since then (2026-12-24):* containers and virtual machines are devices that a
+host makes on demand (`docs/server.md`), and OpenShell, which this report
+compares with, was removed. If Docker Sandboxes is taken up, it becomes one more
+driver of those devices.
+
 "Docker VMs" here means **Docker Sandboxes**, the microVM product driven by the
 `sbx` CLI (the video referenced in the ticket, "Docker made a VM?? (Docker
 Sandboxes)", is about it; the page was not machine-readable, so the claims below
@@ -80,13 +85,13 @@ Problems found even without a run:
 
 ## 3. Comparison with how workers run today
 
-Today (see `docs/openshell.md`, `docs/deployment.md`): the worker spawns a
+At the time (see `docs/deployment.md`): the worker spawns a
 harness CLI in a per-run `git worktree` directly on the host (optionally with the
 harness's own sandbox), or in a Docker Swarm container for the server
 deployment, or in an NVIDIA OpenShell sandbox (Landlock/seccomp, default-deny
 network) when the profile asks for it.
 
-| | Host process (default) | OpenShell (exists) | Docker Sandboxes (`sbx`) |
+| | Host process (default) | OpenShell | Docker Sandboxes (`sbx`) |
 |---|---|---|---|
 | Isolation | harness sandbox only; often unavailable, agent loses `bash` | process-level (Landlock, seccomp, UID 1000), shared kernel | separate kernel in a microVM; strongest of the three |
 | Setup | none | install OpenShell + gateway + build image | install `sbx` + Docker sign-in + build template/kit |

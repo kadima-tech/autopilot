@@ -41,7 +41,7 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores:
 | `safety-turns`, `liveness-turns` | nothing: runs and chat turns share two devices | pass: 1,334 and 152 states |
 | `safety-guests`, `liveness-guests` | nothing: a host with room for two devices, of which one may run macOS | pass: 37,296 and 7,146 states |
 | `one_turn` | the kinds take turns over all devices together, as dispatch did | breaks `SatisfiableIsPlaced` in 10 steps |
-| `fleet_check` | needs are checked against any device, not the one that gets the job, as the OpenShell check did | breaks `NeedsMet` in 3 steps |
+| `fleet_check` | needs are checked against any device, not the one that gets the job | breaks `NeedsMet` in 3 steps |
 | `phone_anywhere` | a job that needs the iPhone goes to a device with no link to it | breaks `NeedsMet` in 3 steps |
 | `newest_first` | no priority by age on a scarce device | breaks `SatisfiableIsPlaced` in 7 steps |
 | `younger_takes_room` | a younger job keeps reusing the warm device whose room an older job needs | breaks `SatisfiableIsPlaced` in 7 steps |

@@ -602,34 +602,6 @@
       "type": "text",
       "placeholder": "--verbose",
       "help": "Appended verbatim to the harness command. Escape hatch for anything not modelled here."
-    },
-    {
-      "key": "openshell",
-      "label": "Run inside OpenShell",
-      "type": "boolean",
-      "default": false,
-      "help": "Run the harness in an NVIDIA OpenShell sandbox. The harness's own sandbox can then be disabled (danger-full-access / bypass) because OpenShell enforces the boundary outside the agent."
-    },
-    {
-      "key": "openshellImage",
-      "label": "OpenShell image",
-      "type": "text",
-      "placeholder": "ghcr.io/you/autopilot-agent:latest",
-      "help": "OCI image containing this harness and its tools. OpenShell sandboxes start from an image, so the host's CLI is not available inside."
-    },
-    {
-      "key": "openshellPolicy",
-      "label": "OpenShell policy file",
-      "type": "text",
-      "placeholder": "/path/to/policy.yaml",
-      "help": "Use an explicit policy instead of the generated default. The policy controls filesystem and egress access."
-    },
-    {
-      "key": "openshellAllowHosts",
-      "label": "Extra allowed hosts",
-      "type": "text",
-      "placeholder": "api.example.com,registry.example.com",
-      "help": "Comma-separated hosts added to the generated policy's network allowlist. Ignored when a policy file is supplied."
     }
   ],
   "CONDITION_MATCH": "condition.match",
@@ -3500,11 +3472,6 @@
         "id": "workspace-encryption",
         "feature": "Encrypted workspace",
         "reason": "Windows has no encrypted-volume tool the worker can use (macOS uses hdiutil, Linux gocryptfs), so checkouts are stored unencrypted. Turn on BitLocker for the drive that holds them."
-      },
-      {
-        "id": "openshell",
-        "feature": "OpenShell sandbox",
-        "reason": "NVIDIA OpenShell publishes no Windows build, so harnesses run with their own sandbox. Use a Linux or Apple Silicon runtime for sandboxed runs."
       }
     ]
   },

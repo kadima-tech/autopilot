@@ -143,7 +143,7 @@ scope, project rules).
 |---|---|
 | `plugins/harness-*/definition.json` | Harness declarations as data (`HarnessDefinition`), compiled into the server by `apps/server/build.rs` |
 | `apps/worker/kit/src/harness.rs` (133) | `WorkerHarness` trait: `run`, `account`, `usage`, `models`, `helper` |
-| `apps/worker/kit/src/{process,run,tools,mcp,openshell,sandbox,broker,git}.rs` (about 4,000) | Spawning harness CLIs (tokio process), limits and timeouts, Windows command-line limits, OpenShell sandboxes, MCP config, credential broker |
+| `apps/worker/kit/src/{process,run,tools,mcp,sandbox,broker,git}.rs` (about 4,000) | Spawning harness CLIs (tokio process), limits and timeouts, Windows command-line limits, MCP config, credential broker |
 | `apps/worker/plugins/harness-{claude,codex,opencode,grok,antigravity,dsh}` | One crate per harness |
 | `apps/server/src/domain/harness_{resolver,instances,profiles,session}.rs` (about 1,450) | Availability, profile and instance resolution, model selection |
 

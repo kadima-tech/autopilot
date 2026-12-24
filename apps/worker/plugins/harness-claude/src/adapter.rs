@@ -8,7 +8,6 @@ use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::homes::{harness_home, link_into, session_home, Link};
 use autopilot_worker_kit::json::str_of;
-use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::process::fits_command_line;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, setting, vault_credential, HarnessRun};
@@ -20,7 +19,7 @@ use autopilot_worker_kit::tool_calls::{edit_from_hunks, edit_from_strings, workt
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-use crate::approvals::{base_settings, claude_run_settings};
+use crate::approvals::claude_run_settings;
 use crate::credentials::{ambient_config_dir, app_state_file, claude_run_config_env, config_dir};
 
 /// Claude Code's sign-in, which an overlay home leaves out when the run brings its own credential.
@@ -69,11 +68,8 @@ pub fn default_permission_mode(ctx: &AdapterContext) -> &'static str {
 pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("claude", "claude");
     let configured = setting(ctx, "permissionMode");
-    let permission_mode = if openshell_enabled(ctx) {
-        "bypassPermissions".to_owned()
-    } else {
-        configured.filter(|mode| NON_INTERACTIVE_PERMISSION_MODES.contains(&mode.as_str())).unwrap_or_else(|| default_permission_mode(ctx).into())
-    };
+    let permission_mode =
+        configured.filter(|mode| NON_INTERACTIVE_PERMISSION_MODES.contains(&mode.as_str())).unwrap_or_else(|| default_permission_mode(ctx).into());
     let model = harness_model(ctx, "claude");
     let allowed = list_setting(ctx, "allowedTools");
     let disallowed = list_setting(ctx, "disallowedTools");
@@ -108,7 +104,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let run_files = session_home(ctx, "claude-run").await?;
     let profile_env = apply_profile(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
-    let settings = if openshell_enabled(ctx) { base_settings() } else { claude_run_settings(ctx) };
+    let settings = claude_run_settings(ctx);
     let settings_file = run_files.join("autopilot-settings.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);

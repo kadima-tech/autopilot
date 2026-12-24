@@ -169,7 +169,6 @@ impl<'de> Deserialize<'de> for WidgetKind {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HarnessPolicySpec {
-    pub allow_open_shell: bool,
     pub allow_per_turn_override: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qualify: Option<String>,
@@ -917,7 +916,7 @@ mod tests {
             "ref": { "surface": "planning", "id": "conv_1" },
             "spec": {
                 "surface": "planning",
-                "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": true },
+                "harness": { "allowPerTurnOverride": true, "inheritFromPreviousTurn": true },
                 "tools": ["planning.action"],
                 "prompt": ["role.pm"],
                 "widgets": ["planning.action", "something.new"],

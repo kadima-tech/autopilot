@@ -311,11 +311,6 @@ async fn machine_requests() -> Vec<Value> {
     let answered = install.await.unwrap();
     t.step("a harness install", &mut worker, answered, capabilities(&db).await);
 
-    let install = pending(&server, "sandbox.install", json!({}));
-    answer(&mut worker, "sandbox.install", json!({ "type": "sandbox.install.result", "ok": true, "detail": "OpenShell 0.4 installed.", "sandbox": { "id": "openshell", "available": true, "version": "0.4" } })).await;
-    let answered = install.await.unwrap();
-    t.step("OpenShell installed", &mut worker, answered, capabilities(&db).await);
-
     worker.send(json!({ "type": "credentials.report", "profiles": [{ "profileId": "prof_a", "ready": true }, { "profileId": "prof_b", "ready": false, "detail": "x".repeat(600) }, { "ready": true }] })).await;
     wait_for(&db, "select capabilities ? 'credentialProfiles' from runtimes where id = 'rt_parity'").await;
     worker.send(json!({ "type": "credentials.usage", "profiles": [{ "profileId": "prof_a", "usage": { "status": "ok", "allowance": "subscription", "windows": [{ "label": "5h", "usedPercent": 40 }] } }, { "profileId": "prof_c", "usage": "nonsense" }] })).await;
@@ -334,7 +329,7 @@ async fn machine_requests() -> Vec<Value> {
     t.step("the worker leaves while refreshing", &mut worker, answered, json!(null));
 
     wait_for(&db, "select status = 'offline' from runtimes where id = 'rt_parity'").await;
-    let answered = post(&server, "sandbox.install", json!({})).await;
+    let answered = post(&server, "harness.models.refresh", json!({})).await;
     t.step("no runtime online", &mut worker, answered, json!(null));
 
     let steps = t.steps;

@@ -24,7 +24,7 @@
           "locked": "This conversation records external proposals"
         }
       },
-      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
+      "harness": { "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
       "workspace": "scratch",
       "session": "harness-resume",
       "leaseSession": false,
@@ -57,7 +57,7 @@
           "locked": "This breakout has returned"
         }
       },
-      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
+      "harness": { "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
       "workspace": "scratch",
       "session": "harness-resume",
       "leaseSession": false,
@@ -102,7 +102,7 @@
           "locked": "This workstream is archived"
         }
       },
-      "harness": { "allowOpenShell": true, "allowPerTurnOverride": false, "inheritFromPreviousTurn": true },
+      "harness": { "allowPerTurnOverride": false, "inheritFromPreviousTurn": true },
       "workspace": "git-worktree",
       "session": "harness-resume",
       "leaseSession": true,
@@ -143,7 +143,7 @@
           "locked": "This design is handed off"
         }
       },
-      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "qualify": "design-mode", "inheritFromPreviousTurn": false },
+      "harness": { "allowPerTurnOverride": true, "qualify": "design-mode", "inheritFromPreviousTurn": false },
       "workspace": "scratch",
       "session": "none",
       "leaseSession": false,
@@ -178,7 +178,7 @@
           "locked": "The design agent is unavailable"
         }
       },
-      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
+      "harness": { "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
       "workspace": "scratch",
       "session": "harness-resume",
       "leaseSession": true,
@@ -211,7 +211,7 @@
           "locked": "Portfolio unavailable"
         }
       },
-      "harness": { "allowOpenShell": false, "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
+      "harness": { "allowPerTurnOverride": true, "inheritFromPreviousTurn": false },
       "workspace": "scratch",
       "session": "none",
       "leaseSession": false,

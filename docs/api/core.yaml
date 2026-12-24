@@ -215,7 +215,6 @@ paths:
                   - plugin.uninstall
                   - layout.save
                   - layout.reset
-                  - sandbox.install
                   - projectNote.transfer
                   - note.capture
                   - note.capture.resolve

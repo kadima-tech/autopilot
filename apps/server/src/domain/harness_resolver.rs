@@ -4,7 +4,7 @@ use autopilot_contracts::harness::{HarnessModelCatalog, HarnessModelStatus, HARN
 use autopilot_contracts::js;
 use autopilot_contracts::views::{project_allows_harness, project_harness_account, project_harness_model, ProjectHarnessPolicy};
 use indexmap::IndexMap;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::domain::model_selection::{catalog_for_adapter, catalogs_from_runtimes, validate_model_choice};
@@ -249,40 +249,18 @@ pub fn resolve_workstream_harness(
     Err(none_available(policy))
 }
 
-struct ProfileLike {
-    harness_id: String,
-    settings: Map<String, Value>,
-}
-
-async fn load_profile(db: &PgPool, profile_id: &str) -> sqlx::Result<Option<ProfileLike>> {
-    let row: Option<(String, Option<Value>)> =
-        sqlx::query_as("select harness_id, settings from harness_profiles where id = $1").bind(profile_id).fetch_optional(db).await?;
-    Ok(row.map(|(harness_id, settings)| ProfileLike {
-        harness_id,
-        settings: settings.map(|settings| crate::db::stored_json(&settings)).and_then(|settings| settings.as_object().cloned()).unwrap_or_default(),
-    }))
-}
-
-fn requests_sandbox(profile: &ProfileLike) -> bool {
-    let openshell = profile.settings.get("openshell");
-    openshell == Some(&Value::Bool(true)) || js::to_string(openshell).as_deref() == Some("true")
-}
-
-pub async fn asks_for_open_shell(db: &PgPool, profile_id: Option<&str>) -> sqlx::Result<bool> {
-    let Some(profile_id) = profile_id else { return Ok(false) };
-    Ok(load_profile(db, profile_id).await?.is_some_and(|profile| requests_sandbox(&profile)))
+async fn harness_of(db: &PgPool, profile_id: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("select harness_id from harness_profiles where id = $1").bind(profile_id).fetch_optional(db).await
 }
 
 pub struct HarnessAccount {
     pub profile_id: Option<String>,
-    pub sandbox_requested: bool,
 }
 
 pub struct AccessMessages {
     pub not_allowed: fn(&str) -> String,
     pub account_missing: fn(&str, bool) -> String,
     pub account_mismatch: fn(&str, &str, bool) -> String,
-    pub open_shell_refused: Option<&'static str>,
 }
 
 pub const WORKSTREAM_ACCESS: AccessMessages = AccessMessages {
@@ -303,7 +281,6 @@ pub const WORKSTREAM_ACCESS: AccessMessages = AccessMessages {
             format!("The account this project assigns to \"{adapter}\" belongs to \"{harness}\". Update the project's Harnesses tab.")
         }
     },
-    open_shell_refused: None,
 };
 
 const DESIGN_ACCOUNT_ERROR: &str = "The project's design harness account is missing or belongs to another harness.";
@@ -312,7 +289,6 @@ pub const DESIGN_ACCESS: AccessMessages = AccessMessages {
     not_allowed: |_| "This design harness is no longer allowed by the project.".into(),
     account_missing: |_, _| DESIGN_ACCOUNT_ERROR.into(),
     account_mismatch: |_, _, _| DESIGN_ACCOUNT_ERROR.into(),
-    open_shell_refused: Some("Design stages require a native harness account. Choose a native account in project Harnesses settings."),
 };
 
 pub async fn resolve_harness_account(
@@ -340,24 +316,20 @@ pub async fn resolve_harness_account_for(
         explicit_profile_id.or(project_profile_id.filter(|id| !id.is_empty())).map(str::to_string).or_else(|| configured.first().cloned());
     let Some(profile_id) = profile_id else {
         if adapter == "scripted" {
-            return Ok(Ok(HarnessAccount { profile_id: None, sandbox_requested: false }));
+            return Ok(Ok(HarnessAccount { profile_id: None }));
         }
         return Ok(Err(account_required(adapter)));
     };
-    let Some(profile) = load_profile(db, &profile_id).await? else {
+    let Some(harness) = harness_of(db, &profile_id).await? else {
         return Ok(Err((messages.account_missing)(adapter, explicit)));
     };
-    if profile.harness_id != adapter {
-        return Ok(Err((messages.account_mismatch)(adapter, &profile.harness_id, explicit)));
+    if harness != adapter {
+        return Ok(Err((messages.account_mismatch)(adapter, &harness, explicit)));
     }
     if adapter != "scripted" && !configured.contains(&profile_id) {
         return Ok(Err(account_not_configured(adapter)));
     }
-    let sandbox_requested = requests_sandbox(&profile);
-    if let (true, Some(refused)) = (sandbox_requested, messages.open_shell_refused) {
-        return Ok(Err(refused.into()));
-    }
-    Ok(Ok(HarnessAccount { profile_id: Some(profile_id), sandbox_requested }))
+    Ok(Ok(HarnessAccount { profile_id: Some(profile_id) }))
 }
 
 pub async fn check_harness_access(
@@ -395,9 +367,6 @@ pub const PLANNING_ACCESS: AccessMessages = AccessMessages {
     not_allowed: |_| "The queued PM harness is no longer allowed by this project.".into(),
     account_missing: |_, _| PLANNING_ACCOUNT_ERROR.into(),
     account_mismatch: |_, _, _| PLANNING_ACCOUNT_ERROR.into(),
-    open_shell_refused: Some(
-        "PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.",
-    ),
 };
 
 pub struct PlanningHarnessRequest<'a> {
@@ -550,12 +519,6 @@ pub fn resolve_design_harness(
 
 pub fn queued_without_account(adapter: &str) -> String {
     format!("This run was queued without an account for \"{adapter}\". Send it again to run on a configured account.")
-}
-
-pub const OPENSHELL_UNAVAILABLE: &str = "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm `openshell status` succeeds), or turn the setting off.";
-
-pub fn open_shell_available(capabilities: &[Value]) -> bool {
-    capabilities.iter().any(|caps| crate::db::stored_json(caps).pointer("/sandbox/status").and_then(Value::as_str) == Some("ready"))
 }
 
 #[cfg(test)]
@@ -748,11 +711,5 @@ mod tests {
             (explicit.adapter.as_str(), explicit.fell_back.is_none()),
             ("codex", true)
         );
-    }
-
-    #[test]
-    fn openshell_needs_a_ready_gateway() {
-        assert!(open_shell_available(&[json!({}), json!({ "sandbox": { "status": "ready" } })]));
-        assert!(!open_shell_available(&[json!({ "sandbox": { "status": "missing" } })]));
     }
 }

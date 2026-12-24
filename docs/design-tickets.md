@@ -103,8 +103,7 @@ is in flight. Runtime id, lease id, epoch and expiry fence late/duplicate writes
 
 Running jobs fail with a retryable explanation after restart or heartbeat expiry;
 queued jobs remain queued. Missing or disallowed harnesses produce explicit
-errors. Native harness accounts are supported; accounts requiring OpenShell are
-rejected before dispatch. Generated-image mode remains unavailable until a
+errors. Generated-image mode remains unavailable until a
 harness actually supports it. HTML previews run in sandboxed frames with external
 network requests disabled.
 

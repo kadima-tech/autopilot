@@ -26,7 +26,7 @@ use crate::domain::forge_workspace::{
 };
 use crate::domain::harness_credentials::{credential_unavailable_reason, lease_credential_for, runtime_vault_access_ok};
 use crate::domain::harness_profiles::profile_payload;
-use crate::domain::harness_resolver::{asks_for_open_shell, check_harness_access, open_shell_available, queued_without_account};
+use crate::domain::harness_resolver::{check_harness_access, queued_without_account};
 use crate::domain::harness_session::resume_session_id;
 use crate::domain::ids::{new_id, random_uuid};
 use crate::domain::investigations::investigate_prompt;
@@ -72,7 +72,6 @@ pub const PROJECT_VAULT_WAIT: &str =
 const MADE_ACCOUNT_WAIT: &str =
     "Waiting for an account that a new container can sign in with: it never gets the sign-ins on your computers. Add a token, key or subscription to this run's account in Settings.";
 
-const OPENSHELL_WAIT: &str = "Waiting for a computer with a usable OpenShell gateway, which this run's account asks for. Install it from the harness panel's OpenShell row, or turn the setting off.";
 
 /// What placement knows about a queued run without claiming it.
 pub struct QueuedRun {
@@ -177,9 +176,6 @@ async fn clear(db: &PgPool, context: &RunContext, computer: &Computer, run: &Que
         if project_services::declares_services(db, &run.project_id).await? {
             return refused(Stage::Services, &format!("the project's services need Docker: {problem}"), docker_wait_reason(&computer.name, problem));
         }
-    }
-    if asks_for_open_shell(db, run.profile_id.as_deref()).await? && !open_shell_available(std::slice::from_ref(&computer.capabilities)) {
-        return refused(Stage::Sandbox, "it has no usable OpenShell gateway", OPENSHELL_WAIT.to_owned());
     }
     let resolved = lease_credential_for(db, &computer.runtime_id, run.profile_id.as_deref()).await?;
     if !resolved.ok {

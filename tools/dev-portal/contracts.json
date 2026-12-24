@@ -617,13 +617,6 @@
       }
     },
     {
-      "type": "sandbox.install",
-      "description": "",
-      "payload": {
-        "$ref": "#/components/schemas/SandboxInstall"
-      }
-    },
-    {
       "type": "projectNote.transfer",
       "description": "Move a filed note to another project.\n\nThe note keeps its body, author and capture time. The source project stops listing it and the move is recorded so both project histories stay honest. Promotion links a ticket to one project, so promoted notes cannot move.",
       "payload": {
@@ -9909,76 +9902,6 @@
         "checkedAt"
       ]
     },
-    "DetectedSandbox": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/components/schemas/SandboxId"
-        },
-        "name": {
-          "type": "string"
-        },
-        "installed": {
-          "type": "boolean"
-        },
-        "status": {
-          "$ref": "#/components/schemas/HarnessStatus"
-        },
-        "path": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "version": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "gateway": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Human-readable gateway state, as `openshell status` reports it."
-        },
-        "detail": {
-          "type": "string"
-        },
-        "homepage": {
-          "type": "string"
-        },
-        "checkedAt": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "installed",
-        "status",
-        "path",
-        "version",
-        "gateway",
-        "detail",
-        "homepage",
-        "checkedAt"
-      ],
-      "description": "A sandbox runtime the worker can put a harness inside, reported separately from harness detection."
-    },
     "DeviceFact": {
       "type": "object",
       "properties": {
@@ -13161,9 +13084,6 @@
     "HarnessPolicySpec": {
       "type": "object",
       "properties": {
-        "allowOpenShell": {
-          "type": "boolean"
-        },
         "allowPerTurnOverride": {
           "type": "boolean"
         },
@@ -13181,7 +13101,6 @@
         }
       },
       "required": [
-        "allowOpenShell",
         "allowPerTurnOverride",
         "inheritFromPreviousTurn"
       ],
@@ -13999,17 +13918,6 @@
             "$ref": "#/components/schemas/HarnessSettingField"
           },
           "description": "Fields this harness accepts, common + specific."
-        },
-        "sandbox": {
-          "anyOf": [
-            {
-              "$ref": "#/components/schemas/DetectedSandbox"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Sandbox runtime available on the machine that reported this harness."
         },
         "definition": {
           "anyOf": [
@@ -15100,17 +15008,6 @@
       "required": [
         "configured",
         "source"
-      ]
-    },
-    "InstallRequest": {
-      "type": "object",
-      "properties": {
-        "requestId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "requestId"
       ]
     },
     "InstallableHarness": {
@@ -30112,51 +30009,6 @@
         "madeBy"
       ]
     },
-    "SandboxId": {
-      "type": "string",
-      "enum": [
-        "openshell"
-      ]
-    },
-    "SandboxInstall": {
-      "type": "object",
-      "properties": {
-        "runtimeId": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Runtime that should install the sandbox. Defaults to the local runtime."
-        }
-      }
-    },
-    "SandboxInstallResult": {
-      "type": "object",
-      "properties": {
-        "requestId": {
-          "type": "string"
-        },
-        "ok": {
-          "type": "boolean"
-        },
-        "detail": {
-          "type": "string"
-        },
-        "sandbox": {
-          "anyOf": [
-            {
-              "$ref": "#/components/schemas/DetectedSandbox"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "requestId",
-        "ok",
-        "detail"
-      ]
-    },
     "SaveApplicationAction": {
       "type": "object",
       "properties": {
@@ -34272,16 +34124,6 @@
           "items": {
             "$ref": "#/components/schemas/HarnessConfigCandidate"
           }
-        },
-        "sandbox": {
-          "anyOf": [
-            {
-              "$ref": "#/components/schemas/DetectedSandbox"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "instances": {
           "type": "array",

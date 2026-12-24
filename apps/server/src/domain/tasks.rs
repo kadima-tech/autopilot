@@ -12,8 +12,8 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::domain::app_settings::{effective_configuration, load_app_settings};
 use crate::domain::attachments::{insert_attachment, prepare_attachments, with_ticket_images, ImageInput, PreparedAttachment};
 use crate::domain::harness_resolver::{
-    check_harness_access, harness_availability, open_shell_available, resolve_harness_account, resolve_workstream_harness, HarnessResolution,
-    ModelSource, OPENSHELL_UNAVAILABLE,
+    check_harness_access, harness_availability, resolve_harness_account, resolve_workstream_harness, HarnessResolution,
+    ModelSource,
 };
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
@@ -500,12 +500,6 @@ async fn create_workstream_task_as_owner(
             Ok(account) => account,
             Err(error) => return Ok(Err(error)),
         };
-    if account.sandbox_requested {
-        let capabilities: Vec<Value> = online_runtimes(db).await?.into_iter().map(|(_, caps)| caps).collect();
-        if !open_shell_available(&capabilities) {
-            return Ok(Err(OPENSHELL_UNAVAILABLE.into()));
-        }
-    }
     let profile_id = account.profile_id;
 
     let (model_reason, mode, routed_by, fallback, fallback_reason, confidence) = match &policy_route {
@@ -759,12 +753,6 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
         Ok(account) => account,
         Err(error) => return Ok(Err(error)),
     };
-    if account.sandbox_requested {
-        let capabilities: Vec<Value> = online_runtimes(db).await?.into_iter().map(|(_, caps)| caps).collect();
-        if !open_shell_available(&capabilities) {
-            return Ok(Err(OPENSHELL_UNAVAILABLE.into()));
-        }
-    }
     let label = if text.is_empty() { format!("{} attached image{}", attachments.len(), if attachments.len() == 1 { "" } else { "s" }) } else { text.to_string() };
     let title = if label.encode_utf16().count() > 70 { format!("{}…", js::slice(&label, 0, 67)) } else { label };
     let mut reasons = vec!["follow-up message".to_string()];

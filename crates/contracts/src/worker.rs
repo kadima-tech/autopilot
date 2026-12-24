@@ -5,7 +5,7 @@ use crate::chat::ChatSurface;
 use crate::credential_broker::{LeaseBilling, LeaseBrokerCapability};
 use crate::design_review::DesignHandoffReference;
 use crate::harness::{
-    DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog, HarnessUsage,
+    DetectedHarness, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog, HarnessUsage,
 };
 use crate::harness_credentials::{HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
 use crate::project_vault::LeaseProjectFile;
@@ -43,8 +43,6 @@ pub struct WorkerCapabilities {
     pub harnesses: Option<Vec<DetectedHarness>>,
     #[contract(optional)]
     pub config_candidates: Option<Vec<HarnessConfigCandidate>>,
-    #[contract(optional)]
-    pub sandbox: Option<Option<DetectedSandbox>>,
     #[contract(optional)]
     pub instances: Option<Vec<HarnessInstance>>,
     /// Worker protocol version; absent means 1.
@@ -274,15 +272,6 @@ pub struct WorkspaceProbe {
 }
 
 #[view]
-pub struct SandboxInstallResult {
-    pub request_id: String,
-    pub ok: bool,
-    pub detail: String,
-    #[contract(optional)]
-    pub sandbox: Option<Option<DetectedSandbox>>,
-}
-
-#[view]
 pub struct HarnessInstallResult {
     pub request_id: String,
     pub ok: bool,
@@ -336,8 +325,6 @@ pub enum WorkerToControl {
     BrokerToken(BrokerTokenRequest),
     #[serde(rename = "workspace.probe")]
     WorkspaceProbe(WorkspaceProbe),
-    #[serde(rename = "sandbox.install.result")]
-    SandboxInstallResult(SandboxInstallResult),
     #[serde(rename = "harness.install.result")]
     HarnessInstallResult(HarnessInstallResult),
     #[serde(rename = "models.refresh.result")]
@@ -403,11 +390,6 @@ pub struct Toolbelt {
 pub struct VaultUpdate {
     #[contract(flatten)]
     pub vault: VaultDelivery,
-}
-
-#[view]
-pub struct InstallRequest {
-    pub request_id: String,
 }
 
 #[view]
@@ -733,8 +715,6 @@ pub enum ControlToWorker {
     HelloOk(HelloOk),
     #[serde(rename = "vault.update")]
     VaultUpdate(VaultUpdate),
-    #[serde(rename = "sandbox.install")]
-    SandboxInstall(InstallRequest),
     #[serde(rename = "models.refresh")]
     ModelsRefresh(ModelsRefreshRequest),
     #[serde(rename = "harness.install")]

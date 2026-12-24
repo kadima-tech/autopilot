@@ -92,7 +92,6 @@ pub enum Stage {
     Harness,
     Needs,
     Services,
-    Sandbox,
     Account,
     Vault,
     Workspace,
