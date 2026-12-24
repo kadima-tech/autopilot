@@ -16,7 +16,7 @@ use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, LiveProbe, ModelProbe};
 use autopilot_worker_kit::profile::apply_profile;
-use autopilot_worker_kit::sessions::SessionFile;
+use autopilot_worker_kit::sessions::{report_session, SessionFile};
 use autopilot_worker_kit::run::{credential_env, harness_exit, run_harness, setting, HarnessExit, HarnessRun};
 use autopilot_worker_kit::tool_calls::{edit_from_diff, worktree_path, ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
@@ -182,7 +182,7 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
     if let Some(session) = event.get("sessionID").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         if !stream.reported_session {
             stream.reported_session = true;
-            ctx.emit("session.started", json!({ "sessionId": session, "resumable": true, "resumed": ctx.resume_session_id.is_some() }));
+            report_session(ctx, session);
         }
     }
     let part_text = || part.and_then(|p| p.get("text")).and_then(Value::as_str).unwrap_or_default().to_owned();

@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
 use autopilot_worker_kit::binaries::harness_binary;
-use autopilot_worker_kit::env::{merged, process_env};
+use autopilot_worker_kit::env::{merged, process_env, Env};
 use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{declared_sign_in, definitions_from_json, harness_config_env, helper_command};
 use autopilot_worker_kit::homes::{harness_home, link_into, remove_path, Link};
@@ -17,6 +17,7 @@ use autopilot_worker_kit::models::{
 };
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
+use autopilot_worker_kit::sessions::{percent_encoded, read_below, report_session, write_below, SessionFile};
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, subscription_billing, vault_credential, HarnessRun};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
@@ -43,6 +44,20 @@ impl WorkerHarness for Grok {
 
     async fn helper(&self, _args: &[String]) -> Option<i32> {
         Some(broker_helper().await)
+    }
+
+    async fn export_session(&self, ctx: &AdapterContext, session_id: &str) -> anyhow::Result<Vec<SessionFile>> {
+        let mut files = read_below(&sessions_dir(ctx, &home(ctx).await?.dir).await?, Path::new(session_id))?;
+        files.retain(|file| !file.path.ends_with(LOCK));
+        Ok(files)
+    }
+
+    async fn import_session(&self, ctx: &AdapterContext, session_id: &str, _from: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
+        if files.is_empty() || !files.iter().all(|file| Path::new(&file.path).starts_with(session_id)) {
+            return Ok(false);
+        }
+        write_below(&sessions_dir(ctx, &home(ctx).await?.dir).await?, files)?;
+        Ok(true)
     }
 
     /// Grok keeps its login nowhere else.
@@ -99,6 +114,37 @@ impl Stream {
     }
 }
 
+struct Home {
+    dir: PathBuf,
+    profile_env: Env,
+    linked: Vec<String>,
+}
+
+async fn home(ctx: &AdapterContext) -> anyhow::Result<Home> {
+    let own_sign_in = !vault_credential(ctx) && !subscription_billing(ctx)?;
+    let ambient = autopilot_worker_kit::env::raw_var("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".grok"));
+    let credential_source = match ctx.profile_source().map(PathBuf::from) {
+        Some(source) if source.exists() => source,
+        _ => ambient,
+    };
+    let profile_env = apply_profile(ctx).await?;
+    let Some(dir) = profile_env.get("GROK_HOME").map(PathBuf::from) else {
+        let dir = harness_home(ctx, "grok-home", &credential_source, &[SIGN_IN_FILE], !own_sign_in).await?;
+        return Ok(Home { dir, profile_env, linked: Vec::new() });
+    };
+    let credentials = if own_sign_in { vec![Link::file(credential_source.join(SIGN_IN_FILE))] } else { Vec::new() };
+    let linked = link_into(&dir, &credentials).await?;
+    Ok(Home { dir, profile_env, linked })
+}
+
+const LOCK: &str = ".lock";
+
+/// Grok looks a conversation up only in the folder it names after the checkout.
+async fn sessions_dir(ctx: &AdapterContext, home: &Path) -> anyhow::Result<PathBuf> {
+    let checkout = tokio::fs::canonicalize(&ctx.worktree).await?.display().to_string();
+    Ok(home.join("sessions").join(percent_encoded(&checkout, b"")))
+}
+
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("grok", "grok");
     let model = harness_model(ctx, "grok");
@@ -121,21 +167,8 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
 
     let using_vault = vault_credential(ctx);
     let using_broker = subscription_billing(ctx)?;
-    let ambient = autopilot_worker_kit::env::raw_var("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".grok"));
-    let credential_source = match ctx.profile_source().map(PathBuf::from) {
-        Some(source) if source.exists() => source,
-        _ => ambient,
-    };
-    let profile_env = apply_profile(ctx).await?;
+    let Home { dir: grok_home, profile_env, linked } = home(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
-    let (grok_home, linked) = match profile_env.get("GROK_HOME").map(PathBuf::from) {
-        Some(grok_home) => {
-            let credentials = if using_vault || using_broker { Vec::new() } else { vec![Link::file(credential_source.join(SIGN_IN_FILE))] };
-            let linked = link_into(&grok_home, &credentials).await?;
-            (grok_home, linked)
-        }
-        None => (harness_home(ctx, "grok-home", &credential_source, &[SIGN_IN_FILE], using_vault || using_broker).await?, Vec::new()),
-    };
     // With no login, Grok would only fail later with advice to log in by hand.
     let ambient_key = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"].iter().any(|name| autopilot_worker_kit::env::var(name).is_some());
     if !using_vault && !using_broker && !ambient_key && !grok_home.join(SIGN_IN_FILE).is_file() {
@@ -170,9 +203,23 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         env.insert("AUTOPILOT_BROKER_BUDGET_MS".into(), "3500".into());
     }
 
+    let held = sessions_dir(ctx, &grok_home).await?;
+    let resumed = ctx.resume_session_id.as_ref().filter(|session| held.join(session).is_dir());
+    if ctx.resume_session_id.is_some() && resumed.is_none() {
+        ctx.progress("The earlier Grok session is not on this computer; starting a new one.");
+    }
+    let session = resumed.cloned().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    args.extend([if resumed.is_some() { "--resume" } else { "--session-id" }.into(), session.clone()]);
     ctx.step(format!("Starting Grok Build ({})", model.as_deref().unwrap_or("default model")), 1, 3);
     let mut stream = Stream::new(ToolCalls::new());
-    let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
+    let mut reported = false;
+    let mut on_line = |line: &str| {
+        if !reported && line.starts_with('{') {
+            reported = true;
+            report_session(ctx, &session);
+        }
+        handle_line(ctx, &mut stream, line)
+    };
     let result = run_harness(
         ctx,
         HarnessRun { binary, args, cwd: ctx.worktree.clone(), env, idle: None, max: None, on_line: &mut on_line, on_stderr: None },
@@ -409,6 +456,30 @@ mod tests {
             ]
         );
         assert_eq!(stream.tools.count, 2);
+    }
+
+    #[tokio::test]
+    async fn a_moved_conversation_is_where_grok_looks_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            autopilot_worker_kit::testing::context_with_own_home(&path, "grok", "GROK_HOME")
+        };
+        let (old, new) = (checkout("old"), checkout("a new+one"));
+        let held = sessions_dir(&old, &home(&old).await.unwrap().dir).await.unwrap();
+        std::fs::create_dir_all(held.join("s-1")).unwrap();
+        std::fs::write(held.join("s-1/chat_history.jsonl"), "marmalade").unwrap();
+        std::fs::write(held.join("s-1/chat_history.jsonl.lock"), "").unwrap();
+
+        let files = Grok.export_session(&old, "s-1").await.unwrap();
+        assert_eq!(files, [SessionFile { path: "s-1/chat_history.jsonl".into(), bytes: b"marmalade".to_vec() }]);
+        assert!(Grok.import_session(&new, "s-1", "", &files).await.unwrap());
+        assert_eq!(Grok.export_session(&new, "s-1").await.unwrap(), files);
+        let landed = sessions_dir(&new, &home(&new).await.unwrap().dir).await.unwrap();
+        assert!(landed.parent().unwrap().ends_with("sessions") && landed.display().to_string().ends_with("%2Fa%20new%2Bone"), "{}", landed.display());
+        assert!(!Grok.import_session(&new, "s-2", "", &files).await.unwrap(), "another conversation's files are not this one");
+        assert!(!Grok.import_session(&new, "s-1", "", &[]).await.unwrap());
     }
 
     #[test]
