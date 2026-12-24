@@ -52,6 +52,8 @@ field, so discovery returns the permission before a call is made.
 | [`attach_device`](portal/reference/mcp-tools.md#attach_device) | `work:propose` | `run`, `device` | yes | Give the run a phone for as long as it needs it: an Android emulator or iOS simulator that Autopilot keeps, or a connected phone that the user lets agents use. |
 | [`detach_device`](portal/reference/mcp-tools.md#detach_device) | `work:propose` | `run`, `device` | yes | Give back the phones the run holds, or its place in line for them. |
 | [`use_device`](portal/reference/mcp-tools.md#use_device) | `work:propose` | `run`, `device` | yes | One step on a phone, emulator or simulator the run holds, carried out by the computer it is on: install an app, launch it, list what is on the screen, tap, type, take a screenshot, record the screen, read the logs, or erase an emulator or simulator. |
+| [`run_on_device`](portal/reference/mcp-tools.md#run_on_device) | `work:propose` | `run`, `device` | yes | Runs one shell command on another of the user's computers while the run stays where it is, and answers with its output and exit code. |
+| [`link_device`](portal/reference/mcp-tools.md#link_device) | `work:propose` | `run`, `device` | yes | Opens the connection that `ap device exec`, `shell`, `cp` and `forward` use, for a program that speaks it: a WebSocket path and a token that works once, within 30 seconds. |
 
 The full descriptions and input schemas are in the [MCP tool reference](portal/reference/mcp-tools.md).
 <!-- /generated:mcp-tools -->
@@ -180,6 +182,10 @@ ap device install app.apk | ap device launch com.example.app
 ap device ui | ap device tap 540 1200 | ap device type "hello"   # list the screen, then use it
 ap device screenshot --out shot.png | ap device record --for 20s | ap device logs --follow
 ap device detach                 # give it back; what the run installed is removed
+ap device exec gpu-box -- nvidia-smi          # one command on another computer; the run stays here
+ap device shell gpu-box                       # a shell there
+ap device cp ./model.bin gpu-box:/tmp/        # files and folders, both ways
+ap device forward gpu-box:8080                # a port there, as a port here
 ap status --run run_…            # a run's state, with a device token
 ap mcp                           # the same tools to a local MCP client over stdio
 ```
@@ -197,11 +203,26 @@ the move fails, the run stays where it is and the answer says why
 `ap device attach` waits its turn when another run has the phone. On the
 phone's own computer plain `adb`, `xcrun simctl`, `xcrun devicectl` and what
 builds on them work as always, and `adb` shows only what this run holds or
-started itself. The first emulator or simulator of a kind takes a few minutes to
+started itself. An Android phone on another computer is in the run's `adb` too,
+more slowly. The first emulator or simulator of a kind takes a few minutes to
 make; it is then kept, and cleaned after each run. Agents use
 only phones the user allowed, sign apps with what is on that Mac already, and
 ask before they register a phone or create a certificate
 ([server.md](server.md), "Phones on USB" and "Emulators and simulators").
+
+`ap device exec`, `shell`, `cp` and `forward` use another computer by its name or
+id without moving the run. One word after `--` is a line for that computer's
+shell, more are a program and its arguments. The exit code is the command's own,
+or 255 when the computer could not be reached. Everything ends with the run's
+turn, and a command also ends when the `ap device exec` that started it does, so
+keep that running for a server you want to use. A computer declared `shared` or
+`production` is asked for once per run. An iPhone, iPad or simulator can only be
+used from the Mac it is on ([server.md](server.md), "Using another computer
+without moving").
+
+In a container, where the run's `adb` address of the computer around it is out of
+reach, `ap device forward <phone>` opens one and prints the `ADB_SERVER_SOCKET` to
+use.
 
 `ap mcp` relays an MCP client's JSON-RPC on stdin to this endpoint, so a
 harness that only speaks stdio MCP gets the same tools:

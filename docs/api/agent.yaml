@@ -461,6 +461,39 @@ paths:
         "401":
           $ref: "#/components/responses/AgentRunTokenRefused"
 
+  /api/agent/tools/device-links/{id}:
+    get:
+      summary: Connect one end of a link between two computers
+      description: |
+        Upgrades to a WebSocket that carries a link: `ap device exec`, `shell`,
+        `cp` and `forward`, and `adb` to a phone on another computer. Both ends
+        connect here, each with its own token that works once: the run's end
+        has it from `link_device`, the other computer from its `device.link`
+        message. The server passes the bytes on unread and closes both ends
+        with code 4001 and the reason when the run's turn ends.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/AgentDeviceLinkId"
+      responses:
+        "101":
+          x-unverified: true
+          x-unverified-reason: Needs a run and a second connected worker, which apps/server/tests/reach.rs drives.
+          description: The WebSocket is open.
+        "401":
+          x-unverified: true
+          x-unverified-reason: Needs a WebSocket handshake, which apps/server/tests/reach.rs makes.
+          description: The token is not for this link, or was used before.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "426":
+          description: The request is not a WebSocket handshake.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Connect to a link with a WebSocket. }
+
   /api/agent/tools/device-files/{id}:
     put:
       summary: Hand over a file for or from a phone
@@ -1768,6 +1801,13 @@ components:
       description: The request's approval id, from `POST /api/agent/tools/credential-file`.
       schema: { type: string }
       example: apv_4c1e09b2aa
+    AgentDeviceLinkId:
+      name: id
+      in: path
+      required: true
+      description: The link's id, from the `link_device` tool or a `device.link` message.
+      schema: { type: string }
+      example: 6a1f0c52-8a0e-4c1d-9f35-0b7f4de0a7b1
     AgentDeviceFileId:
       name: id
       in: path

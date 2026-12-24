@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use autopilot_contracts::js;
+use autopilot_platform::groups::signal_group;
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -141,13 +142,6 @@ fn signal_name(signal: i32) -> String {
         libc::SIGUSR1 => "SIGUSR1".into(),
         libc::SIGUSR2 => "SIGUSR2".into(),
         other => format!("SIG{other}"),
-    }
-}
-
-fn signal_group(pid: u32, signal: i32) {
-    // SAFETY: plain signal delivery to a process group this server started; a gone group is ignored.
-    unsafe {
-        libc::kill(-(pid as i32), signal);
     }
 }
 

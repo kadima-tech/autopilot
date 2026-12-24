@@ -2,7 +2,7 @@
 
 # Components
 
-Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 51 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
+Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 52 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
 
 ## Control plane
 
@@ -61,8 +61,9 @@ The wire contract (`crates/contracts`), the server plugin API, and what the nati
 | --- | --- | --- | --- |
 | [`crates/contracts`](../../../crates/contracts/Cargo.toml) | `autopilot-contracts` | Rust crate | The wire contract: types, validation and shared rules for the server, the worker and the native app |
 | [`crates/contracts/derive`](../../../crates/contracts/derive/Cargo.toml) | `autopilot-contracts-derive` | Rust crate | The #[contract] and #[view] attributes that give contract types their serde shape and zod-compatible schema |
-| [`crates/platform`](../../../crates/platform/Cargo.toml) | `autopilot-platform` | Rust crate | What the native app and the worker need from the operating system: the secure secret store and this machine's identity |
+| [`crates/platform`](../../../crates/platform/Cargo.toml) | `autopilot-platform` | Rust crate | What the native app and the worker need from the operating system: the secure secret store, this machine's identity, and for the worker and the server terminals and process groups |
 | [`crates/plugin-sdk`](../../../crates/plugin-sdk/Cargo.toml) | `autopilot-plugin-sdk` | Rust crate | Write an installed Autopilot plugin in Rust, compiled to a WebAssembly component (wasm32-wasip2) |
+| [`crates/reach`](../../../crates/reach/Cargo.toml) | `autopilot-reach` | Rust crate | A link between a run and another computer: many streams over one connection the control plane relays, which ends for both when either is gone |
 
 ## Built-in server plugins
 

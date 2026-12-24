@@ -248,7 +248,7 @@ pub fn phone_needs_you(phone: &AttachedDeviceView, computer: &str) -> Option<Str
 }
 
 pub const DECLARE_FACT_HINT: &str =
-    "What Autopilot cannot check itself, such as access.gcloud=my-project or net.vpn. Say that the access exists; never paste a secret.";
+    "What Autopilot cannot check itself, such as access.gcloud=my-project or net.vpn. With shared or production, agents ask before they use this computer from another. Say that the access exists; never paste a secret.";
 
 pub fn measured_facts(device: &DeviceView) -> Vec<String> {
     device

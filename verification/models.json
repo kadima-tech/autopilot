@@ -102,6 +102,7 @@
         "apps/worker/src/phones/holds.rs",
         "apps/worker/src/phones/made.rs",
         "apps/worker/src/phones/relay.rs",
+        "apps/worker/src/phones/far.rs",
         "apps/worker/src/phones/verbs.rs",
         "crates/contracts/src/phones.rs"
       ],
@@ -112,6 +113,27 @@
       "check": "verification/attached/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes about fifteen minutes.",
       "assumptions": "verification/attached/README.md",
+      "pin": "de226f5de9ee8af7da6e3ec3d88a6c4d61de18e2"
+    },
+    {
+      "id": "reach",
+      "title": "Reach",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/reach.rs",
+        "apps/worker/src/reach.rs",
+        "apps/worker/src/guarded.rs",
+        "crates/reach/src/wire.rs",
+        "crates/contracts/src/reach.rs"
+      ],
+      "files": [
+        "verification/reach/**",
+        "verification/LeaseHolder.tla",
+        "verification/tlc.sh"
+      ],
+      "check": "verification/reach/check.sh",
+      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
+      "assumptions": "verification/reach/README.md",
       "pin": "de226f5de9ee8af7da6e3ec3d88a6c4d61de18e2"
     }
   ]

@@ -216,6 +216,49 @@ async fn a_phone_on_another_computer_is_used_through_that_computer_and_a_refused
     bench.close().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_adb_reaches_a_phone_on_another_computer_when_both_workers_can() {
+    let Some(mut bench) = Bench::open().await else { return };
+    for (worker, name) in [(&mut bench.linux, "Linux box"), (&mut bench.mac, "Mac Studio")] {
+        worker.capabilities["reach"] = json!(true);
+        worker.hello_with("inc_dispatch", json!({ "name": name, "facts": [{ "key": "toolchain.android-sdk", "value": "36" }] })).await;
+        worker.until(Some("hello.ok")).await;
+    }
+    bench.has_made(&[]).await;
+    let lease = bench.run("far", false).await;
+    let token = lease_token(&lease).to_owned();
+    let link = json!({ "device": "Mac Studio", "phones": true });
+    assert!(run_tool(&bench.server, &token, "link_device", link.clone()).await.unwrap_err().contains("Attach one first"));
+
+    let attaching = bench.attach(&lease);
+    let name = bench.asked_for(1).await.remove(0);
+    bench.has_made(&[made(&name, "phone", Value::Null)]).await;
+    let order = bench.order(true).await;
+    bench.has_made(&[made(&name, "phone", opened(&order, "open"))]).await;
+    let attached = attaching.await.unwrap().unwrap();
+    assert!(attached["message"].as_str().unwrap().contains(&format!("reaches it over the network (serial {name})")), "{attached}");
+    assert_eq!(bench.far(1).await, json!([{ "leaseId": lease["leaseId"], "hardwareId": name, "address": "emulator-5584", "deviceId": MAC, "computer": "Mac Studio" }]));
+
+    bench.mac.received.clear();
+    let connects = async {
+        let order = bench.mac.until(Some("device.link")).await;
+        bench.mac.send(json!({ "type": "workspace.exec.result", "requestId": order["requestId"], "ok": true, "detail": "" })).await;
+        order
+    };
+    let (linked, order) = tokio::join!(run_tool(&bench.server, &token, "link_device", link), connects);
+    assert_eq!((&linked.unwrap()["status"], &order["phonesOnly"], &order["leaseId"]), (&json!("ready"), &json!(true), &lease["leaseId"]));
+
+    bench.linux.received.clear();
+    bench.mac.socket = None;
+    bench.has("runtimes where id = 'rt_mac' and status = 'offline'").await;
+    bench.linux.send(json!({ "type": "phones.report", "phones": [] })).await;
+    bench.far(1).await;
+
+    run_tool(&bench.server, &token, "detach_device", json!({})).await.unwrap();
+    bench.far(0).await;
+    bench.close().await;
+}
+
 fn template(form: &str) -> Value {
     json!({ "platform": "android", "name": format!("Android {form} emulator"), "facts": [{ "key": "os.version", "value": "17" }, { "key": "form", "value": form }] })
 }
@@ -247,6 +290,19 @@ impl Bench {
             self.mac.until(Some("phones.holds")).await;
         }
         panic!("the Mac was never told to keep {count}");
+    }
+
+    /// The phones on other computers that the Linux box shows its runs, once there are this many.
+    async fn far(&mut self, count: usize) -> Value {
+        for _ in 0..20 {
+            let told = self.linux.received.iter().rev().find(|message| message["type"] == "phones.holds").map(|message| message["far"].clone());
+            if let Some(far) = told.filter(|far| far.as_array().is_some_and(|far| far.len() == count)) {
+                return far;
+            }
+            self.linux.received.clear();
+            self.linux.until(Some("phones.holds")).await;
+        }
+        panic!("the Linux box was never told of {count}");
     }
 
     async fn is_free(&self) {

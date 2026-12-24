@@ -80,8 +80,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test -p 'autopilot-worker*' -p autopilot-platform
-      - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --all-targets -- -D warnings
+      - run: cargo test -p 'autopilot-worker*' -p autopilot-platform -p autopilot-reach
+      - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform -p autopilot-reach --all-targets -- -D warnings
 
   # The worker on Windows (docs/windows-runtime.md), cross-built on the
   # Linux runner like every other job: cargo-xwin links against the MSVC CRT
@@ -115,7 +115,7 @@ jobs:
             target/x86_64-pc-windows-msvc/release/autopilot-worker.exe
             deploy/windows/install-worker.ps1
           retention-days: 30
-      - run: cargo xwin clippy --locked -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+      - run: cargo xwin clippy --locked -p 'autopilot-worker*' -p autopilot-platform -p autopilot-reach --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
   # The Rust control plane (apps/server). Its parity tests start the server,
   # whose plugin host runs the built-in plugins on Node, and hold every route

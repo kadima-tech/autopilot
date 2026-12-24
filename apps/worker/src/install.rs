@@ -134,10 +134,7 @@ async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>, limit: 
         Err(_) => {
             #[cfg(unix)]
             if let Some(pid) = child.id() {
-                // SAFETY: signalling the process group this function started.
-                unsafe {
-                    libc::kill(-(pid as libc::pid_t), libc::SIGTERM);
-                }
+                autopilot_platform::groups::signal_group(pid, libc::SIGTERM);
             }
             let _ = child.start_kill();
             Ok((1, String::new(), true))

@@ -48,12 +48,18 @@ pub async fn write_device_toolbelt(dir: &Path, config: &DeviceConfig) -> anyhow:
     Ok(command)
 }
 
-pub(super) struct Platform {
+#[derive(Clone)]
+pub struct Platform {
     url: String,
     auth: Auth,
 }
 
 impl Platform {
+    /// The platform as a run reaches it with its own token; `url` is any address under its `/api/`.
+    pub fn of_run(url: &str, token: &str) -> Platform {
+        Platform { url: api_base(url).to_owned(), auth: Auth { token: token.to_owned(), timeout: POST_TIMEOUT } }
+    }
+
     /// The address of a file the platform keeps for this command.
     pub fn at(&self, path: &str) -> String {
         format!("{}{path}", self.url.trim_end_matches('/'))
@@ -80,7 +86,7 @@ pub(super) fn platform(dir: Option<&Path>, run_url: &str, run_token: &str) -> Op
     (!url.is_empty() && !token.is_empty()).then(|| Platform { url, auth: auth(token) })
 }
 
-pub(super) async fn call(platform: &Platform, tool: &str, arguments: Value) -> Result<Value, String> {
+pub(crate) async fn call(platform: &Platform, tool: &str, arguments: Value) -> Result<Value, String> {
     let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments } });
     let answer = rpc(platform, &request.to_string()).await?.unwrap_or(Value::Null);
     if let Some(error) = answer.pointer("/error/message").and_then(Value::as_str) {
@@ -126,6 +132,9 @@ pub(super) const USAGE: &str = "  ap projects
   ap device install <file> | launch <app> | ui | tap <x> <y> | type <text> | screenshot [--out FILE]
             | record [--for 20s] [--out FILE] | logs [--app APP] [--follow] | erase   [--on PHONE]
   ap device detach
+  ap device exec <computer> [--cwd DIR] -- <command>    | ap device shell <computer>
+  ap device cp <path> <computer>:<path>                 | ap device cp <computer>:<path> <path>
+  ap device forward <computer>:<port> [--port N]        | ap device forward <phone>
   ap env switch --needs \"macos,xcode>=16\" [--why \"...\"]
   ap vault list [--project ID]
   ap vault read <path> [--repo ID] [--project ID] [--out FILE]
@@ -267,6 +276,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
     };
     let verb: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
     let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
+        ["device", verb] if super::reach::VERBS.contains(verb) => return super::reach::run(platform, verb, &words[2..]).await,
         ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
         ["device", verb] if *verb != "list" => (&words[2..], &["--needs", "--run", "--on", "--out", "--for", "--app"]),
         ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),

@@ -121,6 +121,9 @@ pub struct PhonesHolds {
     /// made and that is not listed. Null from a server that makes none.
     #[contract(default)]
     pub made: Option<Vec<MadeDevice>>,
+    /// The Android phones that runs on this computer hold on other computers.
+    #[contract(default)]
+    pub far: Vec<crate::reach::FarPhone>,
 }
 
 #[view(derive(Eq))]

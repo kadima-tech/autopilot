@@ -1,16 +1,14 @@
 use std::collections::HashMap;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use autopilot_contracts::js;
 use autopilot_contracts::views::{TerminalStatus, TerminalView};
+use autopilot_platform::pty::{login_shell, Pty};
 use serde::Serialize;
-use tokio::io::unix::AsyncFd;
 use tokio::sync::{mpsc, Notify};
 
 use crate::domain::ids::random_uuid;
@@ -38,8 +36,6 @@ pub enum TerminalScope {
     Workstream(String),
     Repository(String),
 }
-
-type Pty = Arc<AsyncFd<OwnedFd>>;
 
 struct State {
     status: TerminalStatus,
@@ -201,77 +197,8 @@ fn dimension(value: f64, fallback: i64, min: i64, max: i64) -> i64 {
     (value.trunc() as i64).clamp(min, max)
 }
 
-fn default_shell() -> String {
-    let configured = std::env::var("SHELL").unwrap_or_default();
-    let configured = js::trim(&configured);
-    if !configured.is_empty() {
-        return configured.to_string();
-    }
-    if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" }.to_string()
-}
-
-fn set_cloexec(fd: i32) {
-    // SAFETY: fcntl on a descriptor this process just opened.
-    unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-}
-
-fn window(cols: i64, rows: i64) -> libc::winsize {
-    libc::winsize { ws_row: rows as u16, ws_col: cols as u16, ws_xpixel: 0, ws_ypixel: 0 }
-}
-
-fn open_pty(cols: i64, rows: i64) -> io::Result<(OwnedFd, OwnedFd)> {
-    let (mut controller, mut device) = (-1, -1);
-    let mut size = window(cols, rows);
-    // The size is `*const` on glibc and `*mut` on macOS.
-    let size = std::ptr::addr_of_mut!(size) as _;
-    // SAFETY: openpty writes two descriptors; null name and termios are allowed.
-    let result = unsafe { libc::openpty(&mut controller, &mut device, std::ptr::null_mut(), std::ptr::null_mut::<libc::termios>(), size) };
-    if result != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    set_cloexec(controller);
-    set_cloexec(device);
-    // SAFETY: both descriptors were just opened and are owned here alone.
-    Ok(unsafe { (OwnedFd::from_raw_fd(controller), OwnedFd::from_raw_fd(device)) })
-}
-
-fn shell_env(cols: i64, rows: i64) -> Vec<(&'static str, String)> {
-    let term = std::env::var("TERM").ok().filter(|term| !term.is_empty() && term != "dumb");
-    vec![
-        ("TERM", term.unwrap_or_else(|| "xterm-256color".into())),
-        ("COLORTERM", "truecolor".into()),
-        ("LANG", std::env::var("LANG").unwrap_or_else(|_| "en_US.UTF-8".into())),
-        ("COLUMNS", cols.to_string()),
-        ("LINES", rows.to_string()),
-    ]
-}
-
-fn spawn_shell(shell: &str, cwd: &str, cols: i64, rows: i64) -> io::Result<(tokio::process::Child, OwnedFd)> {
-    let (controller, device) = open_pty(cols, rows)?;
-    let mut command = tokio::process::Command::new(shell);
-    command
-        .arg("-l")
-        .current_dir(cwd)
-        .envs(shell_env(cols, rows))
-        .stdin(Stdio::from(device.try_clone()?))
-        .stdout(Stdio::from(device.try_clone()?))
-        .stderr(Stdio::from(device));
-    // SAFETY: only async-signal-safe calls between fork and exec.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let child = command.spawn()?;
-    // SAFETY: the controller is ours; non-blocking for the reactor.
-    unsafe {
-        let flags = libc::fcntl(controller.as_raw_fd(), libc::F_GETFL);
-        libc::fcntl(controller.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
-    }
-    Ok((child, controller))
+fn spawn_shell(shell: &str, cwd: &str, cols: i64, rows: i64) -> io::Result<(tokio::process::Child, Pty)> {
+    Pty::spawn(tokio::process::Command::new(shell).arg("-l").current_dir(cwd), cols as u16, rows as u16)
 }
 
 fn exit_code(status: std::process::ExitStatus) -> Option<i64> {
@@ -282,22 +209,13 @@ async fn read_output(terminal: Arc<Terminal>, pty: Pty, mut child: tokio::proces
     let mut decoder = Utf8Decoder::default();
     let mut chunk = vec![0u8; 65536];
     let stopped = loop {
-        let mut guard = tokio::select! {
-            guard = pty.readable() => match guard { Ok(guard) => guard, Err(_) => break false },
+        let read = tokio::select! {
+            read = pty.read(&mut chunk) => read,
             () = terminal.stop.notified() => break true,
         };
-        // SAFETY: reading into a buffer this function owns.
-        let read = guard.try_io(|fd| match unsafe { libc::read(fd.as_raw_fd(), chunk.as_mut_ptr().cast(), chunk.len()) } {
-            n if n >= 0 => Ok(n as usize),
-            _ => Err(io::Error::last_os_error()),
-        });
         match read {
-            Err(_would_block) => continue,
-            Ok(Ok(0)) => break false,
-            Ok(Ok(n)) => terminal.receive(&decoder.write(&chunk[..n])),
-            Ok(Err(err)) if err.kind() == io::ErrorKind::Interrupted => continue,
-            // EIO: every holder of the shell's end has closed it.
-            Ok(Err(_)) => break false,
+            Ok(0) | Err(_) => break false,
+            Ok(n) => terminal.receive(&decoder.write(&chunk[..n])),
         }
     };
     drop(pty);
@@ -310,22 +228,8 @@ async fn read_output(terminal: Arc<Terminal>, pty: Pty, mut child: tokio::proces
 
 async fn write_input(pty: Pty, mut input: mpsc::UnboundedReceiver<Vec<u8>>) {
     while let Some(bytes) = input.recv().await {
-        let mut written = 0;
-        while written < bytes.len() {
-            let Ok(mut guard) = pty.writable().await else { return };
-            // SAFETY: writing from a buffer this function owns.
-            let result = guard.try_io(|fd| match unsafe {
-                libc::write(fd.as_raw_fd(), bytes[written..].as_ptr().cast(), bytes.len() - written)
-            } {
-                n if n >= 0 => Ok(n as usize),
-                _ => Err(io::Error::last_os_error()),
-            });
-            match result {
-                Err(_would_block) => continue,
-                Ok(Ok(n)) => written += n,
-                Ok(Err(err)) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Ok(Err(_)) => return,
-            }
+        if pty.write_all(&bytes).await.is_err() {
+            return;
         }
     }
 }
@@ -384,7 +288,7 @@ impl TerminalManager {
         }
         let cols = dimension(options.cols.unwrap_or(f64::NAN), DEFAULT_COLS, 20, 400);
         let rows = dimension(options.rows.unwrap_or(f64::NAN), DEFAULT_ROWS, 6, 200);
-        let shell = default_shell();
+        let shell = login_shell();
         let now = js::now_iso();
         let terminal = {
             let mut map = self.map();
@@ -428,10 +332,7 @@ impl TerminalManager {
             terminal
         };
 
-        // SAFETY: the controller is an open descriptor the AsyncFd owns from here on.
-        let spawned = spawn_shell(&shell, cwd, cols, rows)
-            .and_then(|(child, controller)| Ok((child, Arc::new(unsafe { AsyncFd::register(controller) }.map_err(io::Error::from)?))));
-        match spawned {
+        match spawn_shell(&shell, cwd, cols, rows) {
             Ok((child, pty)) => {
                 let (input, inputs) = mpsc::unbounded_channel();
                 {
@@ -461,9 +362,7 @@ impl TerminalManager {
         state.cols = dimension(cols, state.cols, 20, 400);
         state.rows = dimension(rows, state.rows, 6, 200);
         let Some(pty) = &state.pty else { return false };
-        let size = window(state.cols, state.rows);
-        // SAFETY: TIOCSWINSZ on the controller this terminal owns; the shell gets SIGWINCH.
-        unsafe { libc::ioctl(pty.get_ref().as_raw_fd(), libc::TIOCSWINSZ as _, &size) };
+        pty.resize(state.cols as u16, state.rows as u16);
         true
     }
 

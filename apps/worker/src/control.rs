@@ -123,6 +123,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             investigate: Some(true),
             investigate_live: Some(true),
             env_switch: Some(true),
+            reach: Some(true),
             credential_files: Some(true),
             desktop: Some(true),
             desktop_kinds: Some(crate::desktop::startable_kinds(&scan.drivers)),
@@ -435,6 +436,15 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 let shared = shared.clone();
                 tokio::spawn(async move {
                     let result = crate::phones::handle(shared.clone(), request).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
+        "device.link" => {
+            if let Some(request) = parse::<autopilot_contracts::reach::DeviceLink>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::reach::handle(&shared, request).await;
                     send(&shared, WorkerToControl::WorkspaceExecResult(result));
                 });
             }
