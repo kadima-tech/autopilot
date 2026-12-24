@@ -497,7 +497,7 @@ work alone.
 `logs` are carried out by the phone's computer (`phone.exec`).
 Files pass through `/api/agent/tools/device-files/{id}`, kept for an hour at
 most. Screenshots and recordings always go that way, so the worker writes no
-file for a run that may be in a sandbox. For an iPhone the run moves to its Mac: `ap env switch --needs
+file for a run that may be on a made device. For an iPhone the run moves to its Mac: `ap env switch --needs
 "ios>=18"` keeps the phone for it before it moves.
 
 ### Using another computer without moving
