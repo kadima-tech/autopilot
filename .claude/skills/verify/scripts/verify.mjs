@@ -83,21 +83,21 @@ async function waitFor(check, timeoutMs, what) {
   throw new Error(`${what} did not happen within ${timeoutMs / 1000}s`);
 }
 
-const runtimeId = () => `rt_verify_${name.replace(/-/g, "_")}`;
+// The one worker a server without a token lets in. Its keys and data are in this instance's folder.
+const RUNTIME = "rt_local";
 
 function stackEnvIsolatedFromUserAndMain(port, dataDir) {
   const env = {
     ...process.env,
     PORT: String(port),
     DATA_DIR: dataDir,
-    RUNTIME_ID: runtimeId(),
+    RUNTIME_ID: RUNTIME,
     AUTOPILOT_WORKER_AUTO_UPDATE: "0",
     AUTOPILOT_RUNTIME_KEY_DIR: path.join(instance, "runtime-identity"),
     AUTOPILOT_RUNTIME_KEY_STORE: "file",
   };
-  delete env.AUTOPILOT_API_TOKEN;
-  delete env.AUTOPILOT_API_URL;
-  delete env.AUTOPILOT_REMOTE_URL;
+  // Empty and not absent: dev.mjs fills in from .env what is absent.
+  for (const key of ["AUTOPILOT_API_TOKEN", "AUTOPILOT_API_URL", "AUTOPILOT_REMOTE_URL", "AUTOPILOT_WORKER_TOKEN", "RUNTIME_TOKEN", "CONTROL_URL"]) env[key] = "";
   return env;
 }
 
@@ -153,8 +153,8 @@ async function up() {
       await waitFor(async () => {
         const runtimes = (await call(record, "GET", "/api/runtimes")).json;
         const list = Array.isArray(runtimes) ? runtimes : runtimes?.runtimes ?? [];
-        return list.some((r) => r.id === runtimeId() && r.status === "online");
-      }, 600_000, `the worker ${runtimeId()} coming online`);
+        return list.some((r) => r.id === RUNTIME && r.status === "online");
+      }, 600_000, `the worker coming online`);
     }
   } catch (error) {
     console.error(`verify: ${error.message}`);
@@ -182,7 +182,7 @@ async function doctor() {
   if (m.worker) {
     const runtimes = (await call(m, "GET", "/api/runtimes").catch(() => ({ json: null }))).json;
     const rlist = Array.isArray(runtimes) ? runtimes : runtimes?.runtimes ?? [];
-    const self = rlist.find((r) => r.id === runtimeId());
+    const self = rlist.find((r) => r.id === RUNTIME);
     if (self?.status !== "online") problems.push(`the instance's worker is ${self?.status ?? "not registered"}`);
   }
   console.log(JSON.stringify({ instance: name, api: m.api, pid: m.pid, worker: m.worker, commit: m.commit.slice(0, 8), dataDir: m.dataDir, projects: list.map((p) => `${p.id} ${p.name}`), evidence }, null, 2));

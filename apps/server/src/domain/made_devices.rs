@@ -505,7 +505,16 @@ pub async fn connected(hub: &WorkerHub, id: &str, report: &DeviceReport) -> Resu
     let promised: Vec<DeviceFactView> =
         rows.into_iter().map(|(key, value)| DeviceFactView { key, value, source: autopilot_contracts::devices::FactSource::Template, checked_at: String::new() }).collect();
     if let Some(problem) = broken_promise(&promised, &report.facts) {
-        sqlx::query("update device_templates set problem = $2 where id = $1").bind(&template_id).bind(&problem).execute(&mut *tx).await?;
+        // A check can fail once by chance, so the template is given up when the device before this one lacked the same.
+        sqlx::query(
+            "update device_templates set problem = $2 where id = $1 and $2 =
+               (select problem from made_devices where template_id = $1 and device_id <> $3 and state <> 'creating' order by created_at desc limit 1)",
+        )
+        .bind(&template_id)
+        .bind(&problem)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         drain_failed(&mut tx, id, &problem).await?;
     }
     publish_hint(&mut tx, StreamHintKind::Runtime).await?;

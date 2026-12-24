@@ -360,11 +360,9 @@ async fn way(hub: &WorkerHub, fleet: &Fleet, job: &Job, unfit: &[Option<Unfit>])
                 continue;
             }
             if let Some(problem) = &template.problem {
-                if driver.has_large_images() {
-                    let waiting = format!("The template {} is not used any more, because {problem}. Save it again to have it tried once more.", template.name);
-                    blocked = blocked.or(Some(Unfit::new(Stage::Claim, problem.clone(), Some(waiting))));
-                    no_other_image = Some(*driver);
-                }
+                let waiting = format!("The template {} is not used any more, because {problem}. Save it again to have it tried once more.", template.name);
+                blocked = blocked.or(Some(Unfit::new(Stage::Claim, problem.clone(), Some(waiting))));
+                no_other_image = Some(*driver).filter(|driver| driver.has_large_images());
                 continue;
             }
             match workstream_grant::refusal(hub, device, run).await {

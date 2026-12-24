@@ -4,7 +4,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 
 function binary(name) {
-  return path.join(root, "target", "debug", process.platform === "win32" ? `${name}.exe` : name);
+  return path.join(path.resolve(root, process.env.CARGO_TARGET_DIR || "target"), "debug", process.platform === "win32" ? `${name}.exe` : name);
 }
 
 function build(pkg, what) {
