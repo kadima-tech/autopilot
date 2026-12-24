@@ -78,7 +78,7 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `@PIN@`. The database now refuses a
+The pin in `verification/models.json` is `1738f539`. The database now refuses a
 second active lease of a run, and an interruption writes nothing for a run
 that finished or was leased again. This model's grant and interruption are
 single steps that already do so (`LeaseMatchesStatus`, `TerminalIsFinal`), so
