@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use autopilot_contracts::project_services::ComposeService;
@@ -6,8 +5,8 @@ use autopilot_worker_kit::command::{self, CommandOptions, CommandOutput};
 use indexmap::IndexMap;
 
 use super::engine::{volume_name, LABEL};
-use crate::desktop::linux::{inspect_running, last_line, parse_published, Engine as ContainerEngine, Runtime};
-use crate::desktop::owner::{list_format, Listed, Owner};
+use crate::engines::containers::{inspect_running, last_line, Engine as ContainerEngine, Runtime};
+use crate::engines::owner::{list_format, Listed, Owner};
 
 pub const READY_LIMIT: Duration = Duration::from_secs(120);
 
@@ -15,7 +14,7 @@ pub type ReadyCheck<'a> = (&'a [String], &'a [(&'a str, &'a str)]);
 
 #[derive(Clone)]
 pub struct Docker {
-    bin: PathBuf,
+    runtime: Runtime,
     owner: Owner,
 }
 
@@ -31,21 +30,19 @@ pub struct ContainerSpec<'a> {
 
 impl Docker {
     pub async fn find() -> Result<Docker, String> {
-        let runtime = Runtime::find(ContainerEngine::Docker).await.map_err(|error| error.replace("cannot start a Linux container desktop", "cannot run the project's services"))?;
-        Ok(Docker { bin: runtime.bin().to_path_buf(), owner: super::owner() })
+        Ok(Docker { runtime: Runtime::find(ContainerEngine::Docker).await?, owner: super::owner() })
     }
 
     pub fn installed() -> Option<Docker> {
-        Runtime::installed(ContainerEngine::Docker).map(|runtime| Docker { bin: runtime.bin().to_path_buf(), owner: super::owner() })
+        Runtime::installed(ContainerEngine::Docker).map(|runtime| Docker { runtime, owner: super::owner() })
     }
 
     async fn run(&self, args: &[String], env: Vec<(String, String)>, stdin: Option<&[u8]>, timeout: Duration) -> CommandOutput {
-        command::output(&self.bin.display().to_string(), args, CommandOptions { env, stdin, timeout: Some(timeout), ..Default::default() }).await
+        command::output(&self.runtime.bin().display().to_string(), args, CommandOptions { env, stdin, timeout: Some(timeout), ..Default::default() }).await
     }
 
     async fn cli(&self, args: &[&str]) -> CommandOutput {
-        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-        self.run(&args, Vec::new(), None, Duration::from_secs(60)).await
+        self.runtime.cli(args, Duration::from_secs(60)).await
     }
 
     pub async fn ensure_network(&self, network: &str, project_id: &str) -> Result<(), String> {
@@ -87,7 +84,7 @@ impl Docker {
     }
 
     pub async fn ensure_image(&self, image: &str) -> Result<(), String> {
-        if self.cli(&["image", "inspect", image]).await.ok() {
+        if self.runtime.has_image(image).await {
             return Ok(());
         }
         let pulled = self.run(&["pull".to_owned(), image.to_owned()], Vec::new(), None, Duration::from_secs(15 * 60)).await;
@@ -120,8 +117,7 @@ impl Docker {
     }
 
     pub async fn published(&self, name: &str, port: u16) -> Option<(String, u16)> {
-        let out = self.cli(&["port", name, &format!("{port}/tcp")]).await;
-        out.ok().then(|| parse_published(&out.stdout)).flatten()
+        self.runtime.published(name, port).await.ok()
     }
 
     pub async fn exec(&self, name: &str, command: &[String], env: &[(&str, &str)], stdin: Option<&[u8]>) -> CommandOutput {
@@ -235,7 +231,7 @@ pub fn run_args(spec: &ContainerSpec<'_>, owner: &Owner) -> (Vec<String>, Vec<(S
 #[cfg(test)]
 impl Docker {
     pub fn of_another_worker(&self) -> Docker {
-        Docker { bin: self.bin.clone(), owner: Owner::default() }
+        Docker { runtime: self.runtime.clone(), owner: Owner::default() }
     }
 
     pub async fn cli_for_tests(&self, args: &[&str]) -> CommandOutput {
@@ -287,8 +283,8 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_workers_sweep_leaves_another_workers_services_running() {
-        let fake = crate::desktop::fake_engine::FakeEngine::new();
-        let worker = |data_dir: &str| Docker { bin: fake.bin(), owner: Owner::of(&fake.dir().join(data_dir)) };
+        let fake = crate::engines::fake_engine::FakeEngine::new();
+        let worker = |data_dir: &str| Docker { runtime: Runtime::at(ContainerEngine::Docker, fake.bin()), owner: Owner::of(&fake.dir().join(data_dir)) };
         worker("first").run_throwaway("autopilot-svc-p-first", "127.0.0.1::1", "img", &[]).await.unwrap();
         worker("second").run_throwaway("autopilot-svc-p-second", "127.0.0.1::1", "img", &[]).await.unwrap();
         fake.put("autopilot-svc-p-old", "running", "autopilot.services\n");

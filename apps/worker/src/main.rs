@@ -7,6 +7,7 @@ mod credential_files;
 mod desktop;
 mod detect;
 mod devices;
+mod engines;
 mod forge_access;
 mod git_progress;
 mod guarded;

@@ -3,6 +3,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::engines::random_id;
+
 pub const LABEL: &str = "autopilot.services";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,16 +50,6 @@ pub fn assignment_name(workstream_id: &str) -> String {
 
 pub fn password() -> String {
     random_id()
-}
-
-pub fn random_id() -> String {
-    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut bytes = [0u8; 28];
-    if getrandom::getrandom(&mut bytes).is_err() {
-        let seed = format!("{:?}{}", std::time::SystemTime::now(), std::process::id());
-        bytes.copy_from_slice(&Sha256::digest(seed.as_bytes())[..28]);
-    }
-    bytes.iter().map(|byte| ALPHABET[(*byte as usize) % ALPHABET.len()] as char).collect()
 }
 
 pub fn admin_environment(engine: Engine, environment: &IndexMap<String, String>, admin_password: &str) -> (String, IndexMap<String, String>) {

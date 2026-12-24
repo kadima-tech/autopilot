@@ -11,11 +11,11 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use super::{mirror, Boot, DeviceDriver, Found, Later, PREFIX, SLOW, TICKET_ENV};
-use crate::desktop::guest::quote;
-use crate::desktop::linux::last_line;
-use crate::desktop::owner::Owner;
-use crate::desktop::prepare::{self, Progress};
-use crate::desktop::tart::{at_limit, limit_reached, Tart};
+use crate::engines::containers::last_line;
+use crate::engines::owner::Owner;
+use crate::engines::prepare::{self, Progress};
+use crate::engines::quote;
+use crate::engines::tart::{self, at_limit, limit_reached, Tart};
 
 const IMAGE_PREFIX: &str = "autopilot-image-";
 const BAKE_PREFIX: &str = "autopilot-bake-";
@@ -278,7 +278,7 @@ impl DeviceDriver for Vms {
 
     async fn list(&self) -> Option<Vec<Found>> {
         let listed = self.tart().ok()?.list().await.ok()?;
-        let read = |vm: crate::desktop::tart::Listed| Some(Found { device_id: self.owner.id_in(PREFIX, &vm.name)?.to_owned(), power: vm.power });
+        let read = |vm: tart::Listed| Some(Found { device_id: self.owner.id_in(PREFIX, &vm.name)?.to_owned(), power: vm.power });
         Some(listed.into_iter().filter_map(read).collect())
     }
 

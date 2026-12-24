@@ -7,8 +7,8 @@ use autopilot_contracts::made_devices::BUILT_IN_IMAGE;
 use autopilot_worker_kit::env::raw_var;
 use autopilot_worker_kit::git::git;
 
-use crate::desktop::linux::{Engine, Runtime};
-use crate::desktop::prepare::{run_reporting, Progress};
+use crate::engines::containers::{Engine, Runtime};
+use crate::engines::prepare::{run_reporting, Progress};
 
 const IMAGE_LABEL: &str = "dev.autopilot.device-image=1";
 /// Uses this image instead of building one, for the built-in templates.

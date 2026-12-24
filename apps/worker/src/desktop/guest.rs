@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Result};
 use autopilot_worker_kit::command::{self, CommandOptions, CommandOutput};
 
+use crate::engines::quote;
+
 pub const GUEST_USER: &str = "admin";
 const GUEST_PASSWORD: &str = "admin";
 
@@ -63,10 +65,6 @@ pub async fn wait_ready(ip: &str, within: Duration) -> Result<()> {
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
     Err(anyhow!("the desktop did not finish starting within {} seconds ({last})", within.as_secs()))
-}
-
-pub fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// A bare executable is wrapped in a minimal app bundle first, so it gets a window and a Dock icon.
@@ -137,12 +135,6 @@ pub fn ensure_ran(out: &CommandOutput) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn quotes_for_the_guest_shell() {
-        assert_eq!(quote("a b"), "'a b'");
-        assert_eq!(quote("it's"), "'it'\\''s'");
-    }
 
     #[test]
     fn opens_an_app_bundle_as_it_is() {
