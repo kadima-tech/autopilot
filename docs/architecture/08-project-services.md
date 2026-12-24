@@ -51,11 +51,15 @@ database engine, a service with only `build:`, one that publishes no port.
 
 ## What runs where
 
-- **Shared** (a database engine, the default): one container per project on
-  each computer, on the project's own Docker network
-  (`autopilot-svc-<project>`), reachable from other services of the project by
-  its compose name. A service is never started twice for one project on a
-  computer: every start goes through the project's lock in the worker.
+- **Shared** (a database engine, the default): one container per project for
+  each worker, on a Docker network of that worker and project
+  (`autopilot-svc-<owner>-<project>`), reachable from other services of the
+  project by its compose name. A worker never starts a service twice for one
+  project: every start goes through the project's lock in the worker.
+- **Whose it is**: the names of a container, its volumes and its network start
+  with the first eight characters of the worker's owner id (see Lifecycle), so
+  two workers with separate data directories that serve the same project on one
+  computer never share, stop or write to each other's.
 - **Assignment**: each workstream gets its own database and login in the
   shared container (`ap_<workstream>`), created when its first run starts.
   The database is closed to every other login (Postgres:
@@ -114,6 +118,30 @@ already have, so it works the same for Docker, Apple's `container` and Tart:
   left alone at start and stop, and the worker's log names it; it still stops
   when its last run ends.
 
+## Containers from before names had an owner
+
+An older worker named a container and its volumes by project and service alone,
+so two workers on one computer shared them. The first run that needs such a
+service gives the worker a container of its own with a copy of the data
+(`apps/worker/src/services/takeover.rs`):
+
+1. `services.json` says which container held this worker's data, and with which
+   admin password. The new container is made with the same image, and every
+   volume is copied, also one the compose file does not name.
+2. While the copy runs, the old container is paused if it was running, and goes
+   on afterwards. When it starts, stops or goes on in between, the copy is
+   thrown away and made again.
+3. Until the copy is finished it is listed under `copies` in `services.json`,
+   and nothing runs on it. A worker that was killed halfway unpauses the old
+   container at its next start and copies again at the next run.
+4. The old container and its volumes are never changed or removed. The worker's
+   log names them, and `MAINTENANCE.md` says how to delete them.
+
+A copy that fails fails the service for that run, never with an empty database.
+An old container that the worker has no record of is left alone and named in
+the log. A container or volume with the new name but no record is never
+replaced. The same copy is made when a worker's `owner-id` was lost.
+
 ## Docker is a requirement, and it is checked
 
 Every computer that takes workstreams needs working Docker for a project
@@ -160,7 +188,7 @@ never reaches the run. The app shows the service as failed with the reason.
 | What | Where | Why not in the repository |
 | --- | --- | --- |
 | Which services run, shared or not, the engine, the variable | The compose file (`x-autopilot`) | It is the repository's: reviewed and versioned with the code that needs it. |
-| Generated passwords (admin, each assignment) and which containers and volumes Autopilot made | The worker's `services.json` in its data directory, mode 0600, on the computer that made them | Secrets, and they exist only on that computer's containers; committing them would publish them. |
+| Generated passwords (admin, each assignment), which containers and volumes Autopilot made, and which copies are unfinished | The worker's `services.json` in its data directory, mode 0600, on the computer that made them | Secrets, and they exist only on that computer's containers; committing them would publish them. |
 | Each service's state, containers and the workstreams holding an assignment | Control plane, `project_service_reports` (one row per project and computer) | Live runtime state that changes with every run; the app needs it while the computer is away. |
 
 The control plane never sees a credential: the worker's report carries names
