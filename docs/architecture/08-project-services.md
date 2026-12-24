@@ -125,6 +125,13 @@ published on `127.0.0.1` answers the worker, as a run reaches a service. The
 container probe's verdict is reused for ten minutes (two after a failure);
 the engine is asked every time. A failure carries what to do about it.
 
+The probe's container (`autopilot-docker-check-<owner>-<process>`) is removed
+when the check ends, and a worker that is asked to stop waits up to ten
+seconds for that. After a kill, the container stops and goes by itself within
+five minutes, unless it was cut off before it started, which Docker never
+cleans up. So every check first removes what earlier ones left: this worker's
+own, and any other's that is older than ten minutes.
+
 - **Leasing:** dispatch does not lease a run with a repository of such a
   project to a computer whose check failed, or whose worker reports none
   (`docker_readiness`). For a made device the check of the computer that made
