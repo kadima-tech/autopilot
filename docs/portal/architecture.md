@@ -126,6 +126,8 @@ forge" is enforced by tests rather than left to review. See
   database, the stream bridge, and how to port a route.
 - [Plugin architecture](../architecture/06-plugin-architecture.md): the plugin
   model, trust levels and the native client.
+- [Devices](../architecture/09-devices.md): the computers, containers and
+  virtual machines a run can work on, and the phones it can use.
 - [Environment access](../architecture/07-environment-access.md) and
   [GitHub access for workers](../github-access.md): what a run may reach and
   how it asks for more.
