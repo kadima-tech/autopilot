@@ -151,11 +151,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (worker, bin) = (dir.path().join("it's a data dir").join("ap"), dir.path().join("bin"));
         std::fs::create_dir_all(worker.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink("/bin/echo", &worker).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", &worker).unwrap();
         let file = write_launcher(&worker, &bin).unwrap();
         assert_eq!(write_launcher(&worker, &bin).unwrap(), file);
-        let said = std::process::Command::new("/bin/sh").arg(&file).args(["a b", "c"]).output().unwrap();
-        assert_eq!(String::from_utf8(said.stdout).unwrap(), "a b c\n");
+        let said = std::process::Command::new("/bin/sh").arg(&file).args(["-c", "echo \"$1, $2\"", "ap", "a b", "c"]).output().unwrap();
+        assert_eq!(String::from_utf8(said.stdout).unwrap(), "a b, c\n");
 
         let moved = dir.path().join("other").join("ap");
         write_launcher(&moved, &bin).unwrap();
