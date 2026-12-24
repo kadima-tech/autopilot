@@ -416,7 +416,7 @@ impl Keeper {
             return;
         }
         let (runs, (program, args)) = (Arc::new(AtomicUsize::new(0)), driver.reach(device_id));
-        let task = tokio::spawn(link::hold(self.shared.clone(), program, args, runs.clone()));
+        let task = tokio::spawn(link::hold(self.shared.clone(), device_id.to_owned(), program, args, runs.clone()));
         links.insert(device_id.to_owned(), Held { task, runs, driver: driver.clone() });
     }
 }
@@ -571,6 +571,7 @@ mod tests {
             memory_mb: 4096,
             awake,
             ticket: ticket.then(|| "once".into()),
+            serves: None,
         }
     }
 

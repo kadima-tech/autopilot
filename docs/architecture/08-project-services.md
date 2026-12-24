@@ -74,6 +74,27 @@ database engine, a service with only `build:`, one that publishes no port.
   drops settings that would let anyone in (`POSTGRES_HOST_AUTH_METHOD`,
   `MYSQL_ALLOW_EMPTY_PASSWORD`). No run gets it.
 
+## Runs on a made device
+
+A device that a computer made (a container or virtual machine, see
+`docs/server.md`) runs no Docker of its own. The computer that made it runs the
+services, as for its own runs, and the device reaches them over the link the two
+already have, so it works the same for Docker, Apple's `container` and Tart:
+
+1. The worker in the device reads the compose file from the run's checkout and
+   sends it to its host (`Ask::Services` in `apps/worker/src/devices/link.rs`).
+2. The host checks that the control plane made the device for that workstream
+   and project (`serves` in `devices.made`), so a device cannot ask for another
+   workstream's database. Then it starts the services and answers with the
+   variables and ports.
+3. The worker in the device listens on the same ports of the device's own
+   loopback and carries each connection to the host (`Ask::Service`). A device
+   reaches only the services that run for it, by name, and no other port of its
+   host.
+4. The host holds the services for as long as the device keeps the request
+   open. The end of the run, of the device or of the link ends it. When the link
+   comes back during a run, the device asks again and the ports stay the same.
+
 ## Lifecycle
 
 - A run holds the containers it uses. A container no run holds is stopped
@@ -106,7 +127,9 @@ the engine is asked every time. A failure carries what to do about it.
 
 - **Leasing:** dispatch does not lease a run with a repository of such a
   project to a computer whose check failed, or whose worker reports none
-  (`docker_readiness`). When no connected computer has working Docker, the
+  (`docker_readiness`). For a made device the check of the computer that made
+  it counts, and that computer's worker must be able to run services for its
+  devices (`deviceServices`). When no connected computer has working Docker, the
   run waits and says why, naming the computer and its fix. Projects without
   services, and runs with no repository, are leased as before.
 - **Shown:** the project's Services panel lists each approved computer as

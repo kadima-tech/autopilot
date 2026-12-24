@@ -283,6 +283,37 @@ async fn a_template_is_given_up_only_when_two_devices_in_a_row_lack_the_same() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_projects_services_run_on_the_computer_that_made_its_device() {
+    let Some(mut bench) = Bench::open().await else { return };
+    let data_dir = bench.database.data_dir();
+    let (source, mirror) = (data_dir.join("source-svc"), data_dir.join("repos/repo_svc_md.git"));
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "-q", "-b", "main"]);
+    commit(&source, "compose.yaml", "services:\n  db:\n    image: postgres:17-alpine\n    ports: ['5432:5432']\n    x-autopilot: true\n", "Initial commit");
+    git(&data_dir, &["clone", "-q", "--bare", source.to_str().unwrap(), mirror.to_str().unwrap()]);
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_svc_md', 'Services', 'services')".to_owned(),
+        format!("insert into repos (id, project_id, name, mirror_path, default_branch) values ('repo_svc_md', 'proj_svc_md', 'svc', '{}', 'main')", mirror.display()),
+        "insert into workstreams (id, project_id, repo_id, title, branch, base_branch, repo_ready) values ('ws_svc', 'proj_svc_md', 'repo_svc_md', 'svc', 'work/svc', 'main', true)".to_owned(),
+        "insert into tasks (id, workstream_id, title) values ('task_svc', 'ws_svc', 'Task')".to_owned(),
+    ] {
+        execute(&bench.db, &statement).await;
+    }
+    bench.again("svc", "svc", &["isolated"]).await;
+    bench.waits("svc", "its worker does not run services for the devices it makes").await;
+    let docker = json!({ "installed": true, "running": true, "loopback": true, "version": "29", "problem": null, "checkedAt": "2026-12-24T00:00:00Z" });
+    bench.host.capabilities = with(&bench.host.capabilities, json!({ "deviceServices": true, "docker": docker }));
+    bench.host.hello("inc_dispatch").await;
+    wake(&bench.db).await;
+    let (id, mut device) = bench.start_device("svc").await;
+    let lease = device.until(Some("lease")).await;
+    assert_eq!(lease["runId"], "svc");
+    let wanted = bench.report(json!([{ "deviceId": id, "state": "running", "detail": null }])).await;
+    assert_eq!(wanted[0]["serves"], json!([{ "workstreamId": "ws_svc", "projectId": "proj_svc_md" }]));
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sign_ins_inside_a_made_device_are_not_found_on_the_users_computers() {
     let Some(mut bench) = Bench::open().await else { return };
     bench.queue("run_a", &["isolated"]).await;

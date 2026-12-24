@@ -371,7 +371,10 @@ async fn run_lease_with(
     if let Some(note) = crate::desktop::release_run(&lease.run_id).await {
         sink.log(&note);
     }
-    crate::services::release_run(&lease.run_id).await;
+    match &shared.host {
+        Some(device) => device.release_services(&lease.run_id),
+        None => crate::services::release_run(&lease.run_id).await,
+    }
     let usage = || reportable_usage(&sink.usage.lock().unwrap_or_else(|p| p.into_inner()), started.elapsed().as_millis() as f64);
     let redactor = sink.redactor();
     if let Some(gone) = outcome.as_ref().err().and_then(Failure::gone) {
@@ -607,7 +610,13 @@ async fn turn(
     let services = match (chat.workspace, lease.project_id.as_deref().filter(|id| !id.is_empty())) {
         (workspace, Some(project_id)) if workspace != ChatWorkspace::Scratch => {
             let noting = |message: &str| sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
-            crate::services::acquire(project_id, &lease.workstream_id, &lease.run_id, &worktree, &shared.name, &noting).await
+            match crate::services::Declared::read(&worktree) {
+                Some(declared) => {
+                    let wanted = crate::services::Wanted { project_id: project_id.to_owned(), workstream_id: lease.workstream_id.clone(), run_id: lease.run_id.clone(), declared };
+                    crate::services::for_run(shared, wanted, &noting).await
+                }
+                None => crate::services::RunServices::default(),
+            }
         }
         _ => crate::services::RunServices::default(),
     };

@@ -84,6 +84,9 @@ pub struct WorkerCapabilities {
     /// What it can make them with: `docker`, `apple-container`, `tart`; absent with `makesDevices` means only `docker`.
     #[contract(optional)]
     pub device_drivers: Option<Vec<String>>,
+    /// It runs a project's services for the devices it makes.
+    #[contract(optional)]
+    pub device_services: Option<bool>,
     /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
     #[contract(optional)]
     pub desktop: Option<bool>,

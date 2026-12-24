@@ -134,6 +134,13 @@ pub struct MadeDeviceView {
     pub detail: Option<String>,
 }
 
+/// Work a device was made for.
+#[view(derive(Eq))]
+pub struct ServedWork {
+    pub workstream_id: String,
+    pub project_id: String,
+}
+
 /// One device the server wants on a host.
 #[view(derive(Eq))]
 pub struct WantedDevice {
@@ -147,6 +154,9 @@ pub struct WantedDevice {
     pub awake: bool,
     /// Lets the worker inside enrol once; null when it has.
     pub ticket: Option<String>,
+    /// The work whose project services the host runs for it.
+    #[contract(optional)]
+    pub serves: Option<Vec<ServedWork>>,
 }
 
 /// Every device the server wants on a host. The host makes one that is missing and destroys one it made that is not listed.
