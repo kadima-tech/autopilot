@@ -1,7 +1,6 @@
 use autopilot_contracts::harness_credentials::{decrypt_harness_credential, open_sealed_vault_key, HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
 use autopilot_contracts::redaction::{redact_credentials, REDACTED};
 use autopilot_contracts::worker::CredentialReadiness;
-use autopilot_worker_kit::RunCredential;
 use serde_json::Value;
 
 pub fn unseal_vault_key(envelope: &SealedBoxEnvelope, secret_key: &str) -> anyhow::Result<String> {
@@ -10,13 +9,13 @@ pub fn unseal_vault_key(envelope: &SealedBoxEnvelope, secret_key: &str) -> anyho
     })
 }
 
-pub fn decrypt_lease_credential(vault_key: &str, credential: &LeaseCredential) -> anyhow::Result<RunCredential> {
+pub fn lease_credential_value(vault_key: &str, credential: &LeaseCredential) -> anyhow::Result<String> {
     let rejected = || anyhow::anyhow!("credential rejected: {} could not be decrypted for this run. Rotate it in Settings.", credential.env_var);
     let value = decrypt_harness_credential(vault_key, &credential.ciphertext).map_err(|_| rejected())?;
     if value.trim().is_empty() {
         return Err(rejected());
     }
-    Ok(RunCredential { profile_id: credential.profile_id.clone(), kind: credential.kind.clone(), env_var: credential.env_var.clone(), value })
+    Ok(value)
 }
 
 pub fn credential_probe_result(vault_key: &str, probe: &HarnessCredentialProbe) -> CredentialReadiness {
@@ -118,9 +117,9 @@ mod tests {
     fn a_lease_credential_decrypts_only_with_its_vault_key() {
         let key = create_vault_key().unwrap();
         let credential = lease_credential(&key, "sk-secret");
-        assert_eq!(decrypt_lease_credential(&key, &credential).unwrap().value, "sk-secret");
+        assert_eq!(lease_credential_value(&key, &credential).unwrap(), "sk-secret");
         let other = create_vault_key().unwrap();
-        let error = decrypt_lease_credential(&other, &credential).unwrap_err().to_string();
+        let error = lease_credential_value(&other, &credential).unwrap_err().to_string();
         assert!(error.contains("ANTHROPIC_API_KEY") && !error.contains("sk-secret"));
         let probe = HarnessCredentialProbe { credential, harness_id: "claude".into() };
         assert!(credential_probe_result(&key, &probe).ready);

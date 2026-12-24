@@ -4,7 +4,7 @@ mod guest;
 mod kept;
 pub(crate) mod linux;
 pub(crate) mod owner;
-mod prepare;
+pub(crate) mod prepare;
 mod rfb;
 mod tart;
 

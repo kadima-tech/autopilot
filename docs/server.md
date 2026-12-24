@@ -622,6 +622,23 @@ device made from it has. `Linux` comes with Autopilot; its image is built by
 each host. When a new device lacks something its template promised, the
 template is not used until it is saved again.
 
+**What the host does** (`apps/worker/src/devices`). A `DeviceDriver` prepares an
+image and makes, lists, suspends, resumes and destroys devices; Docker is the
+first. Each container carries the worker's owner id, so two workers on one
+computer leave each other's alone, and a worker that Docker does not answer
+reports nothing rather than "gone". Everything else goes through the worker
+inside, over one link: the host runs `docker exec` and both ends speak over its
+input and output. Over it the device reaches the control plane (also one on
+`127.0.0.1`), has its secrets opened, and says how many runs it has, which
+keeps the computer awake and its worker from updating under them. When the
+host's worker stops it suspends its devices.
+
+**What is inside.** The `device` target of `deploy/docker/Dockerfile`, built by
+the host for its own version of the worker, with the usual toolchain and
+`sudo`. The user's instructions, skills, agents and commands come along, and
+from Claude's settings only those that hold no secret and name no program.
+Sign-ins, hooks and MCP servers stay behind.
+
 **It lives as long as its workstream is open**, or as long as the switch that
 wants it. It serves no other work, and is suspended when nothing ran on it for
 10 minutes. Then it is `draining`: work that was never pushed is first packed

@@ -5,11 +5,12 @@ use anyhow::Result;
 use autopilot_contracts::devices::DeviceView;
 use autopilot_contracts::reach::asks_first;
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::db::stored_json;
 use crate::domain::access_grants::request_approval;
 use crate::domain::agent_tools::run_without_lease;
+use crate::domain::store::append_workstream;
 
 const ACTION: &str = "device_reach";
 
@@ -43,7 +44,7 @@ pub enum Answer {
 /// What the user answered for this run and computer, if anything.
 pub async fn answer(db: impl sqlx::PgExecutor<'_>, run_id: &str, computer: &AskFirst) -> sqlx::Result<Answer> {
     let asked: Vec<(String, Value, Option<String>)> =
-        sqlx::query_as("select status, scope, note from approvals where run_id = $1 and action = $2 order by requested_at desc").bind(run_id).bind(ACTION).fetch_all(db).await?;
+        sqlx::query_as("select status, scope, note from approvals where run_id = $1 and action = $2 and status <> 'withdrawn' order by requested_at desc").bind(run_id).bind(ACTION).fetch_all(db).await?;
     let latest = asked.into_iter().find(|(_, scope, _)| stored_json(scope)["deviceId"] == computer.device_id.as_str());
     Ok(match latest {
         None => Answer::NotAsked,
@@ -73,4 +74,21 @@ pub async fn ask(db: &PgPool, run_id: &str, computer: &AskFirst, to: &str) -> Re
     request_approval(&mut tx, &run, ACTION, &format!("Use {}?", computer.name), &detail, scope).await?;
     tx.commit().await?;
     Ok(Answer::Waiting)
+}
+
+/// Takes back what a run asked and nobody answered, once it started without it or ended. It may ask again.
+pub async fn withdraw(tx: &mut PgConnection, run_id: &str) -> Result<()> {
+    let unanswered: Vec<(String, String)> = sqlx::query_as(
+        "update approvals set status = 'withdrawn', resolved_at = now(), resolved_by = 'system'
+          where run_id = $1 and action = $2 and status = 'pending' returning id, workstream_id",
+    )
+    .bind(run_id)
+    .bind(ACTION)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (approval_id, workstream_id) in unanswered {
+        let withdrawn = json!({ "approvalId": approval_id, "decision": "denied", "withdrawn": true });
+        append_workstream(&mut *tx, &workstream_id, &[("approval.resolved", withdrawn)], "system").await?;
+    }
+    Ok(())
 }

@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail};
-use autopilot_contracts::project_vault::{decrypt_project_vault_file, project_vault_path_error, LeaseProjectFile, ProjectVaultFileRef};
+use autopilot_contracts::project_vault::{project_vault_path_error, LeaseProjectFile};
 use autopilot_worker_kit::git::{exclude_from_commits, git, literal_exclude_pattern};
 use autopilot_worker_kit::project_files::{record_project_files, recorded_project_files, RecordedProjectFile};
+use futures::future::BoxFuture;
 use sha2::{Digest, Sha256};
 
 const MIN_SECRET_CHARS: usize = 8;
@@ -93,8 +94,7 @@ async fn write_with_mode(target: &Path, bytes: &[u8], mode: i64) -> std::io::Res
 pub async fn restore_project_files(
     worktree: &Path,
     files: &[LeaseProjectFile],
-    vault_key: Option<&str>,
-    missing_key: &str,
+    open: &(dyn Fn(&LeaseProjectFile) -> BoxFuture<'static, anyhow::Result<Vec<u8>>> + Sync),
     redact: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<()> {
@@ -105,13 +105,9 @@ pub async fn restore_project_files(
     let real_root = tokio::fs::canonicalize(worktree).await?;
     let mut recorded: Vec<RecordedProjectFile> = Vec::new();
     for file in files {
-        let key = vault_key.ok_or_else(|| anyhow!("{missing_key}"))?;
         let path = file.path.as_str();
         let target = contained_target(worktree, &real_root, path, &not_restored(path)).await?;
-        let stored = ProjectVaultFileRef { project_id: &file.project_id, repo_id: &file.repo_id, path };
-        let bytes = decrypt_project_vault_file(key, &file.ciphertext, stored).map_err(|_| {
-            anyhow!("project file rejected: {path} could not be decrypted for this run. Rotate the vault, or remove the file and add it again in the project's Vault settings.")
-        })?;
+        let bytes = open(file).await?;
         let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
         if digest != file.sha256 {
             bail!("project file rejected: {path} does not match what the vault recorded. Remove it and add it again in the project's Vault settings.");
@@ -223,7 +219,8 @@ pub async fn assert_no_project_files_pushed(worktree: &Path, already_there: Opti
 #[cfg(test)]
 pub(crate) mod testing {
     use super::*;
-    use autopilot_contracts::project_vault::encrypt_project_vault_file;
+    use autopilot_contracts::project_vault::{encrypt_project_vault_file, ProjectVaultFileRef};
+    use futures::FutureExt as _;
 
     pub const PROJECT: &str = "proj_1";
     pub const REPO: &str = "repo_1";
@@ -240,14 +237,18 @@ pub(crate) mod testing {
         }
     }
 
+    pub fn opens_with(key: &str) -> impl Fn(&LeaseProjectFile) -> BoxFuture<'static, anyhow::Result<Vec<u8>>> {
+        let key = key.to_owned();
+        move |file| std::future::ready(crate::opening::project_file(&key, file)).boxed()
+    }
+
     pub async fn restore(worktree: &Path, files: &[LeaseProjectFile], key: &str) -> anyhow::Result<(Vec<String>, Vec<String>)> {
         let secrets = std::sync::Mutex::new(Vec::new());
         let notes = std::sync::Mutex::new(Vec::new());
         restore_project_files(
             worktree,
             files,
-            Some(key),
-            "no key",
+            &opens_with(key),
             &|secret| secrets.lock().unwrap().push(secret.to_owned()),
             &|note| notes.lock().unwrap().push(note.to_owned()),
         )
@@ -261,6 +262,7 @@ mod tests {
     use super::testing::*;
     use super::*;
     use crate::vault::Redactor;
+    use futures::FutureExt as _;
     use autopilot_contracts::harness_credentials::create_vault_key;
     use autopilot_worker_kit::git::{commit_worktree_changes, stage_worktree};
 
@@ -405,7 +407,7 @@ mod tests {
         );
 
         let quiet = |_: &str| {};
-        let missing = restore_project_files(&work, &[file], None, "project files unavailable: no key", &quiet, &quiet).await.unwrap_err().to_string();
+        let missing = restore_project_files(&work, &[file], &|_| std::future::ready(Err(anyhow!("project files unavailable: no key"))).boxed(), &quiet, &quiet).await.unwrap_err().to_string();
         assert_eq!(missing, "project files unavailable: no key");
         assert!(!work.join(".env").exists());
     }
@@ -443,7 +445,7 @@ mod tests {
         assert_eq!(notes, ["Restored 1 project file from the vault: .env"]);
 
         let quiet = |_: &str| {};
-        restore_project_files(&work, &[], None, "no key", &quiet, &quiet).await.unwrap();
+        restore_project_files(&work, &[], &opens_with("no key"), &quiet, &quiet).await.unwrap();
         assert!(!work.join(".env").exists());
         assert!(!work.join(".git/autopilot-project-files.json").exists());
     }
@@ -457,7 +459,7 @@ mod tests {
         let files = [lease_file(&key, ".env", b"API_KEY=sk-live-1234567890\n", 0o600), lease_file(&key, "deploy.key", format!("{pem}\n").as_bytes(), 0o600)];
         let redactor = std::sync::Mutex::new(Redactor::default());
         let quiet = |_: &str| {};
-        restore_project_files(&work, &files, Some(&key), "no key", &|secret| redactor.lock().unwrap().add(secret), &quiet).await.unwrap();
+        restore_project_files(&work, &files, &opens_with(&key), &|secret| redactor.lock().unwrap().add(secret), &quiet).await.unwrap();
         let redactor = redactor.into_inner().unwrap();
         let event = redactor.value(serde_json::json!({ "output": format!("cat .env → API_KEY=sk-live-1234567890\n{pem}"), "nested": ["sk-live-1234567890"] }));
         let text = event.to_string();

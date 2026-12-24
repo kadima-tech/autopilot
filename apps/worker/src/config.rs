@@ -11,6 +11,8 @@ pub struct Config {
     pub max_concurrent: i64,
     pub data_dir: PathBuf,
     pub force_git: bool,
+    /// Set in a device that a host made: lets it enrol once.
+    pub ticket: Option<String>,
 }
 
 pub const HEARTBEAT_MS: u64 = 5000;
@@ -41,8 +43,26 @@ impl Config {
             max_concurrent: max_concurrent.max(0),
             data_dir,
             force_git: var("AUTOPILOT_WORKER_TRANSPORT").as_deref() == Some("git"),
+            ticket: None,
         })
     }
+
+    /// The worker inside a device that a host made: one run at a time, a token it chose itself, and nothing shared.
+    pub fn of_device() -> anyhow::Result<Self> {
+        let config = Self::from_env()?;
+        let token = device_token(&config.data_dir)?;
+        Ok(Self { token, max_concurrent: 1, force_git: true, ticket: raw_var(crate::devices::TICKET_ENV), ..config })
+    }
+}
+
+fn device_token(data_dir: &Path) -> anyhow::Result<String> {
+    let file = data_dir.join("device-token");
+    if let Some(token) = std::fs::read_to_string(&file).ok().filter(|token| !token.is_empty()) {
+        return Ok(token);
+    }
+    let token = autopilot_contracts::harness_credentials::create_vault_key().map_err(anyhow::Error::msg)?;
+    crate::private_file::write(&file, token.as_bytes())?;
+    Ok(token)
 }
 
 fn data_dir(worker_dir: Option<String>, data_dir: Option<String>, inside_run: bool, runtime_id: &str, home: &Path) -> anyhow::Result<PathBuf> {
@@ -75,6 +95,14 @@ mod tests {
         assert_eq!(shared, PathBuf::from("/d/runtimes/rt_x"));
         let own = data_dir(None, None, false, "rt_local", home).unwrap();
         assert_eq!(own, PathBuf::from("/home/me/.autopilot/runtimes/rt_local"));
+    }
+
+    #[test]
+    fn a_device_keeps_the_token_it_chose() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = device_token(dir.path()).unwrap();
+        assert!(token.len() >= 32);
+        assert_eq!(device_token(dir.path()).unwrap(), token);
     }
 
     #[test]

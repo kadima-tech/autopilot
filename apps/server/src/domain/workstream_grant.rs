@@ -338,7 +338,10 @@ pub async fn claim_run(hub: &WorkerHub, computer: &Computer, run_id: &str) -> Re
     let lease = claimed?;
     if let Some(lease) = &lease {
         let workstream_id = lease["workstreamId"].as_str().unwrap_or_default();
-        publish(&mut *db.acquire().await?, &chat_hint("workstream", workstream_id)).await?;
+        let mut tx = db.begin().await?;
+        device_permission::withdraw(&mut tx, run_id).await?;
+        publish(&mut tx, &chat_hint("workstream", workstream_id)).await?;
+        tx.commit().await?;
     }
     Ok(lease)
 }

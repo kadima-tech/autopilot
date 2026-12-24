@@ -7,6 +7,7 @@ use crate::harness_credentials::{
 };
 use crate::routing;
 pub use autopilot_contracts::devices::DeviceView;
+pub use autopilot_contracts::made_devices::MadeState;
 pub use autopilot_contracts::phones::{AttachedDeviceView, PhonePermission, PhoneState};
 use autopilot_contracts::workstream_permissions::WorkstreamPermissions;
 pub use autopilot_contracts::project_vault::{
@@ -544,7 +545,7 @@ pub struct Snapshot {
     pub projects: Vec<Project>,
     #[serde(deserialize_with = "de::vec")]
     pub workstreams: Vec<Workstream>,
-    #[serde(deserialize_with = "de::vec")]
+    #[serde(deserialize_with = "own_computers")]
     pub runtimes: Vec<Runtime>,
     #[serde(deserialize_with = "de::string")]
     pub now: String,
@@ -724,6 +725,14 @@ pub struct Runtime {
     pub rejected_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub removed_at: Option<String>,
+    /// Set when another computer made it for one workstream.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub made_by: Option<String>,
+}
+
+/// Leaves out what a computer made for a run: nobody picks it, approves it or shares the vault with it.
+fn own_computers<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Runtime>, D::Error> {
+    Ok(de::vec::<D, Runtime>(deserializer)?.into_iter().filter(|runtime| runtime.made_by.is_none()).collect())
 }
 
 impl Runtime {
@@ -1582,7 +1591,7 @@ impl ApiClient {
         #[derive(Deserialize, Default)]
         #[serde(default)]
         struct Body {
-            #[serde(deserialize_with = "de::vec")]
+            #[serde(deserialize_with = "own_computers")]
             runtimes: Vec<Runtime>,
         }
         self.get_json::<Body>("/api/runtimes")
@@ -2369,6 +2378,7 @@ pub(crate) mod tests {
                     "capabilities": { "adapters": ["scripted", "claude", 3] }
                 },
                 { "id": "rt_ci", "status": "offline", "capabilities": null },
+                { "id": "rt_made", "status": "online", "madeBy": "rt_local" },
                 "not a runtime"
             ]
         }))

@@ -247,7 +247,8 @@ pub async fn rotation(db: &PgPool) -> anyhow::Result<VaultRotationView> {
 pub async fn settings(db: &PgPool) -> anyhow::Result<VaultSettingsView> {
     let vault = vault(db).await?;
     let credentials = credentials(db).await?;
-    let runtimes = runtimes::list(db).await?;
+    let mut runtimes = runtimes::list(db).await?;
+    runtimes.retain(|runtime| runtime.made_by.is_none());
     let devices = client_devices::list(db).await?;
     let audit = audit(db, 100).await?;
     let with_accounts = accounts::harnesses_with_accounts(db).await?;

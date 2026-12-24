@@ -89,6 +89,7 @@ pub async fn cancel_run(db: &PgPool, run_id: &str, actor_id: &str, reason: &str)
             .await?;
     if cancelling.is_some() {
         append_workstream(&mut tx, &workstream_id, &[("run.cancelled", json!({ "runId": run_id, "reason": reason }))], actor_id).await?;
+        crate::domain::device_permission::withdraw(&mut tx, run_id).await?;
     }
     stream::publish(&mut tx, &stream_cancel_run(run_id)).await?;
     tx.commit().await?;

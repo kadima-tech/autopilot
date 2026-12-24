@@ -618,6 +618,27 @@ fn settled_ref(workstream_id: &str) -> String {
     format!("refs/autopilot/settled/{}", segment(workstream_id))
 }
 
+/// Where a workstream's branch starts, for a package that is made without a lease.
+pub fn base_of(workstream_id: &str) -> String {
+    format!("refs/autopilot/base/{}", segment(workstream_id))
+}
+
+/// Whether a workstream's checkout holds anything that is nowhere else.
+pub async fn unsaved(worktree: &Path, workstream_id: &str) -> anyhow::Result<bool> {
+    if !is_repository(worktree).await {
+        return Ok(false);
+    }
+    if !git(worktree, &["status", "--porcelain"]).await?.is_empty() {
+        return Ok(true);
+    }
+    let settled = settled_ref(workstream_id);
+    let mut args = vec!["rev-list", "--count", "HEAD", "--not", "--remotes"];
+    if git(worktree, &["rev-parse", "-q", "--verify", &settled]).await.is_ok() {
+        args.push(&settled);
+    }
+    Ok(git(worktree, &args).await? != "0")
+}
+
 pub fn plural(count: usize) -> String {
     format!("{count} commit{}", if count == 1 { "" } else { "s" })
 }
@@ -751,6 +772,7 @@ pub async fn prepare_git_worktree(
     let remote_has_branch = forge_head.is_some() || matches!(lease, LeaseGit::Mirror(_));
 
     let base_sha = git(&repo, &["rev-parse", &format!("{base_ref}^{{commit}}")]).await?;
+    git(&repo, &["update-ref", &base_of(workstream_id), &base_sha]).await?;
     let (git_env, git_config) = match lease {
         LeaseGit::Forge(_) => {
             let access = credential.current().await;

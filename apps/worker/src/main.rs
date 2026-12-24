@@ -6,6 +6,7 @@ mod control;
 mod credential_files;
 mod desktop;
 mod detect;
+mod devices;
 mod forge_access;
 mod git_progress;
 mod guarded;
@@ -16,6 +17,7 @@ mod instance_lock;
 mod instances;
 mod lease;
 mod logfile;
+mod opening;
 mod phones;
 mod private_file;
 mod profile_usage;
@@ -52,6 +54,13 @@ async fn main() {
         }
         Some("harness-helper") => harness_helper(&args[1..]).await,
         Some("harnesses") => harnesses(args.iter().any(|arg| arg == "--json")).await,
+        #[cfg(unix)]
+        Some("device") => serve(true).await,
+        #[cfg(unix)]
+        Some("device-link") => match config::Config::from_env() {
+            Ok(config) => devices::link::pipe_to_worker(&config.data_dir).await,
+            Err(_) => 1,
+        },
         Some("--help" | "-h" | "help") => {
             println!("usage: autopilot-worker [harnesses [--json] | tool … | harness-helper <id> …]");
             0
@@ -60,7 +69,7 @@ async fn main() {
             eprintln!("autopilot-worker: unknown command {other}");
             2
         }
-        None => serve().await,
+        None => serve(false).await,
     };
     std::process::exit(code);
 }
@@ -150,10 +159,11 @@ async fn release(shared: &Arc<state::Shared>) {
     }
     shared.sleep.stop();
     // A virtual desktop left running would hold one of the Mac's two macOS guest slots.
-    for name in desktop::sweep().await {
+    let (desktops, services, ()) = tokio::join!(desktop::sweep(), services::sweep(), devices::rest(shared));
+    for name in desktops {
         shared.log(&format!("deleted the virtual desktop {name} as the worker stops"));
     }
-    for name in services::sweep().await {
+    for name in services {
         shared.log(&format!("stopped the project service {name} as the worker stops"));
     }
     autopilot_worker_kit::openshell::reap_sandboxes();
@@ -161,6 +171,13 @@ async fn release(shared: &Arc<state::Shared>) {
     if let Some(workspace) = workspace {
         workspace.close().await;
     }
+}
+
+async fn host_of(config: &config::Config) -> anyhow::Result<Option<Arc<devices::link::HostLink>>> {
+    #[cfg(unix)]
+    return devices::link::listen(&config.data_dir, &config.control_url).await.map(Some);
+    #[cfg(not(unix))]
+    anyhow::bail!("{} cannot be in a device", config.runtime_id)
 }
 
 const EXIT_WITH_PARENT_ENV: &str = "AUTOPILOT_WORKER_EXIT_WITH_PARENT";
@@ -186,12 +203,13 @@ async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-async fn serve() -> i32 {
+/// `made` is true inside a device that a host made.
+async fn serve(made: bool) -> i32 {
     if let Err(err) = registry::load() {
         log(&format!("could not load the harness plugins: {err:#}"));
         return 1;
     }
-    let config = match config::Config::from_env() {
+    let config = match if made { config::Config::of_device() } else { config::Config::from_env() } {
         Ok(config) => config,
         Err(err) => {
             log(&format!("{err:#}"));
@@ -235,8 +253,18 @@ async fn serve() -> i32 {
             return 1;
         }
     };
+    let host = if made { host_of(&config).await } else { Ok(None) };
+    let host = match host {
+        Ok(host) => host,
+        Err(err) => {
+            log(&format!("could not wait for the computer that made this device: {err:#}"));
+            return 1;
+        }
+    };
     let git = workspace::GitTransport { data_dir: opened.root.clone(), control_base: workspace::control_base_from_url(&config.control_url) };
-    let shared = Arc::new(state::Shared::new(config, identity, name, machine_id, git));
+    let mut shared = state::Shared::new(config, identity, name, machine_id, git);
+    shared.host = host;
+    let shared = Arc::new(shared);
     *shared.workspace.lock().unwrap_or_else(|p| p.into_inner()) = Some(opened);
 
     let stopping = shared.clone();
@@ -275,7 +303,10 @@ async fn serve() -> i32 {
             sweeping.log(&format!("stopped the project service {name}, left running by an earlier worker"));
         }
     });
-    phones::watch(shared.clone());
+    if !made {
+        phones::watch(shared.clone());
+        devices::watch(shared.clone());
+    }
     control::run(shared).await;
     std::future::pending().await
 }

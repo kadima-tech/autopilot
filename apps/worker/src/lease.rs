@@ -11,6 +11,7 @@ use autopilot_contracts::domain::PushRefusalKind;
 use autopilot_contracts::events::cap_event_payload;
 use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
 use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_LINE_LENGTH};
+use autopilot_contracts::project_vault::LeaseProjectFile;
 use autopilot_contracts::prompt_parts::{compose_prompt, ComposedPrompt, PluginToolUsage, PromptContext, PromptTask, PromptTools, PromptWorkspace};
 use autopilot_contracts::views::ReportedRunUsage;
 use autopilot_contracts::worker::Lease;
@@ -19,15 +20,17 @@ use autopilot_worker_kit::run::HarnessExit;
 use autopilot_worker_kit::tools::ap::Platform;
 use autopilot_worker_kit::usage_events::{merge_reported_usage, no_usage, reportable_usage};
 use autopilot_worker_kit::{AdapterContext, AdapterResult, RunCredential, RunSink, Task, TaskAttachment};
+use futures::FutureExt as _;
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::attachments::prepare_attachments;
 use crate::forge_access::{ForgeAccessRenewal, ForgeCredential};
 use crate::handoff::{self, Conversation, Gone, Landed, Left, Movable};
+use crate::opening::{self, Sealed};
 use crate::project_files::restore_project_files;
 use crate::state::Shared;
-use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
+use crate::vault::{credential_rejected_message, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
     control_url, expanded_git_env, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, push_retryable,
     rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, settle, GitPushReport, PreparedGitWorktree, PushRefused,
@@ -278,11 +281,6 @@ fn report_fields(fields: &mut Value, report: GitPushReport, state: &TurnState) {
     }
 }
 
-fn vault_key(shared: &Shared) -> Result<String, Option<String>> {
-    let vault = shared.vault.lock().unwrap_or_else(|p| p.into_inner());
-    vault.key.clone().ok_or_else(|| vault.error.clone())
-}
-
 enum Failure {
     Turn(anyhow::Error),
     Push(anyhow::Error),
@@ -447,10 +445,7 @@ async fn turn(
         bail!("unsupported adapter: {}", lease.adapter);
     }
     if let Some(sealed) = lease.credential.as_ref().and_then(Option::as_ref) {
-        let key = vault_key(shared).map_err(|error| {
-            anyhow!(error.unwrap_or_else(|| "credential unavailable: this runtime has no wrapped vault key. Approve it and rewrap the vault.".into()))
-        })?;
-        let credential = decrypt_lease_credential(&key, sealed)?;
+        let credential = opening::credential(shared, sealed).await?;
         sink.redact(&credential.value);
         git_state.harness_credential = Some(credential);
     }
@@ -523,15 +518,13 @@ async fn turn(
                 autopilot_worker_kit::git::exclude_from_commits(&worktree, &[autopilot_worker_kit::git::literal_exclude_pattern(&output.file)]).await?;
             }
             design = materialise_design(&worktree, design).await?;
-            let (key, missing) = match vault_key(shared) {
-                Ok(key) => (Some(key), String::new()),
-                Err(error) => {
-                    (None, error.unwrap_or_else(|| "project files unavailable: this runtime has no wrapped vault key. Approve it and rewrap the vault.".into()))
-                }
-            };
             let noting = |message: &str| sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
             let files = lease.project_files.as_deref().unwrap_or_default();
-            restore_project_files(&worktree, files, key.as_deref(), &missing, &|secret| sink.redact(secret), &noting).await?;
+            let opened = |file: &LeaseProjectFile| {
+                let (shared, sealed) = (shared.clone(), Sealed::ProjectFile(file.clone()));
+                async move { opening::open(&shared, sealed).await }.boxed()
+            };
+            restore_project_files(&worktree, files, &opened, &|secret| sink.redact(secret), &noting).await?;
             setup = crate::setup::prepare(&worktree, lease.setup.as_deref(), &expanded_git_env(&git_env, &git_config), &noting).await;
         }
         tools = rebase_tools(&config.control_base, tools);
@@ -1286,12 +1279,8 @@ mod tests {
             assert_eq!(asked.turns.lock().unwrap().len(), 1);
 
             let mut second = with_token(lease(&new, "run_1", &url));
-            let (package, keys) = { let desk = desk.lock().unwrap(); (desk.package.clone(), desk.keys.clone()) };
-            assert!(!package.windows(5).any(|part| part == b"half\n"), "the package is encrypted");
-            second.handoff = serde_json::from_value(json!({
-                "switchId": "switch_1", "packageUrl": "/api/worker/handoffs/switch_1", "key": serde_json::from_str::<Value>(&keys).unwrap()["rt_box"],
-                "sha256": autopilot_contracts::handoff::package_digest(&package), "from": "Mac Studio", "needs": "Linux", "why": "", "history": "You said: do it"
-            })).unwrap();
+            assert!(!desk.lock().unwrap().package.windows(5).any(|part| part == b"half\n"), "the package is encrypted");
+            second.handoff = serde_json::from_value(landing(&desk)).unwrap();
             let listening = Asked { shared: new.shared.clone(), recipient: String::new(), ends, turns: Mutex::new(vec![(None, String::new())]) };
             let (complete, _) = run(&mut new, second, &listening).await;
             assert_eq!(complete["status"], "completed", "{complete}");
@@ -1304,6 +1293,56 @@ mod tests {
             assert_eq!(git(&forge, &["log", "--format=%s", &format!("main..{pushed}")]).await.unwrap(), "Add the feature\nDone");
             let checkout = crate::workspace::workstream_home(&new.shared.git, "ws_1");
             assert_eq!(std::fs::read_to_string(checkout.join(".autopilot/moved-conversation.txt")).unwrap(), "You said: do it");
+        }
+    }
+
+    fn landing(desk: &Arc<Mutex<Desk>>) -> Value {
+        let desk = desk.lock().unwrap();
+        json!({
+            "switchId": "switch_1", "packageUrl": "/api/worker/handoffs/switch_1", "key": serde_json::from_str::<Value>(&desk.keys).unwrap()["rt_box"],
+            "sha256": autopilot_contracts::handoff::package_digest(&desk.package), "from": "Mac Studio", "needs": "Linux", "why": "", "history": "You said: do it"
+        })
+    }
+
+    #[tokio::test]
+    async fn what_a_device_did_not_push_is_saved_and_the_next_computer_goes_on_with_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let (control, desk) = desk(json!({ "moved": true, "reason": null })).await;
+        let (mut device, mut next) = (at(&root.path().join("device"), &control), at(&root.path().join("next"), &control));
+        let ask = || autopilot_contracts::made_devices::DeviceRescue {
+            request_id: "q".into(),
+            workstream_id: "ws_1".into(),
+            switch_id: "switch_1".into(),
+            package_url: "/api/worker/handoffs/switch_1".into(),
+            token: "run-token".into(),
+            recipients: vec![autopilot_contracts::handoff::HandoffRecipient { runtime_id: "rt_box".into(), public_key: next.shared.identity.public_key.clone() }],
+        };
+        let nothing = Some(autopilot_contracts::made_devices::NOTHING_TO_SAVE);
+        let saved = handoff::rescue(&device.shared, ask()).await;
+        assert_eq!((saved.ok, Some(saved.detail.as_str())), (true, nothing), "it never worked for this workstream");
+
+        let working = |shared: &Arc<Shared>| Asked { shared: shared.clone(), recipient: String::new(), ends: true, turns: Mutex::new(vec![(None, String::new())]) };
+        let first = with_token(lease(&device, "run_1", &url));
+        let harness = working(&device.shared);
+        run(&mut device, first, &harness).await;
+        let saved = handoff::rescue(&device.shared, ask()).await;
+        assert_eq!((saved.ok, Some(saved.detail.as_str())), (true, nothing), "everything is on the branch");
+
+        let checkout = crate::workspace::workstream_home(&device.shared.git, "ws_1");
+        crate::workspace::testing::commit(&checkout, "kept.txt", "kept\n").await;
+        std::fs::write(checkout.join("half.txt"), "half\n").unwrap();
+        let saved = handoff::rescue(&device.shared, ask()).await;
+        assert!(saved.ok && Some(saved.detail.as_str()) != nothing, "{}", saved.detail);
+
+        let mut second = with_token(lease(&next, "run_2", &url));
+        second.handoff = serde_json::from_value(landing(&desk)).unwrap();
+        let harness = working(&next.shared);
+        let (complete, _) = run(&mut next, second, &harness).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        let pushed = forge_head(&forge).await.expect("the next computer pushed the work");
+        for file in ["kept.txt", "half.txt"] {
+            assert!(git(&forge, &["show", &format!("{pushed}:{file}")]).await.is_ok(), "{file}");
         }
     }
 

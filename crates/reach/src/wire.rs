@@ -4,10 +4,13 @@ use std::time::Duration;
 use autopilot_contracts::reach::{LINK_OVER_CLOSE, LINK_PING_SECONDS, LINK_SILENCE_SECONDS};
 use bytes::Bytes;
 use futures::{Sink, SinkExt as _, Stream, StreamExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_util::sync::CancellationToken;
+
+use crate::frames::CHUNK;
 
 /// Messages on their way through one end; more wait at their source.
 const QUEUED: usize = 16;
@@ -122,6 +125,30 @@ where
     }
 }
 
+/// An end that another process on this computer reads and writes, such as a command's input and output.
+pub fn pipe(mut from: impl AsyncRead + Send + Unpin + 'static, mut to: impl AsyncWrite + Send + Unpin + 'static, end: End) -> Wire {
+    let (here, mut there) = pair(end.clone());
+    let writing = end.clone();
+    tokio::spawn(async move {
+        while let Some(bytes) = tokio::select! { bytes = there.incoming.recv() => bytes, () = writing.wait() => None } {
+            if to.write_all(&bytes).await.is_err() || to.flush().await.is_err() {
+                break;
+            }
+        }
+        writing.over(DONE);
+    });
+    tokio::spawn(async move {
+        let mut chunk = vec![0; CHUNK];
+        loop {
+            let read = tokio::select! { read = from.read(&mut chunk) => read.unwrap_or(0), () = end.wait() => 0 };
+            if read == 0 || there.outgoing.send(Bytes::copy_from_slice(&chunk[..read])).await.is_err() {
+                return end.over(LOST);
+            }
+        }
+    });
+    here
+}
+
 /// Carries everything between two ends until the link is over.
 pub async fn join(one: Wire, other: Wire) {
     let end = one.end.clone();
@@ -161,6 +188,22 @@ mod tests {
         far.end.wait().await;
         assert_eq!(far.end.why(), "the run's turn ended");
         assert!(far.incoming.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pipe_carries_both_ways_and_is_over_when_either_process_is() {
+        let ((near_reads, far_writes), (far_reads, near_writes)) = (tokio::io::duplex(8), tokio::io::duplex(8));
+        let (near, mut far) = (pipe(near_reads, near_writes, End::default()), pipe(far_reads, far_writes, End::default()));
+        let long = Bytes::from(vec![7; CHUNK]);
+        near.outgoing.send(long.clone()).await.unwrap();
+        let mut got = Vec::new();
+        while got.len() < long.len() {
+            got.extend(far.incoming.recv().await.unwrap());
+        }
+        assert!(got == long);
+        near.end.over("the device is suspended");
+        far.end.wait().await;
+        assert_eq!(far.end.why(), LOST);
     }
 
     #[tokio::test]

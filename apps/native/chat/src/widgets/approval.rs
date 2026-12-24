@@ -267,7 +267,7 @@ impl ChatWidget for Approval {
         let data = entry.widget_data();
         if entry.event_type.as_deref() == Some("approval.resolved") {
             return tone_line(Tone::Normal)
-                .child(approval_receipt(&data.text("decision")))
+                .child(approval_receipt(&data))
                 .into_any_element();
         }
         let approval = data.text("approvalId");
