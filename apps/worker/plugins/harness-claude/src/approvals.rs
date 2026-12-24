@@ -28,6 +28,11 @@ pub fn scratch_directories() -> Vec<String> {
     dirs
 }
 
+/// Claude asks nobody when the matcher is not a valid pattern, so a name that would be read as one is not left out.
+fn plain(name: &&str) -> bool {
+    name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
 /// Autopilot's own server is left out, like its command: the platform decides on each of its calls itself.
 fn approval_matcher(autopilot: Option<&str>) -> String {
     let own = autopilot.map(|name| format!("(?!{name}__)")).unwrap_or_default();
@@ -36,6 +41,7 @@ fn approval_matcher(autopilot: Option<&str>) -> String {
 
 /// `autopilot` is the name this run has Autopilot's MCP server under.
 pub fn claude_run_settings(ctx: &AdapterContext, autopilot: Option<&str>) -> Value {
+    let autopilot = autopilot.filter(plain);
     let mut settings = base_settings();
     settings["permissions"] = json!({ "additionalDirectories": scratch_directories() });
     let Some(tools) = ctx.tools.as_ref() else { return settings };
@@ -93,7 +99,11 @@ mod tests {
         let settings = claude_run_settings(&ctx, Some("autopilot"));
         assert_eq!(settings["permissions"]["allow"], json!(["Bash(autopilot:*)", "mcp__autopilot"]));
         assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "Bash|WebFetch|WebSearch|mcp__(?!autopilot__).*");
-        assert_eq!(claude_run_settings(&ctx, None)["hooks"]["PreToolUse"][0]["matcher"], "Bash|WebFetch|WebSearch|mcp__.*");
+        for name in [None, Some("my (ap)")] {
+            let settings = claude_run_settings(&ctx, name);
+            assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "Bash|WebFetch|WebSearch|mcp__.*", "{name:?}");
+            assert_eq!(settings["permissions"]["allow"], json!(["Bash(autopilot:*)"]));
+        }
     }
 
     #[test]
