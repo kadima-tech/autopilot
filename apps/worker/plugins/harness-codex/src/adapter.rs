@@ -15,7 +15,7 @@ use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, run_harness, setting, subscription_billing, vault_credential, HarnessRun};
 use autopilot_worker_kit::sandbox::sandbox_mode;
-use autopilot_worker_kit::sessions::{read_below, write_below, SessionFile};
+use autopilot_worker_kit::sessions::{read_below, report_session, write_below, SessionFile};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, Env};
 use serde_json::{json, Value};
@@ -281,7 +281,7 @@ async fn run_subscription(
     remove_path(&codex_home.join("auth.json")).await;
     let result = result?;
     if let Some(session) = result.session_id.as_ref() {
-        ctx.emit("session.started", json!({ "sessionId": session, "resumable": true, "resumed": ctx.resume_session_id.is_some() }));
+        report_session(ctx, session);
     }
     finalize_run(ctx, &result.last_text, result.tool_calls, "Codex finished without file changes.").await
 }
@@ -306,7 +306,7 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
         "thread.started" => {
             let session = str_of(event.get("thread_id"));
             if !session.is_empty() {
-                ctx.emit("session.started", json!({ "sessionId": session, "resumable": true, "resumed": ctx.resume_session_id.is_some() }));
+                report_session(ctx, &session);
             }
             ctx.progress(format!("Codex thread {}", session.chars().take(8).collect::<String>()));
             return;

@@ -7,6 +7,7 @@ use autopilot_contracts::harness::{
     empty_harness_model_catalog, DetectedHarness, HarnessAllowanceKind, HarnessInstance, HarnessModelCatalog, HarnessModelStatus, HarnessUsage,
     HarnessUsageStatus, HarnessUsageWindow,
 };
+use autopilot_worker_kit::sessions::report_session;
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::{finalize_run, writable_git_dirs};
@@ -288,7 +289,7 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
         "session" => {
             let session = str_of(field("sessionId"));
             if !session.is_empty() {
-                ctx.emit("session.started", json!({ "sessionId": session, "resumable": true, "resumed": ctx.resume_session_id.is_some() }));
+                report_session(ctx, &session);
             }
             ctx.progress(format!("DSH session {}", session.chars().take(18).collect::<String>()));
         }

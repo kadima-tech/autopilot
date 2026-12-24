@@ -1,5 +1,9 @@
 use std::path::{Component, Path, PathBuf};
 
+use serde_json::json;
+
+use crate::context::AdapterContext;
+
 /// One file of a harness's conversation, by its path below the folder that holds the conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionFile {
@@ -45,6 +49,18 @@ pub fn write_below(root: &Path, files: &[SessionFile]) -> std::io::Result<()> {
         crate::tree::set_mode(&path, 0o600);
     }
     Ok(())
+}
+
+/// `text` as harnesses put a path in a name or a URI; the bytes in `keep` stay as they are.
+pub fn percent_encoded(text: &str, keep: &[u8]) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) || keep.contains(&byte);
+    text.bytes().map(|byte| if plain(byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+/// The harness says which conversation this is, for a later turn or another computer to continue it.
+pub fn report_session(ctx: &AdapterContext, session_id: &str) {
+    let resumed = ctx.resume_session_id.as_deref() == Some(session_id);
+    ctx.emit("session.started", json!({ "sessionId": session_id, "resumable": true, "resumed": resumed }));
 }
 
 #[cfg(test)]

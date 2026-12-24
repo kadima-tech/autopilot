@@ -718,9 +718,9 @@ transaction commits the run is untouched where it is. The switch is a row in
    what did not. Its `run.progress` with `landed` records that.
 
 A harness continues its own conversation where its adapter can carry the
-session (`export_session` and `import_session`: Claude Code, Codex, OpenCode).
-Any other starts a new session with the conversation so far in
-`.autopilot/moved-conversation.txt`.
+session (`export_session` and `import_session`: Claude Code, Codex, OpenCode,
+Grok, Antigravity). Any other starts a new session with the conversation so
+far in `.autopilot/moved-conversation.txt`.
 
 What goes wrong before step 5 rolls the switch back: the run carries on in the
 same session and the agent is told why. That covers a computer that goes away

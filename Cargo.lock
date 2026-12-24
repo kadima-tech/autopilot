@@ -947,7 +947,9 @@ dependencies = [
  "autopilot-contracts",
  "autopilot-worker-kit",
  "regex",
+ "rusqlite",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -1006,7 +1008,9 @@ dependencies = [
  "autopilot-worker-kit",
  "regex",
  "serde_json",
+ "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
