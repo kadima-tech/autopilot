@@ -103,9 +103,9 @@ async fn harnesses(as_json: bool) -> i32 {
         eprintln!("autopilot-worker: {err:#}");
         return 1;
     }
-    let (harnesses, sandbox) = tokio::join!(detect::detect_harnesses(true), autopilot_worker_kit::openshell::detect_openshell(true));
+    let harnesses = detect::detect_harnesses(true).await;
     if as_json {
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "harnesses": harnesses, "sandbox": sandbox })).unwrap_or_default());
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "harnesses": harnesses })).unwrap_or_default());
         return 0;
     }
     let width = harnesses.iter().map(|h| h.name.len()).max().unwrap_or(0);
@@ -120,7 +120,6 @@ async fn harnesses(as_json: bool) -> i32 {
             println!("         {:width$}  also: {other}", "");
         }
     }
-    println!("\n{}: {}", sandbox.name, sandbox.detail);
     0
 }
 
@@ -166,7 +165,6 @@ async fn release(shared: &Arc<state::Shared>) {
     for name in services {
         shared.log(&format!("stopped the project service {name} as the worker stops"));
     }
-    autopilot_worker_kit::openshell::reap_sandboxes();
     let workspace = shared.workspace.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(workspace) = workspace {
         workspace.close().await;
@@ -223,6 +221,9 @@ async fn serve(made: bool) -> i32 {
     match logfile::open(log_path.clone()) {
         Ok(()) => log(&format!("logging to {}", log_path.display())),
         Err(err) => log(&format!("could not open {}: {err}; logging to stdout only", log_path.display())),
+    }
+    if autopilot_worker_kit::env::var("AUTOPILOT_OPENSHELL").is_some() {
+        log("AUTOPILOT_OPENSHELL does nothing: runs start on this computer itself. For a computer of its own, add `isolated` to the needs in a project's playbook");
     }
     let _instance = match instance_lock::acquire(&config.data_dir) {
         Ok(lock) => lock,

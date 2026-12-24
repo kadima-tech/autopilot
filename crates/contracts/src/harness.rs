@@ -110,27 +110,6 @@ pub struct DetectedHarness {
     pub signed_in: Option<bool>,
 }
 
-#[crate::contract]
-pub enum SandboxId {
-    Openshell,
-}
-
-/// A sandbox runtime the worker can put a harness inside, reported separately from harness detection.
-#[view]
-pub struct DetectedSandbox {
-    pub id: SandboxId,
-    pub name: String,
-    pub installed: bool,
-    pub status: HarnessStatus,
-    pub path: Option<String>,
-    pub version: Option<String>,
-    /// Human-readable gateway state, as `openshell status` reports it.
-    pub gateway: Option<String>,
-    pub detail: String,
-    pub homepage: String,
-    pub checked_at: String,
-}
-
 /// How a harness meters a subscription.
 #[crate::contract]
 pub enum HarnessAllowanceKind {
@@ -271,9 +250,6 @@ pub struct HarnessView {
     pub found: Option<Vec<HarnessInstance>>,
     /// Fields this harness accepts, common + specific.
     pub settings_fields: Vec<HarnessSettingField>,
-    /// Sandbox runtime available on the machine that reported this harness.
-    #[contract(optional)]
-    pub sandbox: Option<Option<DetectedSandbox>>,
     /// The harness's declaration, so clients keep no copies of their own.
     #[contract(optional)]
     pub definition: Option<Option<HarnessDefinition>>,

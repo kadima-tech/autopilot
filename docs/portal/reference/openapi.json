@@ -8647,77 +8647,6 @@
         "description": "One visual design the studio shows side by side with its siblings.",
         "x-generated": "rust"
       },
-      "DetectedSandbox": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/SandboxId"
-          },
-          "name": {
-            "type": "string"
-          },
-          "installed": {
-            "type": "boolean"
-          },
-          "status": {
-            "$ref": "#/components/schemas/HarnessStatus"
-          },
-          "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "gateway": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Human-readable gateway state, as `openshell status` reports it."
-          },
-          "detail": {
-            "type": "string"
-          },
-          "homepage": {
-            "type": "string"
-          },
-          "checkedAt": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "installed",
-          "status",
-          "path",
-          "version",
-          "gateway",
-          "detail",
-          "homepage",
-          "checkedAt"
-        ],
-        "description": "A sandbox runtime the worker can put a harness inside, reported separately from harness detection.",
-        "x-generated": "rust"
-      },
       "DevBuild": {
         "type": "object",
         "properties": {
@@ -10691,9 +10620,6 @@
       "HarnessPolicySpec": {
         "type": "object",
         "properties": {
-          "allowOpenShell": {
-            "type": "boolean"
-          },
           "allowPerTurnOverride": {
             "type": "boolean"
           },
@@ -10711,7 +10637,6 @@
           }
         },
         "required": [
-          "allowOpenShell",
           "allowPerTurnOverride",
           "inheritFromPreviousTurn"
         ],
@@ -11309,17 +11234,6 @@
               "$ref": "#/components/schemas/HarnessSettingField"
             },
             "description": "Fields this harness accepts, common + specific."
-          },
-          "sandbox": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DetectedSandbox"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Sandbox runtime available on the machine that reported this harness."
           },
           "definition": {
             "anyOf": [
@@ -22622,13 +22536,6 @@
           "createdAt",
           "billing",
           "usage"
-        ],
-        "x-generated": "rust"
-      },
-      "SandboxId": {
-        "type": "string",
-        "enum": [
-          "openshell"
         ],
         "x-generated": "rust"
       },
@@ -36045,7 +35952,6 @@
                       "plugin.uninstall",
                       "layout.save",
                       "layout.reset",
-                      "sandbox.install",
                       "projectNote.transfer",
                       "note.capture",
                       "note.capture.resolve",

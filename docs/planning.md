@@ -60,8 +60,6 @@ held slots; a restart fails interrupted turns honestly and retains the transcrip
 for a follow-up. A failed action application is never automatically retried after
 an interrupted server operation; inspect the task before preparing a new action.
 
-Native accounts are supported. Accounts requiring OpenShell are explicitly
-rejected for PM turns; their sandbox requirement is never silently disabled.
 Planning instructions express project workflow conventions. Which nodes a project
 runs, and which events move between them, is the project's workflow
 (`crates/contracts/src/workflow_events.rs`), not a state machine inside planning;

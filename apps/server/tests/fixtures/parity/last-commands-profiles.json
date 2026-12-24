@@ -103,7 +103,7 @@
     },
     "status": 400,
     "response": {
-      "error": "Unknown setting \"unknownSetting\" for this harness (known: model, extraArgs, openshell, openshellImage, openshellPolicy, openshellAllowHosts, permissionMode, allowedTools, disallowedTools)",
+      "error": "Unknown setting \"unknownSetting\" for this harness (known: model, extraArgs, permissionMode, allowedTools, disallowedTools)",
       "ok": false
     }
   },
@@ -129,7 +129,6 @@
           "id": "prof_<generated>",
           "name": "claude-work",
           "settings": {
-            "openshell": false,
             "permissionMode": "acceptEdits"
           },
           "sourcePath": "<scratch>/claude-work"
@@ -164,7 +163,6 @@
           "id": "prof_<generated>",
           "name": "claude-work",
           "settings": {
-            "openshell": false,
             "permissionMode": "acceptEdits"
           },
           "sourcePath": "<scratch>/claude-work"
@@ -197,7 +195,6 @@
           "id": "prof_<generated>",
           "name": "One file",
           "settings": {
-            "openshell": false,
             "permissionMode": "acceptEdits"
           },
           "sourcePath": "<scratch>/CLAUDE.md"
@@ -226,7 +223,6 @@
         "harness_id": "claude",
         "name": "claude-work",
         "settings": {
-          "openshell": false,
           "permissionMode": "acceptEdits"
         },
         "source_path": "<scratch>/claude-work"
@@ -243,7 +239,6 @@
         "harness_id": "claude",
         "name": "One file",
         "settings": {
-          "openshell": false,
           "permissionMode": "acceptEdits"
         },
         "source_path": "<scratch>/CLAUDE.md"

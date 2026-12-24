@@ -1218,8 +1218,6 @@ async fn harnesses(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
             "prof_claude": { "status": "ok", "allowance": "weekly", "windows": [], "fetchedAt": "2026-12-01T01:00:00.000Z" },
             "prof_sub": { "status": "error", "detail": "boom" },
         },
-        "sandbox": { "id": "openshell", "name": "OpenShell", "installed": false, "status": "missing", "path": null, "version": null,
-                     "gateway": null, "detail": "", "homepage": "https://openshell.dev", "checkedAt": "2026-12-01T00:00:00.000Z" },
     });
     let offline = json!({
         "harnesses": [
@@ -1256,16 +1254,16 @@ async fn harness_commands(server: &Server) -> Vec<String> {
     let mut check = Check::new(server, "harness-commands");
     let mut created = Vec::new();
     for payload in [
-        json!({ "harnessId": "claude", "name": "  Bypass  ", "settings": { "permissionMode": "bypassPermissions", "allowedTools": "Edit", "openshell": "true" } }),
+        json!({ "harnessId": "claude", "name": "  Bypass  ", "settings": { "permissionMode": "bypassPermissions", "allowedTools": "Edit" } }),
         json!({ "harnessId": "claude", "name": "Bypass" }),
         json!({ "harnessId": "nope", "name": "X" }),
         json!({ "harnessId": "claude", "name": "   " }),
         json!({ "harnessId": "claude", "name": "Bad", "settings": { "permissionMode": "yolo" } }),
-        json!({ "harnessId": "claude", "name": "Old", "settings": { "permissionMode": "manual", "approvalPolicy": "never", "openshell": 1 } }),
+        json!({ "harnessId": "claude", "name": "Old", "settings": { "permissionMode": "manual", "approvalPolicy": "never" } }),
         json!({ "harnessId": "claude", "name": "Typo", "settings": { "modle": "x", "other": "y" } }),
         json!({ "harnessId": "codex", "name": format!("{}é", "n".repeat(85)) }),
         json!({ "harnessId": "codex" }),
-        json!({ "harnessId": "codex", "name": "Settings", "settings": { "model": ["a", "b"], "extraArgs": { "x": 1 }, "openshellImage": "" } }),
+        json!({ "harnessId": "codex", "name": "Settings", "settings": { "model": ["a", "b"], "extraArgs": { "x": 1 } } }),
     ] {
         let (status, answer) = check.call("POST", "/api/commands", Some(command("harness.profile.create", payload))).await;
         if status == 200 {
@@ -1274,7 +1272,7 @@ async fn harness_commands(server: &Server) -> Vec<String> {
     }
     let first = created[0].clone();
     for (profile, settings) in [
-        (first.as_str(), json!({ "allowedTools": 5, "openshell": true, "skipPermissions": true })),
+        (first.as_str(), json!({ "allowedTools": 5, "skipPermissions": true })),
         (first.as_str(), json!({ "permissionMode": "auto" })),
         (first.as_str(), json!({ "permissionMode": "nope" })),
         ("prof_missing", json!({})),

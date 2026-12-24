@@ -21,7 +21,7 @@ the problems showed up at run time.
 
 | Area | Before | Now |
 |---|---|---|
-| Build | Compiled; clippy failed on Windows from unused OpenShell code | Clean with `-D warnings` (`pnpm worker:check-windows`). CI cross-builds, lints and uploads the `.exe` from Linux (`worker-windows` job) |
+| Build | Compiled; clippy failed on Windows from unused code | Clean with `-D warnings` (`pnpm worker:check-windows`). CI cross-builds, lints and uploads the `.exe` from Linux (`worker-windows` job) |
 | `PATH` for harnesses and the `autopilot` tool | Split and joined with `:`, which breaks `C:\…` entries, so the harness had no usable `PATH` | `paths::split_path_list` / `join_path_list` use `;` on Windows |
 | Finding executables | Looked for a file named exactly `claude`, never `claude.exe` or `npm.cmd`, so every harness showed as missing | `which_all` resolves through `PATHEXT` and skips npm's extension-less shell shim, which Windows cannot start |
 | The `autopilot` command a run calls | A `#!/bin/sh` script only | Also `autopilot.cmd` for cmd and PowerShell; the shell script still works in Git Bash, which Claude Code's Bash tool uses |
@@ -34,7 +34,6 @@ the problems showed up at run time.
 | Shutdown | Ctrl-C; no SIGTERM on Windows | Unchanged; stopping the scheduled task ends the process |
 | Git and worktrees | `git` on `PATH`; the git transport, since the PC cannot see the control plane's disk | Unchanged; needs Git for Windows. Credential helpers run in Git's bundled `sh` |
 | Workspace encryption | hdiutil (macOS) and gocryptfs (Linux) only | Still neither. Checkouts are stored unencrypted and the worker logs why. Use BitLocker |
-| OpenShell sandbox | No Windows build | Still unavailable; harnesses use their own sandbox |
 | OS shown in Settings | The raw `win32` string | "Windows", plus a "Not available on Windows" list with the reasons |
 
 The OS names and the "not available" reasons live in one place,
@@ -55,7 +54,6 @@ harnesses`).
 | Codex CLI | Has a Windows build. Its workspace sandbox on native Windows is still experimental upstream; try it only after Claude works |
 | OpenCode | Has a Windows build (`npm i -g opencode-ai`) |
 | Antigravity, Grok, DeepSeek (`dsh`) | Not tested on Windows. Detection reports whether the CLI is there |
-| OpenShell-sandboxed runs | Not available (see above) |
 
 ## Setup on the Windows PC
 
@@ -225,7 +223,7 @@ On the Mac, open **Settings → Computers**. The PC is listed as
 *Waiting for approval*, with **Windows · x64**. Check that the fingerprint
 under **Details** matches the log, then **Approve**. The log then says
 `approved (fingerprint …)`. Settings shows *Takes work with Claude Code* and a
-**Not available on Windows** list (encrypted workspace, OpenShell sandbox).
+**Not available on Windows** list (encrypted workspace).
 
 ### 6. One low-risk run
 

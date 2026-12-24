@@ -13,7 +13,6 @@ pub mod json;
 pub mod loose;
 pub mod mcp;
 pub mod models;
-pub mod openshell;
 pub mod paths;
 pub mod probes;
 pub mod process;

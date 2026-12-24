@@ -364,38 +364,6 @@ pub fn common_harness_settings() -> Vec<HarnessSettingField> {
             None,
             "Appended verbatim to the harness command. Escape hatch for anything not modelled here.",
         ),
-        field(
-            "openshell",
-            "Run inside OpenShell",
-            HarnessSettingFieldType::Boolean,
-            None,
-            Some(Value::Bool(false)),
-            "Run the harness in an NVIDIA OpenShell sandbox. The harness's own sandbox can then be disabled (danger-full-access / bypass) because OpenShell enforces the boundary outside the agent.",
-        ),
-        field(
-            "openshellImage",
-            "OpenShell image",
-            HarnessSettingFieldType::Text,
-            Some("ghcr.io/you/autopilot-agent:latest"),
-            None,
-            "OCI image containing this harness and its tools. OpenShell sandboxes start from an image, so the host's CLI is not available inside.",
-        ),
-        field(
-            "openshellPolicy",
-            "OpenShell policy file",
-            HarnessSettingFieldType::Text,
-            Some("/path/to/policy.yaml"),
-            None,
-            "Use an explicit policy instead of the generated default. The policy controls filesystem and egress access.",
-        ),
-        field(
-            "openshellAllowHosts",
-            "Extra allowed hosts",
-            HarnessSettingFieldType::Text,
-            Some("api.example.com,registry.example.com"),
-            None,
-            "Comma-separated hosts added to the generated policy's network allowlist. Ignored when a policy file is supplied.",
-        ),
     ]
 }
 

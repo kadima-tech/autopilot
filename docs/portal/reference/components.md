@@ -20,7 +20,7 @@ The process that connects a computer to the control plane, leases work and drive
 | Component | Name | Kind | What it is |
 | --- | --- | --- | --- |
 | [`apps/worker`](../../../apps/worker/Cargo.toml) | `autopilot-worker` | Rust crate | The Autopilot worker: connects a computer to the control plane and runs leased chat turns through the harnesses installed on it |
-| [`apps/worker/kit`](../../../apps/worker/kit/Cargo.toml) | `autopilot-worker-kit` | Rust crate | What a harness plugin is written against on the worker: the run context and every shared helper (processes, git, homes, tools, model and usage probes, OpenShell) |
+| [`apps/worker/kit`](../../../apps/worker/kit/Cargo.toml) | `autopilot-worker-kit` | Rust crate | What a harness plugin is written against on the worker: the run context and every shared helper (processes, git, homes, tools, model and usage probes) |
 | [`apps/worker/plugins/harness-antigravity`](../../../apps/worker/plugins/harness-antigravity/Cargo.toml) | `autopilot-worker-harness-antigravity` | Rust crate | The worker half of the antigravity harness plugin (plugins/harness-antigravity) |
 | [`apps/worker/plugins/harness-claude`](../../../apps/worker/plugins/harness-claude/Cargo.toml) | `autopilot-worker-harness-claude` | Rust crate | The worker half of the Claude Code harness plugin (plugins/harness-claude) |
 | [`apps/worker/plugins/harness-codex`](../../../apps/worker/plugins/harness-codex/Cargo.toml) | `autopilot-worker-harness-codex` | Rust crate | The worker half of the Codex CLI harness plugin (plugins/harness-codex) |

@@ -8,8 +8,8 @@ const CLAUDE_APPROVAL_MATCHER: &str = "Bash|WebFetch|WebSearch|mcp__.*";
 
 const AUTOPILOT_COMMAND_RULE: &str = "Bash(autopilot:*)";
 
-/// Claude Code's bash sandbox blocks the network, but runs install dependencies; the worktree or OpenShell is the boundary.
-pub fn base_settings() -> Value {
+/// Claude Code's bash sandbox blocks the network, but runs install dependencies; the worktree is the boundary.
+fn base_settings() -> Value {
     json!({ "sandbox": { "enabled": false } })
 }
 

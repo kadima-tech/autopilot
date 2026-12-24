@@ -40,7 +40,6 @@ const EXPIRY_TICK: Duration = Duration::from_secs(1);
 const EXPIRY_IDLE: Duration = Duration::from_secs(5);
 const DISPATCH_SWEEP: Duration = Duration::from_secs(5);
 pub(crate) const HEARTBEAT_MS: u64 = 5000;
-const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const CREDENTIAL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1478,18 +1477,6 @@ impl WorkerHub {
         self.request_runtime(conn, &target_id, doing, wait, timeout_detail.to_string(), message).await
     }
 
-    pub async fn install_sandbox(&self, runtime_id: Option<&str>) -> ExecAnswer {
-        self.request_machine(
-            runtime_id,
-            "installing OpenShell",
-            "No runtime is online, so there is nothing to install OpenShell on.",
-            SANDBOX_INSTALL_TIMEOUT,
-            "The runtime did not finish installing OpenShell within 20 minutes.",
-            |request_id| json!({ "type": "sandbox.install", "requestId": request_id }),
-        )
-        .await
-    }
-
     pub async fn refresh_models(&self, harness_id: Option<&str>, runtime_id: Option<&str>) -> ExecAnswer {
         self.request_machine(
             runtime_id,
@@ -1676,7 +1663,7 @@ impl WorkerHub {
     async fn reported(&self, conn: u64, runtime_id: &str, message: &Value) -> bool {
         let kind = message.get("type").and_then(Value::as_str).unwrap_or_default();
         let outcome = match kind {
-            "workspace.exec.result" | "sandbox.install.result" | "harness.install.result" | "models.refresh.result" => {
+            "workspace.exec.result" | "harness.install.result" | "models.refresh.result" => {
                 let Some(waiter) = self.take_waiter(runtime_id, message) else { return false };
                 let stored = self.store_result(kind, runtime_id, message).await;
                 let _ = waiter.done.send(ExecAnswer::of(message));
@@ -1782,10 +1769,6 @@ impl WorkerHub {
 
     async fn store_result(&self, kind: &str, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
         let written = match kind {
-            "sandbox.install.result" => match message.get("sandbox").filter(|sandbox| js::truthy(Some(sandbox))) {
-                Some(sandbox) => Some(runtime_reports::record_sandbox(&self.db, runtime_id, sandbox).await),
-                None => None,
-            },
             "models.refresh.result" => match message.get("catalogs").and_then(Value::as_object).filter(|catalogs| !catalogs.is_empty()) {
                 Some(catalogs) => Some(runtime_reports::record_model_catalogs(&self.db, runtime_id, catalogs).await),
                 None => None,

@@ -14,7 +14,6 @@ use autopilot_worker_kit::harness::definitions_from_json;
 use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::{num, str_of, text};
 use autopilot_worker_kit::models::{ok_catalog, parse_provider_models, ModelProbe};
-use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, run_harness, setting, vault_credential, HarnessRun};
 use autopilot_worker_kit::sandbox::sandbox_mode;
@@ -226,8 +225,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ctx.log(&format!("dsh: ignoring configured approval policy \"{policy}\"; approvals are decided by Autopilot"));
     }
     // A linked worktree's `.git` points outside the tree; without these roots `git fetch`/`merge` fail.
-    let git_dirs =
-        if openshell_enabled(ctx) || permission_mode.as_deref() == Some("read-only") { Vec::new() } else { writable_git_dirs(&ctx.worktree).await };
+    let git_dirs = if permission_mode.as_deref() == Some("read-only") { Vec::new() } else { writable_git_dirs(&ctx.worktree).await };
     let mut args: Vec<String> = vec!["--profile".into(), profile.clone(), "--json".into()];
     let mut dirs: Vec<PathBuf> = vec![ctx.worktree.clone()];
     for dir in git_dirs {

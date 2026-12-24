@@ -286,11 +286,10 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   `workspace.exec.result` for that request id. A request still waiting when
   the socket closes is answered as the TypeScript hub answered it.
 - **What a worker says about its computer.** The commands that ask a worker
-  to change its machine and wait (`sandbox.install`, `harness.install`,
+  to change its machine and wait (`harness.install`,
   `harness.models.refresh`; `domain/runtime_commands.rs`) send their request
   to the named runtime or else `rt_local` or the one connected longest, and
-  take the result: an install's sandbox and a refresh's model lists are
-  written into `runtimes.capabilities` (`domain/runtime_reports.rs`) before
+  take the result: a refresh's model lists are written into `runtimes.capabilities` (`domain/runtime_reports.rs`) before
   the command answers, and a disconnect answers `The runtime disconnected
   while …`. A worker's `credentials.report` and `credentials.usage` are
   recorded, and `broker.token` is answered with
@@ -365,9 +364,8 @@ A pass (`domain/dispatch.rs`, as `WorkerHub.dispatch` did it):
    computer, never with the fleet: the computer its workstream is tied to,
    the harness and model, and its **needs** (below); then
    `workstream_grant::refusal` checks what takes a query (Docker for the
-   project's services, OpenShell when the account asks for it, the account's
-   credential, the vault, the workspace mode), once per job and computer in a
-   pass and only for a computer with a free slot. The grant checks the same
+   project's services, the account's credential, the vault, the workspace
+   mode), once per job and computer in a pass and only for a computer with a free slot. The grant checks the same
    things again when it claims.
 5. **Why.** Every placement writes a `placements` row: the computer, the
    reason, the needs, the guesses it dropped, and what came of every other

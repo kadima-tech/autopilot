@@ -102,7 +102,6 @@ pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
             "profiles": to_value(&profiles_of(&spec.id)),
             "instances": [],
             "settingsFields": to_value(&setting_fields(&spec.id)),
-            "sandbox": null,
             "models": to_value(&empty_harness_model_catalog(Some(&format!("{} has not reported a live model list yet.", spec.name)), None)),
         });
         let Value::Object(view) = view else { unreachable!() };
@@ -113,7 +112,6 @@ pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
         let caps = &runtime.capabilities;
         let online = runtime.status == RuntimeStatus::Online;
         let list = |key: &str| caps.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
-        let sandbox = caps.get("sandbox").cloned().unwrap_or(Value::Null);
         if let Some(Value::Object(raw)) = caps.get("credentialProfiles") {
             let reports = raw
                 .iter()
@@ -166,7 +164,6 @@ pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
             view.insert("profiles".to_string(), to_value(&profiles_of(&id)));
             view.insert("instances".to_string(), Value::Array(instances_by_id.get(&id).cloned().unwrap_or_default()));
             view.insert("settingsFields".to_string(), to_value(&setting_fields(&id)));
-            view.insert("sandbox".to_string(), sandbox.clone());
             view.insert("models".to_string(), to_value(&models));
             slot.1 = view;
         }

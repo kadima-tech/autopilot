@@ -7,13 +7,10 @@ use autopilot_contracts::harness::HarnessStatus;
 use autopilot_contracts::harnesses::harness_catalog;
 use autopilot_worker_kit::binaries::which_all;
 use autopilot_worker_kit::command::{self, CommandOptions};
-use autopilot_worker_kit::openshell::detect_openshell;
 use autopilot_worker_kit::paths::{join_path_list, split_path_list};
 use tokio::io::AsyncReadExt;
 
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(9 * 60);
-pub const OPENSHELL_INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh";
-const OPENSHELL_INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_OUTPUT: usize = 64 * 1024;
 const MAX_DETAIL: usize = 2_000;
 
@@ -58,30 +55,10 @@ pub async fn install_harness(harness_id: &str) -> Outcome {
     outcome(false, format!("Installing {} failed: {}{hint}", spec.name, autopilot_contracts::js::truncate(&reason, 400)))
 }
 
-/// OpenShell publishes Linux (amd64/arm64) and Apple Silicon macOS builds only.
-pub fn openshell_platform_support(os: &str, arch: &str) -> Outcome {
-    match os {
-        "macos" if arch == "aarch64" => outcome(true, "macOS on Apple Silicon"),
-        "macos" => outcome(
-            false,
-            "NVIDIA OpenShell publishes no Intel macOS build. Use a Linux host or an Apple Silicon Mac, or point this runtime at a remote OpenShell gateway.",
-        ),
-        "linux" if matches!(arch, "x86_64" | "aarch64") => outcome(true, format!("Linux {arch}")),
-        "linux" => outcome(false, format!("NVIDIA OpenShell publishes no Linux build for {arch}. Use an amd64 or arm64 host.")),
-        other => outcome(
-            false,
-            autopilot_contracts::computers::platform_limit_reason(other, "openshell").unwrap_or_else(|| {
-                format!("NVIDIA OpenShell is not supported on {other}. Install it on a Linux or Apple Silicon runtime, or point this runtime at a remote OpenShell gateway.")
-            }),
-        ),
-    }
-}
-
 pub fn sanitize_install_env(env: impl IntoIterator<Item = (String, String)>) -> BTreeMap<String, String> {
-    const EXACT: [&str; 35] = [
+    const EXACT: [&str; 29] = [
         "HOME", "PATH", "SHELL", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TERM", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-        "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "OPENSHELL_VERSION", "OPENSHELL_INSTALL_METHOD", "OPENSHELL_ACK_BREAKING_UPGRADE",
-        "OPENSHELL_INSTALL_GATEWAY_TIMEOUT", "OPENSHELL_INSTALL_DOCKER_TIMEOUT", "OPENSHELL_TELEMETRY_ENABLED", "HTTP_PROXY", "HTTPS_PROXY",
+        "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HTTP_PROXY", "HTTPS_PROXY",
         "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR", "LC_ALL",
         "LC_CTYPE",
     ];
@@ -202,40 +179,9 @@ async fn install_harness_script(spec: &autopilot_contracts::harnesses::HarnessSp
     }
 }
 
-pub async fn install_openshell() -> Outcome {
-    let support = openshell_platform_support(std::env::consts::OS, std::env::consts::ARCH);
-    if !support.ok {
-        return support;
-    }
-    let version = |v: &Option<String>| v.as_ref().map(|v| format!("v{v} ")).unwrap_or_default();
-    let current = detect_openshell(true).await;
-    if current.status == HarnessStatus::Ready {
-        return outcome(true, format!("OpenShell {}is already installed and its gateway is reachable.", version(&current.version)));
-    }
-    if let Err(failed) = run_install_script("OpenShell", OPENSHELL_INSTALL_SCRIPT_URL, OPENSHELL_INSTALL_TIMEOUT).await {
-        return failed;
-    }
-    let detected = detect_openshell(true).await;
-    if detected.status == HarnessStatus::Ready {
-        return outcome(true, format!("OpenShell {}is installed and its gateway is reachable.", version(&detected.version)));
-    }
-    let status = serde_json::to_value(detected.status).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-    outcome(false, format!("The installer finished, but OpenShell is still {status}: {}", detected.detail))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_published_platforms_are_offered() {
-        assert!(openshell_platform_support("macos", "aarch64").ok);
-        assert!(!openshell_platform_support("macos", "x86_64").ok);
-        assert!(openshell_platform_support("linux", "x86_64").ok);
-        let windows = openshell_platform_support("windows", "x86_64");
-        assert!(!windows.ok);
-        assert!(windows.detail.contains("no Windows build"), "{}", windows.detail);
-    }
 
     #[test]
     fn the_installer_never_sees_a_credential() {

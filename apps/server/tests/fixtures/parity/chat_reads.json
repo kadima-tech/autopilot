@@ -320,7 +320,6 @@
           "stop": true
         },
         "harness": {
-          "allowOpenShell": true,
           "allowPerTurnOverride": false,
           "inheritFromPreviousTurn": true
         },
@@ -497,7 +496,6 @@
           "stop": true
         },
         "harness": {
-          "allowOpenShell": true,
           "allowPerTurnOverride": false,
           "inheritFromPreviousTurn": true
         },
@@ -617,7 +615,6 @@
           "stop": true
         },
         "harness": {
-          "allowOpenShell": true,
           "allowPerTurnOverride": false,
           "inheritFromPreviousTurn": true
         },
@@ -824,7 +821,6 @@
           "stop": true
         },
         "harness": {
-          "allowOpenShell": true,
           "allowPerTurnOverride": false,
           "inheritFromPreviousTurn": true
         },
@@ -897,7 +893,6 @@
           "stop": true
         },
         "harness": {
-          "allowOpenShell": true,
           "allowPerTurnOverride": false,
           "inheritFromPreviousTurn": true
         },
@@ -1095,7 +1090,6 @@
           "stop": true
         },
         "harness": {
-          "allowOpenShell": false,
           "allowPerTurnOverride": true,
           "inheritFromPreviousTurn": false,
           "qualify": "design-mode"
@@ -1217,7 +1211,6 @@
           "stop": true
         },
         "harness": {
-          "allowOpenShell": false,
           "allowPerTurnOverride": true,
           "inheritFromPreviousTurn": false,
           "qualify": "design-mode"
@@ -1358,7 +1351,6 @@
           "stop": true
         },
         "harness": {
-          "allowOpenShell": false,
           "allowPerTurnOverride": true,
           "inheritFromPreviousTurn": false
         },

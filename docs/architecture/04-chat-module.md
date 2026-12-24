@@ -73,7 +73,7 @@ type ChatSurface = "workstream" | "planning" | "breakout" | "design"; // zod enu
 interface ChatRef { surface: ChatSurface; id: string }                // zod object
 interface ChatSpec {
   surface: ChatSurface;
-  harness: HarnessPolicySpec;   // allowOpenShell, allowPerTurnOverride, qualify?, inheritFromPreviousTurn
+  harness: HarnessPolicySpec;   // allowPerTurnOverride, qualify?, inheritFromPreviousTurn
   tools: ToolGrantId[];         // pr.open, image.add, planning.{context,focus,action,plan,refine,note}
   prompt: PromptPartId[];       // see Prompt parts
   widgets: WidgetKind[];

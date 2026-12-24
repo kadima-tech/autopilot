@@ -76,7 +76,7 @@ To run the control plane on a server and connect other computers to it, see
 - [Deployment](docs/deployment.md) and [Windows workers](docs/windows-runtime.md).
 - Features: [planning](docs/planning.md), [design tickets](docs/design-tickets.md),
   [GitHub Issues](docs/github-issues.md), [project vault](docs/project-vault.md),
-  [voice](docs/voice.md), [sandboxed runs with OpenShell](docs/openshell.md).
+  [voice](docs/voice.md).
 
 ## Contributing
 

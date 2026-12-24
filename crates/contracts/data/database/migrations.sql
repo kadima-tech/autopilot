@@ -1832,3 +1832,21 @@ insert into device_templates (id, name, driver, image, cpus, memory_mb, facts) v
   ('template_macos_xcode', 'macOS Xcode', 'tart', 'ghcr.io/cirruslabs/macos-tahoe-xcode:27.2', 4, 8192,
    '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"true"},{"key":"gui","value":"true"},{"key":"toolchain.xcode","value":"27.2"}]')
 on conflict (id) do update set problem = null
+
+-- migration
+-- OpenShell is gone. Work of an account that ran inside it asks for an isolated
+-- computer instead: its runs, and the projects that name the account or used it.
+update runs set needs = needs || '[{"need":"isolated","strength":"must","origin":"playbook","because":null}]'::jsonb
+ where profile_id in (select id from harness_profiles where settings->>'openshell' = 'true')
+   and jsonb_typeof(needs) = 'array' and not needs @> '[{"need":"isolated"}]'::jsonb;
+update projects p set configuration = p.configuration || jsonb_build_object('playbook',
+         case when jsonb_typeof(p.configuration->'playbook') = 'object' then p.configuration->'playbook' else '{}'::jsonb end
+         || jsonb_build_object('needs', concat_ws(E'\n', nullif(btrim(p.configuration#>>'{playbook,needs}'), ''), 'isolated')))
+ where jsonb_typeof(p.configuration) = 'object'
+   and coalesce(p.configuration#>>'{playbook,needs}', '') !~ '(^|\n)[^\n>→]*\misolated\M'
+   and exists (select 1 from harness_profiles hp where hp.settings->>'openshell' = 'true' and (
+         p.configuration->'harnessAccounts'->>hp.harness_id = hp.id
+         or p.configuration->'accounts'->>hp.harness_id = hp.id
+         or exists (select 1 from runs r join workstreams w on w.id = r.workstream_id where r.profile_id = hp.id and w.project_id = p.id)));
+update harness_profiles set settings = settings - '{openshell,openshellImage,openshellPolicy,openshellAllowHosts}'::text[]
+ where jsonb_typeof(settings) = 'object' and settings ?| '{openshell,openshellImage,openshellPolicy,openshellAllowHosts}'::text[]

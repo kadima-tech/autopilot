@@ -67,13 +67,9 @@ pub async fn run_harness(ctx: &AdapterContext, run: HarnessRun<'_>) -> anyhow::R
         }
     };
     let handlers = StreamHandlers { on_line: &mut sniff, on_stderr };
-    let result = if crate::openshell::openshell_enabled(ctx) {
-        crate::openshell::run_harness_in_openshell(ctx, &binary, &args, &env, limits, handlers).await?
-    } else {
-        stream_process(&binary, &args, &cwd, &env, &ctx.cancel, limits, handlers)
-            .await
-            .map_err(|err| anyhow::anyhow!("spawn {binary} {}", spawn_code(&err)))?
-    };
+    let result = stream_process(&binary, &args, &cwd, &env, &ctx.cancel, limits, handlers)
+        .await
+        .map_err(|err| anyhow::anyhow!("spawn {binary} {}", spawn_code(&err)))?;
     Ok(HarnessRunResult { result, limits })
 }
 

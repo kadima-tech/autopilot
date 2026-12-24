@@ -312,75 +312,6 @@
     ]
   },
   {
-    "step": "OpenShell installed",
-    "answer": {
-      "answer": {
-        "ok": true,
-        "result": {
-          "message": "OpenShell 0.4 installed."
-        }
-      },
-      "status": 200.0
-    },
-    "received": [
-      {
-        "requestId": "<uuid>",
-        "type": "sandbox.install"
-      }
-    ],
-    "rows": [
-      {
-        "capabilities": {
-          "adapters": [
-            "scripted",
-            "opencode"
-          ],
-          "cwdWorktrees": true,
-          "models": [
-            "scripted/deterministic",
-            "deepseek/deepseek-chat"
-          ]
-        },
-        "id": "rt_local"
-      },
-      {
-        "capabilities": {
-          "adapters": [
-            "scripted",
-            "claude"
-          ],
-          "harnesses": [
-            {
-              "adapter": "claude",
-              "id": "claude",
-              "models": {
-                "detail": "The CLI is signed out. Showing the last known list, which may be stale.",
-                "models": [
-                  "sonnet",
-                  "opus"
-                ],
-                "stale": true,
-                "status": "error"
-              },
-              "status": "ready"
-            }
-          ],
-          "maxConcurrent": 1.0,
-          "protocol": 2.0,
-          "sandbox": {
-            "available": true,
-            "id": "openshell",
-            "version": "0.4"
-          },
-          "workspaces": [
-            "shared"
-          ]
-        },
-        "id": "rt_parity"
-      }
-    ]
-  },
-  {
     "step": "reports and an allowance token",
     "answer": null,
     "received": [
@@ -464,11 +395,6 @@
             }
           },
           "protocol": 2.0,
-          "sandbox": {
-            "available": true,
-            "id": "openshell",
-            "version": "0.4"
-          },
           "workspaces": [
             "shared"
           ]
@@ -493,7 +419,7 @@
     "step": "no runtime online",
     "answer": {
       "answer": {
-        "error": "No runtime is online, so there is nothing to install OpenShell on.",
+        "error": "No runtime is online, so there is no harness model list to refresh.",
         "ok": false
       },
       "status": 400.0

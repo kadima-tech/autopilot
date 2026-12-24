@@ -45,34 +45,46 @@ fn verdict<'a>(placement: &'a Value, device: &str) -> (&'a str, Option<&'a str>)
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_run_that_asks_for_openshell_goes_to_the_computer_that_has_it() {
+async fn work_that_ran_inside_openshell_asks_for_an_isolated_computer() {
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
     execute(&db, PROJECT).await;
-    execute(&db, "insert into harness_profiles (id, harness_id, name, settings) values ('hprof_box', 'scripted', 'Boxed', '{\"openshell\": true}')").await;
-    let mut plain = connect_box(&server, 2).await;
-    let mut capabilities = scripted_slots(1);
-    capabilities["sandbox"] = json!({ "status": "ready" });
-    let mut boxed = Worker::connect_as(&server, MAC, OTHER_KEY, capabilities).await;
-    admit(&server, &mut boxed).await;
-
-    for (id, minutes_ago) in [("first", 20), ("second", 10)] {
-        queue_run_since(&db, id, minutes_ago, None).await;
-        execute(&db, &format!("update runs set profile_id = 'hprof_box' where id = '{id}'")).await;
+    for (project, configuration) in [
+        ("proj_named", r#"{"harnessAccounts": {"scripted": "hprof_box"}, "playbook": {"needs": "docker\napps/ios -> macos, isolated", "test": "make test"}}"#),
+        ("proj_asks", r#"{"harnessAccounts": {"scripted": "hprof_box"}, "playbook": {"needs": "linux, isolated"}}"#),
+        ("proj_other", r#"{"harnessAccounts": {"scripted": "hprof_open"}}"#),
+    ] {
+        execute(&db, &format!("insert into projects (id, name, slug, configuration) values ('{project}', '{project}', '{project}', '{configuration}')")).await;
     }
-    wake(&db).await;
-    let lease = next_lease(&mut boxed).await;
-    assert_eq!(lease["runId"], "first", "{lease}");
-    gets_no_lease(&mut plain).await;
-    let (status, error): (String, Option<String>) = sqlx::query_as("select status, error from runs where id = 'second'").fetch_one(&db).await.unwrap();
-    assert_eq!((status.as_str(), error), ("queued", None), "it waits for the computer with OpenShell instead of starting without it");
-    let why = placement(&server, "second").await;
-    assert_eq!(verdict(&why, RUNTIME), ("unfit", Some("it has no usable OpenShell gateway")), "{why}");
-    assert_eq!(verdict(&why, MAC).0, "busy", "{why}");
+    for (id, settings) in [("hprof_box", r#"{"openshell": true, "openshellImage": "agent:1", "model": "m"}"#), ("hprof_open", r#"{"openshell": false}"#)] {
+        execute(&db, &format!("insert into harness_profiles (id, harness_id, name, settings) values ('{id}', 'scripted', '{id}', '{settings}')")).await;
+    }
+    queue_run_since(&db, "boxed", 10, None).await;
+    execute(&db, "update runs set profile_id = 'hprof_box' where id = 'boxed'").await;
+    drop(server);
 
-    complete(&mut boxed, &lease).await;
-    assert_eq!(next_lease(&mut boxed).await["runId"], "second");
+    let server = start(&database.data_dir(), &database.url).await;
+    let mut computer = connect_box(&server, 2).await;
+    queue_run_since(&db, "open", 5, None).await;
+    wake(&db).await;
+    assert_eq!(next_lease(&mut computer).await["runId"], "open");
+    let why = placement(&server, "boxed").await;
+    assert_eq!(verdict(&why, RUNTIME).0, "unfit", "{why}");
+    drop(server);
+
+    let server = start(&database.data_dir(), &database.url).await;
+    let needs: Vec<(String, Option<String>)> =
+        sqlx::query_as("select id, configuration#>>'{playbook,needs}' from projects where id like 'proj\\_%' and id <> 'proj_notes' order by id").fetch_all(&db).await.unwrap();
+    let needs: Vec<(&str, Option<&str>)> = needs.iter().map(|(id, needs)| (id.as_str(), needs.as_deref())).collect();
+    assert_eq!(
+        needs,
+        [("proj_asks", Some("linux, isolated")), ("proj_named", Some("docker\napps/ios -> macos, isolated\nisolated")), ("proj_other", None), ("proj_parity", Some("isolated"))]
+    );
+    let kept: Value = sqlx::query_scalar("select configuration from projects where id = 'proj_named'").fetch_one(&db).await.unwrap();
+    assert_eq!((&kept["playbook"]["test"], &kept["harnessAccounts"]), (&json!("make test"), &json!({ "scripted": "hprof_box" })));
+    let settings: Vec<Value> = sqlx::query_scalar("select settings from harness_profiles where id in ('hprof_box', 'hprof_open') order by id").fetch_all(&db).await.unwrap();
+    assert_eq!(settings, [json!({ "model": "m" }), json!({})]);
 
     drop(server);
     db.close().await;

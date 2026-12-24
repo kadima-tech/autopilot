@@ -7,7 +7,6 @@
         "name": "  Bypass  ",
         "settings": {
           "allowedTools": "Edit",
-          "openshell": "true",
           "permissionMode": "bypassPermissions"
         }
       },
@@ -27,7 +26,6 @@
           "name": "Bypass",
           "settings": {
             "allowedTools": "Edit",
-            "openshell": true,
             "permissionMode": "bypassPermissions"
           },
           "sourcePath": null
@@ -106,7 +104,6 @@
         "name": "Old",
         "settings": {
           "approvalPolicy": "never",
-          "openshell": 1.0,
           "permissionMode": "manual"
         }
       },
@@ -125,7 +122,6 @@
           "id": "<generated>",
           "name": "Old",
           "settings": {
-            "openshell": false,
             "permissionMode": "acceptEdits"
           },
           "sourcePath": null
@@ -148,7 +144,7 @@
     },
     "status": 400,
     "response": {
-      "error": "Unknown setting \"modle\" for this harness (known: model, extraArgs, openshell, openshellImage, openshellPolicy, openshellAllowHosts, permissionMode, allowedTools, disallowedTools)",
+      "error": "Unknown setting \"modle\" for this harness (known: model, extraArgs, permissionMode, allowedTools, disallowedTools)",
       "ok": false
     }
   },
@@ -174,7 +170,6 @@
           "id": "<generated>",
           "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
           "settings": {
-            "openshell": false,
             "sandbox": "workspace-write"
           },
           "sourcePath": null
@@ -209,8 +204,7 @@
           "model": [
             "a",
             "b"
-          ],
-          "openshellImage": ""
+          ]
         }
       },
       "type": "harness.profile.create"
@@ -230,7 +224,6 @@
           "settings": {
             "extraArgs": "[object Object]",
             "model": "a,b",
-            "openshell": false,
             "sandbox": "workspace-write"
           },
           "sourcePath": null
@@ -245,7 +238,6 @@
         "profileId": "<generated>",
         "settings": {
           "allowedTools": 5.0,
-          "openshell": true,
           "skipPermissions": true
         }
       },
@@ -265,7 +257,6 @@
           "name": "Bypass",
           "settings": {
             "allowedTools": "5",
-            "openshell": true,
             "permissionMode": "acceptEdits"
           },
           "sourcePath": null
@@ -297,7 +288,6 @@
           "id": "<generated>",
           "name": "Bypass",
           "settings": {
-            "openshell": false,
             "permissionMode": "acceptEdits"
           },
           "sourcePath": null
@@ -365,7 +355,6 @@
           "id": "prof_claude",
           "name": "Work",
           "settings": {
-            "openshell": false,
             "permissionMode": "acceptEdits"
           },
           "sourcePath": null

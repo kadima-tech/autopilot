@@ -24,12 +24,6 @@ pub async fn announce(db: &PgPool) -> sqlx::Result<()> {
     crate::stream::publish_hint(&mut conn, StreamHintKind::Runtime).await
 }
 
-pub async fn record_sandbox(db: &PgPool, runtime_id: &str, sandbox: &Value) -> sqlx::Result<()> {
-    let mut caps = capabilities(db, runtime_id).await?;
-    caps.insert("sandbox".into(), sandbox.clone());
-    save(db, runtime_id, caps).await
-}
-
 pub async fn record_model_catalogs(db: &PgPool, runtime_id: &str, catalogs: &Map<String, Value>) -> sqlx::Result<()> {
     let mut caps = capabilities(db, runtime_id).await?;
     let harnesses: Vec<Value> = caps
