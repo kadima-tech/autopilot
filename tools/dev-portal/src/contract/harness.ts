@@ -43,7 +43,7 @@ function server(): string {
     serverBinary = process.env.AUTOPILOT_SERVER_BIN?.trim() || null;
     if (!serverBinary) {
       execFileSync("cargo", ["build", "--quiet", "-p", "autopilot-server"], { cwd: abs("."), stdio: ["ignore", "inherit", "inherit"] });
-      serverBinary = abs("target/debug/autopilot-server");
+      serverBinary = path.join(path.resolve(abs("."), process.env.CARGO_TARGET_DIR || "target"), "debug/autopilot-server");
     }
   }
   return serverBinary;

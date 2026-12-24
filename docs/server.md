@@ -620,8 +620,9 @@ that never got an answer therefore leaves nothing behind.
 device made from it has. Four come with Autopilot: `Linux` and `Linux micro`,
 whose image each host builds, and `macOS` and `macOS Xcode`, whose images are
 Cirrus Labs'. A run gets the first one that fits and that a computer can make.
-When a new device lacks something its template promised, the template is not used
-until it is saved again. A macOS image is large, so no other one is downloaded in
+When a new device lacks something its template promised, another is made after a
+few minutes. When that one lacks the same, the template is not used until it is
+saved again or the server restarts. A macOS image is large, so no other one is downloaded in
 place of one that failed: the run waits and says why.
 
 **What the host does** (`apps/worker/src/devices`). A `DeviceDriver` prepares an

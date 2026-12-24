@@ -112,6 +112,7 @@ pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
         let caps = &runtime.capabilities;
         let online = runtime.status == RuntimeStatus::Online;
         let list = |key: &str| caps.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+        let signed_in = |key: &str| if runtime.made_by.is_none() { list(key) } else { Vec::new() };
         if let Some(Value::Object(raw)) = caps.get("credentialProfiles") {
             let reports = raw
                 .iter()
@@ -134,7 +135,7 @@ pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
                 profile_usage.insert(profile_id.clone(), preferred);
             }
         }
-        for instance in list("instances") {
+        for instance in signed_in("instances") {
             let Some(harness_id) = instance.get("harnessId").and_then(Value::as_str).map(str::to_string) else { continue };
             let marked = if !online && instance.get("usage").is_some_and(truthy) { offline_raw_usage(&instance) } else { instance };
             let list = instances_by_id.entry(harness_id).or_default();
@@ -142,7 +143,7 @@ pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
                 list.push(marked);
             }
         }
-        for candidate in list("configCandidates") {
+        for candidate in signed_in("configCandidates") {
             let Some(harness_id) = candidate.get("harnessId").and_then(Value::as_str).map(str::to_string) else { continue };
             let list = candidates_by_id.entry(harness_id).or_default();
             if !list.iter().any(|existing| existing.get("path") == candidate.get("path")) {

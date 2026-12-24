@@ -23,7 +23,7 @@ node $V up <name> [--port 3055] [--worker]
 
 - Ready when it prints `verify: ready http://127.0.0.1:<port> …`. That line comes only after `/api/health` answers and the first boot has seeded the `Notes API` project (`proj_notes`, a local git repo under the data dir), so the instance is usable, not just listening.
 - It refuses a port that is in use or a name that is already running. It builds `autopilot-server` first; the first native build takes 5-10 minutes cold, later ones seconds.
-- Default is the server alone: tasks you create stay `queued` and no agent runs, which is what most UI checks want. `--worker` runs `scripts/dev.mjs` instead (server + this checkout's worker) for features that need a runtime (runs, terminals, Computers). The helper isolates that worker: `RUNTIME_ID=rt_verify_<name>`, its own key dir and file key store, and `AUTOPILOT_WORKER_AUTO_UPDATE=0` (without it the worker can `git pull` and reset this checkout). A worker can start real coding agents on tasks; only use `--worker` when the feature needs one.
+- Default is the server alone: tasks you create stay `queued` and no agent runs, which is what most UI checks want. `--worker` runs `scripts/dev.mjs` instead (server + this checkout's worker) for features that need a runtime (runs, terminals, Computers). The helper isolates that worker: it is this server's `rt_local`, with its own data, key dir and file key store, and `AUTOPILOT_WORKER_AUTO_UPDATE=0` (without it the worker can `git pull` and reset this checkout). A worker can start real coding agents on tasks; only use `--worker` when the feature needs one.
 - Teardown: `node $V down <name>` (see Cleanup). Killing the background `up` process also stops the stack.
 
 ## Doctor
@@ -87,5 +87,5 @@ Stops only what this instance started (its `up` process and the child's process 
 
 - During `drive` the window floats above other apps (macOS stops drawing an occluded window, so test input needs it on top). `shot` never shows a window.
 - The app's own state (open tabs, last screen) is kept per instance in `.data-verify/<name>/native-state.json`, so one journey's navigation carries into the next on the same instance. The palette journey opening `Notes API` makes later `--screen planning` open on that project's tab.
-- `pnpm dev`, `pnpm native` and `.env` belong to the user's own stack. The helper calls the binaries directly with its own env and strips `AUTOPILOT_API_TOKEN`/`AUTOPILOT_API_URL`, so nothing reaches a remote control plane.
+- `pnpm dev`, `pnpm native` and `.env` belong to the user's own stack. The helper calls the binaries directly with its own env and empties the tokens and addresses of a remote control plane, so nothing reaches a remote control plane.
 - `CARGO_TARGET_DIR` is respected; by default builds go to the repo's `target/`.

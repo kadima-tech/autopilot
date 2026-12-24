@@ -23,6 +23,9 @@ struct Bench {
     host: Worker,
 }
 
+/// What the worker finds in a device made from the Linux template.
+const PROMISED: [(&str, &str); 5] = [("harness.claude", "2"), ("harness.codex", "1"), ("harness.opencode", "1"), ("toolchain.node", "22.1.0"), ("toolchain.python", "3.13.5")];
+
 fn capabilities(more: Value) -> Value {
     with(&json!({ "protocol": 2, "adapters": ["scripted"], "maxConcurrent": 2, "workspaces": ["shared"], "envSwitch": true }), more)
 }
@@ -105,7 +108,7 @@ impl Bench {
     async fn hello(&self, id: &str, hello: Value) -> Worker {
         let id: &'static str = Box::leak(id.to_owned().into_boxed_str());
         let mut device = Worker::connect_as(&self.server, id, self.key, capabilities(json!({}))).await;
-        let facts = json!([{ "key": "harness.claude", "value": "2" }, { "key": "harness.codex", "value": "1" }, { "key": "harness.opencode", "value": "1" }, { "key": "toolchain.node", "value": "22.1.0" }, { "key": "toolchain.python", "value": "3.13.5" }]);
+        let facts: Vec<Value> = PROMISED.iter().map(|(key, value)| json!({ "key": key, "value": value })).collect();
         let hello = with(&json!({ "name": id, "token": DEVICE_TOKEN, "machineId": id, "facts": facts }), hello);
         device.hello_with(&format!("inc_{id}"), hello).await;
         device
@@ -256,6 +259,45 @@ async fn a_lost_device_ends_its_lease_and_a_failed_one_says_why() {
     assert_eq!((state.as_str(), lease.as_str(), run.as_str()), ("draining", "expired", "recovering"));
     let said = "select exists (select 1 from placements where job_id = 'run_a' and device_id is null and reason like 'Could not make a Linux container on Studio: its container is no longer there.%')";
     wait_for(&bench.db, said).await;
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_template_is_given_up_only_when_two_devices_in_a_row_lack_the_same() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.queue("run_a", &["isolated"]).await;
+    let mut before = String::new();
+    for (missing, said) in [("harness.claude", "Could not make a Linux container on Studio"), ("harness.codex", "Could not make a Linux container on Studio"), ("harness.codex", "The template Linux is not used any more, because a device made from it does not have")] {
+        wait_for(&bench.db, &format!("select exists (select 1 from made_devices where state = 'creating' and device_id <> '{before}')")).await;
+        let id = bench.device_of("run_a").await;
+        let facts: Vec<Value> = PROMISED.iter().filter(|(key, _)| *key != missing).map(|(key, value)| json!({ "key": key, "value": value })).collect();
+        let _device = bench.admit_saying(&id, json!({ "facts": facts })).await;
+        wait_for(&bench.db, &format!("select state = 'draining' from made_devices where device_id = '{id}'")).await;
+        bench.waits("run_a", said).await;
+        bench.report(json!([])).await;
+        execute(&bench.db, "update made_devices set drained_at = now() - interval '1 hour'").await;
+        wake(&bench.db).await;
+        before = id;
+    }
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_ins_inside_a_made_device_are_not_found_on_the_users_computers() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.queue("run_a", &["isolated"]).await;
+    let (id, _device) = bench.start_device("run_a").await;
+    for (runtime, path) in [(RUNTIME, "/Users/me/.claude"), (id.as_str(), "/root/.claude")] {
+        let found = json!({
+            "configCandidates": [{ "harnessId": "claude", "path": path, "label": "Default", "kind": "dir", "files": 3, "alreadyImported": false }],
+            "instances": [{ "id": format!("{runtime}:claude"), "harnessId": "claude", "name": "Default", "configPath": path, "runtimeId": runtime, "kind": "detected", "usage": null }],
+        });
+        sqlx::query("update runtimes set capabilities = capabilities || $2 where id = $1").bind(runtime).bind(found).execute(&bench.db).await.unwrap();
+    }
+    let harnesses = bench.server.call("GET", "/api/harnesses", None).await.1;
+    let claude = harnesses["harnesses"].as_array().unwrap().iter().find(|harness| harness["id"] == "claude").unwrap();
+    let paths = |list: &str, path: &str| -> Vec<Value> { claude[list].as_array().unwrap().iter().map(|found| found[path].clone()).collect() };
+    assert_eq!((paths("configCandidates", "path"), paths("found", "configPath")), (vec![json!("/Users/me/.claude")], vec![json!("/Users/me/.claude")]));
     bench.close().await;
 }
 
