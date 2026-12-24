@@ -6,7 +6,7 @@ use autopilot_worker_kit::command::{self, CommandOptions, CommandOutput};
 use indexmap::IndexMap;
 use serde::Deserialize;
 
-use super::check::{self, PROBE_IMAGE};
+use super::check;
 use super::engine::{volume_name, LABEL};
 use crate::engines::containers::{inspect_running, last_line, Engine as ContainerEngine, Runtime};
 use crate::engines::owner::{list_format, Listed, Owner};
@@ -149,9 +149,9 @@ impl Docker {
     }
 
     pub async fn copy_volume(&self, copier: &str, from: &str, to: &str) -> Result<(), String> {
-        self.ensure_image(PROBE_IMAGE).await?;
+        self.ensure_image(super::check::PROBE_IMAGE).await?;
         let (from, to) = (format!("{from}:/from:ro"), format!("{to}:/to"));
-        let args = ["run", "--rm", "--name", copier, "--network", "none", "--volume", &from, "--volume", &to, PROBE_IMAGE, "sh", "-c", COPY];
+        let args = ["run", "--rm", "--name", copier, "--network", "none", "--volume", &from, "--volume", &to, super::check::PROBE_IMAGE, "sh", "-c", COPY];
         let out = self.runtime.cli(&args, COPY_LIMIT).await;
         if out.ok() { Ok(()) } else { Err(last_line(&out)) }
     }

@@ -588,13 +588,11 @@ async fn start_stopped(docker: &Docker, name: &str, engine: Engine, container: &
 }
 
 pub async fn sweep() -> Vec<String> {
+    if let (Some(services), Some(docker)) = (services(), Docker::installed()) {
+        takeover::thaw_left_frozen(services, &docker).await;
+    }
     match Docker::installed() {
-        Some(docker) => {
-            if let Some(services) = services() {
-                takeover::thaw_left_frozen(services, &docker).await;
-            }
-            tokio::join!(docker.stop_left_running(), check::finished()).0
-        }
+        Some(docker) => tokio::join!(docker.stop_left_running(), check::finished()).0,
         None => Vec::new(),
     }
 }
