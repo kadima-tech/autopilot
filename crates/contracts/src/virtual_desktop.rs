@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+use crate::made_devices::Driver;
+
 pub const VIRTUAL_DESKTOP_CONFIG_KEY: &str = "virtualDesktop";
 
 pub const VIRTUAL_DESKTOP_MACOS_IMAGE: &str = "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest";
@@ -42,11 +44,11 @@ impl DesktopKind {
     }
 
     /// The host driver that starts it.
-    pub fn driver(self) -> &'static str {
+    pub fn driver(self) -> Driver {
         match self {
-            DesktopKind::Container => "docker",
-            DesktopKind::MicroVm => "apple-container",
-            DesktopKind::MacOs => "tart",
+            DesktopKind::Container => Driver::Docker,
+            DesktopKind::MicroVm => Driver::AppleContainer,
+            DesktopKind::MacOs => Driver::Tart,
         }
     }
 

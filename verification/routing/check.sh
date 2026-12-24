@@ -4,12 +4,13 @@
 #
 # check | Mutation | jobs | rules | expected
 # Checks named *phone* may unplug the phone twice; in checks named *turn*,
-# any2 and any3 are chat turns and the others runs.
+# any2 and any3 are chat turns and the others runs; in checks named *guests*
+# the host has room for two devices, of which one may run macOS.
 set -eu
 . "$(dirname "$0")/../tlc.sh"
 tlc_start JobRouting "$@"
 TLC_FLAGS="-deadlock ${TLC_FLAGS:-}"
-safety='NeedsMet OneJobPerSlot QuotaRespected'
+safety='NeedsMet OneJobPerSlot QuotaRespected GuestLimitRespected'
 liveness='SatisfiableIsPlaced GuessesNeverBlock UnplaceableIsSaid'
 all='"any1", "any2", "xcode", "vm", "android", "gpu", "guess"'
 checks="
@@ -22,10 +23,14 @@ liveness-phone|none|\"any1\", \"xcode\", \"vm\", \"ios\"|live|pass
 safety-guesses|none|\"any1\", \"xcode\", \"vm\", \"guess\", \"maybe\"|safety|pass
 safety-turns|none|\"any1\", \"any2\", \"any3\", \"xcode\", \"guess\"|safety|pass
 liveness-turns|none|\"any1\", \"any2\", \"any3\", \"xcode\"|live|pass
+safety-guests|none|\"any1\", \"xcode\", \"vm\", \"sim\", \"android\"|safety|pass
+liveness-guests|none|\"any1\", \"vm\", \"sim\", \"android\"|live|pass
 one_turn|one_turn|\"any1\", \"any2\", \"any3\", \"xcode\"|live|SatisfiableIsPlaced
 phone_anywhere|phone_anywhere|\"any1\", \"ios\"|safety|NeedsMet
 fleet_check|fleet_check|\"any1\", \"xcode\"|safety|NeedsMet
 quota_counts_ready|quota_counts_ready|\"vm\", \"android\"|safety|QuotaRespected
+guests_uncounted|guests_uncounted|\"vm\", \"sim\"|safety|GuestLimitRespected
+guests_never_yield|guests_never_yield|\"vm\", \"sim\"|live|SatisfiableIsPlaced
 younger_takes_room|younger_takes_room|\"vm\", \"android\", \"any1\"|live|SatisfiableIsPlaced
 newest_first|newest_first|\"any1\", \"any2\", \"xcode\"|live|SatisfiableIsPlaced
 warm_blocks|warm_blocks|\"vm\", \"android\"|live|SatisfiableIsPlaced
@@ -45,8 +50,11 @@ CHECK
       echo "CONSTANTS"
       echo "    Jobs = {$jobs}"
       case "$name" in *turn*) echo "    Chats = {\"any2\", \"any3\"}" ;; *) echo "    Chats = {}" ;; esac
-      echo "    Ephemeral = {\"e1\", \"e2\"}"
-      echo "    Quota = 1"
+      case "$name" in
+        *guests*) echo "    Ephemeral = {\"e1\", \"e2\", \"e3\"}"; echo "    Quota = 2" ;;
+        *) echo "    Ephemeral = {\"e1\", \"e2\"}"; echo "    Quota = 1" ;;
+      esac
+      echo "    GuestLimit = 1"
       echo "    MaxCreateFailures = 2"
       case "$name" in *phone*) echo "    MaxUnplugs = 2" ;; *) echo "    MaxUnplugs = 0" ;; esac
       echo "    Mutation = \"$mutation\""

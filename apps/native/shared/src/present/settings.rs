@@ -238,14 +238,12 @@ fn made_line(device: &AttachedDeviceView) -> String {
 pub fn made_device_line(made: &MadeDeviceView, online: bool) -> String {
     let title = made.workstream.as_deref().filter(|title| !title.is_empty());
     let work = title.map_or_else(|| "a run".to_owned(), |title| format!("\"{title}\""));
+    let because = made.detail.as_ref().map(|detail| format!(": {detail}")).unwrap_or_default();
     match (made.state, made.awake, online) {
-        (MadeState::Creating, ..) => match &made.detail {
-            Some(doing) => format!("Being made for {work}: {doing}."),
-            None => format!("Being made for {work}."),
-        },
+        (MadeState::Creating, ..) => format!("Being made for {work}{because}."),
         (MadeState::Ready, false, _) => format!("Asleep until {work} needs it."),
         (MadeState::Ready, true, true) => format!("Works for {work}."),
-        (MadeState::Ready, true, false) => format!("Starting for {work}."),
+        (MadeState::Ready, true, false) => format!("Starting for {work}{because}."),
         (MadeState::Draining, ..) => "Being deleted, after its work is saved.".to_owned(),
         (MadeState::Gone, ..) => "Deleted.".to_owned(),
     }
@@ -409,6 +407,8 @@ mod tests {
         };
         assert_eq!(made_device_line(&made(MadeState::Creating, true, Some("downloading its image")), false), "Being made for \"Fix the login\": downloading its image.");
         assert_eq!(made_device_line(&made(MadeState::Ready, true, None), true), "Works for \"Fix the login\".");
+        let full = "This Mac already runs 2 macOS virtual machines, the most Apple allows at once";
+        assert_eq!(made_device_line(&made(MadeState::Ready, true, Some(full)), false), format!("Starting for \"Fix the login\": {full}."));
         assert_eq!(made_device_line(&made(MadeState::Ready, false, None), false), "Asleep until \"Fix the login\" needs it.");
         assert!(made_device_line(&made(MadeState::Draining, true, None), true).contains("its work is saved"));
     }

@@ -10334,6 +10334,13 @@
           "items": {
             "$ref": "#/components/schemas/FoundDevice"
           }
+        },
+        "silent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The drivers that do not answer now, so that nothing is known about the devices made with them."
         }
       },
       "required": [
@@ -16955,6 +16962,10 @@
         "name": {
           "type": "string"
         },
+        "driver": {
+          "type": "string",
+          "description": "`docker` (when left out), `apple-container` for a Linux virtual machine, or `tart` for a macOS one."
+        },
         "image": {
           "type": "string"
         },
@@ -16999,11 +17010,12 @@
           "type": "string"
         },
         "driver": {
-          "type": "string"
+          "type": "string",
+          "description": "`docker`, `apple-container` or `tart`."
         },
         "image": {
           "type": "string",
-          "description": "`autopilot-device`, or an image that starts from it."
+          "description": "For Linux `autopilot-device`, or an image that starts from it; for macOS a Tart image with its guest agent."
         },
         "cpus": {
           "type": "integer"
@@ -34327,6 +34339,13 @@
         "makesDevices": {
           "type": "boolean",
           "description": "Makes devices on this computer (`devices.made`) and opens vault items for them; an older worker must not be sent one."
+        },
+        "deviceDrivers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What it can make them with: `docker`, `apple-container`, `tart`; absent with `makesDevices` means only `docker`."
         },
         "desktop": {
           "type": "boolean",

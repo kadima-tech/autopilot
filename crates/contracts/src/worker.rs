@@ -83,6 +83,9 @@ pub struct WorkerCapabilities {
     /// Makes devices on this computer (`devices.made`) and opens vault items for them; an older worker must not be sent one.
     #[contract(optional)]
     pub makes_devices: Option<bool>,
+    /// What it can make them with: `docker`, `apple-container`, `tart`; absent with `makesDevices` means only `docker`.
+    #[contract(optional)]
+    pub device_drivers: Option<Vec<String>>,
     /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
     #[contract(optional)]
     pub desktop: Option<bool>,

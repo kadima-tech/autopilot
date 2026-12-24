@@ -17,8 +17,16 @@ pub async fn record_report(db: &PgPool, parent_id: &str, report: PhonesReport) -
     let mut tx = db.begin().await?;
     let mut changed = false;
     let mut here: Vec<String> = Vec::new();
-    let makes = accepted_templates(report.makes.clone());
-    changed |= sqlx::query("update hosts h set makes = $2 from runtimes rt where rt.id = $1 and h.id = rt.host_id and h.makes is distinct from $2")
+    let mut makes = accepted_templates(report.makes.clone());
+    let on_made: bool = sqlx::query_scalar("select exists (select 1 from made_devices where device_id = $1)").bind(parent_id).fetch_one(&mut *tx).await?;
+    let store = if on_made {
+        // A run elsewhere could take an Android one from it, and a made device serves only its own workstream.
+        makes.retain(|template| template.platform == PhonePlatform::Ios);
+        "update made_devices set makes = $2 where device_id = $1 and makes is distinct from $2"
+    } else {
+        "update hosts h set makes = $2 from runtimes rt where rt.id = $1 and h.id = rt.host_id and h.makes is distinct from $2"
+    };
+    changed |= sqlx::query(store)
         .bind(parent_id)
         .bind(sqlx::types::Json(makes))
         .execute(&mut *tx)
@@ -29,6 +37,9 @@ pub async fn record_report(db: &PgPool, parent_id: &str, report: PhonesReport) -
         let state = if phone.attention.is_some() { PhoneState::Attention } else { PhoneState::Ready };
         if !phone.physical {
             changed |= made(&mut tx, parent_id, &phone, state).await?;
+            continue;
+        }
+        if on_made {
             continue;
         }
         let row: Option<(String, bool)> = sqlx::query_as(

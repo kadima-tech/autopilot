@@ -84,7 +84,7 @@ async fn save_template(State(state): State<AppState>, JsonBody(body): JsonBody) 
 }
 
 async fn delete_template(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    if id == made_devices::BUILT_IN {
+    if made_devices::BUILT_IN.contains(&id.as_str()) {
         return Err(ApiError::bad_request("That template comes with Autopilot. Save one with the same name to change it."));
     }
     if !made_devices::delete_template(&state.db, &id).await? {

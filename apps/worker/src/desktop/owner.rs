@@ -63,6 +63,17 @@ impl Owner {
         &self.0[..SHORT]
     }
 
+    /// A name that says whose it is, for engines without labels.
+    pub fn name(&self, prefix: &str, id: &str) -> String {
+        let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+        format!("{prefix}{}-{safe}", self.short())
+    }
+
+    /// The id in a name this owner gave.
+    pub fn id_in<'a>(&self, prefix: &str, name: &'a str) -> Option<&'a str> {
+        name.strip_prefix(prefix)?.strip_prefix(self.short())?.strip_prefix('-').filter(|id| !id.is_empty())
+    }
+
     pub fn label(&self, label: &str) -> String {
         format!("{label}.owner={}", self.0)
     }
@@ -108,6 +119,8 @@ mod tests {
         assert_eq!(mine.own("desktops", listed.iter().map(|name| Listed::named(name))), [listed[0].clone()]);
         assert_eq!(Listed::named(&listed[2]).owner, None);
         assert_eq!(Listed::named(&listed[3]).owner, None);
+        assert_eq!(mine.id_in("vm-", &mine.name("vm-", "made_1a")), Some("made_1a"));
+        assert_eq!(other.id_in("vm-", &mine.name("vm-", "made_1a")), None);
     }
 
     #[test]

@@ -223,7 +223,7 @@ fn lenient<T: serde::de::DeserializeOwned>(items: Option<&Value>) -> Vec<T> {
 
 /// The kinds of desktop a worker knows how to start, whether or not its computer can right now; the worker says why it cannot.
 pub fn known_desktop_kinds(drivers: &[HostDriver]) -> Vec<DesktopKind> {
-    DesktopKind::ALL.into_iter().filter(|kind| drivers.iter().any(|driver| driver.driver == kind.driver())).collect()
+    DesktopKind::ALL.into_iter().filter(|kind| drivers.iter().any(|driver| driver.driver == kind.driver().as_str())).collect()
 }
 
 /// `key=value`, or just the key of a fact that is only there or not.

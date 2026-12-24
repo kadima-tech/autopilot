@@ -37,8 +37,8 @@ use crate::profile_scope;
 pub const CAPABILITY: &str = "envSwitch";
 const MAX_PER_RUN: i64 = 5;
 const PREPARE_LIMIT: Duration = Duration::from_secs(15 * 60);
-/// A new container may first need an image, which takes a while once per host.
-const MAKE_LIMIT: Duration = Duration::from_secs(60 * 60);
+/// A new device may first need an image, which takes a while once per host: one for macOS is tens of gigabytes.
+const MAKE_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);
 const READY_LIMIT: Duration = Duration::from_secs(20 * 60);
 /// How long a harness may take to end its turn once the other computer is ready.
 const TURN_GRACE: Duration = Duration::from_secs(60);
@@ -468,7 +468,7 @@ async fn choose(hub: &WorkerHub, switch: &Switch) -> Result<Option<String>> {
 /// Has a host make the device it moves to, once there is room for one.
 async fn make(hub: &WorkerHub, switch: &Switch, found: &Elsewhere, hosts: Vec<(String, MadeTemplateView)>) -> Result<()> {
     let db = hub.pool();
-    let want = Wanting { job: 0, workstream: switch.workstream_id.clone(), hosts: hosts.iter().map(|(host, _)| host.clone()).collect() };
+    let want = Wanting { job: 0, workstream: switch.workstream_id.clone(), hosts: made_devices::makers(&hosts) };
     let share = share_out(&[want], &found.fleet.stock.rooms, &[]).0.pop();
     if let Some(Share::GivesWay { spare, .. }) = &share {
         made_devices::give_way(hub, spare).await?;
@@ -483,13 +483,13 @@ async fn make(hub: &WorkerHub, switch: &Switch, found: &Elsewhere, hosts: Vec<(S
             sqlx::query("update env_switches set to_runtime_id = $2, detail = $3, chosen_at = now() where id = $1 and status = 'preparing'")
                 .bind(&switch.id)
                 .bind(&id)
-                .bind(format!("Making a container on {}.", runtime_name(db, host).await?))
+                .bind(format!("Making a {} on {}.", template.map_or_else(|| "device".to_owned(), MadeTemplateView::words), runtime_name(db, host).await?))
                 .execute(db)
                 .await?;
             return Ok(());
         }
     }
-    Ok(say(db, switch, Some("Waiting for room for a new container.")).await?)
+    Ok(say(db, switch, Some("Waiting for room for a new device.")).await?)
 }
 
 async fn prepare(hub: &WorkerHub, switch: &Switch, to: &str) -> Result<Result<(), String>> {

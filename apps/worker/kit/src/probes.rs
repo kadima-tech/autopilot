@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use autopilot_contracts::devices::{device_probes, fact_os, DeviceFact, DeviceProbe};
@@ -9,6 +10,19 @@ use crate::paths::{expand_home, home_dir};
 
 const PROBE_LIMIT: Duration = Duration::from_secs(20);
 const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
+/// A virtual machine on a slow disk reads every program for the first time after it starts.
+const PATIENT_LIMIT: Duration = Duration::from_secs(120);
+
+static PATIENT: OnceLock<()> = OnceLock::new();
+
+/// Gives programs longer to answer, on a device that is of no use without them.
+pub fn be_patient() {
+    let _ = PATIENT.set(());
+}
+
+pub fn patient(limit: Duration) -> Duration {
+    if PATIENT.get().is_some() { PATIENT_LIMIT } else { limit }
+}
 
 #[derive(Debug, Clone)]
 pub struct Probed {
@@ -74,7 +88,7 @@ async fn succeed(line: &str) -> Option<String> {
     let args: Vec<&str> = words.collect();
     let home = home_dir();
     let cwd = home.is_dir().then_some(home.as_path());
-    let out = command::output(&program, &args, CommandOptions { cwd, timeout: Some(PROBE_LIMIT), ..Default::default() }).await;
+    let out = command::output(&program, &args, CommandOptions { cwd, timeout: Some(patient(PROBE_LIMIT)), ..Default::default() }).await;
     out.ok().then(|| format!("{}\n{}", out.stdout, out.stderr))
 }
 

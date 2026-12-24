@@ -7,6 +7,7 @@ use autopilot_contracts::harnesses::{harness_catalog, harness_definition, Harnes
 use autopilot_worker_kit::binaries::{is_executable, which_all};
 use autopilot_worker_kit::command::{self, CommandOptions};
 use autopilot_worker_kit::paths::{expand_home, home_dir};
+use autopilot_worker_kit::probes::patient;
 use regex::Regex;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
@@ -61,7 +62,7 @@ async fn detect_one(spec: HarnessSpec) -> DetectedHarness {
         let probe = command::output(
             &candidate.display().to_string(),
             &spec.version_args,
-            CommandOptions { env: vec![("NO_COLOR".into(), "1".into()), ("CI".into(), "1".into())], timeout: Some(PROBE_TIMEOUT), ..Default::default() },
+            CommandOptions { env: vec![("NO_COLOR".into(), "1".into()), ("CI".into(), "1".into())], timeout: Some(patient(PROBE_TIMEOUT)), ..Default::default() },
         )
         .await;
         let text = format!("{}\n{}", probe.stdout, probe.stderr);

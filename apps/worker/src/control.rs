@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use autopilot_contracts::devices::HostDriver;
 use autopilot_contracts::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
-use autopilot_contracts::made_devices::DevicesMade;
+use autopilot_contracts::made_devices::{DevicesMade, Driver};
 use autopilot_contracts::project_services::DockerCheck;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
 use autopilot_contracts::worker::{
@@ -106,6 +106,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         drivers: Some(scan.drivers.clone()),
         capabilities: WorkerCapabilities {
             makes_devices: shared.host.is_none().then_some(true),
+            device_drivers: shared.host.is_none().then(|| Driver::ALL.map(|driver| driver.as_str().to_owned()).to_vec()),
             adapters,
             models: vec![
                 "scripted/deterministic".into(),
