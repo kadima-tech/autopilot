@@ -33,6 +33,16 @@ impl Bench {
     }
 
     async fn with_host(offers: Value) -> Option<Bench> {
+        Self::with_drivers(offers, &["docker"]).await
+    }
+
+    /// A Mac on which every driver is ready.
+    async fn on_a_mac() -> Option<Bench> {
+        let all = ["docker", "apple-container", "tart"];
+        Self::with_drivers(json!({ "makesDevices": true, "deviceDrivers": all }), &all).await
+    }
+
+    async fn with_drivers(offers: Value, ready: &[&str]) -> Option<Bench> {
         let database = Database::open().await?;
         let data_dir = database.data_dir();
         let source = data_dir.join("source");
@@ -48,8 +58,9 @@ impl Bench {
         execute(&db, &format!("insert into repos (id, project_id, name, mirror_path) values ('repo_md', 'proj_md', 'app', '{}')", mirror.display())).await;
         let secret = create_vault_key().unwrap();
         let key: &'static str = Box::leak(sealed_box_public_key_for(&secret).unwrap().into_boxed_str());
+        let drivers: Vec<Value> = ready.iter().map(|driver| json!({ "driver": driver, "ready": true, "problem": null })).collect();
         let mut host = Worker::connect_as(&server, RUNTIME, key, capabilities(offers)).await;
-        admit_with(&server, &mut host, json!({ "name": "Studio", "drivers": [{ "driver": "docker", "ready": true, "problem": null }] })).await;
+        admit_with(&server, &mut host, json!({ "name": "Studio", "drivers": drivers })).await;
         Some(Bench { database, server, db, secret, key, host })
     }
 
@@ -72,8 +83,13 @@ impl Bench {
 
     /// What the host is to have, as the answer to what it says it has.
     async fn report(&mut self, devices: Value) -> Vec<Value> {
+        self.report_without(devices, json!([])).await
+    }
+
+    /// The same from a host on which some drivers do not answer.
+    async fn report_without(&mut self, devices: Value, silent: Value) -> Vec<Value> {
         self.host.received.clear();
-        self.host.send(json!({ "type": "devices.report", "devices": devices })).await;
+        self.host.send(json!({ "type": "devices.report", "devices": devices, "silent": silent })).await;
         self.host.until(Some("devices.made")).await;
         let last = self.host.received.iter().rfind(|frame| frame["type"] == "devices.made").unwrap();
         last["devices"].as_array().unwrap().clone()
@@ -111,8 +127,12 @@ impl Bench {
 
     /// Connects the worker of a device with the ticket its host was given.
     async fn admit(&self, id: &str) -> Worker {
+        self.admit_saying(id, json!({})).await
+    }
+
+    async fn admit_saying(&self, id: &str, more: Value) -> Worker {
         let ticket: String = sqlx::query_scalar("select ticket from made_devices where device_id = $1").bind(id).fetch_one(&self.db).await.unwrap();
-        let mut device = self.hello(id, json!({ "ticket": ticket })).await;
+        let mut device = self.hello(id, with(&json!({ "ticket": ticket }), more)).await;
         let ok = device.until(Some("hello.ok")).await;
         answer_probe(&mut device, &ok).await;
         device
@@ -266,6 +286,114 @@ async fn on_a_full_host_the_device_unused_longest_gives_way_for_the_oldest_job()
     assert!(third != first && third != second);
     let lease = second_device.until(Some("lease")).await;
     assert_eq!(lease["runId"], "run_b2", "the younger run goes on once the older one has its room");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mac_makes_what_a_run_needs_and_never_more_macos_than_apple_allows() {
+    let Some(mut bench) = Bench::on_a_mac().await else { return };
+    for (run, needs) in [("mac_a", &["macos", "isolated"][..]), ("mac_b", &["macos", "isolated"]), ("linux", &["linux", "isolated"])] {
+        bench.queue(run, needs).await;
+        bench.device_of(run).await;
+    }
+    let wanted = bench.report(json!([])).await;
+    let drivers: Vec<&str> = wanted.iter().map(|device| device["driver"].as_str().unwrap()).collect();
+    assert_eq!(drivers, ["tart", "tart", "docker"]);
+    assert!(wanted[0]["image"].as_str().unwrap().contains("macos"), "{wanted:?}");
+    let kinds: Vec<(String, String)> =
+        sqlx::query_as("select kind, os from runtimes join made_devices on device_id = id order by made_devices.created_at, id").fetch_all(&bench.db).await.unwrap();
+    assert_eq!(kinds.iter().map(|(kind, os)| (kind.as_str(), os.as_str())).collect::<Vec<_>>(), [("vm", "macos"), ("vm", "macos"), ("container", "linux")]);
+
+    execute(&bench.db, "update runs set status = 'cancelled' where id = 'linux'").await;
+    execute(&bench.db, "update workstreams set archived = true where id = 'ws_linux'").await;
+    wait_for(&bench.db, "select state = 'draining' from made_devices where driver = 'docker'").await;
+    bench.report_without(json!([]), json!(["docker"])).await;
+    let state: String = sqlx::query_scalar("select state from made_devices where driver = 'docker'").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(state, "draining", "nothing is known about a device whose driver does not answer");
+    bench.report(json!([])).await;
+    wait_for(&bench.db, "select state = 'gone' from made_devices where driver = 'docker'").await;
+
+    bench.queue("mac_c", &["macos", "isolated"]).await;
+    bench.waits("mac_c", "2 macOS virtual machines").await;
+    let made: i64 = sqlx::query_scalar("select count(*) from made_devices where state <> 'gone'").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(made, 2, "there is room for a third device, but not for a third macOS");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_second_macos_image_is_downloaded_in_place_of_one_that_failed_or_is_on_its_way() {
+    let Some(mut bench) = Bench::on_a_mac().await else { return };
+    let made = "select count(*) from made_devices where state <> 'gone'";
+    bench.queue("failing", &["macos", "isolated"]).await;
+    let id = bench.device_of("failing").await;
+    bench.report(json!([{ "deviceId": id, "state": "failed", "detail": "it did not start" }])).await;
+    bench.waits("failing", "Could not make a macOS virtual machine on Studio: it did not start.").await;
+    bench.report(json!([])).await;
+    wait_for(&bench.db, &format!("select state = 'gone' from made_devices where device_id = '{id}'")).await;
+    execute(&bench.db, "update made_devices set problem = null").await;
+    execute(&bench.db, "update device_templates set problem = 'a device made from it has no Claude' where id = 'template_macos'").await;
+    wake(&bench.db).await;
+    bench.waits("failing", "The template macOS is not used any more, because a device made from it has no Claude.").await;
+    execute(&bench.db, "update device_templates set problem = null").await;
+    execute(&bench.db, "update runs set status = 'cancelled'").await;
+
+    bench.queue("coming", &["xcode", "isolated"]).await;
+    let id = bench.device_of("coming").await;
+    execute(&bench.db, "update runs set status = 'cancelled'").await;
+    bench.again("coming", "coming_2", &["macos", "isolated"]).await;
+    bench.waits("coming_2", "macOS").await;
+    let left: i64 = sqlx::query_scalar(made).fetch_one(&bench.db).await.unwrap();
+    assert_eq!((left, bench.device_of("coming").await), (1, id), "it already gets a device that has what it needs");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_needs_an_ios_device_gets_a_mac_that_makes_simulators_inside_itself() {
+    let Some(mut bench) = Bench::on_a_mac().await else { return };
+    bench.queue("run_ios", &["ios", "isolated"]).await;
+    let id = bench.device_of("run_ios").await;
+    let wanted = bench.report(json!([])).await;
+    assert!(wanted[0]["image"].as_str().unwrap().contains("xcode"), "{wanted:?}");
+    let has = [("harness.claude", "2"), ("harness.codex", "1"), ("harness.opencode", "1"), ("toolchain.node", "24.1.0"), ("toolchain.xcode", "27.2"), ("gui", "true")];
+    let facts: Vec<Value> = has.iter().map(|(key, value)| json!({ "key": key, "value": value })).collect();
+    let mut device = bench.admit_saying(&id, json!({ "facts": facts, "os": "darwin" })).await;
+    gets_no_lease(&mut device).await;
+    let simulator = |platform: &str| json!({ "platform": platform, "name": format!("{platform} one"), "facts": [{ "key": "form", "value": "phone" }] });
+    let plugged_in = json!({ "platform": "ios", "physical": true, "hardwareId": "UDID1", "name": "iPhone", "facts": [], "attention": null });
+    device.send(json!({ "type": "phones.report", "phones": [plugged_in], "makes": [simulator("ios"), simulator("android")] })).await;
+    let lease = device.until(Some("lease")).await;
+    assert_eq!(lease["runId"], "run_ios");
+    let (inside, on_the_host): (Value, Value) =
+        sqlx::query_as("select m.makes, h.makes from made_devices m join runtimes rt on rt.id = m.device_id join hosts h on h.id = rt.host_id").fetch_one(&bench.db).await.unwrap();
+    assert_eq!((inside.as_array().unwrap().len(), &inside[0]["platform"], on_the_host), (1, &json!("ios"), json!([])), "only its own runs can use what is inside");
+    let phones: i64 = sqlx::query_scalar("select count(*) from attached_devices").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(phones, 0, "a virtual machine has no USB, so a phone it names is not its own");
+
+    let attaching = tokio::spawn({
+        let ask = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "attach_device", "arguments": { "needs": "ios" } } });
+        let ask = bench.server.http.post(format!("{}/api/mcp", bench.server.base)).bearer_auth(lease_token(&lease)).json(&ask);
+        async move { ask.send().await }
+    });
+    wait_for(&bench.db, &format!("select exists (select 1 from attached_devices where parent_id = '{id}' and state = 'making')")).await;
+    attaching.abort();
+    complete(&mut device, &lease).await;
+    execute(&bench.db, "update workstreams set archived = true where id = 'ws_run_ios'").await;
+    bench.nothing_to_save(&mut device).await;
+    wait_for(&bench.db, &format!("select saved from made_devices where device_id = '{id}'")).await;
+    bench.report(json!([])).await;
+    wait_for(&bench.db, &format!("select state = 'gone' from made_devices where device_id = '{id}'")).await;
+    let left: i64 = sqlx::query_scalar("select count(*) from attached_devices").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(left, 0, "its simulators go with it");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_lost_its_only_driver_for_a_need_says_nothing_can_be_made() {
+    let Some(bench) = Bench::with_host(json!({ "makesDevices": true })).await else { return };
+    bench.queue("mac_a", &["macos", "isolated"]).await;
+    bench.waits("mac_a", "").await;
+    let made: i64 = sqlx::query_scalar("select count(*) from made_devices").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(made, 0, "Docker makes no macOS");
     bench.close().await;
 }
 

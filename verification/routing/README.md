@@ -19,6 +19,7 @@ verification/routing/check.sh --list          # the checks and what each must gi
 | Guesses are dropped when no free device meets them (`DropGuess`) | yes: `Fleet::settle_guesses` |
 | A job nothing can run is told so (`Tell`) | yes: `Fleet::waits_for`, `dispatch.rs` `explain` |
 | Made devices: quota, warm reuse, eviction (`Create`, `Evict`, `Destroyed`, `OwedRoom`) | yes: `made_devices.rs` `share_out` decides, `create` checks the quota again under a lock, `give_way` and `gone` are `Evict` and `Destroyed`; `dispatch.rs` `provide` and `is_owed` |
+| At most so many made devices with macOS (`GuestLimit`, `GuestsFull`, `NoRoom`) | yes: `made_devices.rs` `Room::is_full_of`, `fits` and `spare_for`, with the limit of each driver in `crates/contracts/src/made_devices.rs` |
 | The phone on a cable (`plugged`, `PhoneHost`) | yes: `domain/phones.rs` keeps what the worker sees, and `Fleet::lacks` asks for a phone on the computer itself |
 
 A made device in the code serves one workstream, where the model lets every job
@@ -38,12 +39,15 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores:
 | `safety-guesses`, `liveness-guesses` | nothing: one guess nobody meets, one only the Mac meets | pass: 16,776 and 256 states |
 | `safety-phone`, `liveness-phone` | nothing: an iPhone on the Mac, unplugged up to twice | pass: 45,648 and 5,856 states |
 | `safety-turns`, `liveness-turns` | nothing: runs and chat turns share two devices | pass: 1,334 and 152 states |
+| `safety-guests`, `liveness-guests` | nothing: a host with room for two devices, of which one may run macOS | pass: 37,296 and 7,146 states |
 | `one_turn` | the kinds take turns over all devices together, as dispatch did | breaks `SatisfiableIsPlaced` in 10 steps |
 | `fleet_check` | needs are checked against any device, not the one that gets the job, as the OpenShell check did | breaks `NeedsMet` in 3 steps |
 | `phone_anywhere` | a job that needs the iPhone goes to a device with no link to it | breaks `NeedsMet` in 3 steps |
 | `newest_first` | no priority by age on a scarce device | breaks `SatisfiableIsPlaced` in 7 steps |
 | `younger_takes_room` | a younger job keeps reusing the warm device whose room an older job needs | breaks `SatisfiableIsPlaced` in 7 steps |
 | `warm_blocks` | an idle warm device is never evicted | breaks `SatisfiableIsPlaced` in 10 steps |
+| `guests_uncounted` | a host makes another macOS device because it has room for a device | breaks `GuestLimitRespected` in 3 steps |
+| `guests_never_yield` | an idle macOS device gives way only when the host has no room for any device | breaks `SatisfiableIsPlaced` in 9 steps |
 | `quota_counts_ready` | devices being made or destroyed do not count | breaks `QuotaRespected` in 3 steps |
 | `guesses_block` | a guess no free device meets blocks the job | breaks `GuessesNeverBlock` in 3 steps |
 | `silent_wait` | a job nothing can run is not told so | breaks `UnplaceableIsSaid` in 3 steps |
@@ -59,6 +63,7 @@ when it comes free, and the run that only the Mac can take waits for ever.
 | `NeedsMet` | A job runs on a device that itself meets its needs. |
 | `OneJobPerSlot` | A slot holds one job. |
 | `QuotaRespected` | A host never has more devices than it has room for, counting those it is making or removing. |
+| `GuestLimitRespected` | A Mac never has more macOS devices than Apple lets it run. |
 | `SatisfiableIsPlaced` | A job whose needs some device can meet is placed in the end. |
 | `GuessesNeverBlock` | A job with a guessed need is placed in the end, whatever was guessed. |
 | `UnplaceableIsSaid` | A job nothing can run is told so. |

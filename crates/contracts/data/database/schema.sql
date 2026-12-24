@@ -989,9 +989,10 @@ create table if not exists device_templates (
   id          text primary key,
   project_id  text,
   name        text not null,
-  -- docker
+  -- docker | apple-container | tart
   driver      text not null default 'docker',
-  -- autopilot-device (each host builds it), or an image that starts from it.
+  -- For Linux autopilot-device (each host builds it), or an image that starts
+  -- from it; for macOS a Tart image.
   image       text not null,
   cpus        integer not null default 2,
   memory_mb   integer not null default 4096,
@@ -1022,6 +1023,8 @@ create table if not exists made_devices (
   ticket       text,
   -- What the host is doing for it.
   detail       text,
+  -- The simulators it can make inside itself.
+  makes        jsonb not null default '[]'::jsonb,
   -- Why it could not be made or used.
   problem      text,
   -- Its unpushed work is safe elsewhere, or there is none: it may be destroyed.

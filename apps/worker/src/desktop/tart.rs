@@ -3,11 +3,15 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
+use autopilot_contracts::virtual_desktop::MACOS_GUEST_LIMIT;
 use autopilot_worker_kit::binaries::which_all;
 use autopilot_worker_kit::command::{self, CommandOptions, CommandOutput};
+use autopilot_worker_kit::env::raw_var;
+use autopilot_worker_kit::paths::home_dir;
 use serde_json::Value;
 use tokio::process::{Child, Command};
 
+use super::linux::{last_line, Power};
 use super::prepare;
 
 pub const SHARE_TAG: &str = "worktree";
@@ -34,20 +38,33 @@ pub struct Tart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub name: String,
-    pub running: bool,
-    pub oci: bool,
+    pub power: Power,
 }
+
+/// Tart makes room for a new image by deleting others, also those the user downloaded.
+const KEEP_IMAGES: (&str, &str) = ("TART_NO_AUTO_PRUNE", "1");
+/// A download stops before the disk is full.
+const LEAVE_FREE: u64 = 10 << 30;
+const LOOK_AT_DISK: Duration = Duration::from_secs(20);
 
 impl Tart {
     pub fn find() -> Result<Self, String> {
         if let Some(reason) = host_unsupported() {
             return Err(reason);
         }
-        which_all("tart", &[]).into_iter().next().map(|bin| Tart { bin }).ok_or_else(|| {
+        Self::installed().ok_or_else(|| {
             "Tart is not installed on this computer, so it cannot start a virtual desktop. Install it with `brew install cirruslabs/cli/tart` \
              (or download it from https://github.com/cirruslabs/tart/releases), then try again."
                 .to_owned()
         })
+    }
+
+    pub fn installed() -> Option<Self> {
+        which_all("tart", &[]).into_iter().next().filter(|_| host_unsupported().is_none()).map(|bin| Tart { bin })
+    }
+
+    pub fn bin(&self) -> &Path {
+        &self.bin
     }
 
     fn program(&self) -> String {
@@ -55,7 +72,42 @@ impl Tart {
     }
 
     async fn tart(&self, args: &[&str], timeout: Duration) -> CommandOutput {
-        command::output(&self.program(), args, CommandOptions { timeout: Some(timeout), ..Default::default() }).await
+        self.tart_with(args, timeout, None).await
+    }
+
+    async fn tart_with(&self, args: &[&str], timeout: Duration, stdin: Option<&[u8]>) -> CommandOutput {
+        let env = vec![(KEEP_IMAGES.0.to_owned(), KEEP_IMAGES.1.to_owned())];
+        command::output(&self.program(), args, CommandOptions { timeout: Some(timeout), stdin, env, ..Default::default() }).await
+    }
+
+    /// Runs a command that must work, and says what it was for when it does not.
+    pub async fn must(&self, what: &str, args: &[&str], timeout: Duration) -> Result<CommandOutput> {
+        let out = self.tart(args, timeout).await;
+        if !out.ok() {
+            bail!("Tart could not {what}: {}", last_line(&out));
+        }
+        Ok(out)
+    }
+
+    /// Runs a script in a guest whose image has Tart's guest agent.
+    pub async fn exec(&self, name: &str, script: &str, stdin: &[u8], timeout: Duration) -> CommandOutput {
+        self.tart_with(&["exec", "-i", name, "/bin/zsh", "-lc", script], timeout, Some(stdin)).await
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.bin);
+        command.env(KEEP_IMAGES.0, KEEP_IMAGES.1).stdin(Stdio::null());
+        command
+    }
+
+    /// Starts a virtual machine that goes on when this worker ends.
+    pub fn run_apart(&self, name: &str, log: &Path) -> Result<Child> {
+        let said = std::fs::File::create(log)?;
+        let mut command = self.command();
+        command.args(["run", name, "--no-graphics", "--no-audio", "--no-clipboard"]).stdout(said.try_clone()?).stderr(said);
+        #[cfg(unix)]
+        command.process_group(0);
+        command.spawn().map_err(|err| anyhow!("could not start tart: {err}"))
     }
 
     pub async fn list(&self) -> Result<Vec<Listed>> {
@@ -71,7 +123,7 @@ impl Tart {
     }
 
     pub async fn running(&self) -> Result<Vec<String>> {
-        Ok(self.list().await?.into_iter().filter(|vm| vm.running).map(|vm| vm.name).collect())
+        Ok(self.list().await?.into_iter().filter(|vm| vm.power == Power::Running).map(|vm| vm.name).collect())
     }
 
     pub async fn clone_image(&self, image: &str, name: &str) -> Result<()> {
@@ -83,12 +135,12 @@ impl Tart {
     }
 
     pub fn spawn_run(&self, name: &str, share: Option<&Path>) -> Result<Child> {
-        let mut command = Command::new(&self.bin);
+        let mut command = self.command();
         command.args(["run", name, "--no-graphics", "--vnc-experimental", "--no-audio", "--no-clipboard"]);
         if let Some(share) = share {
             command.arg(format!("--dir={SHARE_TAG}:{}:ro", share.display()));
         }
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         command.spawn().map_err(|err| anyhow!("could not start tart: {err}"))
     }
 
@@ -107,11 +159,42 @@ impl Tart {
     }
 
     pub fn start_pull(&self, image: &str) {
-        let (bin, image) = (self.bin.clone(), image.to_owned());
-        prepare::start(&pull_key(&image), move |progress| async move {
-            prepare::run_reporting(&bin, &["pull".into(), image.clone()], None, &progress, &format!("downloading {image}")).await
-        });
+        let (tart, image) = (self.clone(), image.to_owned());
+        prepare::start(&pull_key(&image), move |progress| async move { tart.pull(&image, &progress).await });
     }
+
+    pub async fn pull(&self, image: &str, progress: &prepare::Progress) -> Result<()> {
+        let mut command = self.command();
+        command.args(["pull", image]);
+        let (what, home) = (format!("downloading {image}"), home());
+        tokio::select! {
+            pulled = prepare::follow_reporting(command, progress, &what) => pulled,
+            full = disk_fills(&home) => Err(full),
+        }
+    }
+}
+
+/// Where Tart keeps its images and virtual machines.
+fn home() -> PathBuf {
+    raw_var("TART_HOME").filter(|home| !home.is_empty()).map_or_else(|| home_dir().join(".tart"), PathBuf::from)
+}
+
+async fn disk_fills(dir: &Path) -> anyhow::Error {
+    loop {
+        let out = command::output("df", &["-k", &dir.display().to_string()], CommandOptions::default()).await;
+        if let Some(free) = free_bytes(&out.stdout).filter(|free| *free < LEAVE_FREE) {
+            return anyhow!(
+                "the disk with {} has only {} GB left, and macOS images are large. Free some space, or set TART_HOME to a folder on a larger disk",
+                dir.display(),
+                free >> 30
+            );
+        }
+        tokio::time::sleep(LOOK_AT_DISK).await;
+    }
+}
+
+fn free_bytes(df: &str) -> Option<u64> {
+    df.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|blocks| blocks * 1024)
 }
 
 fn pull_key(image: &str) -> String {
@@ -126,36 +209,38 @@ pub fn forget_failed_pull(image: &str) {
     prepare::forget_failed(&pull_key(image))
 }
 
-fn last_line(out: &CommandOutput) -> String {
-    let text = if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr };
-    text.lines().rfind(|line| !line.trim().is_empty()).unwrap_or("no output").trim().to_owned()
-}
-
 pub fn parse_list(text: &str) -> Vec<Listed> {
     let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(text) else { return Vec::new() };
     entries
         .iter()
         .filter_map(|entry| {
             let name = entry.get("Name")?.as_str()?.to_owned();
-            let running = entry.get("Running").and_then(Value::as_bool).unwrap_or(false)
-                || entry.get("State").and_then(Value::as_str) == Some("running");
-            let oci = entry.get("Source").and_then(Value::as_str) == Some("OCI");
-            Some(Listed { name, running, oci })
+            let power = match entry.get("State").and_then(Value::as_str) {
+                Some("running") => Power::Running,
+                Some("suspended") => Power::Paused,
+                _ => Power::Stopped,
+            };
+            Some(Listed { name, power })
         })
         .collect()
 }
 
-pub fn limit_message(output: &str, limit: usize) -> Option<String> {
+/// The other virtual machines that run, when Tart said there may be no more.
+pub fn at_limit(output: &str) -> Option<String> {
     let line = output.lines().find(|line| line.contains("exceeds the system limit"))?;
-    let others = line.split_once("other running VMs:").map(|(_, rest)| rest.trim().trim_end_matches(')').trim().to_owned()).unwrap_or_default();
-    Some(limit_refusal(limit, &others))
+    Some(line.split_once("other running VMs:").map(|(_, rest)| rest.trim().trim_end_matches(')').trim().to_owned()).unwrap_or_default())
 }
 
-pub fn limit_refusal(limit: usize, running: &str) -> String {
+pub fn limit_reached(running: &str) -> String {
     let named = if running.is_empty() { String::new() } else { format!(" ({running})") };
+    format!("This Mac already runs {MACOS_GUEST_LIMIT} macOS virtual machines{named}, the most Apple allows at once")
+}
+
+pub fn limit_refusal(running: &str) -> String {
     format!(
-        "This Mac already runs {limit} macOS virtual machines{named}, the most Apple allows at once, so no virtual desktop was started. \
-         Another run's desktop must end first: try again later, or finish without the desktop and say so. Nothing was started on the user's own screen."
+        "{}, so no virtual desktop was started. Another run's desktop must end first: try again later, or finish without the desktop and say so. \
+         Nothing was started on the user's own screen.",
+        limit_reached(running)
     )
 }
 
@@ -167,13 +252,15 @@ mod tests {
     fn reads_tart_list() {
         let listed = parse_list(
             r#"[{"Source":"OCI","State":"stopped","Running":false,"Name":"ghcr.io/cirruslabs/macos-sequoia-vanilla:latest"},
+                {"Source":"local","State":"suspended","Running":false,"Name":"autopilot-device-made_1"},
                 {"Source":"local","State":"running","Running":true,"Name":"autopilot-desktop-run_1"}]"#,
         );
         assert_eq!(
             listed,
             vec![
-                Listed { name: "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest".into(), running: false, oci: true },
-                Listed { name: "autopilot-desktop-run_1".into(), running: true, oci: false },
+                Listed { name: "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest".into(), power: Power::Stopped },
+                Listed { name: "autopilot-device-made_1".into(), power: Power::Paused },
+                Listed { name: "autopilot-desktop-run_1".into(), power: Power::Running },
             ]
         );
         assert!(parse_list("not json").is_empty());
@@ -181,9 +268,16 @@ mod tests {
 
     #[test]
     fn explains_the_macos_guest_limit() {
-        let message = limit_message("The number of VMs exceeds the system limit (other running VMs: a, b)", 2).unwrap();
+        let message = limit_refusal(&at_limit("The number of VMs exceeds the system limit (other running VMs: a, b)").unwrap());
         assert!(message.contains("already runs 2 macOS virtual machines (a, b)"));
         assert!(message.contains("Nothing was started on the user's own screen"));
-        assert_eq!(limit_message("booting", 2), None);
+        assert_eq!(at_limit("booting"), None);
+    }
+
+    #[test]
+    fn reads_how_much_space_is_left() {
+        let df = "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n/dev/disk3s5 971350180 800000000 58720256 94% 1 2 0% /System/Volumes/Data\n";
+        assert_eq!(free_bytes(df), Some(56 << 30));
+        assert_eq!(free_bytes("df: no such file"), None);
     }
 }

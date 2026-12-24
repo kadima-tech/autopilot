@@ -1,12 +1,12 @@
 #[cfg(all(test, unix))]
 pub(crate) mod fake_engine;
-mod guest;
+pub(crate) mod guest;
 mod kept;
 pub(crate) mod linux;
 pub(crate) mod owner;
 pub(crate) mod prepare;
 mod rfb;
-mod tart;
+pub(crate) mod tart;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -40,23 +40,22 @@ fn desktop_name(run_id: &str) -> String {
 }
 
 fn name_for(owner: &Owner, run_id: &str) -> String {
-    let safe: String = run_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
-    format!("{NAME_PREFIX}{}-{safe}", owner.short())
+    owner.name(NAME_PREFIX, run_id)
 }
 
 pub async fn drivers() -> Vec<HostDriver> {
     futures::future::join_all(DesktopKind::ALL.map(|kind| async move {
         let problem = match linux::Engine::for_kind(kind) {
-            Some(engine) => Runtime::find(engine).await.err(),
+            Some(engine) => Runtime::usable(engine).await.err(),
             None => Tart::find().err(),
         };
-        HostDriver { driver: kind.driver().to_owned(), ready: problem.is_none(), problem }
+        HostDriver { driver: kind.driver().as_str().to_owned(), ready: problem.is_none(), problem }
     }))
     .await
 }
 
 pub fn startable_kinds(drivers: &[HostDriver]) -> Vec<String> {
-    let ready = |kind: &DesktopKind| drivers.iter().any(|driver| driver.ready && driver.driver == kind.driver());
+    let ready = |kind: &DesktopKind| drivers.iter().any(|driver| driver.ready && driver.driver == kind.driver().as_str());
     DesktopKind::ALL.iter().filter(|kind| ready(kind)).map(|kind| kind.as_str().to_owned()).collect()
 }
 
@@ -466,7 +465,7 @@ async fn start_mac(name: &str, image: &str, worktree: Option<&Path>) -> Result<D
     }
     let running = tart.running().await?;
     if running.len() >= MACOS_GUEST_LIMIT {
-        bail!(tart::limit_refusal(MACOS_GUEST_LIMIT, &running.join(", ")));
+        bail!(tart::limit_refusal(&running.join(", ")));
     }
     tart.destroy(name).await;
     tart.clone_image(image, name).await?;
@@ -507,8 +506,8 @@ async fn boot_mac(tart: &Tart, name: &str, image: &str, worktree: Option<&Path>)
         status = process.wait() => {
             tokio::time::sleep(Duration::from_millis(200)).await;
             let said = printed.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            if let Some(limit) = tart::limit_message(&said, MACOS_GUEST_LIMIT) {
-                bail!(limit);
+            if let Some(others) = tart::at_limit(&said) {
+                bail!(tart::limit_refusal(&others));
             }
             bail!("the virtual machine exited while starting ({}): {}", status.map(|s| s.to_string()).unwrap_or_default(), said.trim())
         }

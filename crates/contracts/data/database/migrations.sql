@@ -1821,6 +1821,14 @@ alter table attached_devices add column if not exists used_at timestamptz not nu
 -- computer was there, and the work of a made device is saved as one.
 alter table env_switches add column if not exists chosen_at timestamptz;
 alter table env_switches add column if not exists rescue_token text;
-insert into device_templates (id, name, image, facts) values ('template_linux', 'Linux', 'autopilot-device',
-  '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"22"},{"key":"toolchain.python","value":"3"}]')
+alter table made_devices add column if not exists makes jsonb not null default '[]'::jsonb;
+insert into device_templates (id, name, driver, image, cpus, memory_mb, facts) values
+  ('template_linux', 'Linux', 'docker', 'autopilot-device', 2, 4096,
+   '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"22"},{"key":"toolchain.python","value":"3"}]'),
+  ('template_linux_micro', 'Linux micro', 'apple-container', 'autopilot-device', 2, 4096,
+   '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"22"},{"key":"toolchain.python","value":"3"}]'),
+  ('template_macos', 'macOS', 'tart', 'ghcr.io/cirruslabs/macos-tahoe-base:latest', 4, 8192,
+   '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"true"},{"key":"gui","value":"true"}]'),
+  ('template_macos_xcode', 'macOS Xcode', 'tart', 'ghcr.io/cirruslabs/macos-tahoe-xcode:27.2', 4, 8192,
+   '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"true"},{"key":"gui","value":"true"},{"key":"toolchain.xcode","value":"27.2"}]')
 on conflict (id) do update set problem = null

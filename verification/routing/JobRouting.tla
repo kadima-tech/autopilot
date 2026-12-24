@@ -14,7 +14,9 @@ EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Jobs,
           Chats,      \* the jobs that are chat turns; the others are runs
-          Ephemeral, Quota, MaxCreateFailures, MaxUnplugs, Mutation
+          Ephemeral, Quota,
+          GuestLimit, \* how many of the made devices may run macOS
+          MaxCreateFailures, MaxUnplugs, Mutation
 
 Mutations == {"none",
               "fleet_check",             \* needs are checked against any device, not the one that gets the job
@@ -23,18 +25,22 @@ Mutations == {"none",
               "one_turn",                \* the kinds of work take turns over all devices together, not on each device
               "younger_takes_room",      \* a warm device is reused by a younger job while an older one waits for its room (found by TLC)
               "quota_counts_ready",      \* devices being created or destroyed do not count
+              "guests_uncounted",        \* a host makes a macOS device whenever it has room for any device
+              "guests_never_yield",      \* a device gives way only when the host is full, not when it has its macOS devices
               "warm_blocks",             \* an idle warm device is not evicted for a job that needs the room
               "guesses_block",           \* an inferred need nobody can meet blocks the job
               "silent_wait"}             \* a job nothing can run is not told so
 ASSUME Mutation \in Mutations
 
 (* What each job needs; a guess is a need the platform inferred itself.    *)
-JobNeed == [any1 |-> "any", any2 |-> "any", any3 |-> "any", xcode |-> "xcode", vm |-> "vm", android |-> "android",
+JobNeed == [any1 |-> "any", any2 |-> "any", any3 |-> "any", xcode |-> "xcode", vm |-> "vm", sim |-> "sim", android |-> "android",
             gpu |-> "gpu", guess |-> "gpu", maybe |-> "xcode", ios |-> "ios"]
 Inferred == {"guess", "maybe"}
 Static == {"mac", "box"}
 Offers == [mac |-> {"any", "xcode"}, box |-> {"any"}]
-Templates == {"vm", "android"}
+Templates == {"vm", "sim", "android"}
+(* These two run macOS, of which a Mac may run only so many at once. *)
+Guests == {"vm", "sim"}
 (* An iPhone on a USB cable can be used only from the machine it is on.    *)
 (* Who may drive it, once there, is another model's question.                *)
 PhoneHost == "mac"
@@ -89,7 +95,11 @@ FirstNeedingNew(j) == NeedsNew(j) /\ ~\E k \in Waiting : Older(k, j) /\ NeedsNew
 Real == {e \in Ephemeral : slot[e].st # "none"}
 Counted == IF Mutation = "quota_counts_ready" THEN {e \in Ephemeral : slot[e].st = "ready"} ELSE Real
 
-OwedRoom(j) == NeedsNew(j) /\ Cardinality(Real) >= Quota
+RealGuests == {e \in Real : slot[e].tmpl \in Guests}
+GuestsFull(n) == n \in Guests /\ Cardinality(RealGuests) >= GuestLimit
+NoRoom(n) == Cardinality(Real) >= Quota \/ (Mutation # "guests_never_yield" /\ GuestsFull(n))
+
+OwedRoom(j) == NeedsNew(j) /\ NoRoom(need[j])
 
 Kind(j) == IF j \in Chats THEN "chat" ELSE "run"
 Other(kind) == IF kind = "run" THEN "chat" ELSE "run"
@@ -122,6 +132,7 @@ Place(j, d) ==
 Create(j, e) ==
     /\ FirstNeedingNew(j) /\ slot[e].st = "none"
     /\ Cardinality(Counted) < Quota
+    /\ Mutation = "guests_uncounted" \/ ~GuestsFull(need[j])
     /\ slot' = [slot EXCEPT ![e] = [st |-> "creating", tmpl |-> need[j]]]
     /\ UNCHANGED <<wait, on, need, told, failures, plugged, unplugs, turn>>
 
@@ -136,10 +147,12 @@ CreateFails(e) ==
     /\ slot' = [slot EXCEPT ![e] = [st |-> "none", tmpl |-> "none"]]
     /\ UNCHANGED <<wait, on, need, told, plugged, unplugs, turn>>
 
-(* An idle device is kept warm until an older job needs its room. *)
+(* An idle device is kept warm until an older job needs its room. Where    *)
+(* only another macOS device is one too many, a macOS device goes.         *)
 Evict(j, e) ==
     /\ Mutation # "warm_blocks"
-    /\ FirstNeedingNew(j) /\ Cardinality(Real) >= Quota
+    /\ FirstNeedingNew(j) /\ NoRoom(need[j])
+    /\ GuestsFull(need[j]) => slot[e].tmpl \in Guests
     /\ slot[e].st = "ready" /\ ~Busy(e)
     /\ ~\E k \in Waiting : Older(k, j) /\ need[k] = slot[e].tmpl
     /\ slot' = [slot EXCEPT ![e].st = "draining"]
@@ -201,6 +214,7 @@ NeedsMet == \A j \in Jobs : on[j] # "none" => IF need[j] = "ios" THEN on[j] = Ph
 OneJobPerSlot == \A j, k \in Jobs : on[j] = on[k] /\ on[j] # "none" => j = k
 (* What a host really has, including what it is making or removing. *)
 QuotaRespected == Cardinality(Real) <= Quota
+GuestLimitRespected == Cardinality(RealGuests) <= GuestLimit
 
 (* Every queued job whose needs can be met is eventually placed. *)
 SatisfiableIsPlaced == \A j \in Jobs : (j \in Waiting /\ Satisfiable(need[j])) ~> (on[j] # "none" \/ ~Satisfiable(need[j]))

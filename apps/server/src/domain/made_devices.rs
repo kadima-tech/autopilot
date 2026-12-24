@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
-use autopilot_contracts::devices::{DeviceFact, DeviceFactView, DeviceReport};
+use autopilot_contracts::devices::{DeviceFact, DeviceFactView, DeviceHostView, DeviceReport};
 use autopilot_contracts::made_devices::{
-    checked_template, DeviceRescue, DevicesMade, DevicesReport, FoundState, MadeDeviceView, MadeState, MadeTemplateSave, MadeTemplateView, WantedDevice,
+    checked_template, DeviceRescue, DevicesMade, DevicesReport, Driver, FoundState, MadeDeviceView, MadeState, MadeTemplateSave, MadeTemplateView, WantedDevice,
 };
 use autopilot_contracts::needs::{Comparison, Condition};
 use autopilot_contracts::phones::MAX_MADE;
@@ -29,8 +29,8 @@ use crate::domain::store::append_workstream;
 use crate::domain::worker_hub::WorkerHub;
 use crate::stream::publish_hint;
 
-/// The template that every install starts with.
-pub const BUILT_IN: &str = "template_linux";
+/// The templates that every install starts with, in the order they are tried.
+pub const BUILT_IN: [&str; 4] = ["template_linux", "template_linux_micro", "template_macos", "template_macos_xcode"];
 /// The worker capability of a host that makes devices.
 pub const CAPABILITY: &str = "makesDevices";
 /// How long an unused device stays awake.
@@ -39,7 +39,7 @@ const AWAKE: &str = "10 minutes";
 const BACKOFF: &str = "5 minutes";
 /// How long a device is kept whose work could not be saved.
 const RESCUE_DAYS: &str = "1 day";
-/// How long a device may take to connect once its container runs.
+/// How long a device may take to connect once it runs.
 const ENROL_LIMIT: &str = "5 minutes";
 const RESCUE_LIMIT: Duration = Duration::from_secs(10 * 60);
 const RESCUE_AGAIN: Duration = Duration::from_secs(60);
@@ -64,6 +64,7 @@ pub struct Made {
     pub name: String,
     pub made_by: String,
     pub template_id: String,
+    pub driver: Option<Driver>,
     pub state: MadeState,
     pub awake: bool,
     pub detail: Option<String>,
@@ -80,6 +81,7 @@ impl Made {
         match (&self.detail, self.awake, self.state) {
             (Some(detail), _, MadeState::Creating) => format!("{} is being made: {detail}", self.name),
             (None, _, MadeState::Creating) => format!("{} is starting.", self.name),
+            (Some(detail), _, MadeState::Ready) => format!("{} is waking up: {detail}.", self.name),
             (_, false, _) => format!("{} is waking up.", self.name),
             _ => format!("Waiting for {} to connect.", self.name),
         }
@@ -91,8 +93,8 @@ impl Made {
 pub struct Spare {
     pub id: String,
     pub used_at: f64,
-    /// An emulator or simulator, which shares the host's room with the made devices.
-    pub phone: bool,
+    /// What it was made with; null for an emulator or simulator, which shares the host's room with the made devices.
+    pub driver: Option<Driver>,
     /// The workstreams a made device is for.
     pub workstreams: Vec<String>,
 }
@@ -104,7 +106,45 @@ pub struct Room {
     pub used: usize,
     /// How many of those are on their way out.
     pub leaving: usize,
+    /// The same two counts for each driver.
+    pub made_with: HashMap<Driver, (usize, usize)>,
     pub spare: Vec<Spare>,
+}
+
+impl Room {
+    fn count(&mut self, driver: Option<Driver>, leaving: bool) {
+        self.used += 1;
+        self.leaving += usize::from(leaving);
+        if let Some(driver) = driver {
+            let (used, going) = self.made_with.entry(driver).or_default();
+            *used += 1;
+            *going += usize::from(leaving);
+        }
+    }
+
+    /// The host has as many made with this driver as it may, whatever other room it has.
+    fn is_full_of(&self, driver: Driver) -> bool {
+        driver.limit() < MAX_MADE && self.made_with.get(&driver).is_some_and(|(used, _)| *used >= driver.limit())
+    }
+
+    fn fits(&self, driver: Driver) -> bool {
+        self.used < MAX_MADE && !self.is_full_of(driver)
+    }
+
+    fn is_clearing(&self, driver: Driver) -> bool {
+        if self.is_full_of(driver) { self.made_with.get(&driver).is_some_and(|(_, leaving)| *leaving > 0) } else { self.leaving > 0 }
+    }
+
+    /// Those that make room for a device of this driver by going.
+    fn spare_for(&self, driver: Driver) -> impl Iterator<Item = &Spare> {
+        let only = self.is_full_of(driver).then_some(driver);
+        self.spare.iter().filter(move |spare| only.is_none() || spare.driver == only)
+    }
+
+    /// What it has as many of as it may, when no device of this driver fits.
+    pub fn full_of(&self, driver: Driver) -> String {
+        if self.is_full_of(driver) { format!("{} macOS virtual machines", driver.limit()) } else { format!("{MAX_MADE} devices") }
+    }
 }
 
 /// Everything about made devices that placement decides with.
@@ -115,6 +155,22 @@ pub struct Stock {
     pub rooms: HashMap<String, Room>,
     /// Why making a template last failed on a host, by template and host.
     pub failed: HashMap<(String, String), String>,
+}
+
+/// What the worker on a computer can make devices with now.
+pub fn drivers(capabilities: &Value, host: Option<&DeviceHostView>) -> Vec<Driver> {
+    let listed: Vec<Driver> = match (capabilities.get(CAPABILITY), capabilities.get("deviceDrivers").and_then(Value::as_array)) {
+        (Some(Value::Bool(true)), Some(names)) => names.iter().filter_map(|name| Driver::parse(name.as_str()?)).collect(),
+        (Some(Value::Bool(true)), None) => vec![Driver::Docker],
+        _ => Vec::new(),
+    };
+    let ready = |driver: &Driver| host.is_some_and(|host| host.drivers.iter().any(|known| known.ready && known.driver == driver.as_str()));
+    listed.into_iter().filter(ready).collect()
+}
+
+/// The hosts that can make a device, and with what.
+pub fn makers(hosts: &[(String, MadeTemplateView)]) -> Vec<(String, Driver)> {
+    hosts.iter().filter_map(|(host, template)| Some((host.clone(), template.driver()?))).collect()
 }
 
 fn template_of(row: &PgRow) -> sqlx::Result<MadeTemplateView> {
@@ -179,7 +235,7 @@ const EXPECTED: &str = "exists (select 1 from env_switches s where s.to_runtime_
 
 async fn alive(tx: &mut PgConnection) -> sqlx::Result<Vec<Made>> {
     let rows = sqlx::query(&format!(
-        "select m.device_id, rt.name, m.made_by, m.template_id, m.state, m.awake, m.detail, extract(epoch from m.used_at)::float8 as used_at,
+        "select m.device_id, rt.name, m.made_by, m.template_id, m.driver, m.state, m.awake, m.detail, extract(epoch from m.used_at)::float8 as used_at,
                 not {LEASED} and not {EXPECTED} as idle,
                 array(select c.holder_id from device_claims c where c.device_id = m.device_id and c.holder_kind = 'workstream'
                       union select s.workstream_id from device_claims c join env_switches s on s.id = c.holder_id where c.device_id = m.device_id and c.holder_kind = 'switch') as workstreams
@@ -194,6 +250,7 @@ async fn alive(tx: &mut PgConnection) -> sqlx::Result<Vec<Made>> {
                 name: row.try_get("name")?,
                 made_by: row.try_get("made_by")?,
                 template_id: row.try_get("template_id")?,
+                driver: Driver::parse(&row.try_get::<String, _>("driver")?),
                 state: MadeState::from_wire(&row.try_get::<String, _>("state")?).unwrap_or(MadeState::Draining),
                 awake: row.try_get("awake")?,
                 detail: row.try_get("detail")?,
@@ -209,10 +266,9 @@ async fn rooms(tx: &mut PgConnection, made: &[Made]) -> sqlx::Result<HashMap<Str
     let mut rooms: HashMap<String, Room> = HashMap::new();
     for device in made {
         let room = rooms.entry(device.made_by.clone()).or_default();
-        room.used += 1;
-        room.leaving += usize::from(device.state == MadeState::Draining);
+        room.count(device.driver, device.state == MadeState::Draining);
         if device.state == MadeState::Ready && device.idle {
-            room.spare.push(Spare { id: device.device_id.clone(), used_at: device.used_at, phone: false, workstreams: device.workstreams.clone() });
+            room.spare.push(Spare { id: device.device_id.clone(), used_at: device.used_at, driver: device.driver, workstreams: device.workstreams.clone() });
         }
     }
     let phones: Vec<(String, String, String, f64, bool)> = sqlx::query_as(
@@ -223,10 +279,9 @@ async fn rooms(tx: &mut PgConnection, made: &[Made]) -> sqlx::Result<HashMap<Str
     .await?;
     for (id, on, state, used_at, held) in phones {
         let room = rooms.entry(on).or_default();
-        room.used += 1;
-        room.leaving += usize::from(state == "removing");
+        room.count(None, state == "removing");
         if !held && matches!(state.as_str(), "ready" | "attention") {
-            room.spare.push(Spare { id, used_at, phone: true, workstreams: Vec::new() });
+            room.spare.push(Spare { id, used_at, driver: None, workstreams: Vec::new() });
         }
     }
     Ok(rooms)
@@ -234,7 +289,7 @@ async fn rooms(tx: &mut PgConnection, made: &[Made]) -> sqlx::Result<HashMap<Str
 
 pub async fn stock(db: &PgPool) -> sqlx::Result<Stock> {
     let mut conn = db.acquire().await?;
-    let templates = templates(&mut *conn).await?.into_iter().filter(|template| template.problem.is_none()).collect();
+    let templates = templates(&mut *conn).await?;
     let made = alive(&mut conn).await?;
     let rooms = rooms(&mut conn, &made).await?;
     let failed: Vec<(String, String, String)> = sqlx::query_as(&format!(
@@ -278,19 +333,22 @@ pub async fn create(hub: &WorkerHub, host: &str, template: &MadeTemplateView, ho
         return Ok(known);
     }
     let made = alive(&mut tx).await?;
-    if rooms(&mut tx, &made).await?.get(host).is_some_and(|room| room.used >= MAX_MADE) {
+    let Some(driver) = template.driver() else { return Ok(None) };
+    if rooms(&mut tx, &made).await?.get(host).is_some_and(|room| !room.fits(driver)) {
         return Ok(None);
     }
     let id = new_id("made");
     let name = format!("{} {}", template.name, &id[id.len() - 4..]);
     sqlx::query(
         "insert into runtimes (id, host_id, kind, name, os, arch, status, token, approval_state, approved_by, approved_at, max_concurrent)
-         select $1, coalesce(host_id, 'host_' || id), 'container', $2, 'linux', arch, 'offline', $3, 'approved', 'autopilot', now(), 1 from runtimes where id = $4",
+         select $1, coalesce(host_id, 'host_' || id), $5, $2, $6, arch, 'offline', $3, 'approved', 'autopilot', now(), 1 from runtimes where id = $4",
     )
     .bind(&id)
     .bind(&name)
     .bind(random_uuid())
     .bind(host)
+    .bind(driver.kind().as_str())
+    .bind(driver.os())
     .execute(&mut *tx)
     .await?;
     sqlx::query("insert into made_devices (device_id, made_by, template_id, template, driver, image, cpus, memory_mb, ticket) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
@@ -328,13 +386,13 @@ pub async fn give_way(hub: &WorkerHub, spare: &Spare) -> Result<()> {
 }
 
 async fn give_way_in(tx: &mut PgConnection, spare: &Spare) -> sqlx::Result<()> {
-    let sql = if spare.phone {
+    let sql = if spare.driver.is_none() {
         "update attached_devices d set state = 'removing', attention = null where id = $1 and not exists (select 1 from device_holds h where h.device_id = d.id)".to_owned()
     } else {
         format!("update made_devices m set state = 'draining', drained_at = now(), detail = 'It gives way for other work.' where device_id = $1 and state = 'ready' and not {LEASED} and not {EXPECTED}")
     };
     if sqlx::query(&sql).bind(&spare.id).execute(&mut *tx).await?.rows_affected() > 0 {
-        if !spare.phone {
+        if spare.driver.is_some() {
             sqlx::query("delete from device_claims where device_id = $1").bind(&spare.id).execute(&mut *tx).await?;
         }
         publish_hint(tx, StreamHintKind::Runtime).await?;
@@ -352,7 +410,7 @@ pub(crate) async fn beside_phones(tx: &mut PgConnection) -> sqlx::Result<HashMap
 pub(crate) async fn make_room_for_phone(tx: &mut PgConnection, host: &str) -> sqlx::Result<()> {
     let made = alive(&mut *tx).await?;
     let Some(room) = rooms(&mut *tx, &made).await?.remove(host) else { return Ok(()) };
-    let oldest = room.spare.iter().filter(|spare| !spare.phone).min_by(|a, b| a.used_at.total_cmp(&b.used_at));
+    let oldest = room.spare.iter().filter(|spare| spare.driver.is_some()).min_by(|a, b| a.used_at.total_cmp(&b.used_at));
     match oldest {
         Some(spare) if room.leaving == 0 && room.used >= MAX_MADE => give_way_in(tx, spare).await,
         _ => Ok(()),
@@ -395,7 +453,7 @@ pub async fn moved(tx: &mut PgConnection, workstream_id: &str, from: &str, to: &
 /// Where a made device is and what is happening to it; `None` for a computer of the user's own.
 pub async fn state_of(db: &PgPool, id: &str) -> sqlx::Result<Option<(MadeState, String)>> {
     let made: Option<(String, Option<String>)> = sqlx::query_as("select state, coalesce(problem, detail) from made_devices where device_id = $1").bind(id).fetch_optional(db).await?;
-    Ok(made.map(|(state, detail)| (MadeState::from_wire(&state).unwrap_or(MadeState::Gone), detail.unwrap_or_else(|| "the new container is starting".into()))))
+    Ok(made.map(|(state, detail)| (MadeState::from_wire(&state).unwrap_or(MadeState::Gone), detail.unwrap_or_else(|| "it is starting".into()))))
 }
 
 /// Whether a worker that says hello as a made device may; `None` when that id is no made device. The first hello brings the
@@ -457,7 +515,7 @@ pub async fn connected(hub: &WorkerHub, id: &str, report: &DeviceReport) -> Resu
     Ok(())
 }
 
-/// A device that never held work, or whose container is lost: there is nothing to save.
+/// A device that never held work, or that is lost: there is nothing to save.
 async fn drain_failed(tx: &mut PgConnection, id: &str, problem: &str) -> Result<()> {
     let failed = sqlx::query("update made_devices set state = 'draining', drained_at = coalesce(drained_at, now()), saved = true, problem = $2 where device_id = $1 and state <> 'gone' and not saved")
         .bind(id)
@@ -474,13 +532,14 @@ async fn drain_failed(tx: &mut PgConnection, id: &str, problem: &str) -> Result<
 
 /// Says that a device is gone, which ends the lease on it in the same step.
 async fn gone(hub: &WorkerHub, id: &str) -> Result<()> {
-    let mut tx = hub.pool().begin().await?;
+    let mut tx = device_holds::alone(hub.pool()).await?;
     let ended: Option<Option<String>> =
         sqlx::query_scalar("update made_devices set state = 'gone', gone_at = now(), awake = false, ticket = null where device_id = $1 and state <> 'gone' returning problem").bind(id).fetch_optional(&mut *tx).await?;
     if ended.is_none() {
         return Ok(());
     }
     end_with_device(&mut tx, id, "its device is gone").await?;
+    device_holds::forget_on(&mut tx, id).await?;
     sqlx::query("delete from device_claims where device_id = $1").bind(id).execute(&mut *tx).await?;
     sqlx::query("update runtimes set approval_state = 'removed', removed_at = now(), status = 'offline', token = $2 where id = $1").bind(id).bind(random_uuid()).execute(&mut *tx).await?;
     let held: Vec<(String, Option<String>, Option<String>)> =
@@ -500,12 +559,13 @@ async fn gone(hub: &WorkerHub, id: &str) -> Result<()> {
 /// Takes what a host found. What the server wants there is its answer.
 pub async fn reported(hub: &WorkerHub, host: &str, conn: u64, report: DevicesReport) -> Result<()> {
     let db = hub.pool();
-    let known: Vec<(String, String, bool, bool)> = sqlx::query_as("select device_id, state, saved, ticket is null from made_devices where made_by = $1 and state <> 'gone'").bind(host).fetch_all(db).await?;
-    for (id, state, saved, enrolled) in known {
+    let known: Vec<(String, String, bool, bool, String)> =
+        sqlx::query_as("select device_id, state, saved, ticket is null, driver from made_devices where made_by = $1 and state <> 'gone'").bind(host).fetch_all(db).await?;
+    for (id, state, saved, enrolled, driver) in known {
         let found = report.devices.iter().find(|found| found.device_id == id);
         match found {
             Some(found) if found.state == FoundState::Failed => {
-                let problem = found.detail.as_deref().unwrap_or("its container does not start");
+                let problem = found.detail.as_deref().unwrap_or("it does not start");
                 let mut tx = db.begin().await?;
                 drain_failed(&mut tx, &id, problem).await?;
                 tx.commit().await?;
@@ -513,12 +573,16 @@ pub async fn reported(hub: &WorkerHub, host: &str, conn: u64, report: DevicesRep
                 hub.wake();
             }
             Some(found) => {
-                let changed = sqlx::query("update made_devices set detail = $2, used_at = now() where device_id = $1 and state = 'creating' and detail is distinct from $2").bind(&id).bind(&found.detail).execute(db).await?;
+                let changed = sqlx::query(
+                    "update made_devices set detail = $2, used_at = case state when 'creating' then now() else used_at end where device_id = $1 and state in ('creating', 'ready') and detail is distinct from $2",
+                )
+                .bind(&id).bind(&found.detail).execute(db).await?;
                 if changed.rows_affected() > 0 {
                     publish_hint(&mut *db.acquire().await?, StreamHintKind::Runtime).await?;
                     hub.wake();
                 }
             }
+            None if report.silent.contains(&driver) => {}
             None if state == MadeState::Draining.as_str() && (saved || !enrolled) => gone(hub, &id).await?,
             None => {}
         }
@@ -754,8 +818,8 @@ pub struct Wanting {
     /// Its place in the queue; a smaller one is older.
     pub job: usize,
     pub workstream: String,
-    /// The hosts that can make it, best first.
-    pub hosts: Vec<String>,
+    /// The hosts that can make it, best first, and with what.
+    pub hosts: Vec<(String, Driver)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -769,26 +833,28 @@ pub enum Share {
 /// Who gets the room on each host: the oldest job first. What an older job waits for is owed to it, so no younger job makes
 /// or takes a device on those hosts until it has its own. `queued` is the workstream of every waiting job, oldest first.
 pub fn share_out(wanting: &[Wanting], rooms: &HashMap<String, Room>, queued: &[String]) -> (Vec<Share>, HashMap<String, usize>) {
-    let mut used: HashMap<&str, usize> = rooms.iter().map(|(host, room)| (host.as_str(), room.used)).collect();
+    let mut taken = rooms.clone();
     let mut owed: HashMap<String, usize> = HashMap::new();
     let mut shares = Vec::new();
     for want in wanting {
-        let open: Vec<&String> = want.hosts.iter().filter(|host| !owed.contains_key(*host)).collect();
-        let free = open.iter().filter(|host| used.get(host.as_str()).copied().unwrap_or(0) < MAX_MADE).min_by_key(|host| used.get(host.as_str()).copied().unwrap_or(0));
-        if let Some(host) = free {
-            *used.entry(host.as_str()).or_default() += 1;
+        let open: Vec<(&String, Driver)> = want.hosts.iter().filter(|(host, _)| !owed.contains_key(host)).map(|(host, driver)| (host, *driver)).collect();
+        let used = |host: &String| taken.get(host).map_or(0, |room| room.used);
+        let free = open.iter().filter(|(host, driver)| taken.get(*host).is_none_or(|room| room.fits(*driver))).min_by_key(|(host, _)| used(host));
+        if let Some((host, driver)) = free {
             shares.push(Share::Make { host: (*host).clone() });
+            taken.entry((*host).clone()).or_default().count(Some(*driver), false);
             continue;
         }
         let older = |spare: &Spare| spare.workstreams.iter().any(|on| queued.iter().take(want.job).any(|waiting| waiting == on));
-        let leaving = open.iter().any(|host| rooms.get(*host).is_some_and(|room| room.leaving > 0));
-        let spares = open.iter().flat_map(|host| rooms.get(*host).into_iter().flat_map(move |room| room.spare.iter().map(move |spare| (*host, spare))));
+        let there: Vec<(&String, Driver, &Room)> = open.iter().filter_map(|(host, driver)| Some((*host, *driver, taken.get(*host)?))).collect();
+        let leaving = there.iter().any(|(_, driver, room)| room.is_clearing(*driver));
+        let spares = there.iter().flat_map(|(host, driver, room)| room.spare_for(*driver).map(move |spare| (*host, spare)));
         let oldest = spares.filter(|(_, spare)| !older(spare)).min_by(|(_, a), (_, b)| a.used_at.total_cmp(&b.used_at));
         shares.push(match oldest {
             Some((host, spare)) if !leaving => Share::GivesWay { host: host.clone(), spare: spare.clone() },
             _ => Share::Waits,
         });
-        owed.extend(open.into_iter().map(|host| (host.clone(), want.job)));
+        owed.extend(open.into_iter().map(|(host, _)| (host.clone(), want.job)));
     }
     (shares, owed)
 }
@@ -798,15 +864,15 @@ mod tests {
     use super::*;
 
     fn spare(id: &str, used_at: f64, workstream: &str) -> Spare {
-        Spare { id: id.into(), used_at, phone: false, workstreams: vec![workstream.into()] }
+        Spare { id: id.into(), used_at, driver: Some(Driver::Docker), workstreams: vec![workstream.into()] }
     }
 
     fn room(used: usize, leaving: usize, spare: Vec<Spare>) -> HashMap<String, Room> {
-        HashMap::from([("rt_a".to_owned(), Room { used, leaving, spare })])
+        HashMap::from([("rt_a".to_owned(), Room { used, leaving, spare, ..Room::default() })])
     }
 
     fn wants(job: usize) -> Wanting {
-        Wanting { job, workstream: format!("ws_{job}"), hosts: vec!["rt_a".into()] }
+        Wanting { job, workstream: format!("ws_{job}"), hosts: vec![("rt_a".into(), Driver::Docker)] }
     }
 
     fn queued(count: usize) -> Vec<String> {
@@ -835,6 +901,20 @@ mod tests {
         let rooms = room(3, 0, vec![spare("made_a", 10., "ws_0")]);
         assert_eq!(share_out(&[wants(1)], &rooms, &queued(2)).0, [Share::Waits]);
         assert!(matches!(share_out(&[wants(0)], &room(3, 0, vec![spare("made_a", 10., "ws_1")]), &queued(2)).0[0], Share::GivesWay { .. }), "a younger job's does");
+    }
+
+    #[test]
+    fn a_mac_has_two_macos_devices_and_only_one_of_them_makes_room_for_a_third() {
+        let mac = |job: usize| Wanting { hosts: vec![("rt_a".into(), Driver::Tart)], ..wants(job) };
+        let two = |leaving: usize, spare: Vec<Spare>| HashMap::from([("rt_a".to_owned(), Room { used: 2, leaving, made_with: HashMap::from([(Driver::Tart, (2, leaving))]), spare })]);
+        let guest = Spare { driver: Some(Driver::Tart), ..spare("made_mac", 20., "ws_x") };
+        let spares = vec![spare("made_box", 10., "ws_y"), guest.clone()];
+        assert_eq!(share_out(&[wants(0)], &two(0, spares.clone()), &queued(1)).0, [Share::Make { host: "rt_a".into() }], "a container still fits");
+        assert_eq!(share_out(&[mac(0)], &two(0, spares.clone()), &queued(1)).0, [Share::GivesWay { host: "rt_a".into(), spare: guest }]);
+        assert_eq!(share_out(&[mac(0)], &two(1, spares), &queued(1)).0, [Share::Waits], "room is on its way already");
+        assert_eq!(two(0, Vec::new())["rt_a"].full_of(Driver::Tart), "2 macOS virtual machines");
+        let make = Share::Make { host: "rt_a".into() };
+        assert_eq!(share_out(&[mac(0), mac(1), mac(2)], &HashMap::new(), &queued(3)).0, [make.clone(), make, Share::Waits]);
     }
 
     #[test]

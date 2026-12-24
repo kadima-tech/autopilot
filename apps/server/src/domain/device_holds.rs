@@ -22,7 +22,6 @@ use crate::domain::made_devices;
 use crate::domain::phones::by_parent;
 use crate::domain::placement::phone_wait;
 use crate::domain::planning_actions::Planning;
-use crate::domain::runtimes::OWN;
 use crate::domain::worker_hub::WorkerHub;
 use crate::domain::workstream_lifecycle::{append, runtime_name};
 
@@ -319,7 +318,10 @@ async fn leave_line(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<()> {
 
 async fn makers(tx: &mut PgConnection) -> sqlx::Result<Vec<Maker>> {
     let rows: Vec<(String, Value)> =
-        sqlx::query_as(&format!("select rt.id, h.makes from runtimes rt join hosts h on h.id = rt.host_id where rt.status = 'online' and rt.removed_at is null and h.makes <> '[]'::jsonb and {OWN} order by rt.id"))
+        sqlx::query_as(
+            "select rt.id, coalesce(m.makes, h.makes) from runtimes rt join hosts h on h.id = rt.host_id left join made_devices m on m.device_id = rt.id
+              where rt.status = 'online' and rt.removed_at is null and coalesce(m.makes, h.makes) <> '[]'::jsonb order by rt.id",
+        )
             .fetch_all(&mut *tx)
             .await?;
     let beside = made_devices::beside_phones(tx).await?;
@@ -791,6 +793,18 @@ async fn forget_deleted(tx: &mut PgConnection, runtime_id: &str, phones: &[Phone
         .bind(&there)
         .fetch_all(&mut *tx)
         .await?;
+    let lost = forget(tx, &gone).await?;
+    Ok(lost.into_iter().map(|(workstream_id, run_id, name)| Lost { workstream_id, run_id, message: format!("{name} is gone: it was deleted on its computer") }).collect())
+}
+
+/// Forgets what was connected to a made device that is gone.
+pub(crate) async fn forget_on(tx: &mut PgConnection, device_id: &str) -> sqlx::Result<()> {
+    let gone: Vec<String> = sqlx::query_scalar("select id from attached_devices where parent_id = $1").bind(device_id).fetch_all(&mut *tx).await?;
+    forget(tx, &gone).await.map(drop)
+}
+
+/// Forgets phones, emulators and simulators, and gives the workstream and run that still had one, with its name.
+async fn forget(tx: &mut PgConnection, gone: &[String]) -> sqlx::Result<Vec<(String, String, String)>> {
     if gone.is_empty() {
         return Ok(Vec::new());
     }
@@ -798,13 +812,13 @@ async fn forget_deleted(tx: &mut PgConnection, runtime_id: &str, phones: &[Phone
         "with ended as (delete from device_holds where device_id = any($1) returning device_id, run_id, state)
          select r.workstream_id, e.run_id, d.name from ended e join attached_devices d on d.id = e.device_id join runs r on r.id = e.run_id where e.state = 'held'",
     )
-    .bind(&gone)
+    .bind(gone)
     .fetch_all(&mut *tx)
     .await?;
-    sqlx::query("delete from device_facts where device_id = any($1)").bind(&gone).execute(&mut *tx).await?;
-    sqlx::query("delete from attached_devices where id = any($1)").bind(&gone).execute(&mut *tx).await?;
+    sqlx::query("delete from device_facts where device_id = any($1)").bind(gone).execute(&mut *tx).await?;
+    sqlx::query("delete from attached_devices where id = any($1)").bind(gone).execute(&mut *tx).await?;
     crate::stream::publish_hint(tx, StreamHintKind::Runtime).await?;
-    Ok(rows.into_iter().map(|(workstream_id, run_id, name)| Lost { workstream_id, run_id, message: format!("{name} is gone: it was deleted on its computer") }).collect())
+    Ok(rows)
 }
 
 pub enum Reset {

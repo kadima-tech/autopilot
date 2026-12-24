@@ -166,6 +166,7 @@ pub use inside::{listen, pipe_to_worker};
 
 #[cfg(unix)]
 mod inside {
+    use std::net::Ipv4Addr;
     use std::path::Path;
 
     use tokio::net::{TcpListener, UnixListener, UnixStream};
@@ -208,9 +209,20 @@ mod inside {
 
     /// Carries every connection to the control plane's port in the device over the link.
     pub(super) async fn carry_all(host: Arc<HostLink>, listener: TcpListener) {
-        while let Ok((connection, _)) = listener.accept().await {
+        while let Ok((connection, from)) = listener.accept().await {
+            if !from.ip().is_loopback() {
+                continue;
+            }
             let host = host.clone();
             tokio::spawn(async move { host.carry(connection).await });
+        }
+    }
+
+    /// On macOS a program that is not root gets a port below 1024 only on every address at once.
+    async fn own_port(port: u16) -> std::io::Result<TcpListener> {
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await,
+            bound => bound,
         }
     }
 
@@ -220,7 +232,7 @@ mod inside {
         let _ = std::fs::remove_file(&socket);
         let hosts = UnixListener::bind(&socket)?;
         let port = reqwest::Url::parse(control_url)?.port_or_known_default().unwrap_or(OWN_PORT);
-        let control = TcpListener::bind(("127.0.0.1", port)).await?;
+        let control = own_port(port).await?;
         let host = HostLink::new();
         tokio::spawn(carry_all(host.clone(), control));
         let joining = host.clone();

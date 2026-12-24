@@ -159,7 +159,7 @@ async fn release(shared: &Arc<state::Shared>) {
     }
     shared.sleep.stop();
     // A virtual desktop left running would hold one of the Mac's two macOS guest slots.
-    let (desktops, services, ()) = tokio::join!(desktop::sweep(), services::sweep(), devices::rest(shared));
+    let (desktops, services, ()) = tokio::join!(desktop::sweep(), services::sweep(), devices::stop(shared));
     for name in desktops {
         shared.log(&format!("deleted the virtual desktop {name} as the worker stops"));
     }
@@ -216,6 +216,9 @@ async fn serve(made: bool) -> i32 {
             return 1;
         }
     };
+    if made {
+        autopilot_worker_kit::probes::be_patient();
+    }
     let log_path = config.data_dir.join("worker.log");
     match logfile::open(log_path.clone()) {
         Ok(()) => log(&format!("logging to {}", log_path.display())),
@@ -303,8 +306,10 @@ async fn serve(made: bool) -> i32 {
             sweeping.log(&format!("stopped the project service {name}, left running by an earlier worker"));
         }
     });
-    if !made {
+    if !made || cfg!(target_os = "macos") {
         phones::watch(shared.clone());
+    }
+    if !made {
         devices::watch(shared.clone());
     }
     control::run(shared).await;

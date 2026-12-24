@@ -1700,7 +1700,7 @@ impl WorkerHub {
                 if approved { crate::domain::project_services::record_report(&self.db, runtime_id, message).await } else { Ok(()) }
             }
             "phones.report" => {
-                let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved && !live.made);
+                let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
                 if approved { self.phones_reported(runtime_id, conn, message).await } else { Ok(()) }
             }
             "devices.report" => {

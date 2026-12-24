@@ -104,8 +104,9 @@ fn host_view(row: &PgRow) -> sqlx::Result<Option<DeviceHostView>> {
 
 pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
     let rows = sqlx::query(
-        "select rt.id, rt.name, rt.kind, rt.status, rt.last_seen, rt.approval_state, h.id as host_id, h.name as host_name, h.drivers as host_drivers, h.makes
-           from runtimes rt left join hosts h on h.id = rt.host_id
+        "select rt.id, rt.name, rt.kind, rt.status, rt.last_seen, rt.approval_state, h.id as host_id, h.name as host_name, h.drivers as host_drivers,
+                coalesce(m.makes, h.makes) as makes
+           from runtimes rt left join hosts h on h.id = rt.host_id left join made_devices m on m.device_id = rt.id
           where rt.removed_at is null order by rt.created_at asc, rt.id asc",
     )
     .fetch_all(db)
@@ -123,7 +124,7 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<DeviceView>> {
             let status: Option<String> = row.try_get("status")?;
             let approval: Option<String> = row.try_get("approval_state")?;
             let made = made.remove(id);
-            let makes = row.try_get::<Option<Value>, _>("makes")?.filter(|_| made.is_none());
+            let makes: Option<Value> = row.try_get("makes")?;
             Ok(DeviceView {
                 id: id.clone(),
                 name: row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),

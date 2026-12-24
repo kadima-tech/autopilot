@@ -12615,6 +12615,10 @@
           "name": {
             "type": "string"
           },
+          "driver": {
+            "type": "string",
+            "description": "`docker` (when left out), `apple-container` for a Linux virtual machine, or `tart` for a macOS one."
+          },
           "image": {
             "type": "string"
           },
@@ -12660,11 +12664,12 @@
             "type": "string"
           },
           "driver": {
-            "type": "string"
+            "type": "string",
+            "description": "`docker`, `apple-container` or `tart`."
           },
           "image": {
             "type": "string",
-            "description": "`autopilot-device`, or an image that starts from it."
+            "description": "For Linux `autopilot-device`, or an image that starts from it; for macOS a Tart image with its guest agent."
           },
           "cpus": {
             "type": "integer"
@@ -36760,7 +36765,7 @@
     "/api/device-templates": {
       "get": {
         "summary": "List what computers can make devices from",
-        "description": "A run that no computer can ever take gets a container made from the\nfirst template that fits, on a computer whose worker makes devices.\n`problem` says why a template is not used any more.\n",
+        "description": "A run that no computer can ever take gets a container or virtual\nmachine made from the first template that fits, on a computer whose\nworker has the template's driver ready.\n`problem` says why a template is not used any more.\n",
         "responses": {
           "200": {
             "$ref": "#/components/responses/ComputersTemplates"
@@ -36786,7 +36791,7 @@
       },
       "post": {
         "summary": "Save a device template",
-        "description": "Adds a template, or replaces the one with the same name in the same\nproject. Devices that exist stay as they are. The image starts from\n`autopilot-device`, which each computer builds itself. `facts` is what\na device made from it has, as `key` or `key=value`; when a new device\nturns out to lack one, the template is not used until it is saved\nagain.\n",
+        "description": "Adds a template, or replaces the one with the same name in the same\nproject. Devices that exist stay as they are. `driver` is `docker` (the\ndefault), `apple-container` for a Linux virtual machine or `tart` for a\nmacOS one. A Linux image starts from `autopilot-device`, which each\ncomputer builds itself; a macOS image has Tart's guest agent. `facts`\nis what\na device made from it has, as `key` or `key=value`; when a new device\nturns out to lack one, the template is not used until it is saved\nagain.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -36796,6 +36801,7 @@
               },
               "example": {
                 "name": "Android",
+                "driver": "docker",
                 "image": "registry.example.com/team/android:3",
                 "cpus": 4,
                 "memoryMb": 8192,
@@ -36811,7 +36817,7 @@
             "$ref": "#/components/responses/ComputersTemplates"
           },
           "400": {
-            "description": "The name, image, size or a fact cannot be used, or no project has that id.",
+            "description": "The name, driver, image, size or a fact cannot be used, or no project has that id.",
             "content": {
               "application/json": {
                 "schema": {
@@ -36865,7 +36871,7 @@
             "$ref": "#/components/responses/ComputersTemplates"
           },
           "400": {
-            "description": "It is the template that comes with Autopilot.",
+            "description": "It is a template that comes with Autopilot.",
             "content": {
               "application/json": {
                 "schema": {

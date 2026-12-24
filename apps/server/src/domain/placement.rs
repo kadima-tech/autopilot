@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::devices::{DeviceFactView, DeviceView};
+use autopilot_contracts::made_devices::Driver;
 use autopilot_contracts::needs::{
     listed, shortfalls, Condition, ConsideredDevice, DeviceVerdict, Need, NeedOrigin, NeedStrength, Offer, PlacementView, PreferredDevice,
 };
@@ -37,8 +38,8 @@ pub struct Computer {
     pub makes: Vec<DeviceTemplate>,
     /// Null for a computer of the user's own.
     pub made: Option<MadeFor>,
-    /// It can make containers now.
-    pub makes_devices: bool,
+    /// What it can make devices with now.
+    pub drivers: Vec<Driver>,
     /// The computer a run must ask for before it works here: this one, or the host of a made device.
     pub ask_first: Option<AskFirst>,
 }
@@ -533,7 +534,7 @@ mod tests {
             phones: Vec::new(),
             makes: Vec::new(),
             made: None,
-            makes_devices: false,
+            drivers: Vec::new(),
             ask_first: None,
         }
     }

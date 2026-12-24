@@ -223,8 +223,9 @@ paths:
     get:
       summary: List what computers can make devices from
       description: |
-        A run that no computer can ever take gets a container made from the
-        first template that fits, on a computer whose worker makes devices.
+        A run that no computer can ever take gets a container or virtual
+        machine made from the first template that fits, on a computer whose
+        worker has the template's driver ready.
         `problem` says why a template is not used any more.
       responses:
         "200":
@@ -233,8 +234,11 @@ paths:
       summary: Save a device template
       description: |
         Adds a template, or replaces the one with the same name in the same
-        project. Devices that exist stay as they are. The image starts from
-        `autopilot-device`, which each computer builds itself. `facts` is what
+        project. Devices that exist stay as they are. `driver` is `docker` (the
+        default), `apple-container` for a Linux virtual machine or `tart` for a
+        macOS one. A Linux image starts from `autopilot-device`, which each
+        computer builds itself; a macOS image has Tart's guest agent. `facts`
+        is what
         a device made from it has, as `key` or `key=value`; when a new device
         turns out to lack one, the template is not used until it is saved
         again.
@@ -243,12 +247,12 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/MadeTemplateSave" }
-            example: { name: Android, image: "registry.example.com/team/android:3", cpus: 4, memoryMb: 8192, facts: [toolchain.java=21] }
+            example: { name: Android, driver: docker, image: "registry.example.com/team/android:3", cpus: 4, memoryMb: 8192, facts: [toolchain.java=21] }
       responses:
         "200":
           $ref: "#/components/responses/ComputersTemplates"
         "400":
-          description: The name, image, size or a fact cannot be used, or no project has that id.
+          description: The name, driver, image, size or a fact cannot be used, or no project has that id.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -269,7 +273,7 @@ paths:
         "200":
           $ref: "#/components/responses/ComputersTemplates"
         "400":
-          description: It is the template that comes with Autopilot.
+          description: It is a template that comes with Autopilot.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

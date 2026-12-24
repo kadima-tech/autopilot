@@ -595,15 +595,16 @@ stays in front. A real iPhone would need a copy signed with the user's own
 certificate, so there these three steps answer that a simulator or the
 project's own UI tests are the way.
 
-### Containers made on demand
+### Devices made on demand
 
 When none of the user's connected computers can ever take a run, a computer
-with Docker makes a container for it (`domain/made_devices.rs`). The usual
+makes a container or virtual machine for it (`domain/made_devices.rs`). The usual
 reason is the need `isolated`: a device that shares nothing with the user's own
-computer. A queue alone makes nothing; the run waits for its turn. The rules
+computer. `macos` or `xcode` can be another, where only a Mac that is not free
+for agents has them. A queue alone makes nothing; the run waits for its turn. The rules
 are those of `verification/routing` and `verification/switch`.
 
-**A device like any other.** The container runs the same worker, so it is a row
+**A device like any other.** It runs the same worker, so it is a row
 in `runtimes` with its own lease, beside its row in `made_devices`. It connects
 once with a ticket that only its host was given, and chooses its own token and
 key then. It is never given the vault key: its host opens the credentials and
@@ -618,26 +619,52 @@ longer finds in the list, and reports what it has (`devices.report`). A host
 that never got an answer therefore leaves nothing behind.
 
 **Templates** (`/api/device-templates`) say which image, how large, and what a
-device made from it has. `Linux` comes with Autopilot; its image is built by
-each host. When a new device lacks something its template promised, the
-template is not used until it is saved again.
+device made from it has. Four come with Autopilot: `Linux` and `Linux micro`,
+whose image each host builds, and `macOS` and `macOS Xcode`, whose images are
+Cirrus Labs'. A run gets the first one that fits and that a computer can make.
+When a new device lacks something its template promised, the template is not used
+until it is saved again. A macOS image is large, so no other one is downloaded in
+place of one that failed: the run waits and says why.
 
 **What the host does** (`apps/worker/src/devices`). A `DeviceDriver` prepares an
-image and makes, lists, suspends, resumes and destroys devices; Docker is the
-first. Each container carries the worker's owner id, so two workers on one
-computer leave each other's alone, and a worker that Docker does not answer
-reports nothing rather than "gone". Everything else goes through the worker
-inside, over one link: the host runs `docker exec` and both ends speak over its
-input and output. Over it the device reaches the control plane (also one on
+image and makes, lists, suspends, resumes and destroys devices. A template names
+its driver, and the worker says which ones it has (`deviceDrivers`) and which
+are ready:
+
+| Driver | Makes | Suspended | Needs on the host |
+|---|---|---|---|
+| `docker` | a Linux container | paused | Docker |
+| `apple-container` | a Linux virtual machine of its own | stopped, disk kept | [`container`](https://github.com/apple/container) on an Apple Silicon Mac; the worker starts its service when it needs it |
+| `tart` | a macOS virtual machine | stopped, disk kept | [Tart](https://tart.run) on an Apple Silicon Mac, and 35 to 140 GB of disk for an image |
+
+Each device carries the worker's owner id, so two workers on one computer leave
+each other's alone. A driver that does not answer is reported as `silent`, which
+says nothing about its devices, rather than as "gone". A step that takes long
+goes on beside the other devices. Everything else goes through the worker
+inside, over one link: the host runs `docker exec`, `container exec` or `tart
+exec` and both ends speak over its input and output. Over it the device reaches the control plane (also one on
 `127.0.0.1`), has its secrets opened, and says how many runs it has, which
 keeps the computer awake and its worker from updating under them. When the
 host's worker stops it suspends its devices.
 
-**What is inside.** The `device` target of `deploy/docker/Dockerfile`, built by
+**What is inside a Linux device.** The `device` target of `deploy/docker/Dockerfile`, built by
 the host for its own version of the worker, with the usual toolchain and
 `sudo`. The user's instructions, skills, agents and commands come along, and
 from Claude's settings only those that hold no secret and name no program.
 Sign-ins, hooks and MCP servers stay behind.
+
+**What is inside a macOS device.** A copy of the template's image, which needs
+Tart's guest agent (all but the `vanilla` Cirrus Labs images have it). The host
+downloads the image once, adds the harnesses to a copy of it, and makes every
+device from that copy, again every two weeks. The device then gets the host's
+own worker program and the same configuration as a Linux one. The worker starts
+with the desktop session, so a run can use the screen. One whose image has Xcode
+makes simulators for its own runs the way any Mac does (above), so a run that
+needs an iOS device can get such a macOS device. Tart keeps
+images in `~/.tart`, or where `TART_HOME` says. A download stops while 10 GB of
+the disk is still free, or when no device waits for it any more. macOS starts in
+seconds from a fast disk and in minutes from an external one, so a device has 20
+minutes to start.
 
 **It lives as long as its workstream is open**, or as long as the switch that
 wants it. It serves no other work, and is suspended when nothing ran on it for
@@ -646,8 +673,10 @@ as for a switch (`device.rescue`), so the next run of the workstream continues
 from it. A device that cannot save it is kept for a day. It is `gone` when its
 host no longer has it, which ends a lease it still had in the same transaction.
 
-**Three for each computer**, emulators and simulators counted. On a full host the
-free one unused longest gives way, never one in use. The oldest waiting job gets
+**Three for each computer**, emulators and simulators counted, and of those at
+most two with macOS, because Apple lets a Mac run no more at once. Virtual
+machines the user or a desktop runs count for that too: then a device waits
+until one ends, and says so. On a full host the free one unused longest gives way, never one in use. The oldest waiting job gets
 the room: until it has it, no younger job continues on a device of that host.
 
 `tests/made_devices.rs` plays a host through all of this.
