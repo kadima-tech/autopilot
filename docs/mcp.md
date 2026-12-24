@@ -162,7 +162,8 @@ Run and device tokens also create projects (`create_project`) without a grant.
 `ap` is the one command for all of this. Inside a run it is on PATH next to
 `autopilot` (they are the same command) and uses the run's token. Outside a
 run it uses the device token from the folder it sits in, or an MCP client token
-in `AP_TOKEN` (with `AP_URL`):
+in `AP_TOKEN` (with `AP_URL`). "`ap setup`" below puts it on your own PATH; a
+made device has it there from its first connection.
 
 ```sh
 ap tickets                       # the project's tickets
@@ -225,8 +226,55 @@ reach, `ap device forward <phone>` opens one and prints the `ADB_SERVER_SOCKET` 
 use.
 
 `ap mcp` relays an MCP client's JSON-RPC on stdin to this endpoint, so a
-harness that only speaks stdio MCP gets the same tools:
-`claude mcp add autopilot -- ap mcp`.
+harness that only speaks stdio MCP gets the same tools. It reads its token
+again for every request, so it keeps working when the worker reconnects.
+
+### In a run
+
+Every run starts its harness with Autopilot's MCP server, `ap mcp` with the
+run's token. It is added to what the user configured, for that run only; the
+user's own files are not changed:
+
+| Harness | How the run gets it |
+| --- | --- |
+| Claude Code | `--mcp-config` |
+| Codex | `-c mcp_servers.<name>.…` |
+| OpenCode | `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over the user's files |
+| Grok | a home for the run that links the user's, with its own `config.toml` |
+| Antigravity | a plugin folder given with `--add-dir`; Antigravity shows the server under the plugin's name and its own |
+| DeepSeek | an overlay given with `--patch` |
+
+The server is called `autopilot`. When the user already has Autopilot's server
+under another name, the run uses that name, so the tools are not there twice.
+When a server of the user's that has nothing to do with Autopilot is called
+`autopilot`, ours is `autopilot-2`. Two entries are left as they are: in Codex
+one with a `url`, because Codex refuses to start when a command is laid over
+it, and in Antigravity any entry for Autopilot, because it cannot override one.
+On Windows, Grok gets no entry for the run. Codex and Grok start working before
+their servers have connected; Codex tells the model when ours is there.
+
+### `ap setup`
+
+For your own terminal and harnesses, run this once with the `ap` of this
+computer's worker (its log names the path):
+
+```sh
+~/.autopilot/runtimes/rt_local/bin/ap setup
+```
+
+It writes `~/.local/bin/ap`, puts that folder on your PATH in your shell's
+profile when it is not there, and adds Autopilot's MCP server to every harness
+it finds that starts. It only adds: a harness that has the server is left
+alone, another program called `ap` is not overwritten, and running it again
+changes nothing. To undo it, delete `~/.local/bin/ap` and the line marked
+``Added by `ap setup` ``, and remove `autopilot` in each harness (for example
+`claude mcp remove autopilot`).
+
+These entries use the worker's device token, so they reach the projects of the
+runs that worker holds. For other projects, give the entry `AP_TOKEN` (an MCP
+client token) and `AP_URL` (this server's address) in its environment; `ap setup`
+leaves an entry that is there alone. Inside a run the run's token is used
+whatever the entry says.
 
 ## Autonomy and eligibility
 

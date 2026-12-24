@@ -1,3 +1,4 @@
+mod ap_setup;
 mod attachments;
 mod catalog;
 mod checkout;
@@ -49,6 +50,7 @@ fn log(message: &str) {
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
+        Some("tool") if args.get(1).map(String::as_str) == Some("setup") => ap_setup::run().await,
         Some("tool") => {
             autopilot_worker_kit::tools::ap::use_runtime_secret(identity::load_runtime_secret);
             autopilot_worker_kit::tools::tool_main(args[1..].to_vec()).await

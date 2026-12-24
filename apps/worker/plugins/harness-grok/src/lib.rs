@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
+use autopilot_worker_kit::autopilot_mcp::{self, toml_servers, with_toml_server, Servers};
 use autopilot_worker_kit::binaries::harness_binary;
+use autopilot_worker_kit::mcp::RunMcpServer;
 use autopilot_worker_kit::env::{merged, process_env, Env};
 use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{declared_sign_in, definitions_from_json, harness_config_env, helper_command};
@@ -60,6 +62,17 @@ impl WorkerHarness for Grok {
         Ok(true)
     }
 
+    fn own_mcp_servers(&self) -> anyhow::Result<Servers> {
+        toml_servers(&ambient_home().join(CONFIG_FILE))
+    }
+
+    /// `grok mcp add` writes the file again without the user's comments.
+    async fn add_mcp_server(&self, _binary: &str, server: &RunMcpServer) -> anyhow::Result<()> {
+        let file = ambient_home().join(CONFIG_FILE);
+        let text = with_toml_server(&autopilot_mcp::read(&file)?, server)?;
+        Ok(tokio::fs::write(&file, text).await?)
+    }
+
     /// Grok keeps its login nowhere else.
     fn signed_in(&self) -> Option<bool> {
         Some(declared_sign_in("grok"))
@@ -67,6 +80,10 @@ impl WorkerHarness for Grok {
 }
 
 const SIGN_IN_FILE: &str = "auth.json";
+/// Names the sign-in file when it is not in `GROK_HOME`.
+const SIGN_IN_ENV: &str = "GROK_AUTH_PATH";
+const CONFIG_FILE: &str = "config.toml";
+const SESSIONS: &str = "sessions";
 
 pub const NOT_SIGNED_IN: &str = "Grok Build is not signed in on this computer. Sign it in from Settings → Computers (an xAI API key or a SuperGrok sign-in, added once for every computer), then retry.";
 
@@ -116,25 +133,53 @@ impl Stream {
 
 struct Home {
     dir: PathBuf,
+    /// The user's own configuration, which `dir` does not have yet.
+    config: Option<PathBuf>,
+    sign_in: PathBuf,
     profile_env: Env,
     linked: Vec<String>,
 }
 
+fn ambient_home() -> PathBuf {
+    autopilot_worker_kit::env::raw_var("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".grok"))
+}
+
+/// Grok takes an MCP server for one run only from its home, so a run has a home of its own that links the user's.
 async fn home(ctx: &AdapterContext) -> anyhow::Result<Home> {
     let own_sign_in = !vault_credential(ctx) && !subscription_billing(ctx)?;
-    let ambient = autopilot_worker_kit::env::raw_var("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".grok"));
     let credential_source = match ctx.profile_source().map(PathBuf::from) {
         Some(source) if source.exists() => source,
-        _ => ambient,
+        _ => ambient_home(),
     };
     let profile_env = apply_profile(ctx).await?;
     let Some(dir) = profile_env.get("GROK_HOME").map(PathBuf::from) else {
-        let dir = harness_home(ctx, "grok-home", &credential_source, &[SIGN_IN_FILE], !own_sign_in).await?;
-        return Ok(Home { dir, profile_env, linked: Vec::new() });
+        // Windows cannot link the folders without special rights, so there the user's home itself serves.
+        let linked_home = !own_sign_in || cfg!(unix);
+        if linked_home && own_sign_in {
+            tokio::fs::create_dir_all(credential_source.join(SESSIONS)).await?;
+        }
+        let dir = harness_home(ctx, "grok-home", &credential_source, &[SIGN_IN_FILE, CONFIG_FILE], linked_home).await?;
+        let sign_in = if own_sign_in { autopilot_worker_kit::env::raw_var(SIGN_IN_ENV).map_or_else(|| credential_source.join(SIGN_IN_FILE), PathBuf::from) } else { dir.join(SIGN_IN_FILE) };
+        return Ok(Home { dir, config: linked_home.then(|| credential_source.join(CONFIG_FILE)), sign_in, profile_env, linked: Vec::new() });
     };
     let credentials = if own_sign_in { vec![Link::file(credential_source.join(SIGN_IN_FILE))] } else { Vec::new() };
     let linked = link_into(&dir, &credentials).await?;
-    Ok(Home { dir, profile_env, linked })
+    Ok(Home { config: Some(dir.join(CONFIG_FILE)), sign_in: dir.join(SIGN_IN_FILE), dir, profile_env, linked })
+}
+
+/// The user's configuration with Autopilot's server in it, in the run's home.
+async fn write_config(ctx: &AdapterContext, home: &Path, own: &Path, tool_env: &Env) -> anyhow::Result<()> {
+    let text = autopilot_mcp::read(own)?;
+    let with_ours = autopilot_mcp::for_run(tool_env, &toml_servers(own).unwrap_or_default()).map(|server| with_toml_server(&text, &server));
+    let text = match with_ours {
+        Some(Ok(with_ours)) => with_ours,
+        Some(Err(err)) => {
+            ctx.log(&format!("grok: Autopilot's MCP server was not added: {err}"));
+            text
+        }
+        None => text,
+    };
+    Ok(tokio::fs::write(home.join(CONFIG_FILE), text).await?)
 }
 
 const LOCK: &str = ".lock";
@@ -142,7 +187,7 @@ const LOCK: &str = ".lock";
 /// Grok looks a conversation up only in the folder it names after the checkout.
 async fn sessions_dir(ctx: &AdapterContext, home: &Path) -> anyhow::Result<PathBuf> {
     let checkout = tokio::fs::canonicalize(&ctx.worktree).await?.display().to_string();
-    Ok(home.join("sessions").join(percent_encoded(&checkout, b"")))
+    Ok(home.join(SESSIONS).join(percent_encoded(&checkout, b"")))
 }
 
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
@@ -167,11 +212,14 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
 
     let using_vault = vault_credential(ctx);
     let using_broker = subscription_billing(ctx)?;
-    let Home { dir: grok_home, profile_env, linked } = home(ctx).await?;
+    let Home { dir: grok_home, config, sign_in, profile_env, linked } = home(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
+    if let Some(config) = config {
+        write_config(ctx, &grok_home, &config, &tool_env).await?;
+    }
     // With no login, Grok would only fail later with advice to log in by hand.
     let ambient_key = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"].iter().any(|name| autopilot_worker_kit::env::var(name).is_some());
-    if !using_vault && !using_broker && !ambient_key && !grok_home.join(SIGN_IN_FILE).is_file() {
+    if !using_vault && !using_broker && !ambient_key && !sign_in.is_file() {
         anyhow::bail!(NOT_SIGNED_IN);
     }
     if !linked.is_empty() {
@@ -192,6 +240,11 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ("GROK_HOME", grok_home.display().to_string()),
         ("NO_COLOR", "1".into()),
     ]);
+    if sign_in.is_file() {
+        env.insert(SIGN_IN_ENV.into(), sign_in.display().to_string());
+    } else {
+        env.remove(SIGN_IN_ENV);
+    }
     if using_broker {
         env.remove("XAI_API_KEY");
         env.remove("GROK_CODE_XAI_API_KEY");
@@ -591,5 +644,24 @@ mod tests {
         let events = sink.events.lock().unwrap().clone();
         assert_eq!(closed_texts(&events), ["Done"]);
         assert_eq!(stream.last_text, "Done");
+    }
+
+    #[tokio::test]
+    async fn the_runs_home_gets_the_server_and_the_users_file_stays_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, home) = (dir.path().join("own.toml"), dir.path().join("home"));
+        std::fs::create_dir_all(&home).unwrap();
+        let ctx = autopilot_worker_kit::testing::context(dir.path());
+        let tool_env = Env::from([(autopilot_worker_kit::tools::RUN_TOOLS_ENV.to_owned(), "/run/bin".to_owned())]);
+        let text = "# mine\n[mcp_servers.docs]\ncommand = \"npx\"\n";
+        std::fs::write(&own, text).unwrap();
+        write_config(&ctx, &home, &own, &tool_env).await.unwrap();
+        let servers = toml_servers(&home.join(CONFIG_FILE)).unwrap();
+        assert_eq!((servers.len(), servers["autopilot"]["args"][0].as_str()), (2, Some("mcp")));
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), text);
+
+        std::fs::write(&own, "not toml").unwrap();
+        write_config(&ctx, &home, &own, &tool_env).await.unwrap();
+        assert_eq!(std::fs::read_to_string(home.join(CONFIG_FILE)).unwrap(), "not toml", "Grok says itself what is wrong with it");
     }
 }

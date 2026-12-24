@@ -7,7 +7,9 @@ use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::homes::{harness_home, link_into, session_home, Link};
+use autopilot_worker_kit::autopilot_mcp::{json_servers, Servers};
 use autopilot_worker_kit::json::str_of;
+use autopilot_worker_kit::mcp::RunMcp;
 use autopilot_worker_kit::process::fits_command_line;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, list_setting, run_harness, setting, vault_credential, HarnessRun};
@@ -104,13 +106,17 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let run_files = session_home(ctx, "claude-run").await?;
     let profile_env = apply_profile(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
-    let settings = claude_run_settings(ctx);
+    let homes = homes(ctx, &profile_env).await?;
+    let mcp = RunMcp::of_run(ctx.mcp.as_ref(), &tool_env, &own_mcp_servers(&homes.config).unwrap_or_default());
+    let settings = claude_run_settings(ctx, mcp.autopilot.as_ref().map(|server| server.key.as_str()));
     let settings_file = run_files.join("autopilot-settings.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);
-    if let Some(mcp) = ctx.mcp.as_ref() {
+    if ctx.mcp.is_some() || mcp.autopilot.is_some() {
         args.extend(mcp.claude_args(&run_files).await?);
-        ctx.progress(mcp.summary());
+    }
+    if let Some(project) = ctx.mcp.as_ref() {
+        ctx.progress(project.summary());
     }
     // A long system prompt does not fit on a Windows command line.
     if !fits_command_line(&binary, &args) {
@@ -121,7 +127,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
             args[at + 1] = prompt_file.display().to_string();
         }
     }
-    let Homes { config: config_home, sign_in: credential_source, linked } = homes(ctx, &profile_env).await?;
+    let Homes { config: config_home, sign_in: credential_source, linked } = homes;
     if !linked.is_empty() {
         ctx.progress(format!("Claude credentials linked: {}", linked.join(", ")));
     }
@@ -167,6 +173,10 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Claude Code finished without file changes.").await
+}
+
+pub(crate) fn own_mcp_servers(config: &Path) -> anyhow::Result<Servers> {
+    json_servers(&app_state_file(config), "mcpServers")
 }
 
 struct Homes {
@@ -628,7 +638,7 @@ rl.on("line", (line) => {
                 url: None,
                 env,
             }],
-            skipped: Vec::new(),
+            ..Default::default()
         }
     }
 

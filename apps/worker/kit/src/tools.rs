@@ -101,6 +101,8 @@ async fn write_bootstraps(bin: &Path) -> anyhow::Result<()> {
 }
 
 const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
+/// The folder of the run's own `ap`, for one the user installed: in a run it acts for that run.
+pub const RUN_TOOLS_ENV: &str = "AUTOPILOT_RUN_TOOLS";
 const COMMAND_NAMES: [&str; 2] = ["autopilot", "ap"];
 
 fn writable_folders(toolchain_home: Option<&Path>) -> Vec<String> {
@@ -125,8 +127,26 @@ fn cmd_wrapper(worker: &Path) -> String {
     format!("@echo off\r\nset \"{TOOL_DIR_ENV}=%~dp0.\"\r\n\"{}\" tool %*\r\nexit /b %ERRORLEVEL%\r\n", worker.display())
 }
 
+/// The command a program can start in a folder of tools.
+pub fn command_file(dir: &Path) -> PathBuf {
+    dir.join(if cfg!(windows) { "ap.cmd" } else { "ap" })
+}
+
+/// The folder of the `ap` that was called.
+pub fn called_dir() -> Option<PathBuf> {
+    std::env::var_os(TOOL_DIR_ENV).map(PathBuf::from)
+}
+
+fn acting_dir(called: Option<PathBuf>, run: Option<PathBuf>) -> Option<PathBuf> {
+    let of_run = |dir: &PathBuf| dir.join(CONFIG_FILE).is_file();
+    if called.as_ref().is_some_and(of_run) {
+        return called;
+    }
+    run.filter(of_run).or(called)
+}
+
 pub async fn tool_main(args: Vec<String>) -> i32 {
-    let dir = std::env::var_os(TOOL_DIR_ENV).map(PathBuf::from);
+    let dir = acting_dir(called_dir(), std::env::var_os(RUN_TOOLS_ENV).map(PathBuf::from));
     let mut stdin = std::io::stdin();
     let outcome = run_tool_command(args, dir.as_deref(), &mut stdin).await;
     for line in &outcome.stdout {
@@ -187,6 +207,7 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
     let grant = |id: &str| grants.get(id).cloned().unwrap_or_default();
     env.extend([
         ("PATH".to_owned(), crate::paths::join_path_list([bin_dir.display().to_string(), base_path])),
+        (RUN_TOOLS_ENV.to_owned(), bin_dir.display().to_string()),
         ("AUTOPILOT_TOOL_URL".to_owned(), grant("pr.open")),
         ("AUTOPILOT_IMAGE_URL".to_owned(), grant("image.add")),
         ("AUTOPILOT_MEMORY_URL".to_owned(), grant("memory.propose")),
@@ -287,6 +308,13 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
     }
     if words.is_empty() || matches!(words[0], "help" | "--help" | "-h") {
         return ToolOutcome::usage("");
+    }
+    if words[0] == "mcp" {
+        let current = || {
+            let config = load_config(wrapper_dir);
+            ap::platform(wrapper_dir, &config.api_url, if token.is_empty() { &config.token } else { &token })
+        };
+        return ap::serve(&current, stdin).await;
     }
     if ap::is_platform_verb(&words) {
         return ap::run(&args, ap::platform(wrapper_dir, &config.api_url, &token), stdin).await;
@@ -1388,5 +1416,19 @@ mod tests {
     #[test]
     fn uri_components_encode_like_javascript() {
         assert_eq!(urlencode("ap_1 2/3"), "ap_1%202%2F3");
+    }
+
+    #[test]
+    fn an_ap_the_user_installed_acts_for_the_run_it_is_called_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let [device, run, other] = ["device", "run", "other"].map(|name| dir.path().join(name));
+        for (folder, file) in [(&device, ap::DEVICE_FILE), (&run, CONFIG_FILE), (&other, CONFIG_FILE)] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join(file), "{}").unwrap();
+        }
+        assert_eq!(acting_dir(Some(device.clone()), Some(run.clone())), Some(run.clone()));
+        assert_eq!(acting_dir(Some(device.clone()), None), Some(device.clone()));
+        assert_eq!(acting_dir(Some(device.clone()), Some(dir.path().join("gone"))), Some(device));
+        assert_eq!(acting_dir(Some(other.clone()), Some(run)), Some(other), "a run's own command is that run's");
     }
 }
