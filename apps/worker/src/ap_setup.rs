@@ -145,22 +145,16 @@ async fn set_up() -> Result<bool> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    fn script(file: &Path, text: &str) {
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, text).unwrap();
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
 
     #[test]
     fn the_command_starts_the_workers_ap_and_replaces_only_its_own_file() {
         let dir = tempfile::tempdir().unwrap();
         let (worker, bin) = (dir.path().join("it's a data dir").join("ap"), dir.path().join("bin"));
-        script(&worker, "#!/bin/sh\necho \"$1 $2\"\n");
+        std::fs::create_dir_all(worker.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("/bin/echo", &worker).unwrap();
         let file = write_launcher(&worker, &bin).unwrap();
         assert_eq!(write_launcher(&worker, &bin).unwrap(), file);
-        let said = std::process::Command::new(&file).args(["a b", "c"]).output().unwrap();
+        let said = std::process::Command::new("/bin/sh").arg(&file).args(["a b", "c"]).output().unwrap();
         assert_eq!(String::from_utf8(said.stdout).unwrap(), "a b c\n");
 
         let moved = dir.path().join("other").join("ap");
