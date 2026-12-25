@@ -123,8 +123,9 @@ async fn rpc(platform: &Platform, body: &str) -> Result<Option<Value>, String> {
 pub(super) const USAGE: &str = "  ap projects
   ap tickets [--project ID] [--status STATUS]
   ap ticket <ticketId>
-  ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--needs \"macos,xcode>=16\"]
+  ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--needs \"macos,xcode>=16\"] [--request-key KEY]
               [--repo ID] [--project ID]
+  ap reports [--json]             how the work you delegated ended
   ap playbook show [--project ID]
   ap test | ap app run | ap app capture   [--project ID]
   ap device list [--needs \"macos,xcode>=16\"] [--json]
@@ -139,10 +140,11 @@ pub(super) const USAGE: &str = "  ap projects
   ap vault list [--project ID]
   ap vault read <path> [--repo ID] [--project ID] [--out FILE]
   ap status|pr open|image add … --run <runId>   (with a device or user token)
-  ap mcp";
+  ap mcp
+  ap setup   (outside runs: puts ap on your PATH and adds ap mcp to your harnesses)";
 
 pub(super) fn is_platform_verb(words: &[&str]) -> bool {
-    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..] | ["mcp", ..])
+    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["reports", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..])
 }
 
 struct Flags {
@@ -268,20 +270,27 @@ fn device_text(device: &DeviceView) -> Vec<String> {
     lines
 }
 
+fn no_token() -> String {
+    format!("no Autopilot token here: run inside an Autopilot run, use the ap next to a connected worker, or set {USER_TOKEN_ENV} (and {URL_ENV}) to an MCP client token")
+}
+
+/// `current` is asked for every request: a client keeps this open while the worker connects again with a new token.
+pub(super) async fn serve(current: &dyn Fn() -> Option<Platform>, stdin: &mut dyn std::io::Read) -> ToolOutcome {
+    if current().is_none() {
+        return ToolOutcome::usage(&no_token());
+    }
+    bridge(current, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await
+}
+
 pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mut dyn std::io::Read) -> ToolOutcome {
-    let Some(platform) = platform else {
-        return ToolOutcome::usage(&format!(
-            "no Autopilot token here: run inside an Autopilot run, use the ap next to a connected worker, or set {USER_TOKEN_ENV} (and {URL_ENV}) to an MCP client token"
-        ));
-    };
+    let Some(platform) = platform else { return ToolOutcome::usage(&no_token()) };
     let verb: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
     let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
         ["device", verb] if super::reach::VERBS.contains(verb) => return super::reach::run(platform, verb, &words[2..]).await,
-        ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
         ["device", verb] if *verb != "list" => (&words[2..], &["--needs", "--run", "--on", "--out", "--for", "--app"]),
         ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),
         ["env", _] => (&words[2..], &["--needs", "--why"]),
-        _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo", "--needs"]),
+        _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo", "--needs", "--request-key"]),
     };
     let flags = match flags(rest, known) {
         Ok(flags) => flags,
@@ -318,7 +327,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
             };
             let Some(title) = flags.get("--title") else { return ToolOutcome::usage("delegate needs --title") };
             let mut arguments = with_project(json!({ "title": title, "objective": objective }), &flags);
-            for (flag, name) in [("--repo", "repoId"), ("--needs", "needs")] {
+            for (flag, name) in [("--repo", "repoId"), ("--needs", "needs"), ("--request-key", "requestKey")] {
                 if let Some(value) = flags.get(flag) {
                     arguments[name] = json!(value);
                 }
@@ -327,9 +336,11 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
                 if flags.json {
                     return pretty(&value);
                 }
-                ToolOutcome::print(vec![format!("Delegated as workstream {} (run {}).", super::json_text(&value, "workstreamId"), super::json_text(&value, "runId"))])
+                let verb = if value["duplicate"] == true { "Already delegated" } else { "Delegated" };
+                ToolOutcome::print(vec![format!("{verb} as workstream {} (run {}).", super::json_text(&value, "workstreamId"), super::json_text(&value, "runId"))])
             })
         }
+        ["reports", ..] => called("list_reports", json!({})).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(report_lines(&value)) }),
         ["playbook", "show"] => called("read_playbook", with_project(json!({}), &flags)).await.map(|value| pretty(&value["playbook"])),
         ["test", ..] => return run_playbook(&platform, "test", &flags).await,
         ["app", "run"] => return run_playbook(&platform, "run", &flags).await,
@@ -346,6 +357,27 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         _ => return ToolOutcome::usage("unknown command"),
     };
     answer.unwrap_or_else(ToolOutcome::fail)
+}
+
+/// One line per delegated piece of work, and under it how it ended last.
+fn report_lines(value: &Value) -> Vec<String> {
+    let text = super::json_text;
+    let delegations = value["delegations"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if delegations.is_empty() {
+        return vec!["Nothing has been delegated.".to_owned()];
+    }
+    let mut lines = Vec::new();
+    for delegation in delegations {
+        let last = &delegation["reports"][0];
+        let state = if delegation["open"] == true { "open".to_owned() } else { text(last, "outcome") };
+        let links = ["workstreamId", "branch", "changeUrl"].map(|key| text(delegation, key));
+        let links = links.iter().filter(|link| !link.is_empty()).cloned().collect::<Vec<_>>().join("  ");
+        lines.push(format!("{state}  {}  {links}", text(delegation, "title")));
+        if delegation["open"] != true {
+            lines.extend(text(last, "summary").lines().filter(|line| !line.trim().is_empty()).map(|line| format!("  {line}")));
+        }
+    }
+    lines
 }
 
 async fn project_argument(platform: &Platform, mut arguments: Value) -> Result<Value, String> {
@@ -432,7 +464,7 @@ fn decrypt(file: &Value) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-async fn bridge(platform: &Platform, input: &mut dyn BufRead, output: &mut dyn Write) -> ToolOutcome {
+async fn bridge(current: &dyn Fn() -> Option<Platform>, input: &mut dyn BufRead, output: &mut dyn Write) -> ToolOutcome {
     let mut line = String::new();
     loop {
         line.clear();
@@ -442,7 +474,11 @@ async fn bridge(platform: &Platform, input: &mut dyn BufRead, output: &mut dyn W
             Ok(_) => {}
             Err(err) => return ToolOutcome::fail(format!("could not read the MCP client: {err}")),
         }
-        let answer = match rpc(platform, line.trim()).await {
+        let answered = match current() {
+            Some(platform) => rpc(&platform, line.trim()).await,
+            None => Err(no_token()),
+        };
+        let answer = match answered {
             Ok(Some(answer)) => answer,
             Ok(None) => continue,
             Err(error) => {
@@ -514,6 +550,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reports_say_how_delegated_work_ended_and_what_is_still_open() {
+        let content = json!({ "delegations": [
+            { "title": "Write the docs", "open": true, "workstreamId": "ws_2", "branch": "docs", "changeUrl": null, "reports": [{ "outcome": "stalled", "summary": "No computer", "superseded": true }] },
+            { "title": "Fix the cart", "open": false, "workstreamId": "ws_1", "branch": "cart", "changeUrl": "https://example.test/pull/1", "reports": [{ "outcome": "done", "summary": "It adds up.\n\nSee the test." }] },
+        ] });
+        let answer = |content: Value| json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": content, "isError": false } }).to_string();
+        let (url, server) = serving("", vec![answer(content), answer(json!({ "delegations": [] }))]);
+        assert!(is_platform_verb(&["reports"]));
+        let outcome = run(&["reports".to_owned()], Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(outcome.stdout, ["open  Write the docs  ws_2  docs", "done  Fix the cart  ws_1  cart  https://example.test/pull/1", "  It adds up.", "  See the test."]);
+        let outcome = run(&["reports".to_owned()], Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(outcome.stdout, ["Nothing has been delegated."]);
+        assert!(server.join().unwrap()[0].contains(r#""name":"list_reports""#));
+    }
+
+    #[tokio::test]
     async fn a_switch_says_what_is_needed_and_prints_what_to_do_next() {
         let answer = json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": { "status": "ready", "message": "Mac Studio is ready. End your turn now." }, "isError": false } }).to_string();
         let (url, server) = serving("", vec![answer]);
@@ -563,11 +615,25 @@ mod tests {
     #[tokio::test]
     async fn the_mcp_bridge_relays_each_request_line_and_its_answer() {
         let (url, server) = serving("", vec![r#"{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}"#.to_owned()]);
-        let platform = platform_at(&url);
         let mut input = std::io::Cursor::new(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}\n\n".to_vec());
         let mut output = Vec::new();
-        assert_eq!(bridge(&platform, &mut input, &mut output).await.code, 0);
+        assert_eq!(bridge(&|| Some(platform_at(&url)), &mut input, &mut output).await.code, 0);
         assert_eq!(String::from_utf8(output).unwrap().trim(), r#"{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}"#);
         assert!(server.join().unwrap()[0].contains(r#""method":"tools/list""#));
+    }
+
+    #[tokio::test]
+    async fn the_mcp_bridge_uses_the_token_of_the_moment() {
+        let answer = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+        let (url, server) = serving("", vec![answer.to_owned(), answer.to_owned()]);
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n";
+        let asked = std::cell::Cell::new(0);
+        let current = || {
+            asked.set(asked.get() + 1);
+            Some(Platform::of_run(&url, &format!("apdev_{}", asked.get())))
+        };
+        bridge(&current, &mut std::io::Cursor::new(line.repeat(2)), &mut Vec::new()).await;
+        let requests = server.join().unwrap();
+        assert!(requests[0].contains("apdev_1") && requests[1].contains("apdev_2"), "{requests:?}");
     }
 }

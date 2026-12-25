@@ -1,4 +1,5 @@
 
+pub mod autopilot_mcp;
 pub mod binaries;
 pub mod broker;
 pub mod buffers;
@@ -14,6 +15,7 @@ pub mod loose;
 pub mod mcp;
 pub mod models;
 pub mod paths;
+pub mod private_file;
 pub mod probes;
 pub mod process;
 pub mod profile;

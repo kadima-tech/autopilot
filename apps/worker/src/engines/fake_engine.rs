@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const SCRIPT: &str = r#"#!/bin/sh
@@ -62,10 +61,7 @@ impl FakeEngine {
             std::fs::create_dir(dir.path().join(part)).unwrap();
         }
         let engine = FakeEngine { dir };
-        std::fs::write(engine.bin(), SCRIPT).unwrap();
-        std::fs::set_permissions(engine.bin(), std::fs::Permissions::from_mode(0o755)).unwrap();
-        // macOS checks a new executable the first time it runs, which can outlast a command's time limit.
-        assert!(std::process::Command::new(engine.bin()).arg("list").status().unwrap().success());
+        autopilot_worker_kit::testing::script(&engine.bin(), SCRIPT);
         engine
     }
 

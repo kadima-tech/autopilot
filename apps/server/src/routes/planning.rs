@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 use crate::domain::attachments::ImageInput;
 use crate::domain::chat::ChatError;
 use crate::domain::chat_engine::{self, Outgoing};
+use crate::domain::delegations::{self, Whose};
 use crate::domain::planning_actions::{self, Planning};
 use crate::domain::planning_turns::{self, MessageInput};
 use crate::domain::tool_input::{self, Fields};
@@ -70,6 +71,7 @@ async fn detail(State(state): State<AppState>, Path(id): Path<String>, Query(que
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/planning", get(project_planning).post(create_conversation))
+        .route("/api/projects/{id}/delegations", get(project_delegations))
         .route("/api/projects/{id}/planning/canvas", post(open_canvas))
         .route("/api/projects/{id}/planning/settings", put(save_settings))
         .route("/api/planning/conversations/{id}", get(detail))
@@ -146,6 +148,13 @@ async fn tools(State(state): State<AppState>, request: Request) -> Response {
 
 async fn project_planning(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     answer(planning_projects::overview(&state.db, &id).await)
+}
+
+async fn project_delegations(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    if !crate::domain::projects::exists(&state.db, &id).await? {
+        return Err(ApiError::not_found("Project not found"));
+    }
+    Ok(ok(&json!({ "delegations": delegations::list(&state.db, Whose::Project(&id)).await? })))
 }
 
 async fn create_conversation(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {

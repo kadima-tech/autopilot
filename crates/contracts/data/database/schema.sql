@@ -1507,8 +1507,9 @@ create table if not exists agent_threads (
  check (answerer_kind in ('pm','workstream'))
 );
 create index if not exists agent_threads_answerer_idx on agent_threads (answerer_surface, answerer_chat_id);
--- One question and its reply. delivered_at is when the asking agent's turn
--- took the reply; until then a turn of its own is started for it.
+-- One question and its reply. read_turn_id is the asking agent's turn that last
+-- took the reply, and delivered_at is when a turn that took it completed; until
+-- then a turn of its own is started for it.
 create table if not exists agent_exchanges (
  id text primary key,
  thread_id text not null references agent_threads(id) on delete cascade,
@@ -1522,10 +1523,71 @@ create table if not exists agent_exchanges (
  created_at timestamptz not null default now(),
  answered_at timestamptz,
  delivered_at timestamptz,
+ read_turn_id text,
  unique (thread_id, request_key),
  check (status in ('waiting','asked','answered','failed'))
 );
 create index if not exists agent_exchanges_thread_idx on agent_exchanges (thread_id, created_at);
+
+-- Work an agent handed to another, and who hears how it ends. It is open while
+-- ended_at is null. run_id is the run whose ending counts; while it is null the
+-- work waits for its next run, and a start of its ticket takes it up. A run
+-- started after an ending opens the next episode.
+create table if not exists delegations (
+ id text primary key,
+ request_key text not null unique,
+ project_id text not null references projects(id) on delete cascade,
+ kind text not null default 'work',
+ title text not null,
+ asker_kind text not null,
+ asker_id text not null,
+ asker_surface text,
+ asker_chat_id text,
+ ticket_id text,
+ workstream_id text references workstreams(id) on delete set null,
+ run_id text,
+ episode int not null default 1,
+ created_at timestamptz not null default now(),
+ ended_at timestamptz,
+ check (kind in ('work','investigation')),
+ check (asker_kind in ('chat','workstream','client'))
+);
+create index if not exists delegations_workstream_idx on delegations (workstream_id);
+create index if not exists delegations_ticket_idx on delegations (ticket_id);
+create index if not exists delegations_asker_idx on delegations (asker_kind, asker_id, created_at desc);
+create index if not exists delegations_project_idx on delegations (project_id, created_at desc);
+-- How an episode of a delegation ended, written with the ending itself. The
+-- primary key is what makes it one report. chat_surface and chat_id are the chat
+-- that must hear it, null when none does. turn_id is that chat's turn that last
+-- took it, and handled_at is when a turn that took it completed; until then the
+-- chat is woken for it, unless a later episode replaced it.
+create table if not exists agent_reports (
+ delegation_id text not null references delegations(id) on delete cascade,
+ episode int not null,
+ outcome text not null,
+ summary text not null default '',
+ workstream_id text,
+ run_id text,
+ source_seq bigint,
+ created_at timestamptz not null default now(),
+ chat_surface text,
+ chat_id text,
+ turn_id text,
+ handled_at timestamptz,
+ primary key (delegation_id, episode),
+ check (outcome in ('done','failed','stalled','cancelled'))
+);
+create index if not exists agent_reports_unhandled_idx on agent_reports (chat_surface, chat_id) where handled_at is null and chat_id is not null;
+-- Chats whose woken turns fail: how often in a row, why, and when the next is
+-- tried. A turn that completes removes the row.
+create table if not exists chat_wakes (
+ surface text not null,
+ chat_id text not null,
+ failures int not null default 0,
+ error text not null default '',
+ next_at timestamptz not null,
+ primary key (surface, chat_id)
+);
 
 -- One row per reported worker event; the primary key is the dedupe rule.
 -- The report itself is the pm.report row in the PM conversation.
@@ -1533,7 +1595,7 @@ create table if not exists pm_reports (
  dedupe_key text primary key,
  project_id text not null references projects(id) on delete cascade,
  conversation_id text not null references planning_conversations(id) on delete cascade,
- workstream_id text not null,
+ workstream_id text,
  source_seq bigint not null,
  kind text not null,
  disposition text not null,

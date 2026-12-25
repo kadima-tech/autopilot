@@ -369,7 +369,6 @@ pub(super) async fn watch(phones: Arc<Phones>) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
 
     const PROPERTIES: &str = "[ro.build.characteristics]: [nosdcard]\n[ro.build.version.release]: [17]\n[ro.product.cpu.abi]: [arm64-v8a]\n\
         [ro.product.manufacturer]: [Google]\n[ro.product.model]: [Pixel 9a]\n[ro.serialno]: [SERIAL1]\n[sys.boot_completed]: [1]\n";
@@ -394,8 +393,7 @@ mod tests {
         let here = dir.display();
         let script = format!("#!/bin/sh\ncase \"$1 $4\" in\n'-s getprop') cat '{here}/getprop';;\n'-s dumpsys trust') cat '{here}/trust';;\n\
             'track-devices '*) printf '%04x%s' $(wc -c < '{here}/list') \"$(cat '{here}/list')\n\"; printf 0000;;\nesac\n");
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        autopilot_worker_kit::testing::script(&program, &script);
         Adb::new(&program)
     }
 

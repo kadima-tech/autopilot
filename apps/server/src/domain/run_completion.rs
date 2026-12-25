@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use autopilot_contracts::attachments::parse_image_output;
+use autopilot_contracts::delegations::DelegationOutcome;
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::visual_evidence::{is_visual_path, screenshot_caption, visual_evidence_for, MAX_CAPTURE_NOTE};
@@ -9,12 +10,15 @@ use autopilot_contracts::worker_protocol::MAX_REPORTED_CHANGED_PATHS;
 use base64::Engine;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::Mutex;
 
 use crate::db::stored_json;
 use crate::domain::agent_tools::{publish_run_image, ImageInput};
 use crate::domain::app_settings::effective_configuration;
+use crate::domain::approvals;
 use crate::domain::board_start::{start_successor, Outcome, Overrides};
+use crate::domain::delegations;
 use crate::domain::ids::new_id;
 use crate::domain::forge_workspace::{unpushed_after_run, FinishedRunReport};
 use crate::domain::hosted_commands::Reach;
@@ -25,6 +29,8 @@ use crate::domain::repo_manager::{branch_diff_stat, check_merge, commit_all, dif
 use crate::domain::repo_switch::{repo_switch_message, repo_switch_objective, repo_switch_of, RepoSwitchRequest};
 use crate::domain::run_checkpoint::observe_checkpoint_event;
 use crate::domain::store::append_workstream;
+use crate::domain::tasks::{create_task_from, Origin};
+use crate::domain::tool_approvals::Conversation;
 use crate::domain::usage_limit::decide_run_pause;
 use crate::domain::worker_hub::{ExecRequest, WorkerHub};
 use crate::domain::workstream_lifecycle::{self as lifecycle, append, record_change_failure, record_unpushed_work, requested_change, row, text, unpushed_of, Row};
@@ -383,7 +389,15 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         };
         ("run.cancelled", json!({ "runId": run_id, "reason": reason }))
     };
-    append(db, &workstream_id, &[event], "worker").await?;
+    let ticket_id = ws.as_ref().and_then(|ws| ws.get("project_task_id")).and_then(Value::as_str);
+    let hands_off = final_status == "completed" && repo_switch.is_none() && investigation_hands_off(db, ticket_id, &workstream_id).await?;
+    let steered = was_interrupted && final_status != "completed";
+    let mut tx = db.begin().await?;
+    if repo_switch.is_some() || hands_off || steered {
+        delegations::hand_on(&mut tx, run_id).await?;
+    }
+    append_workstream(&mut tx, &workstream_id, &[event], "worker").await?;
+    tx.commit().await?;
     if pause.is_none() && ws.as_ref().is_some_and(|ws| ws.get("kind").and_then(Value::as_str) == Some("investigation")) {
         if let Err(err) = crate::plugins::discovery::investigation_ended(reach, &workstream_id, run_id, stored_error.as_deref()).await {
             eprintln!("[server] discovery could not continue after investigation {workstream_id}: {err:#}");
@@ -397,10 +411,8 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         return apply_repo_switch(reach, &run, ws, &request).await;
     }
 
-    if let (true, Some(ws)) = (final_status == "completed", &ws) {
-        if investigation_hands_off(db, ws.get("project_task_id").and_then(Value::as_str), &workstream_id).await? {
-            return hand_off_investigation(reach, &run, ws).await;
-        }
+    if let (true, Some(ws)) = (hands_off, &ws) {
+        return hand_off_investigation(reach, &run, ws).await;
     }
 
     if let (true, true, Some(_)) = (final_status == "completed", integrated, &repo_id) {
@@ -415,12 +427,17 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     }
 
     apply_queued_messages(db, &run).await?;
+    let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
+    if steered {
+        let mut tx = db.begin().await?;
+        delegations::not_handed_on(&mut tx, &workstream_id, DelegationOutcome::Cancelled, STEERED_AWAY).await?;
+        tx.commit().await?;
+    }
     if let Some(task_id) = ws.as_ref().and_then(|ws| ws.get("project_task_id")).and_then(Value::as_str).filter(|id| !id.is_empty()) {
         if let Err(err) = crate::plugins::discovery::settle_stopped(db, Some(task_id), 0.0).await {
             eprintln!("[server] could not settle the discovery of {task_id} after run {run_id}: {err:#}");
         }
     }
-    let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
     Ok(())
 }
 
@@ -462,6 +479,8 @@ async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+const STEERED_AWAY: &str = "Its run was interrupted, and no message to continue with followed.";
 
 pub const HANDOFF_ACTION: &str = "handoff_start";
 
@@ -519,60 +538,90 @@ async fn hand_off(reach: &Reach<'_>, run: &Row, workstream_id: &str, actor: &str
     lifecycle::archive(reach, workstream_id, actor, &handoff.closed, None).await?.ok();
     let started = start_successor(reach, &handoff.task_id, actor, &handoff.trigger, handoff.overrides()).await?;
     if let Err(error) = &started {
-        lifecycle::restore(db, workstream_id, actor).await?;
-        let approval_id = new_id("apv");
-        sqlx::query("insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ($1,$2,$3,$4,$5,$6::jsonb,'pending')")
-            .bind(&approval_id)
-            .bind(workstream_id)
-            .bind(run.get("task_id").and_then(Value::as_str))
-            .bind(run.get("id").and_then(Value::as_str))
-            .bind(HANDOFF_ACTION)
-            .bind(handoff.scope(error))
-            .execute(db)
-            .await?;
-        let requested = json!({
-            "approvalId": approval_id,
-            "runId": run.get("id"),
-            "action": HANDOFF_ACTION,
-            "title": handoff.title,
-            "detail": handoff_detail(handoff, error),
-            "severity": "urgent",
-            "scope": handoff.scope(error),
-        });
-        append(db, workstream_id, &[("approval.requested", requested)], "system").await?;
+        let mut tx = db.begin().await?;
+        ask_to_start(&mut tx, workstream_id, run.get("task_id").and_then(Value::as_str), run.get("id").and_then(Value::as_str), handoff, error, actor).await?;
+        tx.commit().await?;
     }
     Ok(started)
 }
 
-pub async fn resolve_handoff(reach: &Reach<'_>, approval: &Row, approved: bool, note: Option<&str>, actor_id: &str) -> anyhow::Result<Result<(), String>> {
-    let db = reach.db;
-    let (approval_id, workstream_id) = (text(approval, "id"), text(approval, "workstream_id"));
-    let scope = stored_json(approval.get("scope").unwrap_or(&Value::Null));
-    let handoff = Handoff::from_scope(&scope);
+/// Opens the workstream again with a card that starts the next step.
+async fn ask_to_start(tx: &mut PgConnection, workstream_id: &str, task_id: Option<&str>, run_id: Option<&str>, handoff: &Handoff, error: &str, actor: &str) -> anyhow::Result<()> {
+    let detail = handoff_detail(handoff, error);
+    let request =
+        approvals::Request { workstream_id, task_id, run_id, action: HANDOFF_ACTION, title: &handoff.title, detail: &detail, severity: "urgent", scope: handoff.scope(error) };
+    lifecycle::restore_in(tx, workstream_id, actor).await?;
+    delegations::not_handed_on(tx, workstream_id, DelegationOutcome::Stalled, request.detail).await?;
+    approvals::request(tx, &new_id("apv"), &request, "system").await
+}
+
+/// Held from the answer until its start is settled, so the sweep leaves a start that is under way alone.
+static STARTING: Mutex<()> = Mutex::const_new(());
+
+pub async fn resolve_handoff(reach: &Reach<'_>, approval_id: &str, approved: bool, note: Option<&str>, actor_id: &str) -> anyhow::Result<Result<(), String>> {
+    let _one = STARTING.lock().await;
+    let Some(approval) = row(reach.db, "approvals", approval_id).await?.filter(|approval| text(approval, "status") == "pending") else {
+        return Ok(Err("Approval already resolved".into()));
+    };
+    if approved && handoff_of(&approval).is_none() {
+        return Ok(Err("This card does not say what to start.".into()));
+    }
+    let conversation = Conversation::Workstream(text(&approval, "workstream_id"));
+    let answer = approvals::Answer { approval_id, run_id: approval.get("run_id").and_then(Value::as_str), approved, note, details: Vec::new(), actor_id };
+    let mut tx = reach.db.begin().await?;
+    approvals::answer(&mut tx, Some(&conversation), answer, Vec::new()).await?;
     if approved {
-        let Some(handoff) = &handoff else { return Ok(Err("This card does not say what to start.".into())) };
-        lifecycle::archive(reach, &workstream_id, actor_id, &handoff.closed, None).await?.ok();
-        if let Err(error) = start_successor(reach, &handoff.task_id, actor_id, &handoff.trigger, handoff.overrides()).await? {
-            lifecycle::restore(db, &workstream_id, actor_id).await?;
-            return Ok(Err(format!("{} still could not start: {error}", handoff.title)));
+        approvals::owe_start(&mut tx, approval_id).await?;
+    }
+    stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
+    tx.commit().await?;
+    if approved { start_owed(reach, approval_id).await } else { Ok(Ok(())) }
+}
+
+fn handoff_of(approval: &Row) -> Option<Handoff> {
+    Handoff::from_scope(&stored_json(approval.get("scope").unwrap_or(&Value::Null)))
+}
+
+/// Starts what an approved card still owes. A start that fails becomes a new card.
+async fn start_owed(reach: &Reach<'_>, approval_id: &str) -> anyhow::Result<Result<(), String>> {
+    let db = reach.db;
+    let Some(approval) = row(db, "approvals", approval_id).await? else { return Ok(Ok(())) };
+    let handoff = handoff_of(&approval).ok_or_else(|| anyhow::anyhow!("approval {approval_id} does not say what to start"))?;
+    let (workstream_id, actor) = (text(&approval, "workstream_id"), text(&approval, "resolved_by"));
+    let start = async {
+        lifecycle::archive(reach, &workstream_id, &actor, &handoff.closed, None).await?.ok();
+        start_successor(reach, &handoff.task_id, &actor, &handoff.trigger, handoff.overrides()).await
+    };
+    let started = start.await.unwrap_or_else(|err| Err(format!("{err:#}")));
+    let mut tx = db.begin().await?;
+    let Err(error) = started else {
+        approvals::settle_start(&mut tx, approval_id).await?;
+        tx.commit().await?;
+        return Ok(Ok(()));
+    };
+    let id = |key: &str| approval.get(key).and_then(Value::as_str);
+    ask_to_start(&mut tx, &workstream_id, id("task_id"), id("run_id"), &handoff, &error, &actor).await?;
+    if !approvals::settle_start(&mut tx, approval_id).await? {
+        // The error came after the next workstream was made, so nothing is left to ask.
+        tx.rollback().await?;
+        return Ok(Ok(()));
+    }
+    stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
+    tx.commit().await?;
+    Ok(Err(format!("{} still could not start: {error}", handoff.title)))
+}
+
+/// Starts the next steps still owed after the server stopped, or could not store how a start went.
+pub async fn start_owed_handoffs(reach: &Reach<'_>) -> anyhow::Result<()> {
+    let Ok(_one) = STARTING.try_lock() else { return Ok(()) };
+    for (approval_id, workstream_id) in approvals::owed_starts(reach.db).await? {
+        match crate::profile_scope::for_owner(reach.db, &workstream_id, start_owed(reach, &approval_id)).await? {
+            Ok(Ok(())) => println!("[server] settled the start that approval {approval_id} still owed"),
+            Ok(Err(error)) => println!("[server] the start that approval {approval_id} owed is a card again: {error}"),
+            Err(err) => eprintln!("[server] could not start what approval {approval_id} owes: {err:#}"),
         }
     }
-    let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(&approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor_id)
-        .execute(db)
-        .await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
-    if let Some(note) = note.filter(|note| !note.is_empty()) {
-        resolved["note"] = json!(note);
-    }
-    append(db, &workstream_id, &[("approval.resolved", resolved)], actor_id).await?;
-    let mut conn = db.acquire().await?;
-    stream::publish_hint(&mut conn, StreamHintKind::Board).await?;
-    Ok(Ok(()))
+    Ok(())
 }
 
 async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &RepoSwitchRequest) -> anyhow::Result<()> {
@@ -615,7 +664,7 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
                 }
             }
             let started = match autopilot_contracts::commands::parse_command("task.create", Some(&payload)) {
-                Ok(autopilot_contracts::commands::CommandInput::TaskCreate(input)) => match crate::domain::tasks::create_task(reach, &input, actor_id).await? {
+                Ok(autopilot_contracts::commands::CommandInput::TaskCreate(input)) => match create_task_from(reach, &input, actor_id, &Origin { succeeds: Some(&workstream_id), ..Origin::default() }).await? {
                     Ok(result) => match result.get("workstreamId").and_then(Value::as_str) {
                         Some(id) => Ok(Some(id.to_string())),
                         None => Err("no workstream was created".into()),
@@ -625,8 +674,12 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
                 Ok(_) => Err("the work could not be started".into()),
                 Err(error) => Err(error.message().to_string()),
             };
-            if started.is_err() {
-                lifecycle::restore(db, &workstream_id, actor_id).await?;
+            if let Err(error) = &started {
+                let reason = repo_switch_message(request, Err(error.as_str()));
+                let mut tx = db.begin().await?;
+                lifecycle::restore_in(&mut tx, &workstream_id, actor_id).await?;
+                delegations::not_handed_on(&mut tx, &workstream_id, DelegationOutcome::Stalled, &reason).await?;
+                tx.commit().await?;
             }
             started
         }

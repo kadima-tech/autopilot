@@ -356,7 +356,7 @@ Takes no arguments.
 
 ## delegate
 
-**Delegate work to another agent.** Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the new workstream and run ids.
+**Delegate work to another agent.** Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the delegation, workstream and run ids; list_reports says how it ended. Sent again by the same run while the first is still open, it returns the first one with duplicate set instead of starting another.
 
 | Scope | Tokens | Read-only | Idempotent | Destructive |
 | --- | --- | --- | --- | --- |
@@ -371,6 +371,8 @@ Takes no arguments.
 | `adapter` | string |  | Harness to run it with; defaults to the project's. |
 | `model` | string |  | Model to run it with; defaults to the project's. |
 | `needs` | string |  | What its computer must have, such as macos, xcode>=16; it waits for one that does. |
+| `requestKey` | string |  | Your own key for this request. The same key is always the same delegation, however often it is sent. At most 200 characters. |
+| `runId` | string |  | The run that delegates, for a device token. A run token delegates as its own run. |
 
 ```json
 {
@@ -382,6 +384,30 @@ Takes no arguments.
     "arguments": {
       "title": "<title>"
     }
+  }
+}
+```
+
+## list_reports
+
+**Read how delegated work ended.** The work you delegated, newest first, each with its workstream, branch and change request and one report per ending: done, failed, stalled or cancelled, with a summary. A run token reads what its workstream delegated; a client reads its own. Work that was taken up again keeps its earlier report, marked superseded.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `client`, `run`, `device` | yes | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run whose workstream delegated the work, for a device token. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "list_reports",
+    "arguments": {}
   }
 }
 ```

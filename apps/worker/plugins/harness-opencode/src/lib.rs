@@ -5,8 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use anyhow::Context;
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
+use autopilot_contracts::project_mcps::ProjectMcpTransport;
+use autopilot_worker_kit::autopilot_mcp::{json_servers, Servers};
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::command::{output, CommandOptions};
 use autopilot_worker_kit::env::{merged, process_env};
@@ -14,13 +17,15 @@ use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env};
 use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::str_of;
+use autopilot_worker_kit::mcp::{RunMcp, RunMcpServer};
 use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, LiveProbe, ModelProbe};
+use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::sessions::{report_session, SessionFile};
 use autopilot_worker_kit::run::{credential_env, harness_exit, run_harness, setting, HarnessExit, HarnessRun};
 use autopilot_worker_kit::tool_calls::{edit_from_diff, worktree_path, ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
-use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
+use autopilot_worker_kit::{AdapterContext, AdapterResult, Env, WorkerHarness, WorkerPlugin};
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -28,8 +33,51 @@ const DEFINITION: &str = include_str!("../../../../../plugins/harness-opencode/d
 
 pub struct OpenCode;
 
+/// OpenCode merges this into every configuration it finds.
+const CONFIG_CONTENT_ENV: &str = "OPENCODE_CONFIG_CONTENT";
+
+fn own_servers(config: &Path) -> anyhow::Result<Servers> {
+    let mut servers = Servers::new();
+    for file in ["config.json", "opencode.json", "opencode.jsonc"] {
+        servers.extend(json_servers(&config.join("opencode").join(file), "mcp")?);
+    }
+    Ok(servers)
+}
+
+fn config_home(env: &Env) -> PathBuf {
+    env.get("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()).map_or_else(|| home_dir().join(".config"), PathBuf::from)
+}
+
+fn entry(server: &RunMcpServer) -> Value {
+    match server.transport {
+        ProjectMcpTransport::Stdio => json!({ "type": "local", "command": server.command_line(), "environment": server.variables() }),
+        ProjectMcpTransport::Http => json!({ "type": "remote", "url": server.url, "headers": server.headers() }),
+    }
+}
+
+/// The user's own overlay, if they have one, with the run's servers in it.
+fn add_servers(ctx: &AdapterContext, env: &mut Env) -> anyhow::Result<()> {
+    let own = env.get(CONFIG_CONTENT_ENV).filter(|text| !text.trim().is_empty());
+    let mut content: Value = own.map_or(Ok(json!({})), |text| serde_json::from_str(text))?;
+    let overlay = content.as_object_mut().and_then(|config| config.entry("mcp").or_insert_with(|| json!({})).as_object_mut());
+    let overlay = overlay.with_context(|| format!("{CONFIG_CONTENT_ENV} is not a configuration"))?;
+    let mut own = own_servers(&config_home(env)).unwrap_or_default();
+    own.extend(overlay.clone());
+    let run = RunMcp::for_run(ctx, env, &own);
+    if run.all().next().is_some() {
+        overlay.extend(run.all().map(|server| (server.key.clone(), entry(server))));
+        env.insert(CONFIG_CONTENT_ENV.into(), content.to_string());
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl WorkerHarness for OpenCode {
+    fn own_mcp_servers(&self) -> anyhow::Result<Servers> {
+        own_servers(&config_home(&process_env()))
+    }
+
+
     fn id(&self) -> &'static str {
         "opencode"
     }
@@ -142,6 +190,9 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         };
         local::write_provider(&config_home, &item.base_url, &item.model_id).await?;
         ctx.progress(format!("Local model {} at {}", item.model, local::host_label(&item.base_url)));
+    }
+    if let Err(err) = add_servers(ctx, &mut env) {
+        ctx.progress(format!("This run has no MCP servers from Autopilot: {err:#}"));
     }
     let mut args: Vec<String> = vec!["run".into(), "--format".into(), "json".into(), "--dir".into(), ctx.worktree.display().to_string(), "-m".into(), model];
     if let Some(session) = ctx.resume_session_id.as_ref() {
@@ -256,6 +307,8 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_worker_kit::testing;
+    use autopilot_worker_kit::tools::command_file;
 
     #[test]
     fn a_tool_part_is_one_completed_call_with_its_timing_exit_code_and_diff() {
@@ -286,12 +339,10 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_conversation_goes_through_opencodes_own_export_and_import() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("opencode");
         let script = "#!/bin/sh\ncase \"$1 $2\" in\n'export ses_1') echo '{\"info\":{\"id\":\"ses_1\"}}' ;;\nexport*) echo 'Session not found' ;;\nimport*) cp \"$2\" \"$PWD/imported.json\" ;;\nesac\n";
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        autopilot_worker_kit::testing::script(&binary, script);
         let found = json!([{ "id": "opencode", "name": "OpenCode", "installed": true, "status": "ready", "path": binary, "others": [], "version": null, "adapter": "opencode", "detail": "", "homepage": "", "checkedAt": "" }]);
         autopilot_worker_kit::binaries::record_verified_binaries(&serde_json::from_value::<Vec<DetectedHarness>>(found).unwrap());
 
@@ -302,6 +353,32 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("imported.json")).unwrap(), files[0].bytes);
         assert!(export_session(&ctx, "ses_2").await.unwrap().is_empty(), "words are not a conversation");
         assert!(!import_session(&ctx, "ses_1", &[]).await.unwrap());
+    }
+
+    #[test]
+    fn the_runs_servers_join_the_users_own_overlay_and_leave_theirs() {
+        let config = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(config.path().join("opencode")).unwrap();
+        std::fs::write(config.path().join("opencode/opencode.json"), r#"{"mcp":{"notes":{"type":"local","command":["mine"]}}}"#).unwrap();
+        let mut ctx = testing::context(Path::new("/repo"));
+        ctx.mcp = Some(testing::project_servers());
+        let content = |own: &str| {
+            let mut env = testing::run_tools();
+            env.insert("XDG_CONFIG_HOME".into(), config.path().display().to_string());
+            env.insert(CONFIG_CONTENT_ENV.into(), own.into());
+            add_servers(&ctx, &mut env).map(|()| serde_json::from_str::<Value>(&env[CONFIG_CONTENT_ENV]).unwrap())
+        };
+        let mine = json!({ "type": "remote", "url": "https://mine.example/mcp" });
+        let merged = content(&json!({ "theme": "x", "mcp": { "tracker": mine } }).to_string()).unwrap();
+        let expected = json!({
+            "tracker": mine,
+            "notes-2": { "type": "local", "command": ["npx", "notes"], "environment": { "NOTES_KEY": "key-1" } },
+            "tracker-2": { "type": "remote", "url": "https://tracker.example/mcp", "headers": { "Authorization": "Bearer token-1" } },
+            "autopilot": { "type": "local", "command": [command_file(Path::new("/run/bin")), "mcp"], "environment": {} },
+        });
+        assert_eq!((&merged["theme"], &merged["mcp"]), (&json!("x"), &expected));
+        assert_eq!(content("").unwrap()["mcp"].as_object().unwrap().len(), 3);
+        assert!(content(r#"{"mcp":1}"#).is_err());
     }
 
     #[test]

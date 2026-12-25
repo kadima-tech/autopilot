@@ -2,13 +2,17 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use anyhow::Context;
 use async_trait::async_trait;
 use autopilot_contracts::harness::{
     empty_harness_model_catalog, DetectedHarness, HarnessAllowanceKind, HarnessInstance, HarnessModelCatalog, HarnessModelStatus, HarnessUsage,
     HarnessUsageStatus, HarnessUsageWindow,
 };
+use autopilot_contracts::project_mcps::ProjectMcpTransport;
 use autopilot_worker_kit::sessions::report_session;
+use autopilot_worker_kit::autopilot_mcp::{self, Servers};
 use autopilot_worker_kit::binaries::harness_binary;
+use autopilot_worker_kit::mcp::{RunMcp, RunMcpServer};
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::{finalize_run, writable_git_dirs};
 use autopilot_worker_kit::harness::definitions_from_json;
@@ -16,12 +20,13 @@ use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::{num, str_of, text};
 use autopilot_worker_kit::models::{ok_catalog, parse_provider_models, ModelProbe};
 use autopilot_worker_kit::paths::home_dir;
+use autopilot_worker_kit::private_file;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, run_harness, setting, vault_credential, HarnessRun};
 use autopilot_worker_kit::sandbox::sandbox_mode;
 use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::usage::{array_of, bool_of, empty_usage, fetch_usage_json, unavailable, usage_failure};
-use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
+use autopilot_worker_kit::{AdapterContext, AdapterResult, Env, WorkerHarness, WorkerPlugin};
 use serde_json::{json, Value};
 
 const DEFINITION: &str = include_str!("../../../../../plugins/harness-dsh/definition.json");
@@ -39,6 +44,17 @@ fn api_key() -> Option<String> {
 
 #[async_trait]
 impl WorkerHarness for Dsh {
+    fn own_mcp_servers(&self) -> anyhow::Result<Servers> {
+        own_servers(&[ambient_home().join(PATCH_FILE)])
+    }
+
+    async fn add_mcp_server(&self, _binary: &str, server: &RunMcpServer) -> anyhow::Result<()> {
+        let file = ambient_home().join(PATCH_FILE);
+        let text = with_server(&autopilot_mcp::read(&file)?, server)?;
+        tokio::fs::create_dir_all(ambient_home()).await?;
+        Ok(tokio::fs::write(&file, text).await?)
+    }
+
     fn id(&self) -> &'static str {
         "dsh"
     }
@@ -173,36 +189,81 @@ pub fn dsh_route(saved: Option<&str>, using_vault: bool, has_api_key: bool) -> S
     saved.map(str::to_owned).unwrap_or_else(|| if has_api_key { KEY_ROUTE } else { ACCOUNT_ROUTE }.into())
 }
 
-async fn ensure_route(home: &Path, profile: &str, provider: &str, effort: Option<&str>, ctx: &AdapterContext) -> anyhow::Result<()> {
-    let dir = home.join("profiles").join(profile);
-    let patch_path = dir.join("cordis.patch.yml");
-    let write = async {
-        tokio::fs::create_dir_all(&dir).await?;
-        let existing = tokio::fs::read_to_string(&patch_path).await.unwrap_or_else(|_| "[]\n".into());
-        if existing.contains("agent-default-model") && existing.contains(provider) {
-            return Ok(false);
-        }
-        let patch = [
-            "- id: agent-default-model".to_owned(),
-            "  name: \"@deepseek-ai/dsh-agent-default-model\"".to_owned(),
-            "  config:".to_owned(),
-            format!("    provider: {provider}"),
-            "    model: deepseek-flash".to_owned(),
-            format!("    reasoningEffort: {}", effort.unwrap_or("high")),
-            String::new(),
-        ]
-        .join("\n");
-        tokio::fs::write(&patch_path, patch).await?;
-        Ok::<bool, std::io::Error>(true)
-    };
-    match write.await {
-        Ok(true) => {
-            ctx.log(&format!("dsh: routed {profile} profile to {provider}"));
-            Ok(())
-        }
-        Ok(false) => Ok(()),
-        Err(err) => anyhow::bail!("DSH_HOME ({}) is not writable — DSH needs to own its home: {err}", home.display()),
+const ROUTE_ENTRY: &str = "agent-default-model";
+const PATCH_FILE: &str = "cordis.patch.yml";
+const MCP_CLIENT: &str = "@deepseek-ai/dsh-mcp-client";
+
+/// The run's route, unless the user's own patch already takes it.
+fn route_patch(home: &Path, profile: &str, provider: &str, effort: Option<&str>) -> Option<Value> {
+    let own = std::fs::read_to_string(home.join("profiles").join(profile).join(PATCH_FILE)).unwrap_or_default();
+    if own.contains(ROUTE_ENTRY) && own.contains(provider) {
+        return None;
     }
+    let config = json!({ "provider": provider, "model": "deepseek-flash", "reasoningEffort": effort.unwrap_or("high") });
+    Some(json!({ "id": ROUTE_ENTRY, "name": "@deepseek-ai/dsh-agent-default-model", "config": config }))
+}
+
+fn collect_servers(rows: &Value, servers: &mut Servers) {
+    for row in rows.as_array().into_iter().flatten() {
+        collect_servers(&row["insert"], servers);
+        let config = &row["config"];
+        collect_servers(config, servers);
+        if let (Some(id), Some(_)) = (row["id"].as_str(), config["serverName"].as_str()) {
+            servers.insert(id.to_owned(), config.clone());
+        }
+    }
+}
+
+/// The MCP servers in the patches the user wrote, by the id of their entry.
+fn own_servers(files: &[PathBuf]) -> anyhow::Result<Servers> {
+    let mut servers = Servers::new();
+    for file in files {
+        let rows: serde_yaml::Value = serde_yaml::from_str(&autopilot_mcp::read(file)?).with_context(|| format!("{} is not YAML", file.display()))?;
+        collect_servers(&serde_json::to_value(rows).unwrap_or_default(), &mut servers);
+    }
+    Ok(servers)
+}
+
+fn server_config(name: &str, server: &RunMcpServer) -> Value {
+    match server.transport {
+        ProjectMcpTransport::Stdio => json!({ "serverName": name, "transport": "stdio", "command": server.command, "args": server.args, "env": server.variables() }),
+        ProjectMcpTransport::Http => json!({ "serverName": name, "transport": "streamable-http", "url": server.url, "headers": server.headers() }),
+    }
+}
+
+fn new_server(server: &RunMcpServer) -> Value {
+    json!({ "insert": [{ "id": server.key, "name": MCP_CLIENT, "config": server_config(&server.key, server) }] })
+}
+
+/// Replaces the user's entry for Autopilot, or adds one.
+fn server_patch(server: &RunMcpServer, own: &Servers) -> Value {
+    match own.get(&server.key) {
+        Some(entry) => json!({ "id": server.key, "config": server_config(entry["serverName"].as_str().unwrap_or(autopilot_mcp::NAME), server) }),
+        None => new_server(server),
+    }
+}
+
+/// A row for each of the run's servers, which may have neither the id nor the name of one of the user's.
+fn run_servers(ctx: &AdapterContext, tool_env: &Env, own: &Servers) -> Vec<Value> {
+    let mut mcp = RunMcp::for_run(ctx, tool_env, own);
+    let taken: Vec<String> = own.iter().flat_map(|(id, entry)| [Some(id.as_str()), entry["serverName"].as_str()]).flatten().map(str::to_owned).collect();
+    mcp.keep_clear_of(&taken);
+    mcp.all().map(|server| server_patch(server, own)).collect()
+}
+
+/// The user's patch for every profile with one more row; an empty list has to go, because a file holds one list.
+fn with_server(text: &str, server: &RunMcpServer) -> anyhow::Result<String> {
+    let rows = |text: &str| -> anyhow::Result<usize> { Ok(serde_yaml::from_str::<Option<Vec<serde_yaml::Value>>>(text)?.unwrap_or_default().len()) };
+    let before = rows(text)?;
+    let kept = if before == 0 { text.lines().filter(|line| line.trim() != "[]").collect::<Vec<_>>().join("\n") } else { text.trim_end().to_owned() };
+    let gap = if kept.is_empty() { "" } else { "\n" };
+    let added = format!("{kept}{gap}- insert: {}\n", new_server(server)["insert"]);
+    anyhow::ensure!(rows(&added).ok() == Some(before + 1), "its patch is written in a way that cannot be added to");
+    Ok(added)
+}
+
+fn ambient_home() -> PathBuf {
+    autopilot_worker_kit::env::raw_var("DSH_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".dsh"))
 }
 
 pub(crate) struct Stream {
@@ -253,14 +314,22 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let home = if has_api_key {
         session_home(ctx, "dsh-home").await?
     } else {
-        autopilot_worker_kit::env::raw_var("DSH_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".dsh"))
+        ambient_home()
     };
     let provider = dsh_route(setting(ctx, "provider").as_deref(), using_vault, has_api_key);
-    ensure_route(&home, &profile, &provider, setting(ctx, "effort").as_deref(), ctx).await?;
+    let tool_env = agent_tool_env(ctx).await?;
+    let mut patch: Vec<Value> = route_patch(&home, &profile, &provider, setting(ctx, "effort").as_deref()).into_iter().collect();
+    let own = own_servers(&[home.join("profiles").join(&profile).join(PATCH_FILE), home.join(PATCH_FILE)]).unwrap_or_default();
+    patch.extend(run_servers(ctx, &tool_env, &own));
+    if !patch.is_empty() {
+        let file = session_home(ctx, "dsh-run").await?.join(PATCH_FILE);
+        private_file::write(&file, Value::Array(patch).to_string().as_bytes())?;
+        args.splice(2..2, ["--patch".into(), file.display().to_string()]);
+    }
     if let Some(credential) = ctx.credential.as_ref() {
         ctx.progress(format!("Using the profile credential {}; running the isolated {provider} route.", credential.env_var));
     }
-    let env = merged(merged(merged(process_env(), agent_tool_env(ctx).await?), credential_env(ctx, "dsh")), [
+    let env = merged(merged(merged(process_env(), tool_env), credential_env(ctx, "dsh")), [
         ("DSH_HOME", home.display().to_string()),
         ("NO_COLOR", "1".into()),
     ]);
@@ -356,6 +425,7 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_worker_kit::testing;
 
     fn replay(events: &[Value]) -> (Vec<Value>, usize) {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -417,5 +487,43 @@ mod tests {
         assert_eq!(usage.detail.as_deref(), Some("Pay-as-you-go balance."));
         let empty = parse_deepseek_balance(&json!({ "balance_infos": [] }));
         assert_eq!(empty.allowance, HarnessAllowanceKind::Unknown);
+    }
+
+    fn servers_in(text: &str) -> Servers {
+        let mut servers = Servers::new();
+        collect_servers(&serde_json::to_value(serde_yaml::from_str::<serde_yaml::Value>(text).unwrap()).unwrap(), &mut servers);
+        servers
+    }
+
+    #[test]
+    fn the_run_replaces_the_users_entry_for_autopilot_or_adds_one() {
+        let ap = |key: &str| autopilot_mcp::server(key.into(), Path::new("/run/bin/ap"));
+        let own = servers_in("- insert:\n    - id: tools\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: mine, transport: stdio, command: ap, args: [mcp] }\n");
+        assert_eq!(autopilot_mcp::own(&own).unwrap().name, "tools");
+        assert_eq!(server_patch(&ap("tools"), &own), json!({ "id": "tools", "config": { "serverName": "mine", "transport": "stdio", "command": "/run/bin/ap", "args": ["mcp"], "env": {} } }));
+        assert_eq!(server_patch(&ap("autopilot"), &Servers::new())["insert"][0]["config"]["serverName"], "autopilot");
+    }
+
+    #[test]
+    fn a_projects_servers_stand_beside_the_users_by_id_and_by_name() {
+        let own = servers_in("- insert:\n    - id: notes\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: tracker, transport: stdio, command: mine }\n");
+        let mut ctx = testing::context(Path::new("/repo"));
+        ctx.mcp = Some(testing::project_servers());
+        let added: Vec<Value> = run_servers(&ctx, &testing::run_tools(), &own).iter().map(|row| row["insert"][0].clone()).collect();
+        assert_eq!(added.iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>(), ["notes-2", "tracker-2", "autopilot"]);
+        assert_eq!(added[0]["config"], json!({ "serverName": "notes-2", "transport": "stdio", "command": "npx", "args": ["notes"], "env": { "NOTES_KEY": "key-1" } }));
+        let headers = json!({ "Authorization": "Bearer token-1" });
+        assert_eq!(added[1]["config"], json!({ "serverName": "tracker-2", "transport": "streamable-http", "url": "https://tracker.example/mcp", "headers": headers }));
+    }
+
+    #[test]
+    fn the_users_patch_keeps_its_rows_and_comments() {
+        let ap = autopilot_mcp::server("autopilot".into(), Path::new("/my dir/ap"));
+        for mine in ["", "# mine\n", "# mine\n[]\n", "# mine\n- id: other\n  config: { a: !!js 1 + 1 }"] {
+            let added = with_server(mine, &ap).unwrap();
+            assert!(added.starts_with(mine.trim_end().trim_end_matches("[]")), "{added}");
+            assert_eq!(autopilot_mcp::own(&servers_in(&added)).unwrap().name, "autopilot", "{added}");
+        }
+        assert!(with_server("[{ id: other }]", &ap).is_err());
     }
 }

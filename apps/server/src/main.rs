@@ -58,6 +58,16 @@ async fn run() -> Result<()> {
     let hub = WorkerHub::new(database.pool.clone(), config.auth.clone(), context);
     hub.configure_workspace(&config.data_dir).await;
     hub.recover_leases().await;
+    match autopilot_server::domain::planning_actions::recover_applying(&database.pool).await {
+        Ok(0) => {}
+        Ok(settled) => println!("[server] settled {settled} planning action(s) a restart interrupted"),
+        Err(err) => eprintln!("[server] could not settle the planning actions a restart interrupted: {err:#}"),
+    }
+    match autopilot_server::domain::delegations::recover(&database.pool).await {
+        Ok(0) => {}
+        Ok(ended) => println!("[server] reported {ended} delegation(s) a restart left without a run"),
+        Err(err) => eprintln!("[server] could not report the delegations a restart left without a run: {err:#}"),
+    }
     tokio::spawn(hub.clone().run_expiry());
     plugin_host.attach_hub(hub.clone());
     if let Err(err) = plugin_host.reload().await {
@@ -99,6 +109,9 @@ async fn run() -> Result<()> {
     autopilot_server::domain::signals::start_dispatch(core);
     tokio::spawn(hub.clone().run_bridge(database.url.clone()));
     tokio::spawn(hub.clone().run_dispatch());
+    tokio::spawn(hub.clone().run_upkeep());
+    tokio::spawn(autopilot_server::domain::agent_threads::keep_delivering(hub.clone()));
+    tokio::spawn(autopilot_server::domain::wakes::run(hub.clone()));
     tokio::spawn(autopilot_server::domain::env_switch::run(hub.clone()));
     tokio::spawn(autopilot_server::domain::device_holds::run(hub.clone()));
     tokio::spawn(autopilot_server::domain::made_devices::run(hub.clone()));

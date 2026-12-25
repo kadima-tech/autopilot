@@ -11,12 +11,12 @@
         "apps/worker/src/main.rs",
         "apps/worker/src/state.rs",
         "apps/server/src/domain/lease_fence.rs",
-        "apps/server/src/domain/made_devices.rs",
         "apps/server/src/domain/workstream_grant.rs",
         "apps/server/src/domain/worker_hub.rs",
         "apps/server/src/domain/run_completion.rs",
         "apps/server/src/domain/run_checkpoint.rs",
-        "apps/server/src/domain/dispatch.rs"
+        "apps/server/src/domain/dispatch.rs",
+        "apps/server/src/domain/made_devices.rs"
       ],
       "files": [
         "verification/leases/**",
@@ -26,7 +26,7 @@
       "check": "verification/leases/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). The exhaustive check takes several minutes on 16 cores; CI runs it in its own job.",
       "assumptions": "verification/leases/README.md",
-      "pin": "f3325bd60203dafea2b8dc8b353d4cd9240c2027"
+      "pin": "1b15ee26fe2828eeca8c106cb63a6acddeefb9ee"
     },
     {
       "id": "run-lifecycle",
@@ -46,7 +46,7 @@
       "check": "verification/runs/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes a few minutes.",
       "assumptions": "verification/runs/README.md",
-      "pin": "f3325bd60203dafea2b8dc8b353d4cd9240c2027"
+      "pin": "1b15ee26fe2828eeca8c106cb63a6acddeefb9ee"
     },
     {
       "id": "job-routing",
@@ -91,7 +91,7 @@
       "check": "verification/switch/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes a few minutes.",
       "assumptions": "verification/switch/README.md",
-      "pin": "f3325bd60203dafea2b8dc8b353d4cd9240c2027"
+      "pin": "1dfd5444c17a994d2852bc819396e8da4a7f8ccd"
     },
     {
       "id": "attached-devices",
@@ -117,7 +117,7 @@
       "check": "verification/attached/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes about fifteen minutes.",
       "assumptions": "verification/attached/README.md",
-      "pin": "f3325bd60203dafea2b8dc8b353d4cd9240c2027"
+      "pin": "1dfd5444c17a994d2852bc819396e8da4a7f8ccd"
     },
     {
       "id": "reach",
@@ -138,7 +138,33 @@
       "check": "verification/reach/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
       "assumptions": "verification/reach/README.md",
-      "pin": "8533dba3cd77281d9c85e5842054a438e4c581bb"
+      "pin": "a4cda7893b80a4b63bc0611372a2bbd07b122d00"
+    },
+    {
+      "id": "delegation",
+      "title": "Delegation reports",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/delegations.rs",
+        "apps/server/src/domain/wakes.rs",
+        "apps/server/src/domain/planning_turns.rs",
+        "apps/server/src/domain/usage_limit.rs",
+        "apps/server/src/domain/lease_fence.rs",
+        "apps/server/src/domain/agent_threads.rs",
+        "apps/server/src/domain/planning_actions.rs",
+        "apps/server/src/domain/run_completion.rs",
+        "apps/server/src/domain/store.rs",
+        "apps/server/src/domain/tasks.rs",
+        "crates/contracts/src/delegations.rs"
+      ],
+      "files": [
+        "verification/delegation/**",
+        "verification/tlc.sh"
+      ],
+      "check": "verification/delegation/check.sh",
+      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
+      "assumptions": "verification/delegation/README.md",
+      "pin": "1b15ee26fe2828eeca8c106cb63a6acddeefb9ee"
     }
   ]
 }

@@ -235,7 +235,6 @@
               "command": "claude /login",
               "homeEnv": "CLAUDE_CONFIG_DIR"
             },
-            "mcpServers": true,
             "name": "Claude Code",
             "npmPackage": "@anthropic-ai/claude-code",
             "settings": [
@@ -528,7 +527,6 @@
               "command": "codex login",
               "homeEnv": "CODEX_HOME"
             },
-            "mcpServers": true,
             "name": "Codex CLI",
             "npmPackage": "@openai/codex",
             "settings": [
@@ -1806,7 +1804,6 @@
               "command": "claude /login",
               "homeEnv": "CLAUDE_CONFIG_DIR"
             },
-            "mcpServers": true,
             "name": "Claude Code",
             "npmPackage": "@anthropic-ai/claude-code",
             "settings": [
@@ -2195,7 +2192,6 @@
               "command": "codex login",
               "homeEnv": "CODEX_HOME"
             },
-            "mcpServers": true,
             "name": "Codex CLI",
             "npmPackage": "@openai/codex",
             "settings": [

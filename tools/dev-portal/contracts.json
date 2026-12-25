@@ -1195,7 +1195,7 @@
       {
         "name": "delegate",
         "title": "Delegate work to another agent",
-        "description": "Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the new workstream and run ids.",
+        "description": "Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the delegation, workstream and run ids; list_reports says how it ended. Sent again by the same run while the first is still open, it returns the first one with duplicate set instead of starting another.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1226,6 +1226,15 @@
             "needs": {
               "type": "string",
               "description": "What its computer must have, such as macos, xcode>=16; it waits for one that does."
+            },
+            "requestKey": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Your own key for this request. The same key is always the same delegation, however often it is sent."
+            },
+            "runId": {
+              "type": "string",
+              "description": "The run that delegates, for a device token. A run token delegates as its own run."
             }
           },
           "required": [
@@ -1241,6 +1250,31 @@
         },
         "requiredScopes": [
           "work:propose"
+        ]
+      },
+      {
+        "name": "list_reports",
+        "title": "Read how delegated work ended",
+        "description": "The work you delegated, newest first, each with its workstream, branch and change request and one report per ending: done, failed, stalled or cancelled, with a summary. A run token reads what its workstream delegated; a client reads its own. Work that was taken up again keeps its earlier report, marked superseded.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run whose workstream delegated the work, for a device token."
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "project:read"
         ]
       },
       {
@@ -2416,6 +2450,48 @@
         "workstream"
       ],
       "description": "Who takes part in an agent thread."
+    },
+    "AgentReport": {
+      "type": "object",
+      "properties": {
+        "episode": {
+          "type": "integer",
+          "description": "Counts from 1; a run started after an ending opens the next one."
+        },
+        "outcome": {
+          "$ref": "#/components/schemas/DelegationOutcome"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when the work ended before a run was made for it."
+        },
+        "reportedAt": {
+          "type": "string"
+        },
+        "superseded": {
+          "type": "boolean",
+          "description": "The work was taken up again after this ending."
+        }
+      },
+      "required": [
+        "episode",
+        "outcome",
+        "summary",
+        "runId",
+        "reportedAt",
+        "superseded"
+      ],
+      "description": "How one episode of a delegation ended. There is exactly one per episode."
     },
     "AgentThinking": {
       "type": "object",
@@ -6974,6 +7050,150 @@
         "taskId",
         "objective"
       ]
+    },
+    "Delegation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/components/schemas/DelegationKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "delegator": {
+          "$ref": "#/components/schemas/Delegator"
+        },
+        "ticketId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workstreamId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null until a workstream is made for the work."
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run that carries the work now, or carried it last."
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changeUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open": {
+          "type": "boolean",
+          "description": "Someone is still working on it, or it waits to start."
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "reports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AgentReport"
+          },
+          "description": "Newest first."
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "kind",
+        "title",
+        "delegator",
+        "ticketId",
+        "workstreamId",
+        "runId",
+        "branch",
+        "changeUrl",
+        "open",
+        "createdAt",
+        "reports"
+      ]
+    },
+    "DelegationKind": {
+      "type": "string",
+      "enum": [
+        "work",
+        "investigation"
+      ],
+      "description": "`work` has a branch of its own; an `investigation` answers a question."
+    },
+    "DelegationOutcome": {
+      "type": "string",
+      "enum": [
+        "done",
+        "failed",
+        "stalled",
+        "cancelled"
+      ],
+      "description": "`stalled`: it stopped and nothing continues it by itself; the summary says why."
+    },
+    "Delegator": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/components/schemas/DelegatorKind"
+        },
+        "id": {
+          "type": "string",
+          "description": "The conversation, workstream or MCP client."
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ]
+    },
+    "DelegatorKind": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "workstream",
+        "client"
+      ],
+      "description": "Who handed the work over and hears how it ends: an agent's chat, the workstream of the run that delegated it, or an MCP client."
     },
     "DesignAnnotation": {
       "type": "object",
@@ -12779,10 +12999,6 @@
         "fallbackRank": {
           "type": "number",
           "description": "Position in the default chat fallback order; lower first."
-        },
-        "mcpServers": {
-          "type": "boolean",
-          "description": "Its worker half can give a run the project's MCP servers."
         }
       },
       "required": [
@@ -16390,7 +16606,7 @@
       "required": [
         "servers"
       ],
-      "description": "The servers granted to this run's agent; present only when the project manages MCP servers, and then the harness sees no others."
+      "description": "The project's servers granted to this run's agent role, which the harness gets beside the user's own; present only when the project has MCP servers."
     },
     "LeaseMcpEnv": {
       "type": "object",
@@ -21017,7 +21233,8 @@
           "default": []
         },
         "workstreamId": {
-          "type": "string"
+          "type": "string",
+          "description": "Empty when the work ended before a workstream was made for it."
         },
         "workstreamTitle": {
           "type": "string"
@@ -21112,7 +21329,8 @@
         "completed",
         "failed",
         "blocked",
-        "needs_decision"
+        "needs_decision",
+        "cancelled"
       ]
     },
     "PmReportStep": {
@@ -21660,7 +21878,7 @@
         "key",
         "label"
       ],
-      "description": "One agent a server can be granted to."
+      "description": "One agent role a server can be granted to."
     },
     "ProjectMcpAuth": {
       "type": "string",
@@ -21799,7 +22017,7 @@
           },
           "maxItems": 20,
           "default": [],
-          "description": "Harness ids, and `pm` for the project manager."
+          "description": "The agent roles that may use it, by the keys the project's MCP list offers (`pm`, `engineering`, …), on whatever harness each role runs."
         }
       },
       "required": [
@@ -22079,7 +22297,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Keys of the agent roles that may use it."
         },
         "status": {
           "$ref": "#/components/schemas/ProjectMcpStatus"

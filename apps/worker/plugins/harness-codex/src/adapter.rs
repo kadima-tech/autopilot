@@ -10,7 +10,9 @@ use autopilot_worker_kit::broker::mint_access_token;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::{finalize_run, writable_git_dirs};
 use autopilot_worker_kit::homes::{harness_home, link_into, remove_path, Link};
+use autopilot_worker_kit::autopilot_mcp::{self, toml_servers, Servers};
 use autopilot_worker_kit::json::str_of;
+use autopilot_worker_kit::mcp::RunMcp;
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, run_harness, setting, subscription_billing, vault_credential, HarnessRun};
@@ -108,10 +110,9 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let profile_env = apply_profile(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
     let writable_roots = writable_roots_for(&tool_env, &writable_git_dirs(&ctx.worktree).await);
-    let mcp_config = ctx.mcp.as_ref().map(|mcp| mcp.codex_args()).unwrap_or_default();
-    if let Some(mcp) = ctx.mcp.as_ref() {
-        ctx.progress(mcp.summary());
-    }
+    let (codex_home, linked) = codex_home(ctx, &profile_env).await?;
+    let mcp = run_mcp(ctx, &tool_env, &own_mcp_servers(&codex_home).unwrap_or_default());
+    let mcp_config = mcp.codex_args();
     let extra = [mcp_config.clone(), extra_args(ctx)].concat();
     let args = codex_args(&CodexArgs {
         resume_session_id: ctx.resume_session_id.as_deref(),
@@ -123,7 +124,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         extra: &extra,
         prompt: &prompt,
     });
-    let (codex_home, linked) = codex_home(ctx, &profile_env).await?;
     if !linked.is_empty() {
         ctx.progress(format!("Codex credentials linked: {}", linked.join(", ")));
     }
@@ -139,7 +139,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     }
 
     let mut env = merged(merged(merged(process_env(), profile_env), tool_env), if using_broker { Default::default() } else { credential_env(ctx, "codex") });
-    env.extend(ctx.mcp.as_ref().map(|mcp| mcp.codex_env()).unwrap_or_default());
+    env.extend(mcp.codex_env());
     env.insert("CODEX_HOME".into(), codex_home.display().to_string());
     env.insert("NO_COLOR".into(), "1".into());
     if using_broker {
@@ -163,13 +163,29 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Codex finished without file changes.").await
 }
 
+pub(crate) fn own_mcp_servers(home: &Path) -> anyhow::Result<Servers> {
+    toml_servers(&home.join("config.toml"))
+}
+
+/// Codex merges an override into the user's entry and refuses one with both a command and an address, so theirs stays when it has an address.
+fn run_mcp(ctx: &AdapterContext, tool_env: &Env, own: &Servers) -> RunMcp {
+    let mut mcp = RunMcp::for_run(ctx, tool_env, own);
+    if autopilot_mcp::own(own).is_some_and(|own| own.http) {
+        mcp.autopilot = None;
+    }
+    mcp
+}
+
+pub(crate) fn ambient_home() -> PathBuf {
+    autopilot_worker_kit::env::raw_var("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".codex"))
+}
+
 /// The home the run works in, and the sign-in files that were linked into it.
 async fn codex_home(ctx: &AdapterContext, profile_env: &Env) -> anyhow::Result<(PathBuf, Vec<String>)> {
     let own_sign_in = subscription_billing(ctx)? || vault_credential(ctx);
-    let ambient = autopilot_worker_kit::env::raw_var("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".codex"));
     let credential_source = match ctx.profile_source().map(PathBuf::from) {
         Some(source) if source.exists() => source,
-        _ => ambient,
+        _ => ambient_home(),
     };
     let Some(home) = profile_env.get("CODEX_HOME").map(PathBuf::from) else {
         return Ok((harness_home(ctx, "codex-home", &credential_source, &[SIGN_IN_FILE], own_sign_in).await?, Vec::new()));
@@ -399,6 +415,20 @@ mod tests {
 
     fn base<'a>(resume: Option<&'a str>, sandbox: &'a str) -> CodexArgs<'a> {
         CodexArgs { resume_session_id: resume, worktree: "/tmp/worktree", sandbox, writable_roots: &[], model: None, images: &[], extra: &[], prompt: "do the thing" }
+    }
+
+    #[test]
+    fn autopilots_server_takes_the_place_of_the_users_command_but_not_of_an_address() {
+        let home = tempfile::tempdir().unwrap();
+        let ctx = autopilot_worker_kit::testing::context(home.path());
+        let tool_env = autopilot_worker_kit::testing::run_tools();
+        let key = |config: &str| {
+            std::fs::write(home.path().join("config.toml"), config).unwrap();
+            run_mcp(&ctx, &tool_env, &own_mcp_servers(home.path()).unwrap()).autopilot.map(|server| server.key)
+        };
+        assert_eq!(key("").as_deref(), Some("autopilot"));
+        assert_eq!(key("[mcp_servers.platform]\ncommand = \"ap\"\nargs = [\"mcp\"]\n").as_deref(), Some("platform"));
+        assert_eq!(key("[mcp_servers.autopilot]\nurl = \"http://127.0.0.1:3001/api/mcp\"\n"), None);
     }
 
     #[test]

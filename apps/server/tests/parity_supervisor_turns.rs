@@ -12,7 +12,7 @@ use support::worker::{admit, wait_for, Worker, KEY, RUNTIME};
 use support::{start, Database};
 
 static GENERATED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(sturn|slease|pturn|please|pmsg|pconv|athread|aex|att|memsel|minj)_[0-9a-f]{10}\b").unwrap());
+    LazyLock::new(|| Regex::new(r"\b(wake|sturn|slease|pturn|please|pmsg|pconv|athread|aex|att|memsel|minj)_[0-9a-f]{10}\b").unwrap());
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})").unwrap());
 const CLOCKS: &[&str] = &["ms", "agent", "total", "fast"];
 

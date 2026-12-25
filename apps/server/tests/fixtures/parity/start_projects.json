@@ -271,7 +271,11 @@
           "active": false,
           "activeWorkstreams": 0.0,
           "applications": [],
-          "configuration": {},
+          "configuration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
           "configurationSources": {
             "allowedHarnesses": "default",
             "autoApproveTools": "default",
@@ -285,7 +289,11 @@
           },
           "createdAt": "<generated>",
           "description": "",
-          "effectiveConfiguration": {},
+          "effectiveConfiguration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
           "hasRemote": true,
           "id": "<generated>",
           "integrations": [],
@@ -365,7 +373,11 @@
         "stage": "active"
       },
       {
-        "configuration": {},
+        "configuration": {
+          "planning": {
+            "autonomy": "delegate"
+          }
+        },
         "description": "",
         "name": "Notes API",
         "organization": null,
@@ -422,7 +434,11 @@
         "stage": "planning"
       },
       {
-        "configuration": {},
+        "configuration": {
+          "planning": {
+            "autonomy": "delegate"
+          }
+        },
         "description": "",
         "name": "Flat",
         "organization": "acme",

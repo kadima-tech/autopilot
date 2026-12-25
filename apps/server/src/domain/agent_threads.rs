@@ -2,41 +2,19 @@ use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::agent_threads::AGENT_REPLY_EVENT;
 use autopilot_contracts::chat::{ChatEntry, ChatSurface, WidgetKind};
+use autopilot_contracts::delegations::DelegationOutcome;
 use autopilot_contracts::js;
 use autopilot_contracts::stream::chat_hint;
 use serde_json::{json, Map, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::iso_opt;
+use crate::domain::delegations::{ending_of, Ending};
 use crate::domain::ids::new_id;
 use crate::domain::store;
 use crate::domain::worker_hub::WorkerHub;
 
 const OPEN: &str = "('waiting','asked')";
-
-pub async fn mark_read(db: &PgPool, surface: ChatSurface, chat_id: &str) -> sqlx::Result<()> {
-    sqlx::query(
-        "update agent_exchanges e set delivered_at=now() from agent_threads t
-          where t.id=e.thread_id and t.asker_surface=$1 and t.asker_chat_id=$2 and e.status in ('answered','failed') and e.delivered_at is null",
-    )
-    .bind(surface.as_str())
-    .bind(chat_id)
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-pub async fn unread(db: &PgPool, surface: &str, chat_id: &str) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar(
-        "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
-          where t.asker_surface=$1 and t.asker_chat_id=$2 and e.status in ('answered','failed') and e.delivered_at is null
-          order by e.answered_at desc limit 1",
-    )
-    .bind(surface)
-    .bind(chat_id)
-    .fetch_optional(db)
-    .await
-}
 
 fn reply_text(answerer: &str, question: &str, ok: bool, text: &str) -> String {
     let question = if js::length(question) > 300 { format!("{}…", js::truncate(question, 299)) } else { question.to_string() };
@@ -47,11 +25,11 @@ fn reply_text(answerer: &str, question: &str, ok: bool, text: &str) -> String {
     }
 }
 
-pub async fn ensure_pm_conversation(db: &PgPool, project_id: &str) -> sqlx::Result<String> {
+pub async fn ensure_pm_conversation(db: &mut PgConnection, project_id: &str) -> sqlx::Result<String> {
     let existing: Option<String> =
         sqlx::query_scalar("select id from planning_conversations where project_id=$1 and kind='pm' order by updated_at desc, id limit 1")
             .bind(project_id)
-            .fetch_optional(db)
+            .fetch_optional(&mut *db)
             .await?;
     if let Some(id) = existing {
         return Ok(id);
@@ -65,6 +43,12 @@ pub async fn ensure_pm_conversation(db: &PgPool, project_id: &str) -> sqlx::Resu
 
 async fn answered(db: &PgPool, exchange_id: &str, ok: bool, text: &str) -> anyhow::Result<Option<(String, String)>> {
     let mut tx = db.begin().await?;
+    let asker = record_answer(&mut tx, exchange_id, ok, text).await?;
+    tx.commit().await?;
+    Ok(asker)
+}
+
+async fn record_answer(tx: &mut PgConnection, exchange_id: &str, ok: bool, text: &str) -> anyhow::Result<Option<(String, String)>> {
     let Some(exchange) = sqlx::query(&format!(
         "update agent_exchanges set status=$2,answer=$3,error=$4,answered_at=now() where id=$1 and status in {OPEN} returning thread_id, question"
     ))
@@ -94,15 +78,14 @@ async fn answered(db: &PgPool, exchange_id: &str, ok: bool, text: &str) -> anyho
     payload.insert("projectIds".into(), json!([project_id]));
     let surface = ChatSurface::from_wire(&asker_surface).ok_or_else(|| anyhow::anyhow!("unknown chat surface {asker_surface}"))?;
     let main = match answerer_kind.as_str() {
-        "pm" => Some(("planning".to_string(), ensure_pm_conversation(db, &thread.try_get::<String, _>("answerer_id")?).await?)),
+        "pm" => Some(("planning".to_string(), ensure_pm_conversation(tx, &thread.try_get::<String, _>("answerer_id")?).await?)),
         _ => None,
     };
     let answerer = (thread.try_get::<String, _>("answerer_surface")?, thread.try_get::<String, _>("answerer_chat_id")?);
-    store::append_chat(&mut tx, surface, &asker_chat, None, AGENT_REPLY_EVENT, &payload, "local-user").await?;
+    store::append_chat(tx, surface, &asker_chat, None, AGENT_REPLY_EVENT, &payload, "local-user").await?;
     for (hint_surface, id) in main.iter().chain(std::iter::once(&answerer)) {
-        crate::stream::publish(&mut tx, &chat_hint(hint_surface, id)).await?;
+        crate::stream::publish(tx, &chat_hint(hint_surface, id)).await?;
     }
-    tx.commit().await?;
     Ok(Some((asker_surface, asker_chat)))
 }
 
@@ -138,10 +121,20 @@ pub async fn answer_from_turn(db: &PgPool, surface: ChatSurface, chat_id: &str, 
     answered(db, &open, false, &failure).await
 }
 
-pub const RUN_ENDS: [&str; 3] = ["run.completed", "run.failed", "run.cancelled"];
+/// The final message a run wrote.
+pub async fn last_message(tx: &mut PgConnection, workstream_id: &str, run_id: &str) -> sqlx::Result<String> {
+    let text: Option<Option<String>> = sqlx::query_scalar(
+        "select payload->>'text' from events where chat_surface='workstream' and chat_id=$1 and turn_id=$2 and type='agent.message' order by seq desc limit 1",
+    )
+    .bind(workstream_id)
+    .bind(run_id)
+    .fetch_optional(tx)
+    .await?;
+    Ok(js::trim(&text.flatten().unwrap_or_default()).to_string())
+}
 
-pub async fn run_ended(hub: &WorkerHub, workstream_id: &str, run_id: &str, kind: &str, error: Option<&str>) -> anyhow::Result<()> {
-    let db = hub.db();
+/// Answers the question a run was asked, in the transaction that ends the run. True when it had one.
+pub async fn run_over(tx: &mut PgConnection, workstream_id: &str, run_id: &str, ending: &Ending) -> anyhow::Result<bool> {
     let open: Option<String> = sqlx::query_scalar(
         "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
           where t.answerer_kind='workstream' and t.answerer_chat_id=$1 and e.status='asked'
@@ -154,32 +147,47 @@ pub async fn run_ended(hub: &WorkerHub, workstream_id: &str, run_id: &str, kind:
     )
     .bind(workstream_id)
     .bind(run_id)
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
-    if let Some(open) = open {
-        sqlx::query("update agent_exchanges set answer_turn_id=$2 where id=$1").bind(&open).bind(run_id).execute(db).await?;
-        let reply: Option<Option<String>> = sqlx::query_scalar(
-            "select payload->>'text' from events where chat_surface='workstream' and chat_id=$1 and turn_id=$2 and type='agent.message' order by seq desc limit 1",
-        )
-        .bind(workstream_id)
-        .bind(run_id)
-        .fetch_optional(db)
-        .await?;
-        let reply = reply.flatten().unwrap_or_default();
-        let reply = js::trim(&reply);
-        let asker = if kind == "run.completed" && !reply.is_empty() {
-            answered(db, &open, true, reply).await?
-        } else {
-            let failure = match (kind, error.filter(|error| !error.is_empty())) {
-                ("run.cancelled", _) => "Its run was stopped before it answered.",
-                (_, Some(error)) => error,
-                _ => "Its run ended without an answer.",
-            };
-            answered(db, &open, false, failure).await?
-        };
-        if let Some((surface, chat)) = asker {
-            crate::domain::planning_turns::wake_asker(hub, &surface, &chat).await;
-        }
+    let Some(open) = open else { return Ok(false) };
+    sqlx::query("update agent_exchanges set answer_turn_id=$2 where id=$1").bind(&open).bind(run_id).execute(&mut *tx).await?;
+    let reply = last_message(tx, workstream_id, run_id).await?;
+    let (ok, text) = match (ending.outcome, ending.summary.as_str()) {
+        (DelegationOutcome::Done, _) if !reply.is_empty() => (true, reply),
+        (DelegationOutcome::Cancelled, _) => (false, "Its run was stopped before it answered.".into()),
+        (DelegationOutcome::Stalled, why) if !why.is_empty() => (false, format!("Its run stopped before it answered and does not continue by itself: {why}")),
+        (DelegationOutcome::Failed, error) if !error.is_empty() => (false, error.to_string()),
+        _ => (false, "Its run ended without an answer.".into()),
+    };
+    record_answer(tx, &open, ok, &text).await?;
+    Ok(true)
+}
+
+/// A run that stalled and starts again is still being asked, so its next ending answers.
+pub async fn run_resumed(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<()> {
+    sqlx::query(&format!(
+        "update agent_exchanges e set status='asked', error=null, answered_at=null, delivered_at=null, read_turn_id=null
+          where e.answer_turn_id=$1 and e.status='failed'
+            and exists(select 1 from agent_threads t where t.id=e.thread_id and t.answerer_kind='workstream')
+            and not exists(select 1 from agent_exchanges o where o.thread_id=e.thread_id and o.status in {OPEN})"
+    ))
+    .bind(run_id)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+async fn run_ended(hub: &WorkerHub, workstream_id: &str, run_id: &str) -> anyhow::Result<()> {
+    let asker: Option<(String, String)> = sqlx::query_as(
+        "select t.asker_surface, t.asker_chat_id from agent_exchanges e join agent_threads t on t.id=e.thread_id
+          where t.answerer_kind='workstream' and t.answerer_chat_id=$1 and e.answer_turn_id=$2 and e.status in ('answered','failed') and e.delivered_at is null limit 1",
+    )
+    .bind(workstream_id)
+    .bind(run_id)
+    .fetch_optional(hub.db())
+    .await?;
+    if let Some((surface, chat)) = asker {
+        crate::domain::wakes::wake(hub, &surface, &chat).await;
     }
     answerer_free(hub, "workstream", workstream_id).await
 }
@@ -187,23 +195,11 @@ pub async fn run_ended(hub: &WorkerHub, workstream_id: &str, run_id: &str, kind:
 struct RunEnd {
     workstream_id: String,
     run_id: String,
-    kind: String,
-    error: Option<String>,
 }
 
 fn run_end_of(event: &Value) -> Option<RunEnd> {
-    let kind = event.get("type")?.as_str()?;
-    if !RUN_ENDS.contains(&kind) {
-        return None;
-    }
-    let payload = event.get("payload").cloned().unwrap_or(Value::Null);
-    let run_id = event.get("runId").and_then(Value::as_str).or_else(|| payload.get("runId").and_then(Value::as_str))?;
-    Some(RunEnd {
-        workstream_id: event.get("workstreamId")?.as_str()?.to_string(),
-        run_id: run_id.to_string(),
-        kind: kind.to_string(),
-        error: payload.get("error").filter(|error| !error.is_null()).map(|error| js::to_string(Some(error)).unwrap_or_default()),
-    })
+    let ending = ending_of(event.get("type")?.as_str()?, event.get("payload")?.as_object()?)?;
+    Some(RunEnd { workstream_id: event.get("workstreamId")?.as_str()?.to_string(), run_id: ending.run_id? })
 }
 
 async fn announced_run_end(db: &PgPool, payload: &str) -> Option<RunEnd> {
@@ -247,8 +243,8 @@ pub async fn listen_for_run_ends(url: &str, hub: std::sync::Arc<WorkerHub>) -> a
     });
     crate::profile_scope::spawn(async move {
         while let Some(end) = ends.recv().await {
-            if let Err(err) = run_ended(&hub, &end.workstream_id, &end.run_id, &end.kind, end.error.as_deref()).await {
-                eprintln!("[server] agent threads: could not record a worker's answer for run {}: {err:#}", end.run_id);
+            if let Err(err) = run_ended(&hub, &end.workstream_id, &end.run_id).await {
+                eprintln!("[server] agent threads: could not pass on a worker's answer for run {}: {err:#}", end.run_id);
             }
         }
     });
@@ -398,31 +394,28 @@ fn conflict(message: String) -> anyhow::Error {
     anyhow::Error::new(crate::domain::chat::ChatError::new(axum::http::StatusCode::CONFLICT, message))
 }
 
-async fn main_chat(db: &PgPool, answerer_kind: &str, answerer_id: &str) -> sqlx::Result<Option<(String, String)>> {
+async fn main_chat(tx: &mut PgConnection, answerer_kind: &str, answerer_id: &str) -> sqlx::Result<Option<(String, String)>> {
     Ok(match answerer_kind {
-        "pm" => Some(("planning".to_string(), ensure_pm_conversation(db, answerer_id).await?)),
+        "pm" => Some(("planning".to_string(), ensure_pm_conversation(tx, answerer_id).await?)),
         _ => None,
     })
 }
 
-async fn hint(db: &PgPool, surface: &str, id: &str) -> sqlx::Result<()> {
-    crate::stream::publish(&mut *db.acquire().await?, &chat_hint(surface, id)).await
+async fn hint(tx: &mut PgConnection, surface: &str, id: &str) -> sqlx::Result<()> {
+    crate::stream::publish(tx, &chat_hint(surface, id)).await
 }
 
-async fn line(db: &PgPool, surface: &str, chat_id: &str, thread_id: &str, exchange_id: &str, project_id: &str) -> anyhow::Result<()> {
+async fn line(tx: &mut PgConnection, surface: &str, chat_id: &str, thread_id: &str, exchange_id: &str, project_id: &str) -> anyhow::Result<()> {
     let surface = ChatSurface::from_wire(surface).ok_or_else(|| anyhow::anyhow!("unknown chat surface {surface}"))?;
     let mut payload = Map::new();
     payload.insert("threadId".into(), json!(thread_id));
     payload.insert("exchangeId".into(), json!(exchange_id));
     payload.insert("projectIds".into(), json!([project_id]));
-    let mut tx = db.begin().await?;
-    store::append_chat(&mut tx, surface, chat_id, None, autopilot_contracts::agent_threads::AGENT_THREAD_EVENT, &payload, "local-user").await?;
-    tx.commit().await?;
+    store::append_chat(tx, surface, chat_id, None, autopilot_contracts::agent_threads::AGENT_THREAD_EVENT, &payload, "local-user").await?;
     Ok(())
 }
 
-async fn thread(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Answerer) -> anyhow::Result<sqlx::postgres::PgRow> {
-    let db = hub.db();
+async fn thread(tx: &mut PgConnection, project_id: &str, asker: &Asker, answerer: &Answerer) -> anyhow::Result<sqlx::postgres::PgRow> {
     let find = || {
         sqlx::query("select * from agent_threads where asker_surface=$1 and asker_chat_id=$2 and answerer_kind=$3 and answerer_id=$4")
             .bind(asker.surface.as_str())
@@ -430,7 +423,7 @@ async fn thread(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Ans
             .bind(answerer.kind)
             .bind(answerer.id.clone())
     };
-    if let Some(found) = find().fetch_optional(db).await? {
+    if let Some(found) = find().fetch_optional(&mut *tx).await? {
         let asker_name: String = found.try_get("asker_name")?;
         let answerer_name: String = found.try_get("answerer_name")?;
         if asker_name != asker.name || answerer_name != answerer.name {
@@ -438,9 +431,9 @@ async fn thread(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Ans
                 .bind(found.try_get::<String, _>("id")?)
                 .bind(&asker.name)
                 .bind(&answerer.name)
-                .execute(db)
+                .execute(&mut *tx)
                 .await?;
-            return Ok(find().fetch_one(db).await?);
+            return Ok(find().fetch_one(&mut *tx).await?);
         }
         return Ok(found);
     }
@@ -451,7 +444,7 @@ async fn thread(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Ans
                 .bind(&id)
                 .bind(&answerer.id)
                 .bind(format!("{} ↔ {}", asker.name, answerer.name))
-                .execute(db)
+                .execute(&mut *tx)
                 .await?;
             ("planning".to_string(), id)
         }
@@ -472,22 +465,23 @@ async fn thread(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Ans
     .bind(&surface)
     .bind(&chat_id)
     .bind(&answerer.name)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
-    Ok(find().fetch_one(db).await?)
+    Ok(find().fetch_one(&mut *tx).await?)
 }
 
 pub async fn ask(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Answerer, question: &str, request_key: &str, turn_id: Option<&str>) -> anyhow::Result<Value> {
     let db = hub.db();
-    let thread = thread(hub, project_id, asker, answerer).await?;
+    let mut tx = db.begin().await?;
+    let thread = thread(&mut tx, project_id, asker, answerer).await?;
     let thread_id: String = thread.try_get("id")?;
     let existing: Option<(String, String)> =
-        sqlx::query_as("select id,status from agent_exchanges where thread_id=$1 and request_key=$2").bind(&thread_id).bind(request_key).fetch_optional(db).await?;
+        sqlx::query_as("select id,status from agent_exchanges where thread_id=$1 and request_key=$2").bind(&thread_id).bind(request_key).fetch_optional(&mut *tx).await?;
     if let Some((exchange, status)) = existing {
         return Ok(json!({ "threadId": thread_id, "exchangeId": exchange, "status": status, "duplicate": true }));
     }
     let open: Option<String> =
-        sqlx::query_scalar(&format!("select id from agent_exchanges where thread_id=$1 and status in {OPEN} limit 1")).bind(&thread_id).fetch_optional(db).await?;
+        sqlx::query_scalar(&format!("select id from agent_exchanges where thread_id=$1 and status in {OPEN} limit 1")).bind(&thread_id).fetch_optional(&mut *tx).await?;
     if open.is_some() {
         return Err(conflict(format!(
             "{} has not answered your earlier question yet. Its reply comes to you when it does; ask again after that.",
@@ -501,17 +495,18 @@ pub async fn ask(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &An
         .bind(request_key)
         .bind(turn_id)
         .bind(question)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    sqlx::query("update agent_threads set updated_at=now() where id=$1").bind(&thread_id).execute(db).await?;
+    sqlx::query("update agent_threads set updated_at=now() where id=$1").bind(&thread_id).execute(&mut *tx).await?;
     let thread_project: String = thread.try_get("project_id")?;
     let answerer_kind: String = thread.try_get("answerer_kind")?;
     let answerer_id: String = thread.try_get("answerer_id")?;
-    line(db, thread.try_get::<String, _>("asker_surface")?.as_str(), &thread.try_get::<String, _>("asker_chat_id")?, &thread_id, &exchange_id, &thread_project).await?;
-    if let Some((surface, chat)) = main_chat(db, &answerer_kind, &answerer_id).await? {
+    line(&mut tx, thread.try_get::<String, _>("asker_surface")?.as_str(), &thread.try_get::<String, _>("asker_chat_id")?, &thread_id, &exchange_id, &thread_project).await?;
+    if let Some((surface, chat)) = main_chat(&mut tx, &answerer_kind, &answerer_id).await? {
         let project = if answerer_kind == "pm" { answerer_id.clone() } else { thread_project.clone() };
-        line(db, &surface, &chat, &thread_id, &exchange_id, &project).await?;
+        line(&mut tx, &surface, &chat, &thread_id, &exchange_id, &project).await?;
     }
+    tx.commit().await?;
     deliver(hub, &exchange_id).await?;
     let status: String = sqlx::query_scalar("select status from agent_exchanges where id=$1").bind(&exchange_id).fetch_one(db).await?;
     Ok(json!({ "threadId": thread_id, "exchangeId": exchange_id, "status": status, "duplicate": false }))
@@ -546,28 +541,87 @@ pub async fn investigation_task(db: &PgPool, project_id: &str, asker: &str, titl
     Ok(payload)
 }
 
-#[expect(clippy::too_many_arguments, reason = "each argument is a distinct column of the investigation exchange")]
-pub async fn open_investigation(hub: &WorkerHub, project_id: &str, asker: &Asker, workstream_id: &str, title: &str, question: &str, run_id: &str, turn_id: Option<&str>) -> anyhow::Result<()> {
-    let db = hub.db();
-    let answerer = Answerer { kind: "workstream", id: workstream_id.to_string(), name: investigation_name(title) };
-    let thread = thread(hub, project_id, asker, &answerer).await?;
-    let thread_id: String = thread.try_get("id")?;
+/// The question an investigation answers, and the chat that asked it.
+pub struct Investigation<'a> {
+    pub asker: &'a Asker,
+    pub title: &'a str,
+    pub question: &'a str,
+    pub turn_id: Option<&'a str>,
+}
+
+/// Records the question in the transaction that makes the investigation, so its answer always has somewhere to go.
+pub async fn open_investigation(tx: &mut PgConnection, project_id: &str, asked: &Investigation<'_>, workstream_id: &str, run_id: &str) -> anyhow::Result<()> {
+    let asker = asked.asker;
+    let answerer = Answerer { kind: "workstream", id: workstream_id.to_string(), name: investigation_name(asked.title) };
+    let thread_id: String = thread(tx, project_id, asker, &answerer).await?.try_get("id")?;
     let exchange_id = new_id("aex");
     sqlx::query("insert into agent_exchanges(id,thread_id,request_key,asked_turn_id,question,status,answer_turn_id) values($1,$2,$3,$4,$5,'asked',$6)")
         .bind(&exchange_id)
         .bind(&thread_id)
         .bind(format!("investigation:{workstream_id}"))
-        .bind(turn_id)
-        .bind(question)
+        .bind(asked.turn_id)
+        .bind(asked.question)
         .bind(run_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    line(db, asker.surface.as_str(), &asker.chat_id, &thread_id, &exchange_id, project_id).await?;
-    hint(db, asker.surface.as_str(), &asker.chat_id).await?;
+    line(tx, asker.surface.as_str(), &asker.chat_id, &thread_id, &exchange_id, project_id).await?;
+    hint(tx, asker.surface.as_str(), &asker.chat_id).await?;
     Ok(())
 }
 
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Settles what an earlier process left unanswered, then keeps offering waiting questions to agents that became free.
+pub async fn keep_delivering(hub: std::sync::Arc<WorkerHub>) {
+    if let Err(err) = answer_ended_runs(&hub).await {
+        eprintln!("[server] agent threads: could not answer for the runs that ended before the restart: {err:#}");
+    }
+    loop {
+        if let Err(err) = deliver_waiting(&hub).await {
+            eprintln!("[server] agent threads: could not deliver the waiting questions: {err:#}");
+        }
+        tokio::time::sleep(SWEEP_EVERY).await;
+    }
+}
+
+async fn answer_ended_runs(hub: &WorkerHub) -> anyhow::Result<()> {
+    let ended: Vec<(String, String, String, Value)> = sqlx::query_as(
+        "select distinct on (r.id) r.workstream_id, r.id, v.type, v.payload
+           from agent_exchanges e join agent_threads t on t.id=e.thread_id
+           join runs r on r.workstream_id=t.answerer_chat_id and (r.id=e.answer_turn_id or r.created_at>=e.created_at)
+           join events v on v.run_id=r.id and v.type in ('run.completed','run.failed','run.cancelled','run.stalled','run.paused')
+          where t.answerer_kind='workstream' and e.status='asked' and r.status in ('completed','failed','cancelled','stalled','paused')
+          order by r.id, v.seq desc",
+    )
+    .fetch_all(hub.db())
+    .await?;
+    for (workstream_id, run_id, kind, payload) in ended {
+        let Some(ending) = ending_of(&kind, &crate::db::stored_object(Some(payload))) else { continue };
+        let mut tx = hub.db().begin().await?;
+        crate::domain::projector::lock_workstream(&mut tx, &workstream_id).await?;
+        run_over(&mut tx, &workstream_id, &run_id, &ending).await?;
+        tx.commit().await?;
+        run_ended(hub, &workstream_id, &run_id).await?;
+    }
+    Ok(())
+}
+
+async fn deliver_waiting(hub: &WorkerHub) -> anyhow::Result<()> {
+    let waiting: Vec<(String, String)> = sqlx::query_as(
+        "select distinct t.answerer_surface, t.answerer_chat_id from agent_exchanges e join agent_threads t on t.id=e.thread_id where e.status='waiting'",
+    )
+    .fetch_all(hub.db())
+    .await?;
+    for (surface, chat_id) in waiting {
+        answerer_free(hub, &surface, &chat_id).await?;
+    }
+    Ok(())
+}
+
+static DELIVERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn deliver(hub: &WorkerHub, exchange_id: &str) -> anyhow::Result<()> {
+    let _one = DELIVERING.lock().await;
     let db = hub.db();
     let Some(exchange) = sqlx::query("select * from agent_exchanges where id=$1").bind(exchange_id).fetch_optional(db).await? else { return Ok(()) };
     if exchange.try_get::<String, _>("status")? != "waiting" {
@@ -582,18 +636,19 @@ async fn deliver(hub: &WorkerHub, exchange_id: &str) -> anyhow::Result<()> {
         Ok(sent) => sent,
         Err(err) => {
             if let Some((surface, chat)) = answered(db, exchange_id, false, &err.to_string()).await? {
-                crate::domain::planning_turns::wake_asker(hub, &surface, &chat).await;
+                crate::domain::wakes::wake(hub, &surface, &chat).await;
             }
             return Ok(());
         }
     };
     let Some(turn) = sent else { return Ok(()) };
-    sqlx::query("update agent_exchanges set status='asked',answer_turn_id=$2 where id=$1 and status='waiting'").bind(exchange_id).bind(turn).execute(db).await?;
-    hint(db, &thread.try_get::<String, _>("asker_surface")?, &thread.try_get::<String, _>("asker_chat_id")?).await?;
-    if let Some((surface, chat)) = main_chat(db, &thread.try_get::<String, _>("answerer_kind")?, &thread.try_get::<String, _>("answerer_id")?).await? {
-        hint(db, &surface, &chat).await?;
+    let mut tx = db.begin().await?;
+    sqlx::query("update agent_exchanges set status='asked',answer_turn_id=$2 where id=$1 and status='waiting'").bind(exchange_id).bind(turn).execute(&mut *tx).await?;
+    hint(&mut tx, &thread.try_get::<String, _>("asker_surface")?, &thread.try_get::<String, _>("asker_chat_id")?).await?;
+    if let Some((surface, chat)) = main_chat(&mut tx, &thread.try_get::<String, _>("answerer_kind")?, &thread.try_get::<String, _>("answerer_id")?).await? {
+        hint(&mut tx, &surface, &chat).await?;
     }
-    Ok(())
+    Ok(tx.commit().await?)
 }
 
 fn from_asker(thread: &sqlx::postgres::PgRow) -> anyhow::Result<Value> {
@@ -632,7 +687,7 @@ async fn ask_worker(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &
     if archived {
         anyhow::bail!("This workstream is archived; restore it before asking its worker.");
     }
-    let busy: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id=$1 and status in ('queued','leased','running','recovering','pending_approval') limit 1")
+    let busy: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id=$1 and (status in ('queued','leased','running','recovering','pending_approval') or status = 'paused' and paused_until is not null) limit 1")
         .bind(&workstream)
         .fetch_optional(db)
         .await?;

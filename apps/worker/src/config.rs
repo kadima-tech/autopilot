@@ -61,7 +61,7 @@ fn device_token(data_dir: &Path) -> anyhow::Result<String> {
         return Ok(token);
     }
     let token = autopilot_contracts::harness_credentials::create_vault_key().map_err(anyhow::Error::msg)?;
-    crate::private_file::write(&file, token.as_bytes())?;
+    autopilot_worker_kit::private_file::write(&file, token.as_bytes())?;
     Ok(token)
 }
 
