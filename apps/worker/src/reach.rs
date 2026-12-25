@@ -568,7 +568,16 @@ mod tests {
         socket.read_exact(&mut said).await.unwrap();
         assert_eq!(&said, b"ping");
         drop(server);
-        assert!(ask(&link, &ReachAsk::Port { port }).await.err().unwrap().contains(&port.to_string()));
+        // A process that another test is starting holds the socket for a moment.
+        let refused = async {
+            loop {
+                match ask(&link, &ReachAsk::Port { port }).await {
+                    Err(problem) => return problem,
+                    Ok(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+                }
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(10), refused).await.unwrap().contains(&port.to_string()));
 
         let (listening, answer) = ask(&link, &ReachAsk::Listen { port: 0 }).await.unwrap();
         let mut caller = TcpStream::connect(("127.0.0.1", answer.port.unwrap())).await.unwrap();

@@ -1,4 +1,5 @@
 
+pub mod autopilot_mcp;
 pub mod binaries;
 pub mod broker;
 pub mod buffers;

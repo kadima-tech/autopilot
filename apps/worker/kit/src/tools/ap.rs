@@ -140,10 +140,11 @@ pub(super) const USAGE: &str = "  ap projects
   ap vault list [--project ID]
   ap vault read <path> [--repo ID] [--project ID] [--out FILE]
   ap status|pr open|image add … --run <runId>   (with a device or user token)
-  ap mcp";
+  ap mcp
+  ap setup   (outside runs: puts ap on your PATH and adds ap mcp to your harnesses)";
 
 pub(super) fn is_platform_verb(words: &[&str]) -> bool {
-    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["reports", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..] | ["mcp", ..])
+    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["reports", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..])
 }
 
 struct Flags {
@@ -269,16 +270,23 @@ fn device_text(device: &DeviceView) -> Vec<String> {
     lines
 }
 
+fn no_token() -> String {
+    format!("no Autopilot token here: run inside an Autopilot run, use the ap next to a connected worker, or set {USER_TOKEN_ENV} (and {URL_ENV}) to an MCP client token")
+}
+
+/// `current` is asked for every request: a client keeps this open while the worker connects again with a new token.
+pub(super) async fn serve(current: &dyn Fn() -> Option<Platform>, stdin: &mut dyn std::io::Read) -> ToolOutcome {
+    if current().is_none() {
+        return ToolOutcome::usage(&no_token());
+    }
+    bridge(current, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await
+}
+
 pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mut dyn std::io::Read) -> ToolOutcome {
-    let Some(platform) = platform else {
-        return ToolOutcome::usage(&format!(
-            "no Autopilot token here: run inside an Autopilot run, use the ap next to a connected worker, or set {USER_TOKEN_ENV} (and {URL_ENV}) to an MCP client token"
-        ));
-    };
+    let Some(platform) = platform else { return ToolOutcome::usage(&no_token()) };
     let verb: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
     let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
         ["device", verb] if super::reach::VERBS.contains(verb) => return super::reach::run(platform, verb, &words[2..]).await,
-        ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
         ["device", verb] if *verb != "list" => (&words[2..], &["--needs", "--run", "--on", "--out", "--for", "--app"]),
         ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),
         ["env", _] => (&words[2..], &["--needs", "--why"]),
@@ -456,7 +464,7 @@ fn decrypt(file: &Value) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-async fn bridge(platform: &Platform, input: &mut dyn BufRead, output: &mut dyn Write) -> ToolOutcome {
+async fn bridge(current: &dyn Fn() -> Option<Platform>, input: &mut dyn BufRead, output: &mut dyn Write) -> ToolOutcome {
     let mut line = String::new();
     loop {
         line.clear();
@@ -466,7 +474,11 @@ async fn bridge(platform: &Platform, input: &mut dyn BufRead, output: &mut dyn W
             Ok(_) => {}
             Err(err) => return ToolOutcome::fail(format!("could not read the MCP client: {err}")),
         }
-        let answer = match rpc(platform, line.trim()).await {
+        let answered = match current() {
+            Some(platform) => rpc(&platform, line.trim()).await,
+            None => Err(no_token()),
+        };
+        let answer = match answered {
             Ok(Some(answer)) => answer,
             Ok(None) => continue,
             Err(error) => {
@@ -603,11 +615,25 @@ mod tests {
     #[tokio::test]
     async fn the_mcp_bridge_relays_each_request_line_and_its_answer() {
         let (url, server) = serving("", vec![r#"{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}"#.to_owned()]);
-        let platform = platform_at(&url);
         let mut input = std::io::Cursor::new(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}\n\n".to_vec());
         let mut output = Vec::new();
-        assert_eq!(bridge(&platform, &mut input, &mut output).await.code, 0);
+        assert_eq!(bridge(&|| Some(platform_at(&url)), &mut input, &mut output).await.code, 0);
         assert_eq!(String::from_utf8(output).unwrap().trim(), r#"{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}"#);
         assert!(server.join().unwrap()[0].contains(r#""method":"tools/list""#));
+    }
+
+    #[tokio::test]
+    async fn the_mcp_bridge_uses_the_token_of_the_moment() {
+        let answer = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+        let (url, server) = serving("", vec![answer.to_owned(), answer.to_owned()]);
+        let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n";
+        let asked = std::cell::Cell::new(0);
+        let current = || {
+            asked.set(asked.get() + 1);
+            Some(Platform::of_run(&url, &format!("apdev_{}", asked.get())))
+        };
+        bridge(&current, &mut std::io::Cursor::new(line.repeat(2)), &mut Vec::new()).await;
+        let requests = server.join().unwrap();
+        assert!(requests[0].contains("apdev_1") && requests[1].contains("apdev_2"), "{requests:?}");
     }
 }

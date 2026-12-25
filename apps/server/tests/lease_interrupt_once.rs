@@ -5,7 +5,8 @@ use std::str::FromStr;
 use std::task::Poll;
 use std::time::Duration;
 
-use autopilot_server::domain::lease_fence::{adopt, expire, open_lease, NewLease, Running};
+use autopilot_server::domain::commands::cancel_run;
+use autopilot_server::domain::lease_fence::{adopt, end_with_device, expire, open_lease, NewLease, Running};
 use autopilot_server::domain::store::append_workstream;
 use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -25,13 +26,38 @@ async fn run_status(db: &PgPool) -> String {
     sqlx::query_scalar("select status from runs where id = $1").bind(RUN).fetch_one(db).await.unwrap()
 }
 
+fn lease<'a>(lease_id: &'a str, runtime_id: &'a str) -> NewLease<'a> {
+    NewLease { lease_id, run_id: RUN, runtime_id, tool_token: None, incarnation: None, git: None }
+}
+
+async fn active_epochs(db: &PgPool) -> Vec<i32> {
+    sqlx::query_scalar("select epoch from leases where run_id = $1 and status = 'active' order by epoch").bind(RUN).fetch_all(db).await.unwrap()
+}
+
+async fn interruptions(db: &PgPool) -> i64 {
+    sqlx::query_scalar("select count(*) from events where run_id = $1 and type = 'run.interrupted'").bind(RUN).fetch_one(db).await.unwrap()
+}
+
+async fn queued_run(database: &Database) -> PgPool {
+    let db = database.pool().await;
+    autopilot_server::db::apply_schema(&db).await.unwrap();
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_interrupted', 'Interrupted', 'interrupted')",
+        "insert into workstreams (id, project_id, title, branch) values ('ws_interrupted', 'proj_interrupted', 'Interrupted', 'feature/interrupted')",
+        "insert into tasks (id, workstream_id, title) values ('task_interrupted', 'ws_interrupted', 'Task')",
+        "insert into runs (id, task_id, workstream_id, adapter, status) values ('run_interrupted', 'task_interrupted', 'ws_interrupted', 'scripted', 'queued')",
+    ] {
+        sqlx::query(statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    db
+}
+
 async fn dispatch(db: &PgPool, runtime_id: &str) -> Option<i32> {
     if !matches!(run_status(db).await.as_str(), "queued" | "recovering") {
         return None;
     }
     let lease_id = format!("lease_{runtime_id}_{}", rand_suffix());
-    let lease = NewLease { lease_id: &lease_id, run_id: RUN, runtime_id, tool_token: None, incarnation: None, git: None };
-    let epoch = open_lease(db, &lease).await.unwrap()?;
+    let epoch = open_lease(db, &lease(&lease_id, runtime_id)).await.unwrap()?;
     let mut tx = db.begin().await.unwrap();
     let leased = json!({ "runId": RUN, "runtimeId": runtime_id, "epoch": epoch, "branch": "feature/interrupted", "worktree": "" });
     append_workstream(&mut tx, WORKSTREAM, &[("run.leased", leased)], "system").await.unwrap();
@@ -64,16 +90,7 @@ async fn wait_on_lock(db: &PgPool, name: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn adopt_and_expire_racing_on_one_lapsed_lease_interrupt_the_run_once() {
     let Some(database) = Database::open().await else { return };
-    let db = database.pool().await;
-    autopilot_server::db::apply_schema(&db).await.unwrap();
-    for statement in [
-        "insert into projects (id, name, slug) values ('proj_interrupted', 'Interrupted', 'interrupted')",
-        "insert into workstreams (id, project_id, title, branch) values ('ws_interrupted', 'proj_interrupted', 'Interrupted', 'feature/interrupted')",
-        "insert into tasks (id, workstream_id, title) values ('task_interrupted', 'ws_interrupted', 'Task')",
-        "insert into runs (id, task_id, workstream_id, adapter, status) values ('run_interrupted', 'task_interrupted', 'ws_interrupted', 'scripted', 'queued')",
-    ] {
-        sqlx::query(statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
-    }
+    let db = queued_run(&database).await;
     assert_eq!(dispatch(&db, "rt_w1").await, Some(1));
     assert_eq!(run_status(&db).await, "leased");
     sqlx::query("update leases set expires_at = now() - interval '1 second' where run_id = $1").bind(RUN).execute(&db).await.unwrap();
@@ -109,16 +126,88 @@ async fn adopt_and_expire_racing_on_one_lapsed_lease_interrupt_the_run_once() {
     assert_eq!(adopted.await.unwrap(), 0);
     dispatch(&db, "rt_w2").await;
 
-    let active: Vec<i32> = sqlx::query_scalar("select epoch from leases where run_id = $1 and status = 'active' order by epoch").bind(RUN).fetch_all(&db).await.unwrap();
-    assert_eq!(active, [2], "one run holds one active lease");
-    let interrupted: i64 = sqlx::query_scalar("select count(*) from events where run_id = $1 and type = 'run.interrupted'").bind(RUN).fetch_one(&db).await.unwrap();
-    assert_eq!(interrupted, 1, "one lapsed lease interrupts its run once");
+    assert_eq!(active_epochs(&db).await, [2], "one run holds one active lease");
+    assert_eq!(interruptions(&db).await, 1, "one lapsed lease interrupts its run once");
     assert_eq!(run_status(&db).await, "leased");
-    let second = NewLease { lease_id: "lease_second", run_id: RUN, runtime_id: "rt_w2", tool_token: None, incarnation: None, git: None };
-    assert_eq!(open_lease(&db, &second).await.unwrap(), None, "a run holding an active lease is not leased again");
+    assert_eq!(open_lease(&db, &lease("lease_second", "rt_w2")).await.unwrap(), None, "a run holding an active lease is not leased again");
 
     expiring.close().await;
     adopting.close().await;
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_grants_of_one_run_at_once_open_one_lease() {
+    let Some(database) = Database::open().await else { return };
+    let db = queued_run(&database).await;
+    let granting = pool_named(&database.url, "lease_grant", 1).await;
+    let second_grant = |lease_id: &'static str| {
+        let granting = granting.clone();
+        tokio::spawn(async move { open_lease(&granting, &lease(lease_id, "rt_w2")).await })
+    };
+
+    let mut undone = db.begin().await.unwrap();
+    assert_eq!(open_lease(&mut *undone, &lease("lease_undone", "rt_w1")).await.unwrap(), Some(1));
+    let waiting = second_grant("lease_after_undone");
+    wait_on_lock(&db, "lease_grant").await;
+    undone.rollback().await.unwrap();
+    assert_eq!(waiting.await.unwrap().unwrap(), Some(1), "a grant that was undone holds nothing");
+    sqlx::query("update leases set status = 'expired' where run_id = $1").bind(RUN).execute(&db).await.unwrap();
+
+    let mut first = db.begin().await.unwrap();
+    assert_eq!(open_lease(&mut *first, &lease("lease_first", "rt_w1")).await.unwrap(), Some(2));
+    let waiting = second_grant("lease_late");
+    wait_on_lock(&db, "lease_grant").await;
+    first.commit().await.unwrap();
+    assert_eq!(waiting.await.unwrap().unwrap(), None, "the other grant holds the run");
+    assert_eq!(active_epochs(&db).await, [2]);
+
+    granting.close().await;
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_with_two_active_leases_of_one_run_keeps_the_newest() {
+    let Some(database) = Database::open().await else { return };
+    let db = queued_run(&database).await;
+    sqlx::query("drop index if exists leases_one_active_idx").execute(&db).await.unwrap();
+    sqlx::query(
+        "insert into leases (id, run_id, runtime_id, epoch, expires_at, status) values
+           ('lease_old', $1, 'rt_w1', 1, now() + interval '1 hour', 'active'),
+           ('lease_new', $1, 'rt_w2', 2, now() + interval '1 hour', 'active'),
+           ('lease_else', 'run_else', 'rt_w1', 1, now() + interval '1 hour', 'active')",
+    )
+    .bind(RUN)
+    .execute(&db)
+    .await
+    .unwrap();
+    autopilot_server::db::apply_schema(&db).await.unwrap();
+    let left: Vec<(String, String)> = sqlx::query_as("select id, status from leases order by id").fetch_all(&db).await.unwrap();
+    let left: Vec<(&str, &str)> = left.iter().map(|(id, status)| (id.as_str(), status.as_str())).collect();
+    assert_eq!(left, [("lease_else", "active"), ("lease_new", "active"), ("lease_old", "expired")]);
+    let second = sqlx::query("insert into leases (id, run_id, runtime_id, epoch, expires_at) values ('lease_third', $1, 'rt_w1', 3, now())").bind(RUN).execute(&db).await;
+    assert!(second.unwrap_err().as_database_error().is_some_and(|err| err.is_unique_violation()));
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_run_whose_device_goes_away_stays_cancelled() {
+    let Some(database) = Database::open().await else { return };
+    let db = queued_run(&database).await;
+    assert_eq!(dispatch(&db, "rt_w1").await, Some(1));
+    assert!(cancel_run(&db, RUN, "local-user", "cancelled by user").await.unwrap());
+    assert_eq!((run_status(&db).await.as_str(), active_epochs(&db).await.as_slice()), ("cancelled", [1].as_slice()), "its worker has yet to stop");
+
+    let mut tx = db.begin().await.unwrap();
+    end_with_device(&mut tx, "rt_w1", "its device is gone").await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(active_epochs(&db).await, Vec::<i32>::new());
+    assert_eq!(run_status(&db).await, "cancelled");
+    assert_eq!(interruptions(&db).await, 0);
     db.close().await;
     database.close().await;
 }

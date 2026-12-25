@@ -988,11 +988,11 @@ every race:
 
 | Step | Statement | Where |
 |---|---|---|
-| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s); the insert is skipped while the run still has an `active` row, so a run holds one active lease at a time | `lease_fence::open_lease` |
+| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s); the unique index `leases_one_active_idx` allows a run one `active` row, and an insert that meets one adds nothing (`on conflict do nothing`), so the grant leaves the run to its holder | `lease_fence::open_lease` |
 | Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | `lease_fence.rs` |
 | Complete | the same fence, also setting `completed`, before the pushed ref is read | `fence_lease_ending` |
 | Move | in one transaction, `update … set status = 'moved' where id matches and it is active and unexpired`, then insert the next epoch's row on the other computer; no row updated means the run stays | `lease_fence::move_lease` |
-| Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | `lease_fence.rs` |
+| Expire | `update … set status = 'expired' where active and expired returning …`; a run that finished or has a newer lease is left alone | `lease_fence.rs` |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it: `update … set status = 'expired' where id matches and it is active`, and only the caller whose update moved the row interrupts the run | `lease_fence.rs` |
 | Slots | count `active` rows per runtime | dispatch |
 | Holder | read `active` rows | `WorkerHub::cancel_run` |
@@ -1002,7 +1002,10 @@ A completion and an expiry cannot both win: the fence wants an unexpired
 active row, the expiry an expired one; `tests/parity_runs.rs` races them and
 requires exactly one to win. Adopt and the expiry loop can both find one
 lapsed lease; whichever ends it interrupts the run, once
-(`tests/lease_interrupt_once.rs`). A lapsed lease whose run had already
+(`tests/lease_interrupt_once.rs`). Every interruption checks, under the
+workstream's lock, that the run has not finished and has no later lease;
+otherwise it writes nothing, because the projector turns `run.interrupted`
+into `recovering` whatever the run's status is. A lapsed lease whose run had already
 finished is marked `expired`.
 
 `run.cancel` and `run.message` are commands. A cancellation sends

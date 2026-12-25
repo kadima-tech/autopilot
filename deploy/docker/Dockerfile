@@ -141,7 +141,8 @@ RUN apt-get update \
 FROM device-tools AS device
 # With NODE_ENV=production `npm install` leaves out what a project needs to build and test.
 ENV NODE_ENV= \
-    CI=
+    CI= \
+    PATH="${PATH}:/home/node/.local/bin"
 COPY --from=rust-build /usr/local/bin/autopilot-worker /usr/local/bin/autopilot-worker
 USER node
 WORKDIR /home/node

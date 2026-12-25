@@ -1852,5 +1852,14 @@ update harness_profiles set settings = settings - '{openshell,openshellImage,ope
  where jsonb_typeof(settings) = 'object' and settings ?| '{openshell,openshellImage,openshellPolicy,openshellAllowHosts}'::text[]
 
 -- migration
+-- A run has at most one active lease. Where an older build left two, the
+-- newest keeps the run.
+update leases l set status = 'expired'
+ where l.status = 'active' and exists (
+   select 1 from leases newer where newer.run_id = l.run_id and newer.status = 'active'
+      and (newer.epoch, newer.created_at, newer.id) > (l.epoch, l.created_at, l.id));
+create unique index if not exists leases_one_active_idx on leases (run_id) where status = 'active'
+
+-- migration
 -- Delegated work can end before a workstream is made for it.
 alter table pm_reports alter column workstream_id drop not null
