@@ -27,13 +27,16 @@ and of `finding-late-interrupt`.
 
 ## The checks
 
-The model has six switches for the fixes of the findings
+The model has nine switches for the fixes of the findings
 (`FixKeyByLease`, made in #931; `FixRecoverFinished`, made in #930;
 `FixInterruptOnce`, made in #1044; `OneActiveIndex`, the unique index
 `leases_one_active_idx` that replaced #1044's check in the grant;
-`FixInterruptCurrent`, made with it; and `FixGrantChecksDevice`, the grant's
-look at the device it leases to) and one for a past bug put back
-(`Mutation`). `fixed` is today's code, every switch on; the
+`FixInterruptCurrent`, made with it; `FixGrantChecksDevice`, the grant's
+look at the device it leases to; `FixRepeatComplete`, the worker's repeated
+completion; `FixSweepTaken`, the sweep for runs that did not end; and
+`FixOneTransaction`, the expiry that interrupts its run in the same
+transaction) and one for a bug put into the code (`Mutation`). `MaxFails`
+bounds the writes the database refuses while the control plane goes on. `fixed` is today's code, every switch on; the
 past bugs run on it, so the rule a mutation breaks is broken by that mutation
 alone. A `finding-*` check turns a fix back off and must keep breaking its
 rule: it is the regression check for that fix.
@@ -41,24 +44,32 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores, worker symmetry:
 
 | Check | What it is | Result |
 |---|---|---|
-| `fixed` | Today's code | pass: 48,129,712 states, 56 steps deep, 834 s on six busy cores |
-| `device-goes` | Today's code while a made device goes away at any step (`MaxGone = 1`). A check of its own with `MaxRecoveries = 1`, because this makes the search about four times as large | pass: 7,297,474 states, 80 s on six busy cores |
+| `fixed` | Today's code | pass: 74,114,997 states, 1,193 s on a busy computer |
+| `device-goes` | Today's code while a made device goes away at any step (`MaxGone = 1`). A check of its own with `MaxRecoveries = 1`, because this makes the search about four times as large | pass: 6,453,669 states, 96 s on a busy computer |
+| `write-refused` | Today's code while the database refuses one write (`MaxFails = 1`), with `MaxRecoveries = 1` | pass: 2,657,372 states, 49 s |
 | `interrupt-once-alone` | Today's code without `OneActiveIndex` and `FixInterruptCurrent`: `FixInterruptOnce` alone closes the finding | pass |
 | `finding-double-interrupt` | The code before #1044 (regression check for its fixes), `OneActiveLease` only | breaks `OneActiveLease` in 14 steps |
 | `finding-late-interrupt` | The same with only the index added: the database keeps the second lease out, but the held run is queued again | breaks `HeldRunNotQueued` in 13 steps |
 | `finding-lease-on-gone-device` | The grant without its look at the device (`FixGrantChecksDevice` off) | breaks `NoLeaseOnGoneDevice` in 3 steps |
 | `as-is` | The code before #930 | breaks `CompletedRunNotRerun` in 9 steps |
-| `finding-rerun-after-restart` | `recover` before #930 | breaks `CompletedRunNotRerun` in 8 steps |
-| `finding-stale-cancels-new-turn` | The worker before #931 (turns keyed by run) | breaks `PlatformNeverEndsARun` in 17 steps |
-| `finding-adopt-by-run-id` | The worker before #931 (hello lists run ids) | breaks `HeldLeaseIsRunning` in 12 steps |
+| `finding-rerun-after-restart` | `recover` before #930 | breaks `CompletedRunNotRerun` in 6 steps |
+| `finding-stale-cancels-new-turn` | The worker before #931 (turns keyed by run) | breaks `PlatformNeverEndsARun` in 15 steps |
+| `finding-adopt-by-run-id` | The worker before #931 (hello lists run ids) | breaks `HeldLeaseIsRunning` in 10 steps |
+| `finding-completion-sent-once` | The worker sends a completion once (`FixRepeatComplete` off) | breaks `FinishedTurnNotRedone` in 6 steps |
+| `finding-ending-not-swept` | A run whose ending could not be written is left for the next restart (`FixSweepTaken` off, `MaxFails = 1`) | breaks `RunningRunGoesOn` in 6 steps |
+| `finding-expiry-in-two-steps` | A lease expires in a statement before its run is interrupted (`FixOneTransaction` off, `MaxFails = 1`) | breaks `RunningRunGoesOn` in 6 steps |
 | `M1_disconnect_expires` | 64c55b9f put back | breaks `PlatformNeverEndsARun` in 3 steps |
 | `M2_adopt_any` | 6d7de538 put back | breaks `HeldLeaseIsRunning` in 4 steps |
 | `M2_adopt_any-restart` | the same, `ReconnectKeepsOnlyOwnLease` only | breaks it in 4 steps (grant, restart, hello) |
-| `M3_complete_two_steps` | b1e15ea2 (completion) put back | breaks `HeldLeaseIsRunning` in 5 steps |
-| `M3_complete_two_steps-rerun` | the same, `CompletedRunNotRerun` only | breaks it in 9 steps |
+| `M3_complete_two_steps` | b1e15ea2 (completion) put back | breaks `HeldLeaseIsRunning` in 6 steps |
+| `M3_complete_two_steps-rerun` | the same, `CompletedRunNotRerun` only | breaks it in 8 steps |
 | `M3b_expire_no_held_guard` | b1e15ea2 (expiry guard) put back without `FixInterruptCurrent`, which took the guard's place | pass: **not caught** (the unguarded branch is never reached) |
 | `M4_shutdown_cancels` | 7b6b7085 put back | breaks `NoWorkLost` in 4 steps |
-| `S_fence_ignores_epoch` | sanity: the fence ignores the epoch | breaks `StaleWritesRejected` in 12 steps |
+| `N_takes_a_repeat_again` | A repeated completion is taken like the first one | breaks `EndsOnce` in 9 steps |
+| `S_fence_ignores_epoch` | sanity: the fence ignores the epoch | breaks `StaleWritesRejected` in 10 steps |
+
+`as-is`, `finding-late-interrupt` and `finding-double-interrupt` name the one
+rule they are about, because the older code breaks the new rules too.
 
 Splitting the interruption made the older checks' traces longer (an
 interruption now takes steps of its own) but changed no verdict. Rechecked for
@@ -144,6 +155,28 @@ then ends the new lease. The tests
 `a_grant_and_the_end_of_its_device_at_once_leave_no_lease` in
 `lease_interrupt_once.rs` have both orders.
 
+## Findings (fixed): a run that ended without its ending
+
+Three gaps left a finished run without an ending, or did its work twice. Each
+has a `finding-*` check and a test that failed before the fix.
+
+- `finding-completion-sent-once`: the turn ends while the socket is down, so
+  its one `complete` is dropped. On the next hello the lease lists no turn,
+  adopt interrupts the run, and the finished work is done again. Now the
+  worker keeps the message (`completions.rs`), lists its lease in
+  `activeLeases`, and repeats it until `complete.ok`. A repeat of a completion
+  that was taken is confirmed and ends nothing; `N_takes_a_repeat_again` shows
+  what happens without that. The tests are `completion_delivery.rs` in the
+  server and `a_turn_that_ends_while_disconnected_…` in the worker's
+  `control.rs`.
+- `finding-ending-not-swept`: the completion is taken and the lease is over,
+  and then writing the run's ending fails. No lease is left to lapse, so the
+  run stays running until a restart. Now `finish_taken` tries again every ten
+  seconds.
+- `finding-expiry-in-two-steps`: `expire` ends the lease, and interrupting the
+  run fails. Again no lease is left and nothing looks at the run. Now both are
+  one transaction, and the lease stays active for the next round.
+
 ## The rules
 
 | Rule | In plain words |
@@ -153,10 +186,13 @@ then ends the new lease. The tests
 | `NoLeaseOnGoneDevice` | No run is held by a made device that is gone, or that failed and is draining. |
 | `StaleWritesRejected` | A worker's message is only ever applied to the lease it was sent under. |
 | `CompletedRunNotRerun` | Once the control plane has taken a run's completion, the run is never queued or leased again. |
+| `EndsOnce` | A completion ends its run once, however often it is sent. |
+| `FinishedTurnNotRedone` | A turn that ended is not run again while its lease lives and the worker process that ran it is still there. |
+| `RunningRunGoesOn` | A running run is held by a worker, or something under way or stored will end it or queue it again. |
 | `PlatformNeverEndsARun` | A run is never stalled or cancelled by anything but the user, and never failed unless its harness failed. |
 | `NoWorkLost` | A turn that ends, rather than dying with its process, has pushed its work to the branch. |
 | `ReconnectKeepsOnlyOwnLease` | A restarted worker never keeps its previous process's lease ([`../LeaseHolder.tla`](../LeaseHolder.tla)). |
-| `HeldLeaseIsRunning` | A live lease on a connected worker, once its hello's adopt has run, is one that worker process is running, about to receive, or has just completed. |
+| `HeldLeaseIsRunning` | A live lease on a connected worker, once its hello's adopt has run, is one that worker process is running, about to receive, or has completed and is still reporting. |
 
 ## What it covers
 
@@ -167,18 +203,23 @@ turns by lease, merged with main):
 | Model action | Code |
 |---|---|
 | `Grant` | `apps/server/src/domain/workstream_grant.rs` (`claim_candidate`, `grant`), `lease_fence.rs` `open_lease` (one insert: `epoch = max + 1`, and no row while the run has an active lease, `OneActiveIndex`, or when the made device is draining or gone, `FixGrantChecksDevice`), `leases_one_active_idx` in `crates/contracts/data/database/migrations.sql`, `dispatch.rs` (a slot counts active leases). |
-| `ServerTakesMessage` | `apps/server/src/domain/worker_hub.rs` (`fenced`, `run_message`), `lease_fence.rs` (`fence_lease`, `fence_lease_ending`) |
-| `FinishRun` | `worker_hub.rs` `complete_run` → `run_completion.rs` `complete_run` (its run row and end event, after the capture step) |
-| `Lapse`, `Expire` | `lease_fence.rs` `expire` (its update, then `interrupt_run`); the loop in `worker_hub.rs` `run_expiry` awaits each interruption |
-| `InterruptStep` | `lease_fence.rs`, one statement per step (one transaction in the code, so the model allows more orders than it does): adopt's `interrupt_lease` expires the lease it saw by id and stops when no row changed (`FixInterruptOnce`); then `interrupt_run`, where `expire` and `recover` start: stop when the run finished or has a later lease (`FixInterruptCurrent`), `record_run_interruption` (reads the recoveries), `run.interrupted` (the projector's `recovering`), then `park_run` or the requeue update (only `runtime_id`, not modelled). |
-| `ServerRestart` | `worker_hub.rs` `recover_leases` → `lease_fence.rs` `recover`; a taken completion (stored on its lease by `fence_lease_ending`) is finished again, not requeued (`FixRecoverFinished`, #930); interruptions in progress are lost wherever they stopped |
-| `Connect` | `worker_hub.rs` hello (the worker is live before adopt runs) → `lease_fence.rs` `adopt` (incarnation, `activeLeases`, lapsed), which starts an interruption |
+| `ServerTakesMessage` | `apps/server/src/domain/worker_hub.rs` (`fenced`, `run_message`, `confirm`, `refuse`), `lease_fence.rs` (`fence_lease`, `fence_lease_ending`), `completions.rs` `has_ended` |
+| `FinishRun` | `worker_hub.rs` `complete_run` → `run_completion.rs` `complete_run` (its run row and end event, after the capture step), one attempt at a time (`completions.rs` `Finishing`) |
+| `FinishFails`, `SweepTaken` | `worker_hub.rs` `finish_taken`, at boot and every ten seconds, over `lease_fence.rs` `taken_completions` |
+| `Lapse`, `Expire` | `lease_fence.rs` `expire`: one transaction per lapsed lease, which ends it and interrupts its run (`FixOneTransaction`); the loop is in `worker_hub.rs` `run_expiry` |
+| `ExpiryFails` | the same before `FixOneTransaction` |
+| `InterruptAtOnce` | `lease_fence.rs` `interrupt_lease` and `interrupt_run`, one transaction: adopt's expires the lease it saw by id and stops when no row changed, and nothing is written when the run finished or has a later lease |
+| `InterruptStep` | the same with `FixOneTransaction` off, one statement per step: adopt's `interrupt_lease` expires the lease it saw by id and stops when no row changed (`FixInterruptOnce`); then `interrupt_run`, where `expire` and `recover` start: stop when the run finished or has a later lease (`FixInterruptCurrent`), `record_run_interruption` (reads the recoveries), `run.interrupted` (the projector's `recovering`), then `park_run` or the requeue update (only `runtime_id`, not modelled). |
+| `ServerRestart` | `worker_hub.rs` `recover_leases` → `lease_fence.rs` `recover`; a taken completion (stored on its lease by `fence_lease_ending`) is left to the sweep, not requeued (`FixRecoverFinished`, #930); interruptions in progress are lost wherever they stopped |
+| `Connect` | `worker_hub.rs` hello (the worker is live before adopt runs) → `lease_fence.rs` `adopt` (incarnation, `activeLeases`, which also lists the leases of kept completions, lapsed), which starts an interruption |
 | `DeviceGoes` | `apps/server/src/domain/made_devices.rs` `drain_failed` and `gone` → `lease_fence.rs` `end_with_device`, one transaction |
 | `Disconnect` | `worker_hub.rs` socket close (workstream leases left to the TTL); `lease.rs` `LeaseSink::send` dropping messages |
 | `WorkerTakesLease` | `apps/worker/src/control.rs` `"lease"` → `handle_lease` (`shared.active.insert(lease_id, …)`) |
-| `WorkerHearsStale` | `control.rs` `"error"` (the error carries the refused `leaseId`; only that lease's turn is cancelled) |
+| `WorkerHearsStale` | `control.rs` `"error"` (the error carries the refused `leaseId`; only that lease's turn is cancelled, and a completion kept for it is dropped) |
+| `WorkerHearsConfirmed` | `control.rs` `"complete.ok"` |
+| `RepeatComplete` | `apps/worker/src/completions.rs` (`send_all` after a hello, `repeat` every five seconds) |
 | `Heartbeat` | `apps/worker/src/lease.rs` heartbeat ticker in `run_lease_with` |
-| `TurnEnds` | `lease.rs` `run_lease_with` (push, then `complete`), `control.rs` `handle_lease` (`active.remove(lease_id)`) |
+| `TurnEnds` | `lease.rs` `run_lease_with` (push, then `complete`, which `LeaseSink::complete` keeps), `control.rs` `handle_lease` (`active.remove(lease_id)`) |
 | `Shutdown`, `Restart` | `lease.rs` (`shared.stopping`: push, no `complete`), `apps/worker/src/main.rs` shutdown, `state.rs` `incarnation` |
 
 Bounds: 1 run, 2 workers, `MaxRecoveries = 2` (the code has 3), one restart
@@ -190,20 +231,26 @@ the steps within those bounds.
 
 - **Atomic steps.** Each SQL statement is one step, and so are the few that
   run together with nothing in between that the model cares about.
-  `interrupt_lease` is not one of them: its statements are separate steps
-  (`InterruptStep`) that other steps and a control-plane restart interleave.
-  In the code they have since become one transaction, except that `expire`
-  ends the lease in a statement of its own before it.
+  An interruption is one step as well, since it is one transaction
+  (`FixOneTransaction`); the checks with that switch off split it into its
+  statements (`InterruptStep`), which other steps and a control-plane restart
+  interleave.
   Still single steps here: `recover`'s scan at boot (no worker is let in
   until it finishes), `adopt`'s read and decision, and the grant (its epoch
   read, lease insert and `run.leased`; one claim per run at a time, by
   `IN_FLIGHT`).
+- **Kept completions live in the worker's memory.** A worker process that dies
+  with one loses it, and the run is recovered and done again (`Restart`). A
+  worker that shuts down does not send what it still keeps.
+- **Giving up.** After eight failed attempts the control plane ends the run as
+  failed, with the reason. The model has one refused write, so it never gets
+  there.
 - **Callers.** Each caller (the expiry loop, `recover`, each worker's hello)
   runs one interruption at a time, and a worker's second hello waits for its
   first one's adopt.
 - **Time.** There are no clocks. A lease "lapses" only while nobody renews it:
   its socket is down, its process restarted, or its turn is gone and no
-  lease or `complete` for it is in flight. A lapse while the worker is
+  lease or `complete` for it is in flight or kept. A lapse while the worker is
   connected and heartbeating every 5 s (TTL 60 s) is left out, so a stalled
   control plane or event loop is not modelled.
 - **An unused device that drains** (`settle`, `give_way_in`) keeps a lease that
@@ -267,3 +314,5 @@ No lease on a device that is gone: the pin moved to `de099777`. `open_lease` loc
 A next run that is owed: the pin moved to `857dba11`. The transaction in `run_completion.rs` that records a run's ending also stores that it owes the start of the next run, and takes the workstream's lock first. The start that follows is repeated when it was cut short. The run is over by then, so no lease, epoch, fence or completion step changed.
 
 Reviews: the pin moved to `2b72ac05`. `run_completion.rs` also records in the transaction of a run's ending that its change goes to review, and `worker_hub.rs` waits for the plugins to load before it finishes a run it took over at boot, and ends review turns without progress, which hold no run's lease. In `lease_fence.rs` only the query for a run's last progress moved into a function that review turns share. What a review does is modelled in [`../delegation`](../delegation/README.md). No epoch, fence, heartbeat, expiry, adoption or recovery step changed.
+
+Nothing lost when a run ends: the pin moved to `@PIN@`. The worker keeps a completion until the control plane confirms it, a run whose ending could not be written is finished without a restart, and a lease ends in the transaction that interrupts its run (`FixRepeatComplete`, `FixSweepTaken`, `FixOneTransaction`). The three findings above, the rules `EndsOnce`, `FinishedTurnNotRedone` and `RunningRunGoesOn`, and the check `write-refused` came with it, and both `completions.rs` files are covered code now. With `FixOneTransaction` on, an interruption is one step; the checks for findings about its statements turn it off.

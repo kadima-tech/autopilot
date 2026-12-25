@@ -72,7 +72,7 @@ impl Worker {
         let socket = self.socket.as_mut().expect("an open socket");
         while let Ok(Some(Ok(message))) = tokio::time::timeout(duration, socket.next()).await {
             if let Message::Text(text) = message {
-                self.received.push(serde_json::from_str(text.as_str()).unwrap());
+                keep(&mut self.received, serde_json::from_str(text.as_str()).unwrap());
             }
         }
     }
@@ -93,7 +93,7 @@ impl Worker {
                         found = frame.clone();
                         deadline = tokio::time::Instant::now() + SETTLE;
                     }
-                    self.received.push(frame);
+                    keep(&mut self.received, frame);
                 }
                 Some(Ok(Message::Close(frame))) => {
                     self.closed = frame.map(|frame| (u16::from(frame.code), frame.reason.to_string()));
@@ -106,6 +106,13 @@ impl Worker {
                 }
             }
         }
+    }
+}
+
+/// Confirmations are left out: the recorded transcripts have none.
+fn keep(received: &mut Vec<Value>, frame: Value) {
+    if frame["type"] != "complete.ok" {
+        received.push(frame);
     }
 }
 
@@ -184,6 +191,26 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("timed out waiting for {sql}");
+}
+
+/// From here on the database refuses every event of this kind, until [`accept_events`].
+pub async fn refuse_events(db: &PgPool, kind: &str) {
+    sqlx::raw_sql(&format!(
+        "create sequence refused;
+         create function refuse_event() returns trigger language plpgsql as $$ begin perform nextval('refused'); raise exception '% is refused', new.type; end $$;
+         create trigger refuse_event before insert on events for each row when (new.type = '{kind}') execute function refuse_event();"
+    ))
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+pub async fn refused(db: &PgPool, times: i64) {
+    wait_for(db, &format!("select is_called and last_value >= {times} from refused")).await;
+}
+
+pub async fn accept_events(db: &PgPool) {
+    sqlx::raw_sql("drop function refuse_event() cascade; drop sequence refused").execute(db).await.unwrap();
 }
 
 /// From here on the database refuses to commit an approval that waits without its card, or is answered and still has one.

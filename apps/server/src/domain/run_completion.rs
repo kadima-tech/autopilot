@@ -36,6 +36,7 @@ use crate::domain::tasks::{create_task_from, Origin};
 use crate::domain::tool_approvals::Conversation;
 use crate::domain::usage_limit::decide_run_pause;
 use crate::domain::worker_hub::{ExecRequest, WorkerHub};
+use crate::domain::workstream_grant::fail_run;
 use crate::domain::workstream_lifecycle::{self as lifecycle, append, record_change_failure, record_unpushed_work, requested_change, row, text, unpushed_of, Row};
 use crate::stream;
 
@@ -133,8 +134,19 @@ async fn note_credential_outcome(db: &PgPool, profile_id: Option<&str>, status: 
     Ok(())
 }
 
+async fn push_recorded(db: &PgPool, run_id: &str, sha: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar("select exists (select 1 from events where run_id = $1 and type = 'git.pushed' and payload->>'sha' = $2)").bind(run_id).bind(sha).fetch_one(db).await
+}
+
 fn diff_value(stat: Option<DiffStat>) -> Option<Value> {
     stat.map(|stat| json!({ "files": stat.files, "additions": stat.additions, "deletions": stat.deletions }))
+}
+
+/// Ends a run as failed because how it really ended cannot be stored.
+pub async fn give_up(db: &PgPool, lease: &Lease, reason: &str) -> anyhow::Result<()> {
+    let Some(run) = row(db, "runs", &lease.run_id).await? else { return Ok(()) };
+    let error = format!("The run finished, but Autopilot could not store how it ended: {reason}");
+    fail_run(db, &run, &error, &error, None).await
 }
 
 pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, finished: Finished) -> anyhow::Result<()> {
@@ -154,7 +166,11 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         }
     }
     let forge = ws.as_ref().filter(|ws| ws.get("workspace_mode").and_then(Value::as_str) == Some("forge")).map(|_| forge_report(&finished.report));
-    if let Some(sha) = forge.as_ref().and_then(|forge| forge.head_sha.clone()) {
+    let pushed = match forge.as_ref().and_then(|forge| forge.head_sha.clone()) {
+        Some(sha) if !push_recorded(db, run_id, &sha).await? => Some(sha),
+        _ => None,
+    };
+    if let Some(sha) = pushed {
         let payload = json!({ "runId": run_id, "sha": sha });
         let mut tx = db.begin().await?;
         let seqs = append_workstream(&mut tx, &workstream_id, &[("git.pushed", payload.clone())], "worker").await?;
@@ -198,7 +214,7 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         (true, true) => None,
     });
 
-    let was_interrupted: bool = sqlx::query_scalar::<_, String>("delete from run_steering_interrupts where run_id = $1 returning run_id").bind(run_id).fetch_optional(db).await?.is_some();
+    let was_interrupted: bool = sqlx::query_scalar("select exists (select 1 from run_steering_interrupts where run_id = $1)").bind(run_id).fetch_one(db).await?;
     let ws_head = ws.as_ref().and_then(|ws| ws.get("head_sha")).and_then(Value::as_str);
     let mut preserved_partial = was_interrupted && forge.as_ref().and_then(|forge| forge.head_sha.as_deref()).is_some_and(|sha| Some(sha) != ws_head);
     let branch = run.get("branch").and_then(Value::as_str).filter(|branch| !branch.is_empty()).map(str::to_string);
@@ -416,6 +432,7 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     if let Some(rounds) = rounds {
         review_handoffs::begin(&mut tx, &workstream_id, run_id, rounds).await?;
     }
+    sqlx::query("delete from run_steering_interrupts where run_id = $1").bind(run_id).execute(&mut *tx).await?;
     append_workstream(&mut tx, &workstream_id, &[event], "worker").await?;
     tx.commit().await?;
     if pause.is_none() && ws.as_ref().is_some_and(|ws| ws.get("kind").and_then(Value::as_str) == Some("investigation")) {

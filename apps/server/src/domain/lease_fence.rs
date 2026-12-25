@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use anyhow::Result;
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Value};
@@ -191,19 +193,23 @@ pub async fn note_integrated(db: &PgPool, lease_id: &str, refused: Option<&str>)
     Ok(())
 }
 
-async fn taken_completion(db: &PgPool, run_id: &str) -> Result<Option<TakenCompletion>> {
-    let row = sqlx::query(&format!("select {RETURNING}, l.status, l.completion from leases l where l.run_id = $1 order by l.epoch desc limit 1"))
-        .bind(run_id)
-        .fetch_optional(db)
-        .await?;
-    let Some(row) = row else { return Ok(None) };
-    if row.try_get::<String, _>("status")? != "completed" {
-        return Ok(None);
+/// The completions that were taken while their run has not ended yet.
+pub async fn taken_completions(db: &PgPool) -> Result<Vec<TakenCompletion>> {
+    let rows = sqlx::query(&format!(
+        "select {RETURNING}, l.completion from leases l join runs r on r.id = l.run_id
+          where l.status = 'completed' and r.status in ('leased','running') and l.epoch = (select max(epoch) from leases where run_id = r.id)
+          order by l.created_at"
+    ))
+    .fetch_all(db)
+    .await?;
+    let mut taken = Vec::new();
+    for row in &rows {
+        let completion = row.try_get::<Option<Value>, _>("completion")?.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null);
+        let Some(message) = completion.get("message").filter(|message| message.is_object()).cloned() else { continue };
+        let integrated = (completion.get("integrated") == Some(&Value::Bool(true))).then(|| completion.get("refused").and_then(Value::as_str).map(str::to_string));
+        taken.push(TakenCompletion { lease: to_lease(row)?, message, integrated });
     }
-    let Some(completion) = row.try_get::<Option<Value>, _>("completion")?.map(|value| crate::db::stored_json(&value)) else { return Ok(None) };
-    let Some(message) = completion.get("message").filter(|message| message.is_object()).cloned() else { return Ok(None) };
-    let integrated = (completion.get("integrated") == Some(&Value::Bool(true))).then(|| completion.get("refused").and_then(Value::as_str).map(str::to_string));
-    Ok(Some(TakenCompletion { lease: to_lease(&row)?, message, integrated }))
+    Ok(taken)
 }
 
 async fn renew_lease(conn: &mut PgConnection, lease_id: &str) -> sqlx::Result<()> {
@@ -361,26 +367,47 @@ pub struct Ended {
     pub workstream_id: String,
 }
 
+/// Ends the leases whose time ran out, each together with what that means for its run. One that cannot end yet stays
+/// active, does not hold back the others, and is tried again by the next call.
 pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
-    let expired: Vec<(String, String, i32)> =
-        sqlx::query_as("update leases set status = 'expired' where status = 'active' and expires_at <= now() returning run_id, runtime_id, epoch")
-            .fetch_all(db)
-            .await?;
+    let rows = sqlx::query(&format!(
+        "select {RUN_COLUMNS}, l.id as lease_id, l.runtime_id from leases l left join runs r on r.id = l.run_id
+          where l.status = 'active' and l.expires_at <= now() order by l.expires_at"
+    ))
+    .fetch_all(db)
+    .await?;
     let mut ended = Vec::new();
-    for (run_id, runtime_id, epoch) in expired {
-        let row = sqlx::query(&format!("select {RUN_COLUMNS} from runs r where r.id = $1")).bind(&run_id).fetch_optional(db).await?;
-        let Some(row) = row else { continue };
-        let run = to_run(&row)?;
-        let mut tx = db.begin().await?;
-        let interrupted = interrupt_run(&mut tx, &run, Some(epoch), "lease expired — worker stopped heartbeating").await?;
-        tx.commit().await?;
-        if !interrupted {
-            continue;
+    for row in &rows {
+        let lease_id: String = row.try_get("lease_id")?;
+        let run = row.try_get::<Option<String>, _>("id")?.map(|_| to_run(row)).transpose()?;
+        match expire_one(db, &lease_id, run.as_ref()).await {
+            Ok(true) => ended.push(Ended { runtime_id: row.try_get("runtime_id")?, workstream_id: run.map(|run| run.workstream_id).unwrap_or_default() }),
+            Ok(false) => {}
+            Err(err) => eprintln!("[server] could not end the lapsed lease {lease_id} yet: {err:#}"),
         }
+    }
+    if !ended.is_empty() {
         announce_runtime(db).await?;
-        ended.push(Ended { runtime_id, workstream_id: run.workstream_id });
     }
     Ok(ended)
+}
+
+/// Whether the run was interrupted. `None` as the run when it was deleted.
+async fn expire_one(db: &PgPool, lease_id: &str, run: Option<&RunIdentity>) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    if let Some(run) = run {
+        lock_workstream(&mut tx, &run.workstream_id).await?;
+    }
+    let epoch: Option<i32> = sqlx::query_scalar("update leases set status = 'expired' where id = $1 and status = 'active' and expires_at <= now() returning epoch")
+        .bind(lease_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let interrupted = match (epoch, run) {
+        (Some(epoch), Some(run)) => interrupt_run(&mut tx, run, Some(epoch), "lease expired — worker stopped heartbeating").await?,
+        _ => false,
+    };
+    tx.commit().await?;
+    Ok(interrupted)
 }
 
 pub const PROGRESS_MINUTES: i32 = 60;
@@ -442,10 +469,12 @@ pub async fn park_stuck(db: &PgPool) -> Result<Vec<(String, Ended)>> {
 }
 
 pub async fn next_expiry(db: &PgPool) -> sqlx::Result<Option<f64>> {
-    sqlx::query_scalar("select extract(epoch from min(expires_at) - now())::float8 from leases where status = 'active'").fetch_one(db).await
+    sqlx::query_scalar("select extract(epoch from min(expires_at) - now())::float8 from leases where status = 'active' and expires_at > now()").fetch_one(db).await
 }
 
-pub async fn recover(db: &PgPool, reason: &str) -> Result<Recovered> {
+/// Marks the runs that were in flight when the server stopped, except those whose completion was taken: they only have to end.
+pub async fn recover(db: &PgPool, reason: &str) -> Result<usize> {
+    let taken: HashSet<String> = taken_completions(db).await?.into_iter().map(|taken| taken.lease.run_id).collect();
     let rows = sqlx::query(&format!(
         "select {RUN_COLUMNS}, (select id from leases where run_id = r.id and status = 'active' order by created_at desc limit 1) as lease_id
            from runs r where r.status in ('leased','running')"
@@ -453,15 +482,13 @@ pub async fn recover(db: &PgPool, reason: &str) -> Result<Recovered> {
     .fetch_all(db)
     .await?;
     let mut marked = 0;
-    let mut taken = Vec::new();
     for row in &rows {
         let run = to_run(row)?;
+        if taken.contains(&run.id) {
+            continue;
+        }
         match row.try_get::<Option<String>, _>("lease_id")? {
             None => {
-                if let Some(completion) = taken_completion(db, &run.id).await? {
-                    taken.push(completion);
-                    continue;
-                }
                 let mut tx = db.begin().await?;
                 interrupt_run(&mut tx, &run, None, reason).await?;
                 tx.commit().await?;
@@ -478,12 +505,7 @@ pub async fn recover(db: &PgPool, reason: &str) -> Result<Recovered> {
     if marked > 0 {
         announce_runtime(db).await?;
     }
-    Ok(Recovered { marked, taken })
-}
-
-pub struct Recovered {
-    pub marked: usize,
-    pub taken: Vec<TakenCompletion>,
+    Ok(marked)
 }
 
 #[derive(Clone, Copy, Default)]

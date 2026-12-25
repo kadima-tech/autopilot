@@ -9,7 +9,7 @@ use autopilot_contracts::made_devices::{DevicesMade, Driver};
 use autopilot_contracts::project_services::DockerCheck;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
 use autopilot_contracts::worker::{
-    CredentialsReport, HarnessInstallResult, HelloOk, Lease, ModelsRefreshResult, VaultDelivery, WorkerCapabilities, WorkerHello,
+    CompleteOk, CredentialsReport, HarnessInstallResult, HelloOk, Lease, ModelsRefreshResult, VaultDelivery, WorkerCapabilities, WorkerHello,
     WorkerToControl, WorkspaceProbe,
 };
 use autopilot_contracts::worker_protocol::{WorkspaceTransport, WORKER_PROTOCOL_VERSION};
@@ -208,12 +208,13 @@ async fn answer_workspace_probe(shared: Arc<Shared>, session: Arc<Session>, prob
 }
 
 fn running(shared: &Shared) -> (Vec<String>, Vec<String>) {
-    let active = shared.active.lock().unwrap_or_else(|p| p.into_inner());
-    let mut runs: Vec<String> = active.values().map(|run| run.run_id.clone()).collect();
-    runs.sort();
-    runs.dedup();
-    let mut leases: Vec<String> = active.keys().cloned().collect();
-    leases.sort();
+    let mut turns = shared.completions.turns();
+    turns.extend(shared.active.lock().unwrap_or_else(|p| p.into_inner()).iter().map(|(lease_id, run)| (lease_id.clone(), run.run_id.clone())));
+    let (mut leases, mut runs): (Vec<String>, Vec<String>) = turns.into_iter().unzip();
+    for ids in [&mut leases, &mut runs] {
+        ids.sort();
+        ids.dedup();
+    }
     (runs, leases)
 }
 
@@ -326,6 +327,7 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             let protocol = if ok.protocol.unwrap_or(1) >= 2 { 2 } else { 1 };
             shared.protocol.store(protocol, Ordering::Relaxed);
             shared.log(&format!("registered as {} (worker protocol v{protocol})", ok.runtime_id));
+            shared.completions.send_all(shared);
             tokio::spawn(crate::services::report_all());
             send(shared, shared.phones.report());
             if let Some(approval) = ok.approval.as_ref() {
@@ -521,6 +523,11 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 });
             }
         }
+        "complete.ok" => {
+            if let Some(ok) = parse::<CompleteOk>(shared, &kind, message) {
+                shared.completions.settle(&ok.run_id, Some(&ok.lease_id));
+            }
+        }
         "cancel" => {
             let run_id = text_field(&message, "runId");
             cancel_turns(shared, |_, run| run.run_id == run_id, "cancel requested for");
@@ -530,6 +537,7 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             shared.log(&format!("control plane error: {text}"));
             if let Some(run_id) = text.split("stale lease epoch for run ").nth(1).and_then(|rest| rest.split_whitespace().next()) {
                 let lease_id = message.get("leaseId").and_then(Value::as_str);
+                shared.completions.settle(run_id, lease_id);
                 let why = "abandoning a stale lease of";
                 match lease_id {
                     Some(lease_id) => cancel_turns(shared, |id, run| id == lease_id && run.run_id == run_id && !crate::handoff::sending(shared, id), why),
@@ -653,6 +661,7 @@ async fn rescan(shared: Arc<Shared>, session: Arc<Session>) {
 pub async fn run(shared: Arc<Shared>) {
     let session = Arc::new(Session::default());
     let rescans = tokio::spawn(rescan(shared.clone(), session.clone()));
+    let repeats = tokio::spawn(crate::completions::repeat(shared.clone()));
     while let Some(retry) = connect_once(&shared, &session).await {
         if retry == RECONNECT {
             shared.log("disconnected, retrying in 2s");
@@ -663,6 +672,7 @@ pub async fn run(shared: Arc<Shared>) {
         }
     }
     rescans.abort();
+    repeats.abort();
 }
 
 #[cfg(test)]
@@ -783,6 +793,43 @@ mod tests {
         let stale = json!({ "type": "error", "message": "stale lease epoch for run run_1", "runId": "run_1", "leaseId": "lease_2", "epoch": 2 });
         handle_message(&shared, &session, &stale.to_string());
         assert!(new.is_cancelled(), "a stale error for the newer lease abandons it");
+    }
+
+    fn completes(outbox: &mut mpsc::UnboundedReceiver<String>) -> Vec<Value> {
+        std::iter::from_fn(|| outbox.try_recv().ok()).map(|raw| serde_json::from_str::<Value>(&raw).unwrap()).filter(|frame| frame["type"] == "complete").collect()
+    }
+
+    fn reconnect(shared: &Arc<Shared>) -> mpsc::UnboundedReceiver<String> {
+        let (sender, outbox) = mpsc::unbounded_channel();
+        shared.set_outbox(Some(sender));
+        outbox
+    }
+
+    const REGISTERED: &str = r#"{"type":"hello.ok","runtimeId":"rt_test","heartbeatMs":5000,"protocol":2}"#;
+
+    #[tokio::test]
+    async fn a_turn_that_ends_while_disconnected_is_reported_until_the_control_plane_confirms_it() {
+        let (_root, shared, session) = worker();
+        handle_message(&shared, &session, REGISTERED);
+        shared.set_outbox(None);
+        let unknown = Lease { adapter: "none".into(), ..lease("lease_1", 7, "run_1") };
+        handle_lease(shared.clone(), unknown).await;
+        assert_eq!(shared.active_count(), 0, "the turn is over");
+        assert_eq!(running(&shared), (vec!["run_1".to_owned()], vec!["lease_1".to_owned()]), "its lease is still wanted, so the hello lists it");
+
+        for attempt in ["the first connection", "a second one, because the first broke before the answer"] {
+            let mut outbox = reconnect(&shared);
+            handle_message(&shared, &session, REGISTERED);
+            let sent = completes(&mut outbox);
+            assert_eq!(sent.len(), 1, "{attempt}: {sent:?}");
+            assert_eq!((&sent[0]["runId"], &sent[0]["leaseId"], &sent[0]["epoch"], &sent[0]["status"]), (&json!("run_1"), &json!("lease_1"), &json!(7), &json!("failed")));
+        }
+
+        handle_message(&shared, &session, r#"{"type":"complete.ok","runId":"run_1","leaseId":"lease_1","epoch":7}"#);
+        let mut outbox = reconnect(&shared);
+        handle_message(&shared, &session, REGISTERED);
+        assert!(completes(&mut outbox).is_empty(), "a confirmed completion is not sent again");
+        assert_eq!(running(&shared), (Vec::new(), Vec::new()));
     }
 
     #[test]

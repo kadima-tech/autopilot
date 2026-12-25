@@ -11,7 +11,7 @@ use autopilot_contracts::phones::{PhoneExec, PhonesReport};
 use autopilot_contracts::reach::DeviceLink;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
 use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_NOTIFY_CHANNEL};
-use autopilot_contracts::worker::ControlToWorker;
+use autopilot_contracts::worker::{CompleteOk, ControlToWorker};
 use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, WORKER_PROTOCOL_VERSION};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
@@ -21,11 +21,12 @@ use sqlx::{PgPool, Row};
 use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::auth::{worker_authorized, AuthConfig};
+use crate::domain::completions::{self, FinishAttempt, Finishing};
 use crate::domain::credential_broker::{self, broker_usage_profiles};
 use crate::domain::design_agent;
 use crate::domain::{devices, dispatch, made_devices, node_turns};
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
-use crate::domain::lease_fence::{self, Fence};
+use crate::domain::lease_fence::{self, Fence, TakenCompletion};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::domain::hosted_commands::Reach;
@@ -186,6 +187,7 @@ pub struct WorkerHub {
     pub(crate) switches: crate::domain::env_switch::Switches,
     pub(crate) holds: crate::domain::device_holds::Holds,
     pub links: Arc<crate::domain::reach::Links>,
+    finishing: Arc<Finishing>,
     pub(crate) making: crate::domain::made_devices::Making,
 }
 
@@ -357,6 +359,7 @@ impl WorkerHub {
             switches: Default::default(),
             holds: Default::default(),
             links: Default::default(),
+            finishing: Default::default(),
             making: Default::default(),
         })
     }
@@ -583,6 +586,25 @@ impl WorkerHub {
         self.send(conn, &frame);
     }
 
+    /// Tells the worker that how this turn ended is stored, so it stops repeating it.
+    fn confirm(&self, conn: u64, completion: &Value) {
+        let Fence { run_id: Some(run_id), lease_id: Some(lease_id), epoch: Some(epoch) } = Fence::of(completion) else { return };
+        self.send(conn, &json!(ControlToWorker::CompleteOk(CompleteOk { run_id: run_id.into(), lease_id: lease_id.into(), epoch })));
+    }
+
+    /// Answers a message that no running turn of this worker fits: a completion that was taken before, or a stale one.
+    async fn refuse(&self, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: &Value) {
+        let ended = kind == LeaseMessageKind::Complete && completions::has_ended(&self.db, runtime_id, &Fence::of(message)).await.unwrap_or_else(|err| {
+            eprintln!("[server] could not read whether a turn had ended: {err}");
+            false
+        });
+        if ended {
+            self.confirm(conn, message);
+        } else {
+            self.stale(conn, message);
+        }
+    }
+
     async fn answers(&self, conn: u64) -> bool {
         let (done, answered) = oneshot::channel();
         {
@@ -730,10 +752,11 @@ impl WorkerHub {
         tokio::spawn(async move {
             match design_agent::complete(&hub.db, &data_dir, &runtime_id, &message).await {
                 Ok(Some(review_id)) => {
+                    hub.confirm(conn, &message);
                     hub.chat_turn_released(&runtime_id, design_agent::DESIGN, &review_id);
                     hub.wake();
                 }
-                Ok(None) => hub.stale(conn, &message),
+                Ok(None) => hub.refuse(conn, &runtime_id, kind, &message).await,
                 Err(err) => hub.error(conn, &format!("{err:#}")),
             }
         });
@@ -761,7 +784,7 @@ impl WorkerHub {
         };
         let lease = match fenced {
             Ok(Some(lease)) => lease,
-            Ok(None) => return self.stale(conn, &message),
+            Ok(None) => return self.refuse(conn, runtime_id, kind, &message).await,
             Err(err) => {
                 self.error(conn, &format!("{err:#}"));
                 return;
@@ -773,26 +796,58 @@ impl WorkerHub {
             }
             return;
         }
+        self.confirm(conn, &message);
+        self.finish_run(TakenCompletion { lease, message, integrated: None });
+    }
+
+    /// Ends the run of a taken completion, unless that is under way. What fails is tried again by [`Self::finish_taken`].
+    fn finish_run(self: &Arc<Self>, taken: TakenCompletion) {
+        let Some(attempt) = self.finishing.begin(&taken.lease.lease_id) else { return };
         let hub = self.clone();
-        let runtime_id = runtime_id.to_string();
         tokio::spawn(async move {
-            if let Err(err) = hub.complete_run(&runtime_id, &lease, &message, None).await {
-                hub.error(conn, &format!("{err:#}"));
-            }
+            hub.runs.plugin_host.started().await;
+            hub.try_to_finish(&taken, attempt).await;
             hub.wake();
         });
     }
 
+    async fn try_to_finish(&self, taken: &TakenCompletion, attempt: FinishAttempt) {
+        let lease = &taken.lease;
+        let Err(err) = self.complete_run(&lease.runtime_id, lease, &taken.message, taken.integrated.clone()).await else { return attempt.done() };
+        eprintln!("[server] could not finish run {}: {err:#}", lease.run_id);
+        if !attempt.is_last() {
+            return;
+        }
+        match run_completion::give_up(&self.db, lease, &format!("{err:#}")).await {
+            Ok(()) => attempt.done(),
+            Err(err) => eprintln!("[server] could not end run {} as failed either: {err:#}", lease.run_id),
+        }
+    }
+
+    /// Ends the runs whose completion was taken before the server stopped, or could not be handled when it came.
+    async fn finish_taken(self: &Arc<Self>) {
+        match lease_fence::taken_completions(&self.db).await {
+            Ok(taken) => {
+                self.finishing.forget_all_but(&taken.iter().map(|taken| taken.lease.lease_id.as_str()).collect());
+                for taken in taken {
+                    self.finish_run(taken);
+                }
+            }
+            Err(err) => eprintln!("[server] could not read the completions that were taken: {err:#}"),
+        }
+    }
+
     async fn node_message(self: &Arc<Self>, conn: u64, runtime_id: &str, host: &Arc<PluginHost>, agent: &str, kind: LeaseMessageKind, message: Value) {
         let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-        if !host.handles_turns(agent) {
+        let fenced = node_turns::fence(&self.db, runtime_id, &Fence::of(&message)).await;
+        if !host.handles_turns(agent) && (kind != LeaseMessageKind::Complete || matches!(fenced, Ok(Some(_)))) {
             let surface = js::to_string(message.get("surface")).unwrap_or_else(|| "undefined".into());
             self.error(conn, &format!("unknown chat surface {surface} for run {run}"));
             return;
         }
-        let turn = match node_turns::fence(&self.db, runtime_id, &Fence::of(&message)).await {
+        let turn = match fenced {
             Ok(Some(turn)) => turn,
-            Ok(None) => return self.stale(conn, &message),
+            Ok(None) => return self.refuse(conn, runtime_id, kind, &message).await,
             Err(err) => return self.error(conn, &format!("{err:#}")),
         };
         let done = match kind {
@@ -808,6 +863,7 @@ impl WorkerHub {
                     });
                     match node_turns::finish(&hub.db, &host, &turn, status, error.as_deref(), summary.as_deref(), &output).await {
                         Ok(_) => {
+                            hub.confirm(conn, &message);
                             hub.node_released(&runtime_id);
                             if own_checkout {
                                 hub.release_workspaces(std::slice::from_ref(&turn.id));
@@ -834,8 +890,9 @@ impl WorkerHub {
         let runtime_id = runtime_id.to_string();
         let handled = async move {
             match planning_turns::handle(&hub, &runtime_id, kind.as_str(), &message).await {
-                Ok(planning_turns::Handled::Stale) => hub.stale(conn, &message),
+                Ok(planning_turns::Handled::Stale) => hub.refuse(conn, &runtime_id, kind, &message).await,
                 Ok(planning_turns::Handled::Completed(surface, chat)) => {
+                    hub.confirm(conn, &message);
                     hub.chat_turn_released(&runtime_id, surface.as_str(), &chat);
                     hub.wake();
                 }
@@ -855,8 +912,9 @@ impl WorkerHub {
         let runtime_id = runtime_id.to_string();
         let handled = async move {
             match supervisor_turns::handle(&hub, &runtime_id, kind.as_str(), &message).await {
-                Ok(planning_turns::Handled::Stale) => hub.stale(conn, &message),
+                Ok(planning_turns::Handled::Stale) => hub.refuse(conn, &runtime_id, kind, &message).await,
                 Ok(planning_turns::Handled::Completed(surface, chat)) => {
+                    hub.confirm(conn, &message);
                     hub.chat_turn_released(&runtime_id, surface.as_str(), &chat);
                     hub.wake();
                 }
@@ -923,25 +981,12 @@ impl WorkerHub {
     }
 
     pub async fn recover_leases(self: &Arc<Self>) {
-        let recovered = match lease_fence::recover(&self.db, "the platform restarted while this run was in flight").await {
-            Ok(recovered) => recovered,
-            Err(err) => return eprintln!("[server] could not rebuild the workstream leases: {err:#}"),
-        };
-        if recovered.marked > 0 {
-            println!("[server] marked {} in-flight run(s) for recovery after a restart", recovered.marked);
+        match lease_fence::recover(&self.db, "the platform restarted while this run was in flight").await {
+            Ok(0) => {}
+            Ok(marked) => println!("[server] marked {marked} in-flight run(s) for recovery after a restart"),
+            Err(err) => eprintln!("[server] could not rebuild the workstream leases: {err:#}"),
         }
-        for taken in recovered.taken {
-            println!("[server] finishing run {} from the completion taken before the restart", taken.lease.run_id);
-            let hub = self.clone();
-            tokio::spawn(async move {
-                let lease = &taken.lease;
-                hub.runs.plugin_host.started().await;
-                if let Err(err) = hub.complete_run(&lease.runtime_id, lease, &taken.message, taken.integrated).await {
-                    eprintln!("[server] could not finish run {}: {err:#}", lease.run_id);
-                }
-                hub.wake();
-            });
-        }
+        self.finish_taken().await;
     }
 
     pub async fn run_expiry(self: Arc<Self>) {
@@ -1034,6 +1079,7 @@ impl WorkerHub {
             if let Err(err) = node_turns::end_stuck(&self.db, &self.runs.plugin_host, &self).await {
                 eprintln!("[server] stopping reviews without progress failed: {err:#}");
             }
+            self.finish_taken().await;
             tokio::time::sleep(UPKEEP).await;
         }
     }
