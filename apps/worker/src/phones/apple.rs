@@ -227,7 +227,6 @@ pub(super) async fn watch(phones: Arc<Phones>) {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::os::unix::fs::PermissionsExt as _;
 
     fn iphone(transport: Value, pairing: &str) -> Value {
         json!({
@@ -272,8 +271,7 @@ mod tests {
     fn stand_in(dir: &Path, cases: &str) -> Devicectl {
         let xcrun = dir.join("xcrun");
         let here = dir.display();
-        std::fs::write(&xcrun, format!("#!/bin/sh\nfor last; do :; done\necho \"$*\" | sed 's/ --quiet.*//' >> '{here}/told'\nanswer() {{ echo \"$1\" > \"$last\"; }}\ncase \"$2 $3 $4\" in\n{cases}\n*) exit 1;;\nesac\n")).unwrap();
-        std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+        autopilot_worker_kit::testing::script(&xcrun, &format!("#!/bin/sh\nfor last; do :; done\necho \"$*\" | sed 's/ --quiet.*//' >> '{here}/told'\nanswer() {{ echo \"$1\" > \"$last\"; }}\ncase \"$2 $3 $4\" in\n{cases}\n*) exit 1;;\nesac\n"));
         Devicectl { xcrun }
     }
 

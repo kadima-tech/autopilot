@@ -307,7 +307,12 @@ fn text_field(message: &Value, key: &str) -> String {
 async fn install_toolbelt(shared: Arc<Shared>, toolbelt: autopilot_contracts::worker::Toolbelt) {
     let config = autopilot_worker_kit::tools::ap::DeviceConfig { url: toolbelt.url, token: toolbelt.token };
     match autopilot_worker_kit::tools::ap::write_device_toolbelt(&shared.config.data_dir.join("bin"), &config).await {
-        Ok(command) => shared.log(&format!("ap is ready at {}; put its folder on PATH to use it outside runs", command.display())),
+        // A device that a computer made is nobody's own computer, so nobody has to ask for this there.
+        Ok(command) if shared.host.is_some() => match crate::ap_setup::install_command(&command) {
+            Ok((command, said)) => shared.log(&format!("ap is ready at {}. {said}", command.display())),
+            Err(err) => shared.log(&format!("could not put ap on the PATH: {err:#}")),
+        },
+        Ok(command) => shared.log(&format!("ap is ready at {}; run `{} setup` once to have it in your terminal and your harnesses", command.display(), command.display())),
         Err(err) => shared.log(&format!("could not write the ap command: {err}")),
     }
 }
@@ -717,9 +722,7 @@ mod tests {
     #[tokio::test]
     async fn a_worker_that_stops_while_disconnected_does_not_connect_again() {
         let root = tempfile::tempdir().unwrap();
-        let (listener, url) = listener().await;
-        drop(listener);
-        let shared = Arc::new(crate::state::test_shared(root.path().join("data"), &url));
+        let shared = Arc::new(crate::state::test_shared(root.path().join("data"), "ws://127.0.0.1:1/api/worker"));
         let running = tokio::spawn(run(shared.clone()));
         tokio::time::sleep(Duration::from_millis(200)).await;
         shared.begin_stopping();

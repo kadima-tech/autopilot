@@ -36,6 +36,11 @@ pub fn ambient_config_dir() -> PathBuf {
     if let Ok(secure) = std::env::var("CLAUDE_SECURESTORAGE_CONFIG_DIR") {
         return if secure.is_empty() { default_config_dir() } else { absolute(&secure) };
     }
+    settings_dir()
+}
+
+/// The config directory `claude` itself uses in this environment.
+pub fn settings_dir() -> PathBuf {
     match std::env::var("CLAUDE_CONFIG_DIR") {
         Ok(configured) if !configured.is_empty() => absolute(&configured),
         _ => default_config_dir(),

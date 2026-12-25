@@ -533,7 +533,7 @@ mod tests {
         })
         .await
         .expect("the host still holds it");
-        services::docker::Docker::installed().unwrap().cli_for_tests(&["network", "rm", &services::engine::network_name("proj_link")]).await;
+        services::docker::Docker::installed().unwrap().cli_for_tests(&["network", "rm", &services::engine::network_name(&services::owner(), "proj_link")]).await;
     }
 
     #[test]
