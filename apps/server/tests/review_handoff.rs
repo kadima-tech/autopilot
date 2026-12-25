@@ -49,14 +49,7 @@ async fn reviewed() -> Option<(Stage, support::http_stub::Stub)> {
     })
     .await?;
     execute(&stage.db, &format!("update repos set remote_url = '{FORGE_REMOTE}' where id = 'repo_del'")).await;
-    let mut workflow: Value = serde_json::from_str(include_str!("../../../crates/contracts/data/project-workflow.defaults.json")).unwrap();
-    if !workflow["nodes"].as_array().unwrap().iter().any(|node| node["id"] == "review") {
-        workflow["nodes"].as_array_mut().unwrap().push(json!({ "id": "review", "title": "Review", "plugin": "autopilot.review", "agent": "autopilot.review/agent", "order": 4, "lead": false }));
-        workflow["links"].as_array_mut().unwrap().extend([
-            json!({ "from": "engineering", "to": "review", "trigger": "pr.opened" }),
-            json!({ "from": "review", "to": "engineering", "trigger": "work.state_changed" }),
-        ]);
-    }
+    let workflow = json!(autopilot_contracts::project_workflow::new_project_workflow());
     sqlx::query("update projects set configuration = configuration || jsonb_build_object('workflow', $1::jsonb)").bind(workflow).execute(&stage.db).await.unwrap();
     Some((stage, stub))
 }
@@ -419,30 +412,52 @@ async fn a_change_that_fails_after_the_report_wakes_the_manager_too() {
     stage.close().await;
 }
 
+/// The nodes and links of the project's workflow, and whether the project saved it.
+async fn workflow_of(stage: &Stage, project: &str) -> (Value, Value) {
+    let (status, answer) = stage.server.call("GET", &format!("/api/projects/{project}/workflow"), None).await;
+    assert_eq!(status, 200, "{answer}");
+    (answer["source"].clone(), answer["workflow"].clone())
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn every_project_has_a_review_agent_until_someone_removes_it() {
+async fn a_new_project_has_a_review_agent() {
     let Some(stage) = stage().await else { return };
-    let nodes = "select coalesce(jsonb_agg(node->>'id'), '[]') from projects p, jsonb_array_elements(p.configuration#>'{workflow,nodes}') node where p.id = 'proj_del'";
-    let default: Value = serde_json::from_str(include_str!("../../../crates/contracts/data/project-workflow.defaults.json")).unwrap();
-    assert!(default["nodes"].as_array().unwrap().iter().any(|node| node["agent"] == "autopilot.review/agent"));
+    let (status, created) = command(&stage.server, "project.create", json!({ "name": "Fresh" })).await;
+    assert_eq!(status, 200, "{created}");
+    let expected = (json!("saved"), json!(autopilot_contracts::project_workflow::new_project_workflow()));
+    assert_eq!(workflow_of(&stage, created["result"]["projectId"].as_str().unwrap()).await, expected);
+    assert_eq!(workflow_of(&stage, "proj_notes").await, expected, "the demo project");
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_from_before_the_review_agent_keeps_its_workflow() {
+    let Some((stage, _stub)) = reviewed().await else { return };
     let own = r#"{"version":1,"name":"Own","entry":"lead","nodes":[
         {"id":"lead","title":"Planning","plugin":"autopilot.planning","agent":"autopilot.planning/agent","order":0,"lead":true},
         {"id":"build","title":"Engineering","plugin":"autopilot.engineering","agent":"autopilot.engineering/agent","order":1,"lead":false}],
         "links":[{"from":"lead","to":"build","trigger":"ticket.ready"}]}"#;
-    let before = format!("with old as (delete from schema_markers where id = 'workflow.review_node') update projects set configuration = configuration || jsonb_build_object('workflow', '{own}'::jsonb) where id = 'proj_del'");
-    let stage = stage.restart_after(&before).await;
-    let stored: Value = sqlx::query_scalar(nodes).fetch_one(&stage.db).await.unwrap();
-    assert_eq!(stored, json!(["lead", "build", "review"]));
-    let links: Value = sqlx::query_scalar("select configuration#>'{workflow,links}' from projects where id = 'proj_del'").fetch_one(&stage.db).await.unwrap();
-    let ways: Vec<_> = links.as_array().unwrap().iter().map(|link| (link["from"].as_str().unwrap(), link["to"].as_str().unwrap(), link["trigger"].as_str().unwrap(), link["response"].as_str())).collect();
-    assert_eq!(ways, [("lead", "build", "ticket.ready", None), ("build", "review", "pr.opened", Some("work.state_changed"))]);
-    let (status, shown) = stage.server.call("GET", "/api/projects/proj_del/workflow", None).await;
-    assert!(status != 200 || shown.to_string().contains("autopilot.review/agent"), "{shown}");
+    let configuration = "select configuration from projects where id = 'proj_del'";
+    let stage = stage.restart_after(&format!("update projects set configuration = configuration || jsonb_build_object('workflow', '{own}'::jsonb) where id = 'proj_del'")).await;
+    let stored: Value = sqlx::query_scalar(configuration).fetch_one(&stage.db).await.unwrap();
+    assert_eq!(stored["workflow"], serde_json::from_str::<Value>(own).unwrap());
 
-    let removed = format!("update projects set configuration = jsonb_set(configuration, '{{workflow}}', '{own}'::jsonb) where id = 'proj_del'");
-    let stage = stage.restart_after(&removed).await;
-    let stored: Value = sqlx::query_scalar(nodes).fetch_one(&stage.db).await.unwrap();
-    assert_eq!(stored, json!(["lead", "build"]));
+    let stage = stage.restart_after("update projects set configuration = configuration - 'workflow' where id = 'proj_del'").await;
+    let stored: Value = sqlx::query_scalar(configuration).fetch_one(&stage.db).await.unwrap();
+    assert!(stored.get("workflow").is_none(), "{stored}");
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_that_never_saved_a_workflow_is_not_reviewed() {
+    let Some((mut stage, _stub)) = reviewed().await else { return };
+    execute(&stage.db, "update projects set configuration = configuration - 'workflow' where id = 'proj_del'").await;
+    let default = json!(autopilot_contracts::project_workflow::default_project_workflow());
+    assert_eq!(workflow_of(&stage, "proj_del").await, (json!("default"), default));
+    hand_over(&stage, "ptask_a").await;
+    let run = run_lease(&mut stage).await;
+    engineer(&mut stage, &run).await;
+    reported(&stage, "done").await;
     stage.close().await;
 }
 

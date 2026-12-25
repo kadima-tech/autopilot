@@ -450,6 +450,98 @@
             "configuration": {
               "planning": {
                 "autonomy": "delegate"
+              },
+              "workflow": {
+                "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                "entry": "planning",
+                "links": [
+                  {
+                    "from": "planning",
+                    "label": "Engineering tickets",
+                    "response": "work.reported",
+                    "to": "engineering",
+                    "trigger": "ticket.ready"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Design tickets",
+                    "to": "design",
+                    "trigger": "design.requested"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Product directions",
+                    "to": "canvas",
+                    "trigger": "direction.proposed"
+                  },
+                  {
+                    "from": "design",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "canvas",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "engineering",
+                    "label": "Changes to review",
+                    "response": "work.state_changed",
+                    "to": "review",
+                    "trigger": "pr.opened"
+                  }
+                ],
+                "name": "Default",
+                "nodes": [
+                  {
+                    "agent": "autopilot.planning/pm",
+                    "id": "planning",
+                    "lead": true,
+                    "order": 0.0,
+                    "plugin": "autopilot.planning",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "agent": "autopilot.engineering/agent",
+                    "id": "engineering",
+                    "lead": false,
+                    "order": 1.0,
+                    "plugin": "autopilot.engineering",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "agent": "autopilot.design/agent",
+                    "id": "design",
+                    "lead": false,
+                    "order": 2.0,
+                    "plugin": "autopilot.design",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "agent": "autopilot.canvas/agent",
+                    "id": "canvas",
+                    "lead": false,
+                    "order": 3.0,
+                    "plugin": "autopilot.canvas",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  },
+                  {
+                    "agent": "autopilot.review/agent",
+                    "id": "review",
+                    "lead": false,
+                    "order": 4.0,
+                    "plugin": "autopilot.review",
+                    "title": "Review"
+                  }
+                ],
+                "version": 1.0
               }
             },
             "configurationSources": {
@@ -473,6 +565,98 @@
               "defaultHarness": "codex",
               "planning": {
                 "autonomy": "delegate"
+              },
+              "workflow": {
+                "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                "entry": "planning",
+                "links": [
+                  {
+                    "from": "planning",
+                    "label": "Engineering tickets",
+                    "response": "work.reported",
+                    "to": "engineering",
+                    "trigger": "ticket.ready"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Design tickets",
+                    "to": "design",
+                    "trigger": "design.requested"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Product directions",
+                    "to": "canvas",
+                    "trigger": "direction.proposed"
+                  },
+                  {
+                    "from": "design",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "canvas",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "engineering",
+                    "label": "Changes to review",
+                    "response": "work.state_changed",
+                    "to": "review",
+                    "trigger": "pr.opened"
+                  }
+                ],
+                "name": "Default",
+                "nodes": [
+                  {
+                    "agent": "autopilot.planning/pm",
+                    "id": "planning",
+                    "lead": true,
+                    "order": 0.0,
+                    "plugin": "autopilot.planning",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "agent": "autopilot.engineering/agent",
+                    "id": "engineering",
+                    "lead": false,
+                    "order": 1.0,
+                    "plugin": "autopilot.engineering",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "agent": "autopilot.design/agent",
+                    "id": "design",
+                    "lead": false,
+                    "order": 2.0,
+                    "plugin": "autopilot.design",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "agent": "autopilot.canvas/agent",
+                    "id": "canvas",
+                    "lead": false,
+                    "order": 3.0,
+                    "plugin": "autopilot.canvas",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  },
+                  {
+                    "agent": "autopilot.review/agent",
+                    "id": "review",
+                    "lead": false,
+                    "order": 4.0,
+                    "plugin": "autopilot.review",
+                    "title": "Review"
+                  }
+                ],
+                "version": 1.0
               }
             },
             "hasRemote": true,
@@ -1260,6 +1444,98 @@
             "configuration": {
               "planning": {
                 "autonomy": "delegate"
+              },
+              "workflow": {
+                "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                "entry": "planning",
+                "links": [
+                  {
+                    "from": "planning",
+                    "label": "Engineering tickets",
+                    "response": "work.reported",
+                    "to": "engineering",
+                    "trigger": "ticket.ready"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Design tickets",
+                    "to": "design",
+                    "trigger": "design.requested"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Product directions",
+                    "to": "canvas",
+                    "trigger": "direction.proposed"
+                  },
+                  {
+                    "from": "design",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "canvas",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "engineering",
+                    "label": "Changes to review",
+                    "response": "work.state_changed",
+                    "to": "review",
+                    "trigger": "pr.opened"
+                  }
+                ],
+                "name": "Default",
+                "nodes": [
+                  {
+                    "agent": "autopilot.planning/pm",
+                    "id": "planning",
+                    "lead": true,
+                    "order": 0.0,
+                    "plugin": "autopilot.planning",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "agent": "autopilot.engineering/agent",
+                    "id": "engineering",
+                    "lead": false,
+                    "order": 1.0,
+                    "plugin": "autopilot.engineering",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "agent": "autopilot.design/agent",
+                    "id": "design",
+                    "lead": false,
+                    "order": 2.0,
+                    "plugin": "autopilot.design",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "agent": "autopilot.canvas/agent",
+                    "id": "canvas",
+                    "lead": false,
+                    "order": 3.0,
+                    "plugin": "autopilot.canvas",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  },
+                  {
+                    "agent": "autopilot.review/agent",
+                    "id": "review",
+                    "lead": false,
+                    "order": 4.0,
+                    "plugin": "autopilot.review",
+                    "title": "Review"
+                  }
+                ],
+                "version": 1.0
               }
             },
             "configurationSources": {
@@ -1283,6 +1559,98 @@
               "defaultHarness": "codex",
               "planning": {
                 "autonomy": "delegate"
+              },
+              "workflow": {
+                "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                "entry": "planning",
+                "links": [
+                  {
+                    "from": "planning",
+                    "label": "Engineering tickets",
+                    "response": "work.reported",
+                    "to": "engineering",
+                    "trigger": "ticket.ready"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Design tickets",
+                    "to": "design",
+                    "trigger": "design.requested"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Product directions",
+                    "to": "canvas",
+                    "trigger": "direction.proposed"
+                  },
+                  {
+                    "from": "design",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "canvas",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "engineering",
+                    "label": "Changes to review",
+                    "response": "work.state_changed",
+                    "to": "review",
+                    "trigger": "pr.opened"
+                  }
+                ],
+                "name": "Default",
+                "nodes": [
+                  {
+                    "agent": "autopilot.planning/pm",
+                    "id": "planning",
+                    "lead": true,
+                    "order": 0.0,
+                    "plugin": "autopilot.planning",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "agent": "autopilot.engineering/agent",
+                    "id": "engineering",
+                    "lead": false,
+                    "order": 1.0,
+                    "plugin": "autopilot.engineering",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "agent": "autopilot.design/agent",
+                    "id": "design",
+                    "lead": false,
+                    "order": 2.0,
+                    "plugin": "autopilot.design",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "agent": "autopilot.canvas/agent",
+                    "id": "canvas",
+                    "lead": false,
+                    "order": 3.0,
+                    "plugin": "autopilot.canvas",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  },
+                  {
+                    "agent": "autopilot.review/agent",
+                    "id": "review",
+                    "lead": false,
+                    "order": 4.0,
+                    "plugin": "autopilot.review",
+                    "title": "Review"
+                  }
+                ],
+                "version": 1.0
               }
             },
             "hasRemote": true,
@@ -1927,6 +2295,98 @@
             "configuration": {
               "planning": {
                 "autonomy": "delegate"
+              },
+              "workflow": {
+                "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                "entry": "planning",
+                "links": [
+                  {
+                    "from": "planning",
+                    "label": "Engineering tickets",
+                    "response": "work.reported",
+                    "to": "engineering",
+                    "trigger": "ticket.ready"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Design tickets",
+                    "to": "design",
+                    "trigger": "design.requested"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Product directions",
+                    "to": "canvas",
+                    "trigger": "direction.proposed"
+                  },
+                  {
+                    "from": "design",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "canvas",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "engineering",
+                    "label": "Changes to review",
+                    "response": "work.state_changed",
+                    "to": "review",
+                    "trigger": "pr.opened"
+                  }
+                ],
+                "name": "Default",
+                "nodes": [
+                  {
+                    "agent": "autopilot.planning/pm",
+                    "id": "planning",
+                    "lead": true,
+                    "order": 0.0,
+                    "plugin": "autopilot.planning",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "agent": "autopilot.engineering/agent",
+                    "id": "engineering",
+                    "lead": false,
+                    "order": 1.0,
+                    "plugin": "autopilot.engineering",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "agent": "autopilot.design/agent",
+                    "id": "design",
+                    "lead": false,
+                    "order": 2.0,
+                    "plugin": "autopilot.design",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "agent": "autopilot.canvas/agent",
+                    "id": "canvas",
+                    "lead": false,
+                    "order": 3.0,
+                    "plugin": "autopilot.canvas",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  },
+                  {
+                    "agent": "autopilot.review/agent",
+                    "id": "review",
+                    "lead": false,
+                    "order": 4.0,
+                    "plugin": "autopilot.review",
+                    "title": "Review"
+                  }
+                ],
+                "version": 1.0
               }
             },
             "configurationSources": {
@@ -1950,6 +2410,98 @@
               "defaultHarness": "codex",
               "planning": {
                 "autonomy": "delegate"
+              },
+              "workflow": {
+                "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                "entry": "planning",
+                "links": [
+                  {
+                    "from": "planning",
+                    "label": "Engineering tickets",
+                    "response": "work.reported",
+                    "to": "engineering",
+                    "trigger": "ticket.ready"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Design tickets",
+                    "to": "design",
+                    "trigger": "design.requested"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Product directions",
+                    "to": "canvas",
+                    "trigger": "direction.proposed"
+                  },
+                  {
+                    "from": "design",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "canvas",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "engineering",
+                    "label": "Changes to review",
+                    "response": "work.state_changed",
+                    "to": "review",
+                    "trigger": "pr.opened"
+                  }
+                ],
+                "name": "Default",
+                "nodes": [
+                  {
+                    "agent": "autopilot.planning/pm",
+                    "id": "planning",
+                    "lead": true,
+                    "order": 0.0,
+                    "plugin": "autopilot.planning",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "agent": "autopilot.engineering/agent",
+                    "id": "engineering",
+                    "lead": false,
+                    "order": 1.0,
+                    "plugin": "autopilot.engineering",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "agent": "autopilot.design/agent",
+                    "id": "design",
+                    "lead": false,
+                    "order": 2.0,
+                    "plugin": "autopilot.design",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "agent": "autopilot.canvas/agent",
+                    "id": "canvas",
+                    "lead": false,
+                    "order": 3.0,
+                    "plugin": "autopilot.canvas",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  },
+                  {
+                    "agent": "autopilot.review/agent",
+                    "id": "review",
+                    "lead": false,
+                    "order": 4.0,
+                    "plugin": "autopilot.review",
+                    "title": "Review"
+                  }
+                ],
+                "version": 1.0
               }
             },
             "hasRemote": true,
@@ -2606,6 +3158,98 @@
             "configuration": {
               "planning": {
                 "autonomy": "delegate"
+              },
+              "workflow": {
+                "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                "entry": "planning",
+                "links": [
+                  {
+                    "from": "planning",
+                    "label": "Engineering tickets",
+                    "response": "work.reported",
+                    "to": "engineering",
+                    "trigger": "ticket.ready"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Design tickets",
+                    "to": "design",
+                    "trigger": "design.requested"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Product directions",
+                    "to": "canvas",
+                    "trigger": "direction.proposed"
+                  },
+                  {
+                    "from": "design",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "canvas",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "engineering",
+                    "label": "Changes to review",
+                    "response": "work.state_changed",
+                    "to": "review",
+                    "trigger": "pr.opened"
+                  }
+                ],
+                "name": "Default",
+                "nodes": [
+                  {
+                    "agent": "autopilot.planning/pm",
+                    "id": "planning",
+                    "lead": true,
+                    "order": 0.0,
+                    "plugin": "autopilot.planning",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "agent": "autopilot.engineering/agent",
+                    "id": "engineering",
+                    "lead": false,
+                    "order": 1.0,
+                    "plugin": "autopilot.engineering",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "agent": "autopilot.design/agent",
+                    "id": "design",
+                    "lead": false,
+                    "order": 2.0,
+                    "plugin": "autopilot.design",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "agent": "autopilot.canvas/agent",
+                    "id": "canvas",
+                    "lead": false,
+                    "order": 3.0,
+                    "plugin": "autopilot.canvas",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  },
+                  {
+                    "agent": "autopilot.review/agent",
+                    "id": "review",
+                    "lead": false,
+                    "order": 4.0,
+                    "plugin": "autopilot.review",
+                    "title": "Review"
+                  }
+                ],
+                "version": 1.0
               }
             },
             "configurationSources": {
@@ -2629,6 +3273,98 @@
               "defaultHarness": "codex",
               "planning": {
                 "autonomy": "delegate"
+              },
+              "workflow": {
+                "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                "entry": "planning",
+                "links": [
+                  {
+                    "from": "planning",
+                    "label": "Engineering tickets",
+                    "response": "work.reported",
+                    "to": "engineering",
+                    "trigger": "ticket.ready"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Design tickets",
+                    "to": "design",
+                    "trigger": "design.requested"
+                  },
+                  {
+                    "from": "planning",
+                    "label": "Product directions",
+                    "to": "canvas",
+                    "trigger": "direction.proposed"
+                  },
+                  {
+                    "from": "design",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "canvas",
+                    "label": "Approved designs",
+                    "to": "engineering",
+                    "trigger": "design.approved"
+                  },
+                  {
+                    "from": "engineering",
+                    "label": "Changes to review",
+                    "response": "work.state_changed",
+                    "to": "review",
+                    "trigger": "pr.opened"
+                  }
+                ],
+                "name": "Default",
+                "nodes": [
+                  {
+                    "agent": "autopilot.planning/pm",
+                    "id": "planning",
+                    "lead": true,
+                    "order": 0.0,
+                    "plugin": "autopilot.planning",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "agent": "autopilot.engineering/agent",
+                    "id": "engineering",
+                    "lead": false,
+                    "order": 1.0,
+                    "plugin": "autopilot.engineering",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "agent": "autopilot.design/agent",
+                    "id": "design",
+                    "lead": false,
+                    "order": 2.0,
+                    "plugin": "autopilot.design",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "agent": "autopilot.canvas/agent",
+                    "id": "canvas",
+                    "lead": false,
+                    "order": 3.0,
+                    "plugin": "autopilot.canvas",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  },
+                  {
+                    "agent": "autopilot.review/agent",
+                    "id": "review",
+                    "lead": false,
+                    "order": 4.0,
+                    "plugin": "autopilot.review",
+                    "title": "Review"
+                  }
+                ],
+                "version": 1.0
               }
             },
             "hasRemote": true,

@@ -42808,7 +42808,7 @@
                   "workflow": {
                     "version": 1,
                     "name": "Default",
-                    "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+                    "description": "Planning leads the project and hands work to Engineering, Design and Canvas.",
                     "entry": "planning",
                     "nodes": [
                       {
@@ -42846,14 +42846,6 @@
                         "agent": "autopilot.canvas/agent",
                         "order": 3,
                         "lead": false
-                      },
-                      {
-                        "id": "review",
-                        "title": "Review",
-                        "plugin": "autopilot.review",
-                        "agent": "autopilot.review/agent",
-                        "order": 4,
-                        "lead": false
                       }
                     ],
                     "links": [
@@ -42887,13 +42879,6 @@
                         "to": "engineering",
                         "label": "Approved designs",
                         "trigger": "design.approved"
-                      },
-                      {
-                        "from": "engineering",
-                        "to": "review",
-                        "label": "Changes to review",
-                        "trigger": "pr.opened",
-                        "response": "work.state_changed"
                       }
                     ]
                   }

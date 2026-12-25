@@ -1054,36 +1054,17 @@
         {
           "actor_id": "workflow",
           "payload": {
-            "event": "work.state_changed",
-            "from": {
-              "id": "review",
-              "title": "Review"
-            },
-            "message": "Workflow: work.state_changed from Review reached Engineering",
-            "reached": [
-              {
-                "capability": "engineering",
-                "id": "engineering",
-                "title": "Engineering"
-              }
-            ]
-          },
-          "type": "workflow.delivered"
-        },
-        {
-          "actor_id": "workflow",
-          "payload": {
             "event": "pr.opened",
             "from": {
               "id": "engineering",
               "title": "Engineering"
             },
-            "message": "Workflow: pr.opened from Engineering reached Review",
+            "message": "Workflow: pr.opened from Engineering went to the Project Lead, Planning; no link carries it",
             "reached": [
               {
-                "capability": "review",
-                "id": "review",
-                "title": "Review"
+                "capability": "planning",
+                "id": "planning",
+                "title": "Planning"
               }
             ]
           },
@@ -2672,36 +2653,17 @@
         {
           "actor_id": "workflow",
           "payload": {
-            "event": "work.state_changed",
-            "from": {
-              "id": "review",
-              "title": "Review"
-            },
-            "message": "Workflow: work.state_changed from Review reached Engineering",
-            "reached": [
-              {
-                "capability": "engineering",
-                "id": "engineering",
-                "title": "Engineering"
-              }
-            ]
-          },
-          "type": "workflow.delivered"
-        },
-        {
-          "actor_id": "workflow",
-          "payload": {
             "event": "pr.opened",
             "from": {
               "id": "engineering",
               "title": "Engineering"
             },
-            "message": "Workflow: pr.opened from Engineering reached Review",
+            "message": "Workflow: pr.opened from Engineering went to the Project Lead, Planning; no link carries it",
             "reached": [
               {
-                "capability": "review",
-                "id": "review",
-                "title": "Review"
+                "capability": "planning",
+                "id": "planning",
+                "title": "Planning"
               }
             ]
           },

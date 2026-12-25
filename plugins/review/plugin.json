@@ -3,7 +3,7 @@
   "id": "autopilot.review",
   "name": "Review",
   "version": "1.1.0",
-  "description": "Reviews what Engineering made, in every project until its node is removed. Low and medium risk go to the review agent, high risk waits for a person. The link from Review to Engineering on work.state_changed sends requested changes back, up to the round limit. An approval is posted and moves the ticket. Merging, and re-running engineering without the link, are off until turned on.",
+  "description": "Reviews what Engineering made. New projects have the node; others can add it. Low and medium risk go to the review agent, high risk waits for a person. The link from Review to Engineering on work.state_changed sends requested changes back, up to the round limit. An approval is posted and moves the ticket. Merging, and re-running engineering without the link, are off until turned on.",
   "source": { "kind": "builtin" },
   "permissions": [],
   "server": { "runtime": "native", "api": 1 },

@@ -630,7 +630,6 @@ mod tests {
         node.lead = false;
         node.agent = Some("acme.review/agent".into());
         node.view = None;
-        workflow.nodes.retain(|node| node.id != "review");
         workflow.nodes.push(node);
         workflow.links = vec![crate::parse(&json!({ "from": "design", "to": "review", "trigger": "design.approved" })).unwrap()];
         let deliveries = route_workflow_event(&workflow, "design.approved", Some("design"));

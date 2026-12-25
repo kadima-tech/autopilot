@@ -1,6 +1,7 @@
 use autopilot_contracts::harnesses::harness_definition;
 use autopilot_contracts::js;
 use autopilot_contracts::planning::{PlanningAutonomy, PlanningSettings};
+use autopilot_contracts::project_workflow::{new_project_workflow, PROJECT_WORKFLOW_KEY};
 use autopilot_contracts::schema::{parse, parse_opt};
 use autopilot_contracts::views::{ProjectHarnessPolicy, ProjectTaskWorkerChoice, ProjectTaskWorkerDefault};
 use serde_json::{json, Map, Value};
@@ -19,13 +20,14 @@ pub fn planning_settings_from(configuration: &Value) -> PlanningSettings {
     parse_opt(&planning).unwrap_or_else(|| parse(&json!({})).expect("empty planning settings parse"))
 }
 
-/// The configuration a project starts with: its project manager acts without asking unless `given` says otherwise.
-/// Settings without an autonomy still read as `review`.
+/// The configuration a project starts with: its project manager acts without asking and its changes go to a review
+/// agent, unless `given` says otherwise. Settings without an autonomy still read as `review`.
 pub fn new_project_configuration(mut given: Map<String, Value>) -> Value {
     let planning = given.entry("planning").or_insert_with(|| json!({}));
     if let Value::Object(planning) = planning {
         planning.entry("autonomy").or_insert_with(|| json!(PlanningAutonomy::Delegate));
     }
+    given.entry(PROJECT_WORKFLOW_KEY).or_insert_with(|| json!(new_project_workflow()));
     Value::Object(given)
 }
 
@@ -249,5 +251,13 @@ mod tests {
         for stored in [json!({}), json!({ "planning": { "adapter": "claude" } }), json!({ "planning": { "autonomy": "wild" } })] {
             assert!(autonomy(stored) == PlanningAutonomy::Review);
         }
+    }
+
+    #[test]
+    fn a_new_project_has_a_review_agent_unless_it_brings_its_own_workflow() {
+        let new = |given: Value| new_project_configuration(given.as_object().cloned().unwrap())["workflow"].clone();
+        assert_eq!(new(json!({})), json!(new_project_workflow()));
+        let own = json!({ "version": 1, "name": "Own", "nodes": [], "links": [] });
+        assert_eq!(new(json!({ "workflow": own })), own);
     }
 }

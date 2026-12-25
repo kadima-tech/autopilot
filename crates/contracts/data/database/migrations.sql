@@ -1889,25 +1889,3 @@ end $$
 alter table agent_reports drop constraint if exists agent_reports_outcome_check;
 alter table agent_reports add constraint agent_reports_outcome_check
   check (outcome in ('done','failed','stalled','cancelled','approved','out_of_rounds','needs_person'))
-
--- migration
--- Every project gets a review agent. A saved workflow with Engineering and no
--- review gets the node and its link, once: whoever removes it keeps it removed.
-with first as (
-  insert into schema_markers (id, detail) values ('workflow.review_node', '{}') on conflict (id) do nothing returning id
-), saved as (
-  select p.id, p.configuration->'workflow' as workflow,
-         (select node->>'id' from jsonb_array_elements(p.configuration#>'{workflow,nodes}') node where node->>'agent' = 'autopilot.engineering/agent' limit 1) as engineering
-    from projects p, first
-   where jsonb_typeof(p.configuration) = 'object' and jsonb_typeof(p.configuration#>'{workflow,nodes}') = 'array'
-     and jsonb_typeof(p.configuration#>'{workflow,links}') = 'array'
-     and not exists (select 1 from jsonb_array_elements(p.configuration#>'{workflow,nodes}') node
-                      where node->>'agent' = 'autopilot.review/agent' or node->>'plugin' = 'autopilot.review' or node->>'id' = 'review')
-)
-update projects p set configuration = jsonb_set(p.configuration, '{workflow}', s.workflow || jsonb_build_object(
-         'nodes', s.workflow->'nodes' || jsonb_build_array(jsonb_build_object(
-            'id', 'review', 'title', 'Review', 'plugin', 'autopilot.review', 'agent', 'autopilot.review/agent',
-            'order', jsonb_array_length(s.workflow->'nodes'), 'lead', false)),
-         'links', s.workflow->'links' || jsonb_build_array(
-            jsonb_build_object('from', s.engineering, 'to', 'review', 'label', 'Changes to review', 'trigger', 'pr.opened', 'response', 'work.state_changed'))))
-  from saved s where s.id = p.id and s.engineering is not null

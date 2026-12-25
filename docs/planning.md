@@ -195,8 +195,10 @@ card at any autonomy when the last three things this conversation delegated all
 failed, stalled or ran out of review rounds since you last wrote, or when the run
 it would continue is paused on a limit that only you can lift.
 
-Every project has a review agent: the Review node of its workflow. A ticket whose
-change goes there is not reported as done. The PM hears once how the review
+A new project has a review agent: the Review node of its workflow. A project from
+before that keeps the workflow it has. To add the agent there, put a Review node in
+the workflow and link Engineering to it on `pr.opened`, with `work.state_changed`
+as the response. A ticket whose change goes there is not reported as done. The PM hears once how the review
 ended:
 
 | Outcome | What happened | What is left |
