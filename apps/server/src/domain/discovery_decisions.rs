@@ -8,13 +8,14 @@ use autopilot_contracts::events::DiscoveryDecisionKind;
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Map, Value};
-use sqlx::Row;
+use sqlx::{PgExecutor, Row};
 
 use crate::domain::board_start::{start_project_task, Overrides};
 use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
-use crate::domain::{board_commands, store, workstream_lifecycle};
+use crate::domain::tool_approvals::Conversation;
+use crate::domain::{approvals, board_commands, store, workstream_lifecycle};
 use crate::stream;
 
 pub enum Packages<'a> {
@@ -49,8 +50,8 @@ fn settled(mut discovery: ProjectTaskDiscovery, status: &str, at: &str) -> Proje
     discovery
 }
 
-pub(crate) async fn save(reach: &Reach<'_>, task_id: &str, discovery: &ProjectTaskDiscovery) -> Result<()> {
-    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(discovery.stored()).execute(reach.db).await?;
+pub(crate) async fn save(db: impl PgExecutor<'_>, task_id: &str, discovery: &ProjectTaskDiscovery) -> Result<()> {
+    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(discovery.stored()).execute(db).await?;
     Ok(())
 }
 
@@ -167,7 +168,7 @@ pub async fn decide_discovery(
     let mut next = settled(discovery, status, &decided_at);
     next.packages = packages_kept;
     next.decision = Some(decision);
-    save(reach, task_id, &next).await?;
+    save(reach.db, task_id, &next).await?;
     Ok(Ok(Decided { discovery: next, message, workstream_id, split }))
 }
 
@@ -275,7 +276,7 @@ async fn choose_option(reach: &Reach<'_>, task_id: &str, option: Option<i64>, te
     let line = discovery_choice_line(choice.option.map(|option| option.to_string()).as_deref(), &choice.title, &choice.text);
     let mut next = settled(current, "option_chosen", &at);
     next.choice = Some(choice);
-    save(reach, task_id, &next).await?;
+    save(reach.db, task_id, &next).await?;
     Ok(Ok((next, format!("Discovery · You chose {line}. The agent continues with it."))))
 }
 
@@ -318,26 +319,14 @@ pub(crate) async fn answer_choice(
         chosen = Some(choice_answer(&discovery, note));
         recorded = Some(json!({ "projectTaskId": task_id, "status": discovery.status, "message": message }));
     }
-    let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(&approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor)
-        .execute(reach.db)
-        .await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
-    if let Some(note) = note {
-        resolved["note"] = json!(note);
-    }
-    if let Some(option) = option.filter(|option| *option != 0) {
-        resolved["option"] = json!(option);
-    }
-    let mut events = vec![("approval.resolved", resolved)];
-    events.extend(recorded.map(|recorded| ("discovery.recorded", recorded)));
-    append(reach, &workstream_id, &events, actor).await?;
-    hints(reach, &[StreamHintKind::Board]).await?;
     let run_id: Option<String> = approval.try_get("run_id")?;
+    let details = option.filter(|option| *option != 0).map(|option| ("option", json!(option))).into_iter().collect();
+    let answer = approvals::Answer { approval_id: &approval_id, run_id: run_id.as_deref(), approved, note, details, actor_id: actor };
+    let following = recorded.map(|recorded| ("discovery.recorded", recorded)).into_iter().collect();
+    let mut tx = reach.db.begin().await?;
+    approvals::answer(&mut tx, Some(&Conversation::Workstream(workstream_id.clone())), answer, following).await?;
+    stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
+    tx.commit().await?;
     let status: Option<String> = match run_id {
         Some(run_id) => sqlx::query_scalar("select status from runs where id = $1").bind(run_id).fetch_optional(reach.db).await?,
         None => None,

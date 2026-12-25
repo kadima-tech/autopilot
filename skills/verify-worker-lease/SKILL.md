@@ -25,7 +25,8 @@ lease messages (`heartbeat`, `event`, `complete`, `lease`, the stale-epoch
 ```sh
 git diff <sync commit> -- apps/worker/src/lease.rs apps/worker/src/control.rs apps/worker/src/main.rs apps/worker/src/state.rs \
   apps/server/src/domain/lease_fence.rs apps/server/src/domain/workstream_grant.rs apps/server/src/domain/worker_hub.rs \
-  apps/server/src/domain/run_completion.rs apps/server/src/domain/run_checkpoint.rs apps/server/src/domain/dispatch.rs
+  apps/server/src/domain/run_completion.rs apps/server/src/domain/run_checkpoint.rs apps/server/src/domain/dispatch.rs \
+  apps/server/src/domain/made_devices.rs
 ```
 
 Most of `lease.rs` (prompt, workspace, attachments, output file) is not

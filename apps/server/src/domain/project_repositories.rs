@@ -17,6 +17,7 @@ use crate::domain::project_vault::{is_local_path, local_path_refusal, save_local
 use crate::domain::providers::LOCAL_PROVIDER;
 use crate::domain::repo_manager::{mirror_path, Mirrors, WriteError, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::slug::slugify;
+use crate::domain::task_worker::new_project_configuration;
 use crate::domain::views::load_project_view;
 use crate::domain::hosted_commands::Reach;
 use crate::stream;
@@ -252,7 +253,7 @@ pub async fn create_project(reach: &Reach<'_>, payload: &ProjectCreate) -> anyho
     .bind(serde_json::to_value(payload.stage)?.as_str().unwrap_or("active"))
     .bind(&organization)
     .bind(sort_order)
-    .bind(Value::Object(payload.configuration.clone()))
+    .bind(new_project_configuration(payload.configuration.clone()))
     .bind(&owner)
     .execute(&mut *tx)
     .await?;

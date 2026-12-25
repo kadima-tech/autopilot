@@ -27,11 +27,12 @@ and of `finding-late-interrupt`.
 
 ## The checks
 
-The model has five switches for the fixes of the findings
+The model has six switches for the fixes of the findings
 (`FixKeyByLease`, made in #931; `FixRecoverFinished`, made in #930;
 `FixInterruptOnce`, made in #1044; `OneActiveIndex`, the unique index
-`leases_one_active_idx` that replaced #1044's check in the grant; and
-`FixInterruptCurrent`, made with it) and one for a past bug put back
+`leases_one_active_idx` that replaced #1044's check in the grant;
+`FixInterruptCurrent`, made with it; and `FixGrantChecksDevice`, the grant's
+look at the device it leases to) and one for a past bug put back
 (`Mutation`). `fixed` is today's code, every switch on; the
 past bugs run on it, so the rule a mutation breaks is broken by that mutation
 alone. A `finding-*` check turns a fix back off and must keep breaking its
@@ -41,9 +42,11 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores, worker symmetry:
 | Check | What it is | Result |
 |---|---|---|
 | `fixed` | Today's code | pass: 48,129,712 states, 56 steps deep, 834 s on six busy cores |
+| `device-goes` | Today's code while a made device goes away at any step (`MaxGone = 1`). A check of its own with `MaxRecoveries = 1`, because this makes the search about four times as large | pass: 7,297,474 states, 80 s on six busy cores |
 | `interrupt-once-alone` | Today's code without `OneActiveIndex` and `FixInterruptCurrent`: `FixInterruptOnce` alone closes the finding | pass |
 | `finding-double-interrupt` | The code before #1044 (regression check for its fixes), `OneActiveLease` only | breaks `OneActiveLease` in 14 steps |
 | `finding-late-interrupt` | The same with only the index added: the database keeps the second lease out, but the held run is queued again | breaks `HeldRunNotQueued` in 13 steps |
+| `finding-lease-on-gone-device` | The grant without its look at the device (`FixGrantChecksDevice` off) | breaks `NoLeaseOnGoneDevice` in 3 steps |
 | `as-is` | The code before #930 | breaks `CompletedRunNotRerun` in 9 steps |
 | `finding-rerun-after-restart` | `recover` before #930 | breaks `CompletedRunNotRerun` in 8 steps |
 | `finding-stale-cancels-new-turn` | The worker before #931 (turns keyed by run) | breaks `PlatformNeverEndsARun` in 17 steps |
@@ -124,12 +127,30 @@ Two switches close it, and a third keeps a late interruption harmless:
   `a_cancelled_run_whose_device_goes_away_stays_cancelled` in
   `lease_interrupt_once.rs` has it.
 
+## Finding (fixed): a lease on a made device that is already gone
+
+`finding-lease-on-gone-device` breaks `NoLeaseOnGoneDevice` in three steps:
+(2) the made device w1 goes away and its lease, if any, ends with it
+(`end_with_device`); (3) dispatch, which chose w1 from a snapshot taken before
+that, grants it the run. Nothing ends that lease until its 60 s are over, so
+the run waits a minute for a computer that no longer exists.
+
+`FixGrantChecksDevice` closes it: `open_lease` reads the device's row
+`for share` in the statement that inserts the lease and inserts nothing when
+the device is draining or gone. When both happen at once the lock puts them in
+order: the grant waits and sees that the device went, or the device waits and
+then ends the new lease. The tests
+`a_made_device_that_is_draining_or_gone_is_not_given_a_lease` and
+`a_grant_and_the_end_of_its_device_at_once_leave_no_lease` in
+`lease_interrupt_once.rs` have both orders.
+
 ## The rules
 
 | Rule | In plain words |
 |---|---|
 | `OneActiveLease` | The control plane never holds two active leases for one run. |
 | `HeldRunNotQueued` | A run with an active lease is not waiting for a computer. |
+| `NoLeaseOnGoneDevice` | No run is held by a made device that is gone, or that failed and is draining. |
 | `StaleWritesRejected` | A worker's message is only ever applied to the lease it was sent under. |
 | `CompletedRunNotRerun` | Once the control plane has taken a run's completion, the run is never queued or leased again. |
 | `PlatformNeverEndsARun` | A run is never stalled or cancelled by anything but the user, and never failed unless its harness failed. |
@@ -145,13 +166,14 @@ turns by lease, merged with main):
 
 | Model action | Code |
 |---|---|
-| `Grant` | `apps/server/src/domain/workstream_grant.rs` (`claim_candidate`, `grant`), `lease_fence.rs` `open_lease` (one insert: `epoch = max + 1`, and no row while the run has an active lease, `OneActiveIndex`), `leases_one_active_idx` in `crates/contracts/data/database/migrations.sql`, `dispatch.rs` (a slot counts active leases). |
+| `Grant` | `apps/server/src/domain/workstream_grant.rs` (`claim_candidate`, `grant`), `lease_fence.rs` `open_lease` (one insert: `epoch = max + 1`, and no row while the run has an active lease, `OneActiveIndex`, or when the made device is draining or gone, `FixGrantChecksDevice`), `leases_one_active_idx` in `crates/contracts/data/database/migrations.sql`, `dispatch.rs` (a slot counts active leases). |
 | `ServerTakesMessage` | `apps/server/src/domain/worker_hub.rs` (`fenced`, `run_message`), `lease_fence.rs` (`fence_lease`, `fence_lease_ending`) |
 | `FinishRun` | `worker_hub.rs` `complete_run` → `run_completion.rs` `complete_run` (its run row and end event, after the capture step) |
 | `Lapse`, `Expire` | `lease_fence.rs` `expire` (its update, then `interrupt_run`); the loop in `worker_hub.rs` `run_expiry` awaits each interruption |
 | `InterruptStep` | `lease_fence.rs`, one statement per step (one transaction in the code, so the model allows more orders than it does): adopt's `interrupt_lease` expires the lease it saw by id and stops when no row changed (`FixInterruptOnce`); then `interrupt_run`, where `expire` and `recover` start: stop when the run finished or has a later lease (`FixInterruptCurrent`), `record_run_interruption` (reads the recoveries), `run.interrupted` (the projector's `recovering`), then `park_run` or the requeue update (only `runtime_id`, not modelled). |
 | `ServerRestart` | `worker_hub.rs` `recover_leases` → `lease_fence.rs` `recover`; a taken completion (stored on its lease by `fence_lease_ending`) is finished again, not requeued (`FixRecoverFinished`, #930); interruptions in progress are lost wherever they stopped |
 | `Connect` | `worker_hub.rs` hello (the worker is live before adopt runs) → `lease_fence.rs` `adopt` (incarnation, `activeLeases`, lapsed), which starts an interruption |
+| `DeviceGoes` | `apps/server/src/domain/made_devices.rs` `drain_failed` and `gone` → `lease_fence.rs` `end_with_device`, one transaction |
 | `Disconnect` | `worker_hub.rs` socket close (workstream leases left to the TTL); `lease.rs` `LeaseSink::send` dropping messages |
 | `WorkerTakesLease` | `apps/worker/src/control.rs` `"lease"` → `handle_lease` (`shared.active.insert(lease_id, …)`) |
 | `WorkerHearsStale` | `control.rs` `"error"` (the error carries the refused `leaseId`; only that lease's turn is cancelled) |
@@ -184,6 +206,9 @@ the steps within those bounds.
   lease or `complete` for it is in flight. A lapse while the worker is
   connected and heartbeating every 5 s (TTL 60 s) is left out, so a stalled
   control plane or event loop is not modelled.
+- **An unused device that drains** (`settle`, `give_way_in`) keeps a lease that
+  was granted at that very moment; the run works on until the device is gone,
+  which ends the lease. The model has only the drains that end leases.
 - **One run.** No other runs, so slots, fairness between sources and the
   per-workstream "one run in flight" rule are not checked.
 - **Left out:** user cancel and steering (`run_steering_interrupts`, the
@@ -228,4 +253,13 @@ Phones on USB: the pin moved to `9aea48f7`. The worker socket also carries which
 Emulators and simulators: the pin moved to `de226f5d`. Dispatch also reads which of them a computer can make (`dispatch.rs`). No epoch, fence, heartbeat, expiry, adoption, recovery or completion step changed.
 
 One active lease in the database: the pin moved to `1738f539`. The unique index `leases_one_active_idx` took the place of the check inside `open_lease`'s insert, so the switch `FixGrantNeedsNoLease` became `OneActiveIndex`; `interrupt_run` writes nothing for a run that finished or was leased again (`FixInterruptCurrent`), which replaced `expire`'s own `held` guard. The new rule `HeldRunNotQueued` and the check `finding-late-interrupt` show why the index alone is not enough. `claim_run` reads the run once it is the only claim of it in the process, so a claim that waited no longer acts on an old status.
+
 Delegations: the pin moved to `cd9b3c51`. `run_completion.rs` marks a run that hands its work on in the transaction that already recorded its ending, and settles a ticket after the next message is delivered; what comes of an ending is modelled in [`../delegation`](../delegation/README.md). No epoch, fence, heartbeat, expiry, adoption or recovery step changed.
+
+Runs that get nowhere: the pin moved to `1dfd5444`. `lease_fence.rs` `park_stuck` expires the lease of a run without progress and parks the run in one transaction, holding the workstream's lock (so no later epoch can exist, and `interrupt_run`'s check for one is not needed), and `worker_hub.rs` then tells the worker to stop and keep its work. To this model that is a `Lapse` whose interruption parks at once: a parked run has no active lease and a late message from its worker is refused like any other for an expired lease. The one difference is that the model parks only when the recoveries are spent. No epoch, fence, heartbeat, adoption, recovery or completion step changed.
+
+A hand-off's card: the pin moved to `20509074`. When a ticket's next step could not start, `run_completion.rs` opens the workstream again and writes the approval, its card and the delegator's report in one transaction. That happens after the run's own completion is stored, so no lease, epoch or completion step changed.
+
+The answer to that card: the pin moved to `1b15ee26`. `resolve_handoff` in `run_completion.rs` stores the user's decision and takes the card away in one transaction, and starts the next step after that; a start that was cut short is repeated. It runs long after the run has completed, so no lease, epoch or completion step changed.
+
+No lease on a device that is gone: the pin moved to `de099777`. `open_lease` locks the made device's row in its insert and gives no row when the device is draining or gone (`FixGrantChecksDevice`), which `move_lease` shares: such a move is undone as a whole, with the old lease still active. The new action `DeviceGoes`, the rule `NoLeaseOnGoneDevice` and the checks `device-goes` and `finding-lease-on-gone-device` cover it, and `made_devices.rs` is covered code now.

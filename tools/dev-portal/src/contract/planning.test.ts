@@ -38,6 +38,8 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await canvas({ designTaskId: "ptask_missing" })).status, 404);
   assert.equal((await canvas({}, "nope")).status, 404);
 
+  const settings = (body: unknown, project = projectId) => api.call("put", "/api/projects/{projectId}/planning/settings", { params: { projectId: project }, body });
+  assert.equal((await settings({ autonomy: "review" })).status, 200);
   const task = await api.run("projectTask.create", { projectId, title: "Add search", objective: "Search notes by title" });
   const client = await api.call("post", "/api/mcp/clients", { body: { name: "Contract test", projectId } });
   const propose = async (requestKey: string) => {
@@ -110,7 +112,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await decideRefinement(pm, sessionId, { decision: "apply" })).status, 404, "the session is held by its breakout");
   assert.equal((await decideRefinement("pconv_missing", sessionId, { decision: "apply" })).status, 404);
 
-  const settings = (body: unknown, project = projectId) => api.call("put", "/api/projects/{projectId}/planning/settings", { params: { projectId: project }, body });
   assert.equal((await settings({ autonomy: "board", autoContinue: false })).status, 200);
   assert.equal((await settings({ autonomy: "wild" })).status, 400);
   assert.equal((await settings({}, "nope")).status, 404);

@@ -45,7 +45,7 @@ use crate::domain::providers::remote_host;
 use crate::domain::repeat_report::prepare_investigation_run;
 use crate::domain::repo_manager::{base_ref_for, base_refs_for, delete_ref, has_ref, home_path, mirror_path, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::repo_switch::{project_repos, repo_switch_offered, repo_switch_prompt};
-use crate::domain::run_checkpoint::{read_run_checkpoint, record_run_recovery, safe_point_of, save_run_checkpoint, CheckpointIdentity, RunIdentity, MAX_RUN_RECOVERIES};
+use crate::domain::run_checkpoint::{parked_reason, read_run_checkpoint, record_run_recovery, safe_point_of, save_run_checkpoint, CheckpointIdentity, RunIdentity, MAX_RUN_RECOVERIES};
 use crate::domain::run_context_snapshot::{capture_run_context_snapshot, RunContextInput, RunContextRepository};
 use crate::domain::runtime_capabilities::SCRIPTED;
 use crate::domain::run_task_snapshot::{capture_run_task_snapshot, ticket_brief_prompt};
@@ -356,7 +356,7 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, computer: &Compu
         if let Some(checkpoint) = checkpoint.filter(|checkpoint| checkpoint.recoveries >= MAX_RUN_RECOVERIES) {
             if checkpoint.parked_reason.is_none() {
                 let mut tx = db.begin().await?;
-                park_run(&mut tx, &identity(run), &checkpoint, "automatic recovery is exhausted").await?;
+                park_run(&mut tx, &identity(run), &parked_reason(&checkpoint, "automatic recovery is exhausted")).await?;
                 tx.commit().await?;
             }
             return Ok(None);

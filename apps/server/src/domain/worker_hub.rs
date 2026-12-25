@@ -29,7 +29,7 @@ use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::{planning_turns, run_completion, runtime_reports, supervisor_turns, turn_store, workstream_turns};
+use crate::domain::{planning_turns, run_completion, runtime_reports, supervisor_turns, turn_store, usage_limit, workstream_turns};
 use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
@@ -39,6 +39,7 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 const EXPIRY_TICK: Duration = Duration::from_secs(1);
 const EXPIRY_IDLE: Duration = Duration::from_secs(5);
 const DISPATCH_SWEEP: Duration = Duration::from_secs(5);
+const UPKEEP: Duration = Duration::from_secs(10);
 pub(crate) const HEARTBEAT_MS: u64 = 5000;
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -1007,6 +1008,29 @@ impl WorkerHub {
                 None => EXPIRY_IDLE,
             };
             tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// Continues the paused runs whose limit reset, and stops the ones that get nowhere.
+    pub async fn run_upkeep(self: Arc<Self>) {
+        loop {
+            match usage_limit::continue_paused_runs(&self.db).await {
+                Ok(0) => {}
+                Ok(_) => self.wake(),
+                Err(err) => eprintln!("[server] continuing paused runs failed: {err:#}"),
+            }
+            match lease_fence::park_stuck(&self.db).await {
+                Ok(parked) => {
+                    for (run_id, held) in parked {
+                        if let Some(conn) = self.open_conn(&held.runtime_id) {
+                            self.send(conn, &json!({ "type": "cancel", "runId": run_id, "keepWork": true }));
+                        }
+                        self.released(json!({ "type": "released", "runtimeId": held.runtime_id, "workstreamId": held.workstream_id }));
+                    }
+                }
+                Err(err) => eprintln!("[server] stopping runs without progress failed: {err:#}"),
+            }
+            tokio::time::sleep(UPKEEP).await;
         }
     }
 

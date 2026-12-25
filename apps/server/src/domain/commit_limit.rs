@@ -4,9 +4,11 @@ use autopilot_contracts::js;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use crate::domain::approvals;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
-use crate::domain::workstream_lifecycle::{append, Row};
+use crate::domain::tool_approvals::Conversation;
+use crate::domain::workstream_lifecycle::Row;
 
 pub const APPROVED_MESSAGE: &str = "I approved committing this change beyond the per-run file limit, for one run. \
 The platform commits what the refused run left in the worktree when this run starts; check it is the change you meant, \
@@ -33,25 +35,11 @@ pub async fn open_approval(db: &PgPool, run: &Row, workstream_id: &str, error: &
         "approveLabel": "Commit anyway",
         "declineLabel": "Keep refused",
     });
-    sqlx::query("insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ($1,$2,$3,$4,$5,$6::jsonb,'pending')")
-        .bind(&approval_id)
-        .bind(workstream_id)
-        .bind(task_id)
-        .bind(run_id)
-        .bind(COMMIT_LIMIT_ACTION)
-        .bind(&scope)
-        .execute(db)
-        .await?;
-    let requested = json!({
-        "approvalId": approval_id,
-        "runId": run_id,
-        "action": COMMIT_LIMIT_ACTION,
-        "title": refusal.approval_title(),
-        "detail": refusal.approval_detail(),
-        "severity": "normal",
-        "scope": scope,
-    });
-    append(db, workstream_id, &[("approval.requested", requested)], "system").await?;
+    let (approval_title, detail) = (refusal.approval_title(), refusal.approval_detail());
+    let request = approvals::Request { workstream_id, task_id, run_id, action: COMMIT_LIMIT_ACTION, title: &approval_title, detail: &detail, severity: "normal", scope };
+    let mut tx = db.begin().await?;
+    approvals::request(&mut tx, &approval_id, &request, "system").await?;
+    tx.commit().await?;
     Ok(Some(approval_id))
 }
 
@@ -59,19 +47,10 @@ pub async fn resolve(reach: &Reach<'_>, approval: &Row, approved: bool, note: Op
     let db = reach.db;
     let Some(approval_id) = text(approval, "id") else { return Ok(Err("Unknown approval".into())) };
     let Some(workstream_id) = text(approval, "workstream_id") else { return Ok(Err("Unknown workstream".into())) };
-    let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor_id)
-        .execute(db)
-        .await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
-    if let Some(note) = note.filter(|note| !note.is_empty()) {
-        resolved["note"] = json!(note);
-    }
-    append(db, workstream_id, &[("approval.resolved", resolved)], actor_id).await?;
+    let answer = approvals::Answer { approval_id, run_id: text(approval, "run_id"), approved, note, details: Vec::new(), actor_id };
+    let mut tx = db.begin().await?;
+    approvals::answer(&mut tx, Some(&Conversation::Workstream(workstream_id.into())), answer, Vec::new()).await?;
+    tx.commit().await?;
     if !approved {
         return Ok(Ok(()));
     }

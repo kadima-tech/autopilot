@@ -10,7 +10,7 @@ use autopilot_server::domain::lease_fence::{adopt, end_with_device, expire, open
 use autopilot_server::domain::store::append_workstream;
 use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use support::Database;
 
@@ -84,7 +84,7 @@ async fn wait_on_lock(db: &PgPool, name: &str) {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("{name} never waited on the lease row");
+    panic!("{name} never waited on a lock");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -208,6 +208,74 @@ async fn a_cancelled_run_whose_device_goes_away_stays_cancelled() {
     assert_eq!(active_epochs(&db).await, Vec::<i32>::new());
     assert_eq!(run_status(&db).await, "cancelled");
     assert_eq!(interruptions(&db).await, 0);
+    db.close().await;
+    database.close().await;
+}
+
+async fn made_device(db: &PgPool, id: &str, state: &str) {
+    for statement in [
+        "insert into runtimes (id, name, token) values ($1, $1, $2)",
+        "insert into made_devices (device_id, made_by, template_id, template, driver, image, cpus, memory_mb, state) values ($1, $1, 'template', 'Linux', 'container', 'image', 1, 1024, $2)",
+    ] {
+        sqlx::query(statement).bind(id).bind(state).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+}
+
+async fn device_goes(tx: &mut PgConnection, id: &str) {
+    sqlx::query("update made_devices set state = 'gone', gone_at = now() where device_id = $1").bind(id).execute(&mut *tx).await.unwrap();
+    end_with_device(tx, id, "its device is gone").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_made_device_that_is_draining_or_gone_is_not_given_a_lease() {
+    let Some(database) = Database::open().await else { return };
+    let db = queued_run(&database).await;
+    for state in ["draining", "gone"] {
+        made_device(&db, state, state).await;
+        assert_eq!(open_lease(&db, &lease("lease_refused", state)).await.unwrap(), None, "{state}");
+    }
+    assert_eq!(active_epochs(&db).await, Vec::<i32>::new());
+    made_device(&db, "ready", "ready").await;
+    assert_eq!(open_lease(&db, &lease("lease_given", "ready")).await.unwrap(), Some(1));
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_and_the_end_of_its_device_at_once_leave_no_lease() {
+    let Some(database) = Database::open().await else { return };
+    let db = queued_run(&database).await;
+    let other = pool_named(&database.url, "lease_device", 1).await;
+
+    made_device(&db, "goes_first", "ready").await;
+    let mut going = db.begin().await.unwrap();
+    device_goes(&mut going, "goes_first").await;
+    let granting = tokio::spawn({
+        let other = other.clone();
+        async move { open_lease(&other, &lease("lease_late", "goes_first")).await.unwrap() }
+    });
+    wait_on_lock(&db, "lease_device").await;
+    going.commit().await.unwrap();
+    assert_eq!(granting.await.unwrap(), None, "the grant sees that the device went");
+
+    made_device(&db, "granted_first", "ready").await;
+    let mut granting = db.begin().await.unwrap();
+    assert_eq!(open_lease(&mut *granting, &lease("lease_early", "granted_first")).await.unwrap(), Some(1));
+    let going = tokio::spawn({
+        let other = other.clone();
+        async move {
+            let mut tx = other.begin().await.unwrap();
+            device_goes(&mut tx, "granted_first").await;
+            tx.commit().await.unwrap();
+        }
+    });
+    wait_on_lock(&db, "lease_device").await;
+    granting.commit().await.unwrap();
+    going.await.unwrap();
+    assert_eq!(active_epochs(&db).await, Vec::<i32>::new(), "the device ends the lease it waited for");
+    assert_eq!(run_status(&db).await, "recovering");
+
+    other.close().await;
     db.close().await;
     database.close().await;
 }

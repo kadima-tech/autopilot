@@ -1,6 +1,7 @@
 #![allow(dead_code, reason = "each test binary uses a different subset of the shared support")]
 
 pub mod cleanup;
+pub mod delegation;
 pub mod git;
 pub mod http_stub;
 pub mod parity;

@@ -2,13 +2,12 @@ mod support;
 
 use std::sync::LazyLock;
 
-use autopilot_contracts::runtime_identity::runtime_fingerprint;
 use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::parity::{command, compare_transcript, normalize, rows_json};
-use support::worker::{admit, wait_for, Worker, KEY, RUNTIME};
+use support::worker::{admit, seed_claude_account, share_claude_account, wait_for, Worker, KEY, RUNTIME};
 use support::{start, Database};
 
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(pturn|please|pmsg|att|memsel|minj)_[0-9a-f]{10}\b").unwrap());
@@ -77,14 +76,10 @@ async fn seed(db: &PgPool) {
         "insert into projects (id, name, slug, description) values ('proj_pm', 'Release', 'release', 'Ship the release')",
         "insert into planning_conversations (id, project_id, title, kind) values ('pconv_pm', 'proj_pm', 'Project manager', 'pm')",
         "insert into project_tasks (id, project_id, title, objective, status, sort_order, kind) values ('ptask_pm', 'proj_pm', 'Write the changelog', 'All of it', 'backlog', 0, 'feature')",
-        "insert into credential_vaults (id, recovery_wrap) values ('vault_install', '{\"v\": 1, \"alg\": \"hkdf-sha256+xchacha20poly1305-ietf\", \"salt\": \"c2FsdA\", \"nonce\": \"bm9uY2U\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",
-        "insert into harness_profiles (id, harness_id, name, created_at) values ('prof_claude', 'claude', 'Work', now() - interval '1 day')",
-        "insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
-           ('hcred_claude', 'prof_claude', 'claude', 'claude_code_oauth_token', 'vault_install',
-            '{\"v\": 1, \"alg\": \"xchacha20poly1305-ietf\", \"nonce\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",
     ] {
         sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
+    seed_claude_account(db).await;
 }
 
 async fn send(server: &support::Server, key: &str, text: &str) -> Value {
@@ -107,13 +102,7 @@ async fn transcript() -> Vec<Value> {
     });
     let mut worker = Worker::connect_as(&server, RUNTIME, KEY, capabilities).await;
     admit(&server, &mut worker).await;
-    let fingerprint = runtime_fingerprint(KEY).unwrap();
-    sqlx::query("insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, recipient_fingerprint, envelope) values ('vault_install', 'runtime', $1, $2, '{}'::jsonb)")
-        .bind(RUNTIME)
-        .bind(&fingerprint)
-        .execute(&db)
-        .await
-        .unwrap();
+    share_claude_account(&db).await;
 
     let answer = send(&server, "req-plan", "Plan the release").await;
     let lease = worker.until(Some("lease")).await;
