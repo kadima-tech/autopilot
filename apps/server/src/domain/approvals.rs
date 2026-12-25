@@ -1,7 +1,47 @@
 use serde_json::{json, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::domain::settings_audit::{self, AuditInput};
+use crate::domain::store::append_workstream;
+
+/// What a run asks the user to decide.
+pub struct Request<'a> {
+    pub workstream_id: &'a str,
+    pub task_id: Option<&'a str>,
+    pub run_id: Option<&'a str>,
+    pub action: &'a str,
+    pub title: &'a str,
+    pub detail: &'a str,
+    pub severity: &'a str,
+    pub scope: Value,
+}
+
+/// Writes the approval and the event that puts its card on the workstream, in the caller's transaction.
+pub async fn request(tx: &mut PgConnection, approval_id: &str, request: &Request<'_>, actor_id: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
+         values ($1,$2,$3,$4,$5,$6::jsonb,'pending')",
+    )
+    .bind(approval_id)
+    .bind(request.workstream_id)
+    .bind(request.task_id)
+    .bind(request.run_id)
+    .bind(request.action)
+    .bind(&request.scope)
+    .execute(&mut *tx)
+    .await?;
+    let payload = json!({
+        "approvalId": approval_id,
+        "runId": request.run_id,
+        "action": request.action,
+        "title": request.title,
+        "detail": request.detail,
+        "severity": request.severity,
+        "scope": request.scope,
+    });
+    append_workstream(tx, request.workstream_id, &[("approval.requested", payload)], actor_id).await?;
+    Ok(())
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Decision {

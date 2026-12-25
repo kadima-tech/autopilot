@@ -78,7 +78,12 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `1dfd5444`. Since `cd9b3c51`, a run
+The pin in `verification/models.json` is `20509074`. When a ticket's next step could
+not start, the approval for it, its card and the delegator's report are now
+written together, after the run has completed. This model has no such approval,
+so no step changed.
+
+At `1dfd5444`, since `cd9b3c51`, a run
 without progress for an hour is parked and its lease ended in one transaction
 (`lease_fence.rs` `park_stuck`): `stalled`, from which only `UserRetry` goes
 on, though here with recoveries left. The server itself now takes the

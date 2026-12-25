@@ -15,6 +15,7 @@ use sqlx::PgPool;
 use crate::db::stored_json;
 use crate::domain::agent_tools::{publish_run_image, ImageInput};
 use crate::domain::app_settings::effective_configuration;
+use crate::domain::approvals;
 use crate::domain::board_start::{start_successor, Outcome, Overrides};
 use crate::domain::delegations;
 use crate::domain::ids::new_id;
@@ -426,7 +427,9 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     apply_queued_messages(db, &run).await?;
     let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
     if steered {
-        delegations::not_handed_on(db, &workstream_id, DelegationOutcome::Cancelled, STEERED_AWAY).await?;
+        let mut tx = db.begin().await?;
+        delegations::not_handed_on(&mut tx, &workstream_id, DelegationOutcome::Cancelled, STEERED_AWAY).await?;
+        tx.commit().await?;
     }
     if let Some(task_id) = ws.as_ref().and_then(|ws| ws.get("project_task_id")).and_then(Value::as_str).filter(|id| !id.is_empty()) {
         if let Err(err) = crate::plugins::discovery::settle_stopped(db, Some(task_id), 0.0).await {
@@ -533,28 +536,22 @@ async fn hand_off(reach: &Reach<'_>, run: &Row, workstream_id: &str, actor: &str
     lifecycle::archive(reach, workstream_id, actor, &handoff.closed, None).await?.ok();
     let started = start_successor(reach, &handoff.task_id, actor, &handoff.trigger, handoff.overrides()).await?;
     if let Err(error) = &started {
-        lifecycle::restore(db, workstream_id, actor).await?;
-        delegations::not_handed_on(db, workstream_id, DelegationOutcome::Stalled, &handoff_detail(handoff, error)).await?;
-        let approval_id = new_id("apv");
-        sqlx::query("insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ($1,$2,$3,$4,$5,$6::jsonb,'pending')")
-            .bind(&approval_id)
-            .bind(workstream_id)
-            .bind(run.get("task_id").and_then(Value::as_str))
-            .bind(run.get("id").and_then(Value::as_str))
-            .bind(HANDOFF_ACTION)
-            .bind(handoff.scope(error))
-            .execute(db)
-            .await?;
-        let requested = json!({
-            "approvalId": approval_id,
-            "runId": run.get("id"),
-            "action": HANDOFF_ACTION,
-            "title": handoff.title,
-            "detail": handoff_detail(handoff, error),
-            "severity": "urgent",
-            "scope": handoff.scope(error),
-        });
-        append(db, workstream_id, &[("approval.requested", requested)], "system").await?;
+        let detail = handoff_detail(handoff, error);
+        let request = approvals::Request {
+            workstream_id,
+            task_id: run.get("task_id").and_then(Value::as_str),
+            run_id: run.get("id").and_then(Value::as_str),
+            action: HANDOFF_ACTION,
+            title: &handoff.title,
+            detail: &detail,
+            severity: "urgent",
+            scope: handoff.scope(error),
+        };
+        let mut tx = db.begin().await?;
+        lifecycle::restore_in(&mut tx, workstream_id, actor).await?;
+        delegations::not_handed_on(&mut tx, workstream_id, DelegationOutcome::Stalled, request.detail).await?;
+        approvals::request(&mut tx, &new_id("apv"), &request, "system").await?;
+        tx.commit().await?;
     }
     Ok(started)
 }
@@ -641,9 +638,11 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
                 Err(error) => Err(error.message().to_string()),
             };
             if let Err(error) = &started {
-                lifecycle::restore(db, &workstream_id, actor_id).await?;
                 let reason = repo_switch_message(request, Err(error.as_str()));
-                delegations::not_handed_on(db, &workstream_id, DelegationOutcome::Stalled, &reason).await?;
+                let mut tx = db.begin().await?;
+                lifecycle::restore_in(&mut tx, &workstream_id, actor_id).await?;
+                delegations::not_handed_on(&mut tx, &workstream_id, DelegationOutcome::Stalled, &reason).await?;
+                tx.commit().await?;
             }
             started
         }

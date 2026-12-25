@@ -4,6 +4,7 @@ use autopilot_contracts::js;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use crate::domain::approvals;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
 use crate::domain::workstream_lifecycle::{append, Row};
@@ -33,25 +34,11 @@ pub async fn open_approval(db: &PgPool, run: &Row, workstream_id: &str, error: &
         "approveLabel": "Commit anyway",
         "declineLabel": "Keep refused",
     });
-    sqlx::query("insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ($1,$2,$3,$4,$5,$6::jsonb,'pending')")
-        .bind(&approval_id)
-        .bind(workstream_id)
-        .bind(task_id)
-        .bind(run_id)
-        .bind(COMMIT_LIMIT_ACTION)
-        .bind(&scope)
-        .execute(db)
-        .await?;
-    let requested = json!({
-        "approvalId": approval_id,
-        "runId": run_id,
-        "action": COMMIT_LIMIT_ACTION,
-        "title": refusal.approval_title(),
-        "detail": refusal.approval_detail(),
-        "severity": "normal",
-        "scope": scope,
-    });
-    append(db, workstream_id, &[("approval.requested", requested)], "system").await?;
+    let (approval_title, detail) = (refusal.approval_title(), refusal.approval_detail());
+    let request = approvals::Request { workstream_id, task_id, run_id, action: COMMIT_LIMIT_ACTION, title: &approval_title, detail: &detail, severity: "normal", scope };
+    let mut tx = db.begin().await?;
+    approvals::request(&mut tx, &approval_id, &request, "system").await?;
+    tx.commit().await?;
     Ok(Some(approval_id))
 }
 

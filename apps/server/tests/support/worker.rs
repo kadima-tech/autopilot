@@ -186,6 +186,24 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
     panic!("timed out waiting for {sql}");
 }
 
+/// From here on the database refuses an approval that is committed without its card.
+pub async fn require_cards(db: &PgPool) {
+    sqlx::raw_sql(
+        "create function approval_has_card() returns trigger language plpgsql as $$
+         begin
+           if not exists (select 1 from attention_items where approval_id = new.id) then
+             raise exception 'approval % was committed without its card', new.id;
+           end if;
+           return null;
+         end $$;
+         create constraint trigger approval_has_card after insert on approvals
+           deferrable initially deferred for each row execute function approval_has_card();",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
 pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(

@@ -12,6 +12,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::db::stored_json;
 use crate::domain::access_grant_store::{load_grant_row, map_grant};
 use crate::domain::agent_tools::{js_string, text_field, AgentRun, Refusal, ToolAnswer};
+use crate::domain::approvals;
 use crate::domain::harness_credentials::runtime_vault_access;
 use crate::domain::ids::new_id;
 use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
@@ -201,29 +202,17 @@ pub async fn request_approval(tx: &mut PgConnection, run: &AgentRun, action: &st
 }
 
 pub async fn insert_approval(tx: &mut PgConnection, run: &AgentRun, approval_id: &str, action: &str, title: &str, detail: &str, scope: Value) -> Result<()> {
-    sqlx::query(
-        "insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
-         values ($1,$2,$3,$4,$5,$6::jsonb,'pending')",
-    )
-    .bind(approval_id)
-    .bind(&run.workstream_id)
-    .bind(&run.task_id)
-    .bind(&run.run_id)
-    .bind(action)
-    .bind(&scope)
-    .execute(&mut *tx)
-    .await?;
-    let payload = json!({
-        "approvalId": approval_id,
-        "runId": run.run_id,
-        "action": action,
-        "title": title,
-        "detail": detail,
-        "severity": "normal",
-        "scope": scope,
-    });
-    append_workstream(tx, &run.workstream_id, &[("approval.requested", payload)], "worker").await?;
-    Ok(())
+    let request = approvals::Request {
+        workstream_id: &run.workstream_id,
+        task_id: run.task_id.as_deref(),
+        run_id: Some(&run.run_id),
+        action,
+        title,
+        detail,
+        severity: "normal",
+        scope,
+    };
+    approvals::request(tx, approval_id, &request, "worker").await
 }
 
 fn verify_card_body(grant: &AccessGrantView) -> String {

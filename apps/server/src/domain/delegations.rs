@@ -97,11 +97,9 @@ pub async fn hand_on(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<()> {
 }
 
 /// Ends what was handed on from this workstream when the next run did not start.
-pub async fn not_handed_on(db: &PgPool, workstream_id: &str, outcome: DelegationOutcome, reason: &str) -> anyhow::Result<()> {
-    let mut tx = db.begin().await?;
+pub async fn not_handed_on(tx: &mut PgConnection, workstream_id: &str, outcome: DelegationOutcome, reason: &str) -> anyhow::Result<()> {
     let rows = sqlx::query("select * from delegations where workstream_id = $1 and run_id is null and ended_at is null for update").bind(workstream_id).fetch_all(&mut *tx).await?;
-    end_unstarted(&mut tx, &rows, outcome, reason).await?;
-    Ok(tx.commit().await?)
+    end_unstarted(tx, &rows, outcome, reason).await
 }
 
 /// Ends the delegation of a ticket that waits for a person instead of starting.
