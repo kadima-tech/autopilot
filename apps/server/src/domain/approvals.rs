@@ -1,8 +1,10 @@
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool, Row};
 
+use crate::domain::projector::lock_workstream;
 use crate::domain::settings_audit::{self, AuditInput};
 use crate::domain::store::append_workstream;
+use crate::domain::tool_approvals::{append_approval_events, Conversation};
 
 /// What a run asks the user to decide.
 pub struct Request<'a> {
@@ -41,6 +43,44 @@ pub async fn request(tx: &mut PgConnection, approval_id: &str, request: &Request
     });
     append_workstream(tx, request.workstream_id, &[("approval.requested", payload)], actor_id).await?;
     Ok(())
+}
+
+/// What the user decided about a request.
+pub(crate) struct Answer<'a> {
+    pub approval_id: &'a str,
+    pub run_id: Option<&'a str>,
+    pub approved: bool,
+    pub note: Option<&'a str>,
+    /// What else the event says: the rule the answer made, or the option it chose.
+    pub details: Vec<(&'a str, Value)>,
+    pub actor_id: &'a str,
+}
+
+/// Stores the answer and writes the event that takes the card away, then the events that follow from it, in the caller's transaction.
+pub(crate) async fn answer(tx: &mut PgConnection, conversation: Option<&Conversation>, answer: Answer<'_>, following: Vec<(&str, Value)>) -> anyhow::Result<()> {
+    // Everything that locks both takes the workstream before the approval's row.
+    if let Some(Conversation::Workstream(id)) = conversation {
+        lock_workstream(tx, id).await?;
+    }
+    let decision = if answer.approved { "approved" } else { "denied" };
+    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
+        .bind(answer.approval_id)
+        .bind(decision)
+        .bind(answer.note)
+        .bind(answer.actor_id)
+        .execute(&mut *tx)
+        .await?;
+    let Some(conversation) = conversation else { return Ok(()) };
+    let mut resolved = json!({ "approvalId": answer.approval_id, "decision": decision });
+    if let Some(note) = answer.note.filter(|note| !note.is_empty()) {
+        resolved["note"] = json!(note);
+    }
+    for (key, value) in answer.details {
+        resolved[key] = value;
+    }
+    let mut events = vec![("approval.resolved", resolved)];
+    events.extend(following);
+    append_approval_events(tx, conversation, answer.run_id, &events, answer.actor_id).await
 }
 
 #[derive(Clone, Copy, PartialEq)]

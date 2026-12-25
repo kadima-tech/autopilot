@@ -29,6 +29,7 @@ use crate::domain::repo_switch::{repo_switch_message, repo_switch_objective, rep
 use crate::domain::run_checkpoint::observe_checkpoint_event;
 use crate::domain::store::append_workstream;
 use crate::domain::tasks::{create_task_from, Origin};
+use crate::domain::tool_approvals::Conversation;
 use crate::domain::usage_limit::decide_run_pause;
 use crate::domain::worker_hub::{ExecRequest, WorkerHub};
 use crate::domain::workstream_lifecycle::{self as lifecycle, append, record_change_failure, record_unpushed_work, requested_change, row, text, unpushed_of, Row};
@@ -569,21 +570,11 @@ pub async fn resolve_handoff(reach: &Reach<'_>, approval: &Row, approved: bool, 
             return Ok(Err(format!("{} still could not start: {error}", handoff.title)));
         }
     }
-    let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(&approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor_id)
-        .execute(db)
-        .await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
-    if let Some(note) = note.filter(|note| !note.is_empty()) {
-        resolved["note"] = json!(note);
-    }
-    append(db, &workstream_id, &[("approval.resolved", resolved)], actor_id).await?;
-    let mut conn = db.acquire().await?;
-    stream::publish_hint(&mut conn, StreamHintKind::Board).await?;
+    let answer = approvals::Answer { approval_id: &approval_id, run_id: approval.get("run_id").and_then(Value::as_str), approved, note, details: Vec::new(), actor_id };
+    let mut tx = db.begin().await?;
+    approvals::answer(&mut tx, Some(&Conversation::Workstream(workstream_id)), answer, Vec::new()).await?;
+    stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
+    tx.commit().await?;
     Ok(Ok(()))
 }
 

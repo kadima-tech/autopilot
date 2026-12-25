@@ -7,7 +7,8 @@ use sqlx::PgPool;
 use crate::domain::approvals;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
-use crate::domain::workstream_lifecycle::{append, Row};
+use crate::domain::tool_approvals::Conversation;
+use crate::domain::workstream_lifecycle::Row;
 
 pub const APPROVED_MESSAGE: &str = "I approved committing this change beyond the per-run file limit, for one run. \
 The platform commits what the refused run left in the worktree when this run starts; check it is the change you meant, \
@@ -46,19 +47,10 @@ pub async fn resolve(reach: &Reach<'_>, approval: &Row, approved: bool, note: Op
     let db = reach.db;
     let Some(approval_id) = text(approval, "id") else { return Ok(Err("Unknown approval".into())) };
     let Some(workstream_id) = text(approval, "workstream_id") else { return Ok(Err("Unknown workstream".into())) };
-    let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor_id)
-        .execute(db)
-        .await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
-    if let Some(note) = note.filter(|note| !note.is_empty()) {
-        resolved["note"] = json!(note);
-    }
-    append(db, workstream_id, &[("approval.resolved", resolved)], actor_id).await?;
+    let answer = approvals::Answer { approval_id, run_id: text(approval, "run_id"), approved, note, details: Vec::new(), actor_id };
+    let mut tx = db.begin().await?;
+    approvals::answer(&mut tx, Some(&Conversation::Workstream(workstream_id.into())), answer, Vec::new()).await?;
+    tx.commit().await?;
     if !approved {
         return Ok(Ok(()));
     }

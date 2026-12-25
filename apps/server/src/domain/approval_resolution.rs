@@ -10,15 +10,16 @@ use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::tool_approval::AUTO_APPROVE_TOOLS_KEY;
 use serde_json::{json, Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::db::stored_json;
 use crate::domain::agent_tools::run_is_live;
 use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
-use crate::domain::tool_approvals::{append_approval_events, Conversation, AUTO_APPROVED_NOTE, PLANNING_SURFACES};
-use crate::domain::workstream_lifecycle::{append, row, Row};
-use crate::domain::{access_grants, commit_limit, credential_files, discovery_decisions, investigations};
+use crate::domain::projector::lock_workstream;
+use crate::domain::tool_approvals::{Conversation, AUTO_APPROVED_NOTE, PLANNING_SURFACES};
+use crate::domain::workstream_lifecycle::{row, Row};
+use crate::domain::{access_grants, approvals, commit_limit, credential_files, discovery_decisions, investigations};
 use crate::stream;
 
 
@@ -51,17 +52,6 @@ fn conversation_of(approval: &Row) -> Option<Conversation> {
         return Some(Conversation::Workstream(workstream_id.into()));
     }
     approval_chat(approval).or_else(|| present(approval, "review_id").map(|id| Conversation::Review(id.into())))
-}
-
-async fn set_decision(db: &PgPool, approval_id: &str, decision: &str, note: Option<&str>, actor_id: &str) -> sqlx::Result<()> {
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor_id)
-        .execute(db)
-        .await?;
-    Ok(())
 }
 
 async fn run_status(db: &PgPool, run_id: Option<&str>) -> sqlx::Result<Option<String>> {
@@ -100,12 +90,15 @@ struct Decision<'a> {
     option: Option<i64>,
 }
 
-impl Decision<'_> {
-    fn word(&self) -> &'static str {
-        if self.approved {
-            "approved"
-        } else {
-            "denied"
+impl<'a> Decision<'a> {
+    fn answer(&self, approval: &'a Row, actor_id: &'a str) -> approvals::Answer<'a> {
+        approvals::Answer {
+            approval_id: present(approval, "id").unwrap_or_default(),
+            run_id: present(approval, "run_id"),
+            approved: self.approved,
+            note: self.note,
+            details: Vec::new(),
+            actor_id,
         }
     }
 }
@@ -155,15 +148,11 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
             Ok(rule) => rule,
             Err(error) => return Ok(Err(error)),
         };
-        set_decision(db, approval_id, decision.word(), decision.note, actor_id).await?;
-        let mut payload = json!({ "approvalId": approval_id, "decision": decision.word() });
-        if let Some(note) = decision.note.filter(|note| !note.is_empty()) {
-            payload["note"] = json!(note);
-        }
-        if let Some(rule) = rule {
-            payload["rule"] = json!(rule);
-        }
-        append(db, present(&approval, "workstream_id").unwrap_or("null"), &[("approval.resolved", payload)], actor_id).await?;
+        let mut answer = decision.answer(&approval, actor_id);
+        answer.details.extend(rule.map(|rule| ("rule", json!(rule))));
+        let mut tx = db.begin().await?;
+        approvals::answer(&mut tx, conversation_of(&approval).as_ref(), answer, Vec::new()).await?;
+        tx.commit().await?;
         return Ok(Ok(()));
     }
 
@@ -228,20 +217,14 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         }
     }
 
-    set_decision(db, approval_id, decision.word(), decision.note, actor_id).await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": decision.word() });
-    if let Some(note) = decision.note {
-        resolved["note"] = json!(note);
-    }
-    if let Some(rule) = &rule {
-        resolved["rule"] = json!(rule);
-    }
-    let mut events = vec![("approval.resolved", resolved)];
+    let mut answer = decision.answer(&approval, actor_id);
+    answer.details.extend(rule.map(|rule| ("rule", json!(rule))));
+    let mut following = Vec::new();
     let mut queued = false;
     if let Some(run) = &run {
         if decision.approved {
             let attempt = run.get("attempt").filter(|attempt| !attempt.is_null()).cloned().unwrap_or(json!(1));
-            events.push((
+            following.push((
                 "run.queued",
                 json!({
                     "runId": approval.get("run_id"),
@@ -253,15 +236,15 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
             ));
             queued = true;
         } else {
-            sqlx::query("update runs set finished_at = now() where id = $1").bind(run_id).execute(db).await?;
-            events.push(("run.cancelled", json!({ "runId": approval.get("run_id"), "reason": "approval denied" })));
+            following.push(("run.cancelled", json!({ "runId": approval.get("run_id"), "reason": "approval denied" })));
         }
     }
-    if let Some(conversation) = conversation_of(&approval) {
-        let mut tx = db.begin().await?;
-        append_approval_events(&mut tx, &conversation, run_id, &events, actor_id).await?;
-        tx.commit().await?;
+    let mut tx = db.begin().await?;
+    approvals::answer(&mut tx, conversation_of(&approval).as_ref(), answer, following).await?;
+    if run.is_some() && !decision.approved {
+        sqlx::query("update runs set finished_at = now() where id = $1").bind(run_id).execute(&mut *tx).await?;
     }
+    tx.commit().await?;
     if queued {
         if let Some(hub) = reach.hub {
             hub.wake();
@@ -280,42 +263,40 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
 
 async fn answer_discovery_access(reach: &Reach<'_>, approval: &Row, decision: &Decision<'_>, actor_id: &str) -> Result<Result<(), String>> {
     let db = reach.db;
-    let approval_id = present(approval, "id").unwrap_or_default();
     let workstream_id = present(approval, "workstream_id").unwrap_or("null").to_string();
-    let answer = decision.note.map(js::trim).filter(|note| !note.is_empty());
-    set_decision(db, approval_id, decision.word(), answer, actor_id).await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": decision.word() });
-    if let Some(answer) = answer {
-        resolved["note"] = json!(answer);
-    }
-    let mut events = vec![("approval.resolved", resolved)];
+    let note = decision.note.map(js::trim).filter(|note| !note.is_empty());
     let live = run_is_live(run_status(db, present(approval, "run_id")).await?.as_deref());
     let project_task_id = scope_of(approval).get("projectTaskId").and_then(Value::as_str).map(str::to_string);
+    let mut following = Vec::new();
+    let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, &workstream_id).await?;
     if let (true, true, Some(task_id)) = (live, decision.approved, &project_task_id) {
-        if let Some(status) = reopen_discovery(reach, task_id, &workstream_id).await? {
-            events.push((
+        if let Some(status) = reopen_discovery(&mut tx, task_id, &workstream_id).await? {
+            following.push((
                 "discovery.recorded",
                 json!({ "projectTaskId": task_id, "status": status, "message": "Discovery · You answered the access request. The agent continues." }),
             ));
         }
     }
-    append(db, &workstream_id, &events, actor_id).await?;
-    hint(db, StreamHintKind::Board).await?;
+    let answer = approvals::Answer { note, ..decision.answer(approval, actor_id) };
+    approvals::answer(&mut tx, conversation_of(approval).as_ref(), answer, following).await?;
+    stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
+    tx.commit().await?;
     if !live && decision.approved {
-        let text = answer.unwrap_or("I've given the access you asked for. Continue.");
+        let text = note.unwrap_or("I've given the access you asked for. Continue.");
         return discovery_decisions::message_workstream(reach, &workstream_id, text, actor_id).await;
     }
     Ok(Ok(()))
 }
 
-async fn reopen_discovery(reach: &Reach<'_>, task_id: &str, workstream_id: &str) -> Result<Option<String>> {
-    let task = sqlx::query("select * from project_tasks where id = $1").bind(task_id).fetch_optional(reach.db).await?;
+async fn reopen_discovery(tx: &mut PgConnection, task_id: &str, workstream_id: &str) -> Result<Option<String>> {
+    let task = sqlx::query("select * from project_tasks where id = $1").bind(task_id).fetch_optional(&mut *tx).await?;
     let Some(current) = task.as_ref().map(crate::db::node_row).and_then(|row| discovery_from_row(&row)).filter(|current| current.status == "blocked") else {
         return Ok(None);
     };
     let mut reopened = fresh_discovery("discovering", Some(workstream_id), current.bug, &js::now_iso());
     reopened.asked = current.asked;
-    discovery_decisions::save(reach, task_id, &reopened).await?;
+    discovery_decisions::save(tx, task_id, &reopened).await?;
     Ok(Some(reopened.status))
 }
 

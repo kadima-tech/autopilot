@@ -15,6 +15,7 @@ use crate::domain::agent_tools::{js_string, text_field, AgentRun, Refusal, ToolA
 use crate::domain::approvals;
 use crate::domain::harness_credentials::runtime_vault_access;
 use crate::domain::ids::new_id;
+use crate::domain::projector::lock_workstream;
 use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::store::append_workstream;
 use crate::domain::vault::INSTALL_VAULT_ID;
@@ -84,12 +85,14 @@ async fn open_followups(tx: &mut PgConnection, grant_id: &str, next: &str) -> sq
 async fn close_setup_followups(tx: &mut PgConnection, grant_id: &str) -> Result<()> {
     for approval in open_followups(tx, grant_id, "verify_setup").await? {
         let approval_id: String = approval.try_get("id")?;
+        let workstream_id: String = approval.try_get("workstream_id")?;
+        lock_workstream(tx, &workstream_id).await?;
         sqlx::query("update approvals set status = 'approved', note = 'Setup verified', resolved_at = now(), resolved_by = 'system' where id = $1")
             .bind(&approval_id)
             .execute(&mut *tx)
             .await?;
         let payload = json!({ "approvalId": approval_id, "decision": "approved", "note": "Setup verified" });
-        append_workstream(tx, &approval.try_get::<String, _>("workstream_id")?, &[("approval.resolved", payload)], "system").await?;
+        append_workstream(tx, &workstream_id, &[("approval.resolved", payload)], "system").await?;
     }
     Ok(())
 }
