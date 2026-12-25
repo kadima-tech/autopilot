@@ -149,6 +149,7 @@
         "apps/server/src/domain/review_handoffs.rs",
         "apps/server/src/domain/node_turns.rs",
         "apps/server/src/plugins/review.rs",
+        "apps/server/src/plugins/review_route.rs",
         "apps/server/src/domain/wakes.rs",
         "apps/server/src/domain/planning_turns.rs",
         "apps/server/src/domain/usage_limit.rs",
@@ -168,7 +169,7 @@
       "check": "verification/delegation/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
       "assumptions": "verification/delegation/README.md",
-      "pin": "2b72ac05dcb480100cc3b80a9bbb9de6e3917925"
+      "pin": "8aa104229502edf9e86e453c3e1187a548607b77"
     }
   ]
 }
