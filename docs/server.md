@@ -48,6 +48,18 @@ per test: an embedded engine in a temporary directory, or, with
 databases. A schema is dropped when its test closes the database, or by the
 next run once the process that made it is gone.
 
+An embedded engine ends with its test, also when the test or nextest is killed
+with SIGKILL: a small shell process beside it (`scripts/stop-with-test.sh`,
+started by `Watchdog` in `tests/support/cleanup.rs`) notices that the test is
+gone, stops Postgres and deletes the folder. The `autopilot-server` a test
+started has one too, and so has the one of the developer portal's contract
+tests, with its database (`tools/dev-portal/src/contract/watchdog.ts`). A
+folder that is left all the same (`.tmp*/pg`, after a power cut) is deleted by
+the next run once it is an hour old and no server uses it.
+`AUTOPILOT_TEST_DATABASE_DIR=<folder>` puts the databases somewhere else than
+the system's temporary folder, such as on a bigger disk; the sweep then looks
+there.
+
 At every start, before anything reads the database (`db::boot_database`),
 the server applies the schema: the tables, the migrations, then the indexes,
 from `crates/contracts/data/database` (`schema.sql`, `migrations.sql`, one
