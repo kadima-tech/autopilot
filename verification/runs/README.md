@@ -78,7 +78,7 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `PIN`. The ending of a run whose work goes
+The pin in `verification/models.json` is `22015036`. The ending of a run whose work goes
 on in another run now also stores that it owes that start, which is repeated when
 it was cut short. The next run is a run of its own, so no step changed.
 
