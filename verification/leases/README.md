@@ -231,3 +231,5 @@ One active lease in the database: the pin moved to `1738f539`. The unique index 
 Delegations: the pin moved to `cd9b3c51`. `run_completion.rs` marks a run that hands its work on in the transaction that already recorded its ending, and settles a ticket after the next message is delivered; what comes of an ending is modelled in [`../delegation`](../delegation/README.md). No epoch, fence, heartbeat, expiry, adoption or recovery step changed.
 
 A hand-off's card: the pin moved to `62fe0fd8`. When a ticket's next step could not start, `run_completion.rs` opens the workstream again and writes the approval, its card and the delegator's report in one transaction. That happens after the run's own completion is stored, so no lease, epoch or completion step changed.
+
+The answer to that card: the pin moved to `b27bfb30`. `resolve_handoff` in `run_completion.rs` stores the user's decision and takes the card away in one transaction. It runs long after the run has completed, so no lease, epoch or completion step changed.
