@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::Result;
-use autopilot_contracts::delegations::{DelegationOutcome, DelegationReview, ReviewStage};
+use autopilot_contracts::delegations::{DelegationOutcome, DelegationReview, EarlierRound, ReviewStage};
 use autopilot_contracts::project_workflow::project_workflow;
 use autopilot_contracts::workflow_events::route_workflow_event;
 use serde_json::{json, Value};
@@ -11,6 +11,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::domain::agent_threads::QUESTION_RUN_MODE;
+use crate::domain::ci_responder::clip;
 use crate::domain::hosted_commands::{Core, Reach};
 use crate::domain::ids::new_id;
 use crate::domain::projector::lock_workstream;
@@ -25,6 +26,10 @@ const TICK: Duration = Duration::from_secs(3);
 const ATTEMPTS: i32 = 3;
 /// How long a step that keeps failing is tried again before a person gets the change.
 const GIVE_UP_MINUTES: i32 = 10;
+
+/// How much of a verdict and of all the rounds before it a report quotes.
+const SAID_CHARS: usize = 2_200;
+const EARLIER_CHARS: usize = 1_000;
 
 /// The stages in which the delegation is not over.
 macro_rules! open_stages {
@@ -215,8 +220,9 @@ pub enum Decision {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decided {
     pub decision: Decision,
-    /// For a return the message the engineer goes on with, otherwise what the review said.
     pub said: String,
+    /// What the engineer goes on with after a return.
+    pub message: Option<String>,
     pub reviewed_head: Option<String>,
 }
 
@@ -234,10 +240,11 @@ pub async fn decide(db: &PgPool, of: Of<'_>, decided: &Decided) -> Result<bool> 
     let ending = match decided.decision {
         Decision::Return => {
             let Of::Turn(turn_id) = of else { return Ok(false) };
-            let moved = sqlx::query("update review_handoffs set stage = 'returning', feedback = $2, reviewed_head = $3, updated_at = now() where turn_id = $1 and stage = 'reviewing'")
+            let moved = sqlx::query("update review_handoffs set stage = 'returning', feedback = $2, summary = $4, reviewed_head = $3, updated_at = now() where turn_id = $1 and stage = 'reviewing'")
                 .bind(turn_id)
-                .bind(&decided.said)
+                .bind(&decided.message)
                 .bind(&decided.reviewed_head)
+                .bind(&decided.said)
                 .execute(db)
                 .await?;
             return Ok(moved.rows_affected() > 0 || !turn_known(db, turn_id).await?);
@@ -283,7 +290,13 @@ async fn end(db: &PgPool, of: Of<'_>, (stage, outcome): (ReviewStage, Delegation
     .fetch_optional(&mut *tx)
     .await?;
     let Some((run_id, round)) = ended else { return Ok(false) };
-    delegations::reviewed(&mut tx, &workstream_id, &run_id, outcome, said, round).await?;
+    let mut said = said.to_string();
+    if matches!(outcome, DelegationOutcome::NeedsPerson | DelegationOutcome::OutOfRounds) {
+        let of = [workstream_id.clone()];
+        let earlier = latest(&mut tx, &of).await?.remove(&workstream_id).map(|review| review.earlier_rounds).unwrap_or_default();
+        said = with_rounds(&said, &earlier);
+    }
+    delegations::reviewed(&mut tx, &workstream_id, &run_id, outcome, &said, round).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -471,31 +484,59 @@ pub async fn send_back(reach: &Reach<'_>, workstream_id: &str, message: &str) ->
 
 /// A person gets the change whose comments did not reach the engineer.
 pub async fn not_returned(db: &PgPool, workstream_id: &str, why: &str) -> Result<()> {
-    let feedback: Option<Option<String>> =
-        sqlx::query_scalar("select feedback from review_handoffs where workstream_id = $1 and stage = 'returning'").bind(workstream_id).fetch_optional(db).await?;
-    let said = format!("The review asked for changes, but the engineer could not go on with them: {why}\n\n{}", feedback.flatten().unwrap_or_default());
+    let findings: Option<Option<String>> =
+        sqlx::query_scalar("select coalesce(summary, feedback) from review_handoffs where workstream_id = $1 and stage = 'returning'").bind(workstream_id).fetch_optional(db).await?;
+    let said = format!("The review asked for changes, but the engineer could not go on with them: {why}\n\n{}", findings.flatten().unwrap_or_default());
     end(db, Of::At(workstream_id, ReviewStage::Returning), (ReviewStage::NeedsPerson, DelegationOutcome::NeedsPerson), said.trim(), None).await.map(drop)
 }
 
-/// The latest review of each of these workstreams.
-pub async fn latest(db: &PgPool, workstream_ids: &[String]) -> Result<HashMap<String, DelegationReview>> {
-    let rows = sqlx::query("select distinct on (workstream_id) * from review_handoffs where workstream_id = any($1) order by workstream_id, created_at desc, id desc")
-        .bind(workstream_ids)
-        .fetch_all(db)
-        .await?;
-    rows.iter()
-        .map(|row| {
+/// The latest review of each of these workstreams, with the rounds before it that sent the same work back.
+pub async fn latest(db: &mut PgConnection, workstream_ids: &[String]) -> Result<HashMap<String, DelegationReview>> {
+    let rows = sqlx::query("select * from review_handoffs where workstream_id = any($1) order by workstream_id, created_at desc, id desc").bind(workstream_ids).fetch_all(db).await?;
+    let mut found = HashMap::new();
+    for handoffs in rows.chunk_by(|a, b| a.get::<&str, _>("workstream_id") == b.get::<&str, _>("workstream_id")) {
+        let mut read = Vec::new();
+        for row in handoffs {
             let stage: String = row.try_get("stage")?;
-            let review = DelegationReview {
-                stage: ReviewStage::from_wire(&stage).ok_or_else(|| anyhow::anyhow!("a review has a stage this server does not know"))?,
-                round: row.try_get::<i32, _>("round")?.into(),
-                max_rounds: row.try_get::<i32, _>("max_rounds")?.into(),
-                reviewed_head: row.try_get("reviewed_head")?,
-                summary: row.try_get::<Option<String>, _>("summary")?.filter(|said| !said.is_empty()).or(row.try_get("feedback")?),
-            };
-            Ok((row.try_get("workstream_id")?, review))
+            let stage = ReviewStage::from_wire(&stage).ok_or_else(|| anyhow::anyhow!("a review has a stage this server does not know"))?;
+            if !read.is_empty() && !matches!(stage, ReviewStage::Returned | ReviewStage::Superseded) {
+                break;
+            }
+            read.push((
+                stage,
+                EarlierRound {
+                    round: row.try_get::<i32, _>("round")?.into(),
+                    reviewed_head: row.try_get("reviewed_head")?,
+                    summary: row.try_get::<Option<String>, _>("summary")?.filter(|said| !said.is_empty()).or(row.try_get("feedback")?),
+                },
+            ));
+        }
+        let mut read = read.into_iter();
+        let Some((stage, last)) = read.next() else { continue };
+        let mut earlier_rounds: Vec<EarlierRound> = read.filter(|(stage, _)| *stage == ReviewStage::Returned).map(|(_, round)| round).collect();
+        earlier_rounds.reverse();
+        let max_rounds = handoffs[0].try_get::<i32, _>("max_rounds")?.into();
+        let review = DelegationReview { stage, round: last.round, max_rounds, reviewed_head: last.reviewed_head, summary: last.summary, earlier_rounds };
+        found.insert(handoffs[0].try_get("workstream_id")?, review);
+    }
+    Ok(found)
+}
+
+/// What a report says of a review that took more than one round. The parts are clipped so that the project manager,
+/// who reads the first 4000 characters, sees every round.
+fn with_rounds(said: &str, earlier: &[EarlierRound]) -> String {
+    if earlier.is_empty() {
+        return said.to_string();
+    }
+    let each = EARLIER_CHARS / earlier.len();
+    let rounds: Vec<String> = earlier
+        .iter()
+        .map(|round| {
+            let asked = round.summary.as_deref().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("- Round {} asked for changes: {}", round.round, clip(&asked, each))
         })
-        .collect()
+        .collect();
+    format!("{}\n\nEarlier rounds:\n{}", clip(said, SAID_CHARS), rounds.join("\n"))
 }
 
 /// The payload of a finished run's `run.completed` and its place in the log.
@@ -503,4 +544,20 @@ pub async fn completion_of(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<
     let found: Option<(Value, i64)> =
         sqlx::query_as("select payload, seq from events where run_id = $1 and type = 'run.completed' order by seq desc limit 1").bind(run_id).fetch_optional(tx).await?;
     Ok(found.map_or_else(|| (json!({ "runId": run_id }), 0), |(payload, seq)| (crate::db::stored_json(&payload), seq)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_shows_every_round_within_what_the_project_manager_reads() {
+        assert_eq!(with_rounds(&"x".repeat(5_000), &[]).len(), 5_000, "one round is quoted as it is");
+        let earlier: Vec<EarlierRound> = (1..=9).map(|round| EarlierRound { round, reviewed_head: None, summary: Some(format!("Fix\n{round}. {}", "y".repeat(9_000))) }).collect();
+        let report = with_rounds(&"x".repeat(5_000), &earlier);
+        assert!(report.chars().count() < 4_000, "{}", report.chars().count());
+        for round in 1..=9 {
+            assert!(report.contains(&format!("- Round {round} asked for changes: Fix {round}.")), "{report}");
+        }
+    }
 }

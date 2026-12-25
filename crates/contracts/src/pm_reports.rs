@@ -370,6 +370,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             let review = first_line(p, "review");
             let review = if review.is_empty() { String::new() } else { format!(" {review}") };
             let rounds = count(p.get("round").and_then(Value::as_f64).unwrap_or(1.0), "round");
+            let after = if p.get("round").and_then(Value::as_f64).unwrap_or(1.0) > 1.0 { format!(" after {rounds} of review") } else { String::new() };
             let mut draft = match source.kind.as_str() {
                 REVIEW_APPROVED => Draft::new(
                     PmReportKind::Completed,
@@ -387,8 +388,8 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
                 ),
                 _ => Draft::new(
                     PmReportKind::NeedsDecision,
-                    format!("{name} needs your review{changed}.{review}"),
-                    "The review agent did not decide this change. Nothing is merged until you do it.",
+                    format!("{name} needs your review{after}{changed}.{review}"),
+                    "The decision on this change is yours, not the review agent's. Nothing is merged until you do it.",
                     Some("Review the change, then merge it or send the worker a message."),
                     &[Op::Report, Op::UpdatePlan, Op::ReviewChange, Op::Merge],
                 ),
@@ -703,6 +704,7 @@ mod tests {
             let report = of(kind);
             assert_eq!((report.kind, report.disposition), (reported, PmReportDisposition::DecisionRequired), "{kind}");
             assert!(ops(&report.escalated).contains(&PmOperation::Merge), "{kind}");
+            assert!(report.happened.contains("after 2 rounds of review"), "{}", report.happened);
         }
     }
 

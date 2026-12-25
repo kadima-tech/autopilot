@@ -95,7 +95,7 @@ constants() {
   echo "    MaxAttempts = ${rest%%,*}"
   echo "    MaxEpisodes = ${rest#*,}"
 }
-safety='TypeOK OneReportPerDelegation NoReportBeforeTheVerdict TheVerdictIsReported WorkInReviewIsNotStalled RoundsAreBounded OneReviewAtATime NobodyWorksDuringAReview CommentsReachTheEngineerOnce ApprovalIsOfThisWork'
+safety='TypeOK OneReportPerDelegation NoReportBeforeTheVerdict TheVerdictIsReported WorkInReviewIsNotStalled RoundsAreBounded OneReviewAtATime NobodyWorksDuringAReview CommentsReachTheEngineerOnce ApprovalIsOfThisWork HighRiskIsNeverApproved'
 liveness='EveryEpisodeIsReported'
 
 checks="
@@ -103,6 +103,9 @@ review-safety|none|safety|3,3,2|5|pass
 review-liveness|none|live|3,3,2|3|pass
 review-reaches_approval_after_rework|none|only|3,3,1|0|NeverApprovedAfterRework
 review-reaches_out_of_rounds|none|only|3,3,1|0|NeverOutOfRounds
+review-reaches_person_after_rework|none|only|3,3,1|0|NeverLeftToAPersonAfterRework
+review-reaches_out_of_rounds-high_risk|none|only|3,3,1|0|NeverOutOfRoundsAtHighRisk
+approval_is_enough|approval_is_enough|only|3,3,1|0|HighRiskIsNeverApproved
 done_before_review|done_before_review|only|3,3,1|0|NoReportBeforeTheVerdict
 handoff_in_memory|handoff_in_memory|live|3,3,1|1|EveryEpisodeIsReported
 report_after_verdict|report_after_verdict|only|3,3,1|0|TheVerdictIsReported

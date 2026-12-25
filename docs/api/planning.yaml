@@ -210,7 +210,10 @@ paths:
         `approved`, `out_of_rounds` or `needs_person`. A run started after an
         ending opens the next episode and marks the earlier report
         `superseded`. `review` is the latest review of the work: its stage,
-        its round and the commit it was about, or null when it had none.
+        its round, the commit it was about and the earlier rounds that asked
+        for changes, or null when it had none. `needs_person` leaves the last
+        word to a person, also when the review agent approved a high-risk
+        change or did not run the app.
         `approved` does not merge the change.
       parameters:
         - $ref: "#/components/parameters/PlanningProjectId"
@@ -244,6 +247,10 @@ paths:
                       maxRounds: 3
                       reviewedHead: 4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10
                       summary: The search covers titles and handles an empty query.
+                      earlierRounds:
+                        - round: 1
+                          reviewedHead: 9b7d2e60c4f8a1350e6d9c2b7a4f1e8d3c5b0a96
+                          summary: An empty query fails.
                     reports:
                       - episode: 1
                         outcome: approved

@@ -12,9 +12,9 @@ pub enum Risk {
 impl Risk {
     fn as_str(self) -> &'static str {
         match self {
-            Risk::Low => "low",
-            Risk::Medium => "medium",
-            Risk::High => "high",
+            Risk::Low => "Low",
+            Risk::Medium => "Medium",
+            Risk::High => "High",
         }
     }
 }
@@ -473,16 +473,14 @@ fn decide(signal: &ReviewSignal, policy: &ReviewPolicy, classification: &Classif
         return step(S::Merged, A::Hold, "Already merged. Later signals do not merge it again.".into(), verdict, verified);
     }
     if ci == PackageCi::Red {
-        return step(S::WaitingOnCi, A::WaitForCi, format!("{lead} CI is red, so nothing is merged. A green CI signal continues review."), verdict, verified);
+        let person = person_decides(classification.risk, verified).filter(|_| verdict == Some(VerdictOutcome::Approve)).map(|why| format!(" {why}")).unwrap_or_default();
+        return step(S::WaitingOnCi, A::WaitForCi, format!("{lead} CI is red, so nothing is merged. A green CI signal continues review.{person}"), verdict, verified);
     }
     if let ReviewSignal::Human { outcome, summary, .. } = signal {
         return human(*outcome, summary);
     }
     if !policy.enabled {
         return step(S::HumanReview, A::RouteHuman, format!("{lead} Automatic review is off for this project, so a person reviews it."), None, false);
-    }
-    if classification.risk == Risk::High {
-        return step(S::HumanReview, A::RouteHuman, format!("{lead} High risk needs a person, so it is not auto-merged."), verdict, verified);
     }
     let said = match signal {
         ReviewSignal::Verdict { verdict, .. } => verdict.summary.as_str(),
@@ -491,17 +489,28 @@ fn decide(signal: &ReviewSignal, policy: &ReviewPolicy, classification: &Classif
     match verdict {
         Some(VerdictOutcome::RequestChanges) => step(S::ChangesRequested, A::RequestChanges, js::trim(&format!("Changes requested. {said}")).to_string(), verdict, verified),
         Some(VerdictOutcome::Comment) => step(S::Commented, A::Comment, js::trim(&format!("Comment left. {said}")).to_string(), verdict, verified),
-        Some(VerdictOutcome::Approve) => approve(policy, ci, verified, &lead),
+        Some(VerdictOutcome::Approve) => approve(policy, classification.risk, ci, verified, &lead),
+        None if classification.risk == Risk::High => step(S::AgentReview, A::RouteAgent, format!("{lead} Handed to the review agent first. A person decides after it."), None, false),
         None => step(S::AgentReview, A::RouteAgent, format!("{lead} Handed to the review agent, which may comment, request changes, or approve and merge."), None, false),
     }
 }
 
-fn approve(policy: &ReviewPolicy, ci: PackageCi, verified: bool, lead: &str) -> Step {
+/// Why the review agent's approval of a change is not the last word, if it is not.
+pub fn person_decides(risk: Risk, verified: bool) -> Option<&'static str> {
+    match (risk, verified) {
+        (Risk::High, true) => Some("The review agent approved it, and a person decides because it is high risk."),
+        (Risk::High, false) => Some("The review agent approved it without running the app, and a person decides because it is high risk."),
+        (_, false) => Some("The review agent approved it without running the app, so a person decides."),
+        _ => None,
+    }
+}
+
+fn approve(policy: &ReviewPolicy, risk: Risk, ci: PackageCi, verified: bool, lead: &str) -> Step {
     use ReviewAction as A;
     use ReviewState as S;
     let verdict = Some(VerdictOutcome::Approve);
-    if !verified {
-        return step(S::HumanReview, A::RouteHuman, format!("{lead} The review did not record that the app was run, so it cannot pass on its own."), verdict, false);
+    if let Some(why) = person_decides(risk, verified) {
+        return step(S::HumanReview, A::RouteHuman, format!("{lead} {why}"), verdict, verified);
     }
     if ci != PackageCi::Green {
         return step(S::Approved, A::Approve, format!("{lead} Approved. It is not merged until CI is green."), verdict, true);
@@ -648,14 +657,14 @@ mod tests {
     }
 
     #[test]
-    fn low_and_medium_risk_go_to_the_agent_and_high_risk_or_review_off_to_a_person() {
-        for list in [&["README.md"][..], &["src/app.ts"][..]] {
+    fn every_risk_goes_to_the_agent_and_review_off_to_a_person() {
+        for list in [&["README.md"][..], &["src/app.ts"][..], &["src/auth/login.ts"][..]] {
             let result = route(&ready(list, None), &defaults(), None);
             assert_eq!((result.state, result.action, result.merge, result.board_status), (ReviewState::AgentReview, ReviewAction::RouteAgent, false, BoardStatus::InReview));
         }
         let high = route(&ready(&["src/auth/login.ts"], Some(PackageCi::Green)), &defaults(), None);
-        assert_eq!((high.state, high.action, high.merge, high.risk), (ReviewState::HumanReview, ReviewAction::RouteHuman, false, Risk::High));
-        assert!(high.summary.contains("not auto-merged"));
+        assert_eq!(high.risk, Risk::High);
+        assert!(high.summary.contains("A person decides after it."), "{}", high.summary);
         let off = route(&ready(&["README.md"], Some(PackageCi::Green)), &ReviewPolicy { enabled: false, ..defaults() }, None);
         assert_eq!((off.state, off.merge), (ReviewState::HumanReview, false));
         assert!(off.summary.contains("off for this project"));
@@ -677,9 +686,12 @@ mod tests {
         }
         let unverified = route(&verdict(&["README.md"], Some(PackageCi::Green), VerdictOutcome::Approve, false, "Looks right."), &defaults(), None);
         assert_eq!((unverified.state, unverified.merge), (ReviewState::HumanReview, false));
-        assert!(unverified.summary.contains("app was run"));
+        assert!(unverified.summary.contains("without running the app"));
         let high = route(&verdict(&["package.json"], Some(PackageCi::Green), VerdictOutcome::Approve, true, "Fine."), &defaults(), None);
-        assert_eq!((high.state, high.merge), (ReviewState::HumanReview, false), "a high-risk approval is not accepted from the agent");
+        assert_eq!((high.state, high.merge, high.verified), (ReviewState::HumanReview, false, true), "the agent's approval of a high-risk change is not the last word");
+        assert!(high.summary.contains("because it is high risk"), "{}", high.summary);
+        let changes = route(&verdict(&["package.json"], Some(PackageCi::Green), VerdictOutcome::RequestChanges, true, "Pin it."), &defaults(), None);
+        assert_eq!(changes.state, ReviewState::ChangesRequested, "but its request for changes goes back like any other");
         let kept = route(&verdict(&["README.md"], Some(PackageCi::Green), VerdictOutcome::Approve, true, "Fine."), &ReviewPolicy { auto_merge: false, ..defaults() }, None);
         assert_eq!((kept.state, kept.action, kept.merge), (ReviewState::Approved, ReviewAction::Approve, false));
     }
@@ -702,7 +714,10 @@ mod tests {
         let parked = route(&ready(&["README.md"], Some(PackageCi::Red)), &defaults(), None);
         assert_eq!(route(&ci(PackageCi::Green, CiScope::PullRequest, &["README.md"]), &defaults(), Some(&parked)).state, ReviewState::AgentReview);
         let parked_high = route(&ready(&["src/auth/login.ts"], Some(PackageCi::Red)), &defaults(), None);
-        assert_eq!(route(&ci(PackageCi::Green, CiScope::PullRequest, &["src/auth/login.ts"]), &defaults(), Some(&parked_high)).state, ReviewState::HumanReview);
+        assert_eq!(route(&ci(PackageCi::Green, CiScope::PullRequest, &["src/auth/login.ts"]), &defaults(), Some(&parked_high)).state, ReviewState::AgentReview);
+        let passed_high = route(&verdict(&["src/auth/login.ts"], Some(PackageCi::Red), VerdictOutcome::Approve, true, "Fine."), &defaults(), None);
+        let released_high = route(&ci(PackageCi::Green, CiScope::PullRequest, &["src/auth/login.ts"]), &defaults(), Some(&passed_high));
+        assert_eq!((released_high.state, released_high.merge), (ReviewState::HumanReview, false), "green CI does not merge a high-risk change");
     }
 
     #[test]
@@ -718,7 +733,7 @@ mod tests {
         let merged = route(&verdict(&["README.md"], Some(PackageCi::Green), VerdictOutcome::Approve, true, "Fine."), &defaults(), None);
         assert_eq!(merged.state, ReviewState::Merged);
         let again = route(&ready(&["src/auth/login.ts"], Some(PackageCi::Green)), &defaults(), Some(&merged));
-        assert_eq!((again.state, again.merge, again.risk), (ReviewState::HumanReview, false, Risk::High));
+        assert_eq!((again.state, again.merge, again.risk), (ReviewState::AgentReview, false, Risk::High));
         let later = route(&ci(PackageCi::Red, CiScope::Main, &["README.md"]), &defaults(), Some(&merged));
         assert_eq!((later.state, later.action, later.merge), (ReviewState::Merged, ReviewAction::Hold, false));
     }

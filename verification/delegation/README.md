@@ -47,11 +47,12 @@ Of `ReviewHandoff.tla`, in `review_handoffs.rs` unless it says otherwise:
 | `Finish` | `run_completion.rs` `complete_run` calls `begin` in the transaction of the run's ending |
 | `Sweep`, `tasks` | `sweep`, every 3 seconds; `Moving` marks what a task of the process is on |
 | `OpenChange` | `open`, then the review plugin's `enqueue` and `queue_review`, which stores the turn and the stage together and refuses while a run works |
-| `CannotOpen` | `opened`, after `change.failed`; high-risk changes end here too (`plugins/review.rs`) |
+| `CannotOpen` | `opened`, after `change.failed` |
 | `Judge` | `node_turns.rs` `finish` stores the output, `tell_handler` gives it to the plugin |
 | `Breaks`, `ReviewDeadline` | a failed or expired turn, and `node_turns.rs` `end_stuck` |
 | `TryAgain`, `GiveUp` | `try_again` |
 | `ApplyEnd`, `ApplyChanges` | `decide`, which only the turn on the row can call with effect (`LateVerdict`) |
+| `highRisk` | `plugins/review_route.rs` `person_decides`: a high-risk change, or an approval without running the app |
 | `SendBack` | `send_back`; `run_started` closes the row in the transaction that queues the run |
 | `NotReturned` | `not_returned` |
 | `PersonWrites`, `PersonSettles` | `run_started`; `settled_by_a_person` |
@@ -97,10 +98,13 @@ of them together take a minute:
 
 | Check | What is broken | Result |
 |---|---|---|
-| `review-safety` | nothing: two episodes, five faults | pass: 88,584 states |
-| `review-liveness` | nothing: two episodes, three faults | pass: 40,715 states |
+| `review-safety` | nothing: two episodes, five faults | pass: 162,884 states |
+| `review-liveness` | nothing: two episodes, three faults | pass: 74,853 states |
 | `review-reaches_approval_after_rework` | nothing: an approval in the second round must be reachable | breaks `NeverApprovedAfterRework` in 10 steps |
 | `review-reaches_out_of_rounds` | nothing: three rounds without an approval must be reachable | breaks `NeverOutOfRounds` in 15 steps |
+| `review-reaches_person_after_rework` | nothing: a high-risk change that is reviewed, reworked, approved by the agent and left to a person must be reachable | breaks `NeverLeftToAPersonAfterRework` in 10 steps |
+| `review-reaches_out_of_rounds-high_risk` | nothing: so must one that runs out of rounds | breaks `NeverOutOfRoundsAtHighRisk` in 15 steps |
+| `approval_is_enough` | the agent's approval of a high-risk change ends as approved | breaks `HighRiskIsNeverApproved` in 5 steps |
 | `done_before_review` | the run's end is reported although the change goes to review | breaks `NoReportBeforeTheVerdict` in 2 steps |
 | `handoff_in_memory` | only a task of the server knows that a review follows | breaks `EveryEpisodeIsReported` in 4 steps |
 | `report_after_verdict` | the verdict ends the work, the report is a later step | breaks `TheVerdictIsReported` in 3 steps |
@@ -149,6 +153,7 @@ And of a review:
 | `NobodyWorksDuringAReview` | The engineer and the reviewer take turns. |
 | `CommentsReachTheEngineerOnce` | The comments of a round start the engineer once. |
 | `ApprovalIsOfThisWork` | An approval that is reported is the newest review's. |
+| `HighRiskIsNeverApproved` | The last word on a high-risk change is a person's. |
 | `EveryEpisodeIsReported` | Whatever breaks off, the work comes back. |
 
 ## Assumptions and what is left out
@@ -176,6 +181,8 @@ And of a review:
 - **How the two models meet.** For `DelegationReport.tla` a review is part of
   the work: it still has its run until the verdict, which is an ending like any
   other. `ReviewHandoff.tla` leaves out the PM's turns.
+- **Who has the last word** is fixed for the work. The code finds it out in each
+  round, from the whole change and from whether that review ran the app.
 - **A review that waits in the queue** for a free computer has no deadline, as a
   queued run has none.
 - **A step that fails for ten minutes** goes to a person. The model has no clock:

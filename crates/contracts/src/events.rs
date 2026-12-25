@@ -144,6 +144,12 @@ pub enum ReviewAutomationAction {
     MergeBlocked,
     Returned,
     ReturnFailed,
+    /// The reviewer committed changes of its own, on a branch the engineer can take them from.
+    Suggestion,
+    /// The review lacked access to something, so it did not decide.
+    BlockedOnAccess,
+    /// The review agent approved the change, and a person has the last word.
+    NeedsPerson,
 }
 
 /// Where a workflow step's node turn stands.

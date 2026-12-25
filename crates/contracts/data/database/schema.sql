@@ -1582,7 +1582,8 @@ create index if not exists agent_reports_unhandled_idx on agent_reports (chat_su
 -- The review of what one finished run changed, written with the run's ending.
 -- While its stage is opening, reviewing or returning, the delegation is not
 -- over and nothing is reported. attempts counts the review turns that broke
--- off in this round; feedback is the message the engineer goes on with.
+-- off in this round; summary is what the review said, and feedback the message
+-- the engineer goes on with.
 create table if not exists review_handoffs (
  id text primary key,
  workstream_id text not null references workstreams(id) on delete cascade,

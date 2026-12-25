@@ -205,7 +205,12 @@ ended:
 | --- | --- | --- |
 | `approved` | The review agent approved the change, or a person merged it first. | Merging. That is your step. |
 | `out_of_rounds` | The last round (3 by default) still asked for changes. | You or the PM decide how to go on. |
-| `needs_person` | The change is high risk, the reviewer could not decide or kept failing, or the change could not be opened. | A person looks at the change. |
+| `needs_person` | The review agent approved a high-risk change, or approved one without running the app. Or it could not decide or kept failing, or the change could not be opened. | You decide, with what the review found and the rounds before it. |
+
+A change is high risk when it touches things like sign-in, database migrations, CI,
+deployment or dependencies, or when its list of files cannot be read. It gets the
+same reviews and rounds as any other change, but it never ends as `approved` and is
+never merged by itself.
 
 Requested changes go back to the engineer on the same workstream, with the
 review's comments, and nobody is woken for that. A review that breaks off or does

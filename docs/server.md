@@ -1141,7 +1141,10 @@ start nothing to the TypeScript engine's recorded answers.
   ends. The run that takes the comments up closes the row as `returned` in the
   transaction that queues it, and its own ending opens the row of the next round.
   `decide` stores a verdict and writes the one report (`approved`,
-  `out_of_rounds`, `needs_person`) in one transaction. Only the turn on the row
+  `out_of_rounds`, `needs_person`) in one transaction. An approval of a high-risk
+  change, or one without running the app, ends as `needs_person`
+  (`person_decides`). A report for a person quotes the
+  rounds before it, clipped (`with_rounds`); `latest` has them in full. Only the turn on the row
   can decide, so the verdict of a review that was replaced does nothing. Every 3
   seconds `run` takes up a step that no task of this process is on (`Moving`), so
   a restart loses none; a step that keeps failing for 10 minutes goes to a person.

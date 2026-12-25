@@ -3352,7 +3352,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Reviews what Engineering made. New projects have the node; others can add it. Low and medium risk go to the review agent, high risk waits for a person. The link from Review to Engineering on work.state_changed sends requested changes back, up to the round limit. An approval is posted and moves the ticket. Merging, and re-running engineering without the link, are off until turned on.",
+                "description": "Reviews what Engineering made. New projects have the node; others can add it. After its review, a person decides a high-risk change and one approved without an app run. The link from Review to Engineering on work.state_changed sends requested changes back, up to the limit. An approval is posted and moves the ticket. Merging, and re-running engineering without the link, are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -4741,7 +4741,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Reviews what Engineering made. New projects have the node; others can add it. Low and medium risk go to the review agent, high risk waits for a person. The link from Review to Engineering on work.state_changed sends requested changes back, up to the round limit. An approval is posted and moves the ticket. Merging, and re-running engineering without the link, are off until turned on.",
+                "description": "Reviews what Engineering made. New projects have the node; others can add it. After its review, a person decides a high-risk change and one approved without an app run. The link from Review to Engineering on work.state_changed sends requested changes back, up to the limit. An approval is posted and moves the ticket. Merging, and re-running engineering without the link, are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",

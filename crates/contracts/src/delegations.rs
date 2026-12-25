@@ -17,7 +17,8 @@ pub enum DelegatorKind {
 
 /// `stalled`: it stopped and nothing continues it by itself; the summary says why. Work that goes to a review agent
 /// ends with the review: `approved` (merging is the user's), `out_of_rounds` (the last round still asked for changes) or
-/// `needs_person` (the review cannot decide it).
+/// `needs_person` (the last word is a person's: the review agent approved a high-risk change or did not run the app, or
+/// it could not decide).
 #[contract]
 pub enum DelegationOutcome {
     Done,
@@ -61,6 +62,17 @@ pub struct DelegationReview {
     /// The commit the review read.
     pub reviewed_head: Option<String>,
     /// What the review said, or why it did not decide.
+    pub summary: Option<String>,
+    /// The rounds that sent this work back before, oldest first.
+    pub earlier_rounds: Vec<EarlierRound>,
+}
+
+/// A round of review that asked for changes.
+#[view]
+pub struct EarlierRound {
+    pub round: i64,
+    pub reviewed_head: Option<String>,
+    /// The changes it asked for.
     pub summary: Option<String>,
 }
 

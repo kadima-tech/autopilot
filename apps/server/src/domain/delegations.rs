@@ -522,7 +522,7 @@ pub async fn list(db: &PgPool, whose: Whose<'_>) -> anyhow::Result<Vec<Delegatio
     let ids: Vec<String> = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<_>>()?;
     let reported = sqlx::query("select * from agent_reports where delegation_id = any($1) order by episode desc").bind(&ids).fetch_all(db).await?;
     let workstreams: Vec<String> = rows.iter().filter_map(|row| row.try_get::<Option<String>, _>("workstream_id").transpose()).collect::<sqlx::Result<_>>()?;
-    let mut reviews = review_handoffs::latest(db, &workstreams).await?;
+    let mut reviews = review_handoffs::latest(&mut *db.acquire().await?, &workstreams).await?;
     rows.iter()
         .map(|row| {
             let id: String = row.try_get("id")?;
