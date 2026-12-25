@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const SCRIPT: &str = r#"#!/bin/sh
@@ -17,8 +16,10 @@ case "$verb" in
       esac
       shift
     done
-    echo running > "$name"
-    printf '%s' "$labels" > "../labels/$name" ;;
+    printf '%s' "$labels" > "../labels/$name"
+    echo created > "$name"
+    [ -f ../hang ] && exec sleep 60
+    echo running > "$name" ;;
   ps)
     for arg; do
       case "$arg" in
@@ -38,6 +39,7 @@ case "$verb" in
   list) ls ;;
   pause) state "$last" paused ;;
   stop) state "$last" exited ;;
+  container) cat "../created/$last" 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ ;;
   inspect)
     case "$(cat "$last" 2>/dev/null)" in
       paused) echo '[{"State":{"Running":true,"Paused":true}}]' ;;
@@ -55,14 +57,11 @@ pub struct FakeEngine {
 impl FakeEngine {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for part in ["containers", "labels"] {
+        for part in ["containers", "labels", "created"] {
             std::fs::create_dir(dir.path().join(part)).unwrap();
         }
         let engine = FakeEngine { dir };
-        std::fs::write(engine.bin(), SCRIPT).unwrap();
-        std::fs::set_permissions(engine.bin(), std::fs::Permissions::from_mode(0o755)).unwrap();
-        // macOS checks a new executable the first time it runs, which can outlast a command's time limit.
-        assert!(std::process::Command::new(engine.bin()).arg("list").status().unwrap().success());
+        autopilot_worker_kit::testing::script(&engine.bin(), SCRIPT);
         engine
     }
 
@@ -77,6 +76,22 @@ impl FakeEngine {
     pub fn put(&self, name: &str, state: &str, labels: &str) {
         std::fs::write(self.dir().join("labels").join(name), labels).unwrap();
         self.set(name, state);
+    }
+
+    /// While on, `run` makes the container but never gets to starting it.
+    pub fn hang_after_create(&self, on: bool) {
+        let flag = self.dir().join("hang");
+        if on { std::fs::write(flag, "").unwrap() } else { std::fs::remove_file(flag).unwrap() }
+    }
+
+    pub fn made_at(&self, name: &str, iso: &str) {
+        std::fs::write(self.dir().join("created").join(name), iso).unwrap();
+    }
+
+    pub fn containers(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.dir().join("containers")).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
     }
 
     pub fn set(&self, name: &str, state: &str) {

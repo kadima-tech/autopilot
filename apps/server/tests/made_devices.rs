@@ -600,7 +600,6 @@ async fn a_run_moves_to_a_device_that_is_made_for_it_and_an_ended_switch_cleans_
 
     bench.queue("run_b", &[]).await;
     let lease = next_lease(&mut bench.host).await;
-    execute(&bench.db, "update leases set status = 'active'").await;
     let (server, token) = (&bench.server, lease_token(&lease).to_owned());
     let waiting = tokio::time::timeout(SETTLE * 10, run_tool(server, &token, "switch_computer", json!({ "needs": "isolated", "why": "x" }))).await;
     assert!(waiting.is_err(), "it waits for its container");

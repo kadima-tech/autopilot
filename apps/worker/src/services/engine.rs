@@ -3,6 +3,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::engines::owner::Owner;
 use crate::engines::random_id;
 
 pub const LABEL: &str = "autopilot.services";
@@ -24,16 +25,23 @@ fn short_hash(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().take(5).map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub fn network_name(project_id: &str) -> String {
-    format!("autopilot-svc-{}", docker_part(project_id))
+const NAME_PREFIX: &str = "autopilot-svc-";
+
+pub fn network_name(owner: &Owner, project_id: &str) -> String {
+    owner.name(NAME_PREFIX, &docker_part(project_id))
 }
 
-pub fn container_name(project_id: &str, service: &str, workstream: Option<&str>) -> String {
-    let base = format!("autopilot-svc-{}-{}", docker_part(project_id), docker_part(service));
-    match workstream {
-        Some(workstream) => format!("{base}-{}", docker_part(workstream)),
-        None => base,
-    }
+pub fn container_name(owner: &Owner, project_id: &str, service: &str, workstream: Option<&str>) -> String {
+    owner.name(NAME_PREFIX, &what_it_runs(project_id, service, workstream))
+}
+
+/// What every worker called the container before its name said whose it is.
+pub fn unowned_container_name(project_id: &str, service: &str, workstream: Option<&str>) -> String {
+    format!("{NAME_PREFIX}{}", what_it_runs(project_id, service, workstream))
+}
+
+fn what_it_runs(project_id: &str, service: &str, workstream: Option<&str>) -> String {
+    [Some(project_id), Some(service), workstream].into_iter().flatten().map(docker_part).collect::<Vec<_>>().join("-")
 }
 
 pub fn volume_name(container: &str, volume: &str) -> String {
@@ -148,9 +156,13 @@ mod tests {
 
     #[test]
     fn names_are_valid_for_docker_and_the_database() {
-        assert_eq!(network_name("proj_ABC"), "autopilot-svc-proj-abc");
-        assert_eq!(container_name("proj_a", "db", None), "autopilot-svc-proj-a-db");
-        assert_eq!(container_name("proj_a", "my_db", Some("ws_1")), "autopilot-svc-proj-a-my-db-ws-1");
+        let owner = Owner::default();
+        let whose = owner.short();
+        assert_eq!(network_name(&owner, "proj_ABC"), format!("autopilot-svc-{whose}-proj-abc"));
+        assert_eq!(container_name(&owner, "proj_a", "db", None), format!("autopilot-svc-{whose}-proj-a-db"));
+        assert_eq!(container_name(&owner, "proj_a", "my_db", Some("ws_1")), format!("autopilot-svc-{whose}-proj-a-my-db-ws-1"));
+        assert_ne!(container_name(&owner, "proj_a", "db", None), container_name(&Owner::default(), "proj_a", "db", None), "two workers never share one");
+        assert_eq!(unowned_container_name("proj_a", "my_db", Some("ws_1")), "autopilot-svc-proj-a-my-db-ws-1");
         assert_eq!(volume_name("autopilot-svc-proj-a-db", "pg_data"), "autopilot-svc-proj-a-db-pg-data");
         assert_eq!(assignment_name("ws_f4abeb32e1"), "ap_ws_f4abeb32e1");
         let long = assignment_name("ws_0123456789abcdef0123456789abcdef");

@@ -327,12 +327,10 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_conversation_goes_through_opencodes_own_export_and_import() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("opencode");
         let script = "#!/bin/sh\ncase \"$1 $2\" in\n'export ses_1') echo '{\"info\":{\"id\":\"ses_1\"}}' ;;\nexport*) echo 'Session not found' ;;\nimport*) cp \"$2\" \"$PWD/imported.json\" ;;\nesac\n";
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        autopilot_worker_kit::testing::script(&binary, script);
         let found = json!([{ "id": "opencode", "name": "OpenCode", "installed": true, "status": "ready", "path": binary, "others": [], "version": null, "adapter": "opencode", "detail": "", "homepage": "", "checkedAt": "" }]);
         autopilot_worker_kit::binaries::record_verified_binaries(&serde_json::from_value::<Vec<DetectedHarness>>(found).unwrap());
 
