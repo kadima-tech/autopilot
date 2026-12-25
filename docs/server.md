@@ -874,7 +874,7 @@ A message to a workstream's agent (`domain/workstream_messages.rs`:
 `message_workstream` and `stop_for_steering`)
 stores its images and the `user.message` (with an agent thread's `from` and
 `agentThread`), then queues the message behind the active run, stops the run
-for it, or starts the follow-up run (`tasks::start_continuation`). The
+for it, or starts the follow-up run (`tasks::prepare_continuation`). The
 workstream chat's writes run in the chat engine (`chat_engine.rs`, with the
 workstream handler): `chat.send`, `chat.stop` (a steer keeps the run's work,
 a stop is `run.cancel`), `chat.pending.deliver`, a steering
