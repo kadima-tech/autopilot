@@ -78,7 +78,13 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `2b72ac05`. Since `857dba11`, the
+The pin in `verification/models.json` is `e805779e`. A lapsed lease ends in the transaction that interrupts its run
+(`lease_fence.rs` `expire`), and a run whose completion was taken but not stored is
+finished without a restart, or ends as failed after eight attempts
+(`run_completion.rs` `give_up`). Both are steps this design already has: an
+interruption, and an ending of a run whose lease is over.
+
+At `2b72ac05`, since `857dba11`, the
 transaction that records a run's ending also records that its change goes to
 review (`run_completion.rs`). A requested change starts a new run, so no step
 here changed; [`../delegation`](../delegation/README.md) has the reviews.
