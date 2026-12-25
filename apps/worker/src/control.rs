@@ -717,9 +717,7 @@ mod tests {
     #[tokio::test]
     async fn a_worker_that_stops_while_disconnected_does_not_connect_again() {
         let root = tempfile::tempdir().unwrap();
-        let (listener, url) = listener().await;
-        drop(listener);
-        let shared = Arc::new(crate::state::test_shared(root.path().join("data"), &url));
+        let shared = Arc::new(crate::state::test_shared(root.path().join("data"), "ws://127.0.0.1:1/api/worker"));
         let running = tokio::spawn(run(shared.clone()));
         tokio::time::sleep(Duration::from_millis(200)).await;
         shared.begin_stopping();
