@@ -78,7 +78,11 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `de099777`. A grant on a made device that is
+The pin in `verification/models.json` is `857dba11`. The ending of a run whose work goes
+on in another run now also stores that it owes that start, which is repeated when
+it was cut short. The next run is a run of its own, so no step changed.
+
+At `de099777`, a grant on a made device that is
 draining or gone now gives no lease. The run stays `queued`, as after any
 grant that did not happen, so no step changed.
 

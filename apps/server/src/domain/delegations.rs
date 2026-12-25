@@ -129,7 +129,8 @@ pub async fn recover(db: &PgPool) -> anyhow::Result<usize> {
     let mut tx = db.begin().await?;
     let rows = sqlx::query(
         "select d.* from delegations d left join project_tasks t on t.id = d.ticket_id
-          where d.run_id is null and d.ended_at is null and coalesce(t.discovery->>'status', '') <> 'discovering' for update of d",
+          where d.run_id is null and d.ended_at is null and coalesce(t.discovery->>'status', '') <> 'discovering'
+            and not exists (select 1 from runs r where r.workstream_id = d.workstream_id and r.start_owed) for update of d",
     )
     .fetch_all(&mut *tx)
     .await?;

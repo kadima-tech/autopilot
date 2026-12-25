@@ -27,6 +27,8 @@ no_request_key|no_request_key|only|d1|1|OneRunAtATime
 no_report_key|no_report_key|only|d1|1|AtMostOneReport
 no_fence|no_fence|only|d1|1|ReportMeansStopped
 any_run_ends|any_run_ends|only|d1|1|ReportMeansStopped
+owed_is_ended|owed_is_ended|only|d1|2|ReportMeansStopped
+owed_not_settled|owed_not_settled|only|d1|2|OneRunAtATime
 handed_on_is_ended|handed_on_is_ended|only|d1|1|ReportMeansStopped
 no_recovery|no_recovery|live|d1|1|EveryDelegationComesBack
 no_deadline|no_deadline|live|d1|0|EveryDelegationComesBack

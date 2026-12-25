@@ -26,7 +26,7 @@ use crate::domain::run_checkpoint::read_run_checkpoint;
 use crate::domain::slug::slugify;
 use crate::domain::store::append_workstream;
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker, task_worker_request, WorkerChoice, WorkerChoiceSource};
-use crate::domain::{accounts, applications, approvals, job_needs};
+use crate::domain::{accounts, applications, approvals, job_needs, owed_starts};
 use crate::stream;
 
 const SUPERSEDED_PAUSE_REASON: &str = "Superseded by a later run on this workstream.";
@@ -652,6 +652,7 @@ async fn create_workstream_task_as_owner(
         events.push(("run.queued", json!({ "runId": run_id, "taskId": task_id, "attempt": 1, "adapter": adapter, "model": model })));
     }
     delegations::bind(&mut tx, &workstream_id, delegation_id.as_deref(), project_task_id.as_deref(), origin.succeeds).await?;
+    owed_starts::settle_with(&mut tx, project_task_id.as_deref(), origin.succeeds).await?;
     if let Some(ticket_id) = &project_task_id {
         approvals::settle_ticket_starts(&mut tx, ticket_id).await?;
     }
