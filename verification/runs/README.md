@@ -78,9 +78,10 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `b27bfb30`. The answer to an approval and the
-end of its card are now one transaction. For a hand-off's card that happens after
-the run has completed, so no step changed.
+The pin in `verification/models.json` is `7b091f7b`. The answer to an approval and the
+end of its card are now one transaction, and a hand-off's next step starts after
+it, again if it was cut short. That happens after the run has completed, and the
+next step is a run of its own, so no step changed.
 
 At `62fe0fd8`, when a ticket's next step could
 not start, the approval for it, its card and the delegator's report are now
