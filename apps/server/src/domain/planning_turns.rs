@@ -4,8 +4,7 @@ use autopilot_contracts::chat::{chat_delivery, delivery_note, ChatSurface};
 use autopilot_contracts::harnesses::harness_fallback_order;
 use autopilot_contracts::js;
 use autopilot_contracts::memory::MemoryAudience;
-use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_LINE_LENGTH};
-use autopilot_contracts::pm_reports::PM_REPORT_EVENT;
+use autopilot_contracts::planning::{wrap_planning_context, PlanningAutonomy, PLANNING_CONTEXT_MAX_LINE_LENGTH};
 use autopilot_contracts::project_mcps::project_mcp_agent;
 use autopilot_contracts::stream::{chat_hint, StreamHintKind};
 use autopilot_contracts::views::{project_harness_account, project_harness_policy};
@@ -34,8 +33,9 @@ use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseTool
 use crate::domain::tool_input::string_bound;
 use crate::domain::turn_store::{self, id, text, Finish, TurnRow as Row};
 use crate::domain::lease_fence::Fence;
+use crate::domain::wakes::Taken;
 use crate::domain::worker_hub::{RunContext, WorkerHub};
-use crate::domain::{accounts, agent_stream, agent_threads, applications, note_refinement, planning, store, views};
+use crate::domain::{accounts, agent_stream, agent_threads, applications, note_refinement, planning, store, views, wakes};
 use crate::stream::{publish, publish_hint, publish_planning};
 
 pub const SURFACES: &[&str] = &["planning", "breakout", "canvas"];
@@ -43,6 +43,7 @@ pub const SURFACES: &[&str] = &["planning", "breakout", "canvas"];
 pub const STILL_RESPONDING: &str = "The PM is still responding. Wait or stop this turn before sending another message.";
 const CONTINUATION_NOTE: &str = "This turn has no new user message: the user approved your proposal (see the action.result above). Carry on with the next step of this breakout, for example the next note to refine. Do not ask whether to continue.";
 const AGENT_REPLY_NOTE: &str = "This turn has no new user message: an agent you asked replied (the agent.reply above). Carry on with what you asked it for, using the reply, and tell whoever you were working for what it means. Do not ask it again.";
+const REPORTS_NOTE: &str = "This turn has no new user message: work you delegated ended (the reports in this message). Decide what the project needs next and do it with planning action.";
 const RECOVERED: &str = "The runtime connection was interrupted by a platform restart. Send a follow-up to continue.";
 const EXPIRED: &str = "PM runtime stopped heartbeating. Send a follow-up to continue.";
 const PM_SESSION_MAX_TURNS: i64 = 10;
@@ -173,11 +174,11 @@ async fn transcript(db: &PgPool, surface: ChatSurface, id: &str, limit: i64, typ
         .collect()
 }
 
-const TURN_EVENT_TYPES: [&str; 6] = ["user.message", "agent.message", "action.proposed", "action.result", PM_REPORT_EVENT, AGENT_REPLY_EVENT];
+const TURN_EVENT_TYPES: [&str; 5] = ["user.message", "agent.message", "action.proposed", "action.result", AGENT_REPLY_EVENT];
 
 pub(crate) async fn fresh_conversation(db: &PgPool, c: &Conversation) -> Result<Value> {
     let events: Vec<Event> = transcript(db, c.surface(), &c.id, 80, &TURN_EVENT_TYPES).await?.into_iter().rev().collect();
-    let conversation: Vec<&Event> = events.iter().filter(|event| event.kind != PM_REPORT_EVENT).collect();
+    let conversation: Vec<&Event> = events.iter().collect();
     Ok(objective_messages(&conversation))
 }
 
@@ -610,16 +611,16 @@ pub(crate) async fn continue_after_approval(hub: &WorkerHub, conversation_id: &s
     Ok(())
 }
 
-async fn continue_with_replies(hub: &WorkerHub, conversation_id: &str) -> Result<()> {
+/// Starts a turn of a project manager for what came back to its chat.
+pub(crate) async fn queue_wake(hub: &WorkerHub, conversation_id: &str, continuation: &str) -> Result<()> {
     let db = hub.db();
     let c = conversation(db, conversation_id).await?;
-    if turn_store::active_turn(db, c.surface().as_str(), &c.id).await?.is_some() {
-        return Ok(());
-    }
-    let Some(reply) = agent_threads::unread(db, c.surface().as_str(), &c.id).await? else { return Ok(()) };
     let latest = latest_harness(db, &c).await?;
-    let harness = continuation_harness(db, &c, latest.as_ref()).await?;
-    match queue_turn(db, &context_of(hub)?.data_dir, &c, &format!("agent-reply:{reply}"), &harness, json!({ "continuation": "agent_reply" }), Record::Nothing).await {
+    let harness = match continuation_harness(db, &c, latest.as_ref()).await {
+        Ok(harness) => harness,
+        Err(_) => turn_harness(db, &c.project_id, None, None, None).await?,
+    };
+    match queue_turn(db, &context_of(hub)?.data_dir, &c, &new_id("wake"), &harness, json!({ "continuation": continuation }), Record::Nothing).await {
         Ok(_) => {
             hub.wake();
             Ok(())
@@ -629,49 +630,60 @@ async fn continue_with_replies(hub: &WorkerHub, conversation_id: &str) -> Result
     }
 }
 
-pub(crate) async fn wake_asker(hub: &WorkerHub, surface: &str, chat_id: &str) {
-    let woken = async {
-        if agent_threads::unread(hub.db(), surface, chat_id).await?.is_none() {
-            return Ok(());
-        }
-        match surface {
-            "planning" | "breakout" | "canvas" => continue_with_replies(hub, chat_id).await,
-            "supervisor" => crate::domain::supervisor_turns::continue_with_replies(hub, chat_id).await,
-            _ => Ok(()),
-        }
-    };
-    if let Err(err) = woken.await {
-        eprintln!("[server] could not start a turn for a reply in {surface} {chat_id}: {err:#}");
+/// What a turn without a user message is started for, and how far this project lets it go.
+fn wake_notes(continuation: Option<&str>, taken: &Taken, autonomy: PlanningAutonomy) -> Vec<String> {
+    let mut notes = Vec::new();
+    if !matches!(continuation, Some(wakes::REPLIES | wakes::REPORTS)) {
+        return notes;
     }
+    if !taken.replies.is_empty() {
+        notes.push(AGENT_REPLY_NOTE.to_string());
+    }
+    if !taken.reports.is_empty() || taken.replies.is_empty() {
+        let allowed = match autonomy {
+            PlanningAutonomy::Delegate => "This project lets you act without asking, starting workers included.",
+            PlanningAutonomy::Board => "This project lets you change the board without asking; starting a worker becomes a card the user approves.",
+            PlanningAutonomy::Review => "In this project every action becomes a card the user approves.",
+        };
+        notes.push(format!("{REPORTS_NOTE} {allowed}"));
+    }
+    if continuation == Some(wakes::REPORTS) {
+        notes.push(format!("The user already sees each report. When nothing needs doing and there is nothing to add, answer only {}.", wakes::QUIET));
+    }
+    notes
 }
 
 pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str, error: Option<&str>) -> Result<Option<Row>> {
     let db = hub.db();
     let ending = Finish { status, error, summary: Some(summary).filter(|summary| !summary.is_empty()), progress: None };
-    let Some(turn) = turn_store::finish_turn(&mut *db.acquire().await?, turn_id, &ending).await? else { return Ok(None) };
+    let mut tx = db.begin().await?;
+    let Some(turn) = turn_store::finish_turn(&mut tx, turn_id, &ending).await? else { return Ok(None) };
     let conversation_id = text(&turn, "conversation_id").unwrap_or_default();
-    let c = conversation(db, &conversation_id).await?;
+    let c = find_conversation(&mut tx, &conversation_id).await?;
     let surface = c.surface();
-    if c.kind() == "breakout" {
-        note_refinement::close_completed_refinement_sessions(db, &c.id).await?;
-    }
-    if !summary.is_empty() {
+    wakes::settle(&mut tx, &turn, &ending, error == Some(RECOVERED)).await?;
+    if !summary.is_empty() && !wakes::is_quiet(&turn, summary) {
         let answered: Option<i64> =
             sqlx::query_scalar("select seq from events where chat_surface=$1 and chat_id=$2 and turn_id=$3 and type='agent.message' limit 1")
                 .bind(surface.as_str())
                 .bind(&c.id)
                 .bind(turn_id)
-                .fetch_optional(db)
+                .fetch_optional(&mut *tx)
                 .await?;
         if answered.is_none() {
-            event(db, surface, &c.id, Some(turn_id), "agent.message", json!({ "text": summary })).await?;
+            let said = Map::from_iter([("text".to_string(), json!(summary))]);
+            event_in(&mut tx, surface, &c.id, Some(turn_id), "agent.message", &said).await?;
         }
     }
-    let mut payload = json!({ "status": status });
+    let mut payload = Map::from_iter([("status".to_string(), json!(status))]);
     if let Some(error) = error {
-        payload["error"] = json!(error);
+        payload.insert("error".into(), json!(error));
     }
-    event(db, surface, &c.id, Some(turn_id), "turn.status", payload).await?;
+    event_in(&mut tx, surface, &c.id, Some(turn_id), "turn.status", &payload).await?;
+    tx.commit().await?;
+    if c.kind() == "breakout" {
+        note_refinement::close_completed_refinement_sessions(db, &c.id).await?;
+    }
     changed(db, &c.project_id, &c.id).await?;
     if let Err(err) = crate::domain::chat_engine::turn_ended(hub, surface, &c.id, status).await {
         eprintln!("[server] delivering the next message in {} {} failed: {err:#}", surface.as_str(), c.id);
@@ -691,12 +703,12 @@ pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str,
         let text = reply.flatten().unwrap_or_else(|| summary.to_string());
         let failure = error.map(str::to_string).or_else(|| (status == "cancelled").then(|| "Its turn was stopped before it answered.".to_string()));
         match agent_threads::answer_from_turn(db, surface, &c.id, turn_id, status == "completed", &text, failure.as_deref()).await {
-            Ok(Some((asker_surface, asker_chat))) => wake_asker(hub, &asker_surface, &asker_chat).await,
+            Ok(Some((asker_surface, asker_chat))) => wakes::wake(hub, &asker_surface, &asker_chat).await,
             Ok(None) => {}
             Err(err) => eprintln!("[planning] could not record a thread answer {turn_id}: {err:#}"),
         }
     }
-    wake_asker(hub, surface.as_str(), &c.id).await;
+    wakes::wake(hub, surface.as_str(), &c.id).await;
     Ok(Some(turn))
 }
 
@@ -772,7 +784,7 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
         sqlx::query("update chat_turns set data=jsonb_set(data,'{harnessSessionId}',to_jsonb($2::text)) where id=$1").bind(&turn_id).bind(session).execute(db).await?;
     }
     if event_kind == "agent.message" {
-        if let Some(text) = payload.get("text").and_then(Value::as_str) {
+        if let Some(text) = payload.get("text").and_then(Value::as_str).filter(|text| !wakes::is_quiet(&turn, text)) {
             event(db, surface, &conversation_id, Some(&turn_id), "agent.message", streamed_text(text, &payload)).await?;
         }
     }
@@ -962,11 +974,10 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     let turn_id = text(&claimed.turn, "id").unwrap_or_default();
     let adapter = text(&claimed.turn, "adapter").unwrap_or_default();
     let surface = c.surface();
-    agent_threads::mark_read(db, surface, &c.id).await?;
+    let taken = wakes::take(db, surface, &c.id, &turn_id).await?;
     let events: Vec<Event> =
         transcript(db, surface, &c.id, 80, &TURN_EVENT_TYPES).await?.into_iter().rev().collect();
-    let all: Vec<&Event> = events.iter().collect();
-    let conversation: Vec<&Event> = events.iter().filter(|event| event.kind != PM_REPORT_EVENT).collect();
+    let conversation: Vec<&Event> = events.iter().collect();
     let previous = turn_store::row(
         db,
         &format!(
@@ -1025,7 +1036,8 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     };
     let (unseen, fresh): (Vec<&Event>, bool) = match &session {
         SessionPlan::Resume { previous_turn_id, through_seq, .. } => (
-            all.iter()
+            conversation
+                .iter()
                 .copied()
                 .filter(|event| event.seq > *through_seq && !(event.turn_id.as_deref() == Some(previous_turn_id.as_str()) && (event.kind == "agent.message" || event.kind == "action.proposed")))
                 .collect(),
@@ -1049,11 +1061,14 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     };
     let mut parts: Vec<String> = thread.iter().map(|asker| agent_thread_note(asker)).collect();
     parts.push(input);
-    match data.get("continuation").and_then(Value::as_str) {
-        Some("approval") => parts.push(CONTINUATION_NOTE.into()),
-        Some("agent_reply") => parts.push(AGENT_REPLY_NOTE.into()),
-        _ => {}
+    let news = taken.section();
+    parts.extend(news.clone());
+    let continuation = data.get("continuation").and_then(Value::as_str);
+    if continuation == Some("approval") {
+        parts.push(CONTINUATION_NOTE.into());
     }
+    let notes = wake_notes(continuation, &taken, planning_settings_from(&claimed.configuration).autonomy);
+    parts.extend(notes.iter().cloned());
     if let Some(note) = data.get("harnessFallback").and_then(Value::as_str) {
         parts.push(format!("Harness: {note}"));
     }
@@ -1083,7 +1098,8 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     };
     let folder = if breakout.is_some() { "breakouts" } else { "planning" };
     let workspace = scratch(context.data_dir.join(folder).join(&c.id).join("session").display().to_string());
-    let task = task(title, objective, turn_message(&unseen, fresh), attachments);
+    let message: Vec<String> = turn_message(&unseen, fresh).into_iter().chain(news).chain(notes).collect();
+    let task = task(title, objective, Some(message.join("\n\n")).filter(|message| !message.is_empty()), attachments);
     Ok(Some(lease_frame(claimed, LeaseParts { purpose: lease_surface.as_str(), mcp, chat, billing, broker, resume, tools, task, workspace })))
 }
 
@@ -1206,9 +1222,10 @@ async fn canvas_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> Re
     .await?
     .flatten()
     .filter(|id| !id.is_empty());
-    agent_threads::mark_read(db, surface, &c.id).await?;
+    let taken = wakes::take(db, surface, &c.id, &turn_id).await?;
     let recent: Vec<Event> = transcript(db, surface, &c.id, CANVAS_TRANSCRIPT_MESSAGES, &["user.message", "agent.message", AGENT_REPLY_EVENT]).await?.into_iter().rev().collect();
-    let shown: Vec<&Event> = recent.iter().filter(|event| resume.is_none() || event.turn_id.as_deref() == Some(turn_id.as_str())).collect();
+    let read_now = |event: &Event| event.payload.get("exchangeId").and_then(Value::as_str).is_some_and(|id| taken.replies.iter().any(|reply| reply == id));
+    let shown: Vec<&Event> = recent.iter().filter(|event| resume.is_none() || event.turn_id.as_deref() == Some(turn_id.as_str()) || read_now(event)).collect();
     let attachments = attachment_payloads_for_turn(db, &context.data_dir, surface.as_str(), &c.id, &turn_id).await?;
     let project = views::load_project_view(db, &c.project_id).await?.ok_or_else(|| refused("Project not found"))?;
     event(db, surface, &c.id, Some(&turn_id), "turn.status", json!({ "status": "running" })).await?;
@@ -1252,12 +1269,17 @@ async fn canvas_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> Re
     }));
     lines.push(if resume.is_some() { "This turn continues your session; the earlier conversation is in it. New messages:" } else { "Conversation so far (oldest first):" }.into());
     lines.push(js::stringify(&objective_messages(&shown)));
+    let data = stored_json(claimed.turn.get("data").unwrap_or(&Value::Null));
+    let notes = wake_notes(data.get("continuation").and_then(Value::as_str), &taken, planning_settings_from(&claimed.configuration).autonomy);
+    let news: Vec<String> = taken.section().into_iter().chain(notes).collect();
+    lines.extend(news.iter().cloned());
     let objective = wrap_planning_context(&lines.join("\n\n"), PLANNING_CONTEXT_MAX_LINE_LENGTH);
     let title = match &ticket {
         Some(ticket) => format!("Design ticket: {}", ticket["title"].as_str().unwrap_or_default()),
         None => format!("Design canvas: {}", project.name),
     };
-    let message = turn_message(&since_last_reply(&shown), false);
+    let message: Vec<String> = turn_message(&since_last_reply(&shown), false).into_iter().chain(news).collect();
+    let message = Some(message.join("\n\n")).filter(|message| !message.is_empty());
     let workspace = match &checkout {
         Some((_, branch, base, _)) => json!({ "path": "", "branch": branch, "baseBranch": base, "baseRef": "", "repoPath": "" }),
         None => scratch(context.data_dir.join("canvas").join(&c.id).display().to_string()),

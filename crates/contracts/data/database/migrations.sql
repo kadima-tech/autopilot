@@ -1854,3 +1854,19 @@ update harness_profiles set settings = settings - '{openshell,openshellImage,ope
 -- migration
 -- Delegated work can end before a workstream is made for it.
 alter table pm_reports alter column workstream_id drop not null
+
+-- migration
+-- A report is handled by the turn that completes with it, and so is a reply.
+-- Replies nobody took for more than a day stay unread rather than start a turn.
+alter table agent_reports add column if not exists chat_surface text;
+alter table agent_reports add column if not exists chat_id text;
+alter table agent_reports add column if not exists turn_id text;
+alter table agent_reports add column if not exists handled_at timestamptz;
+do $$
+begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'agent_exchanges' and column_name = 'read_turn_id') then
+    alter table agent_exchanges add column read_turn_id text;
+    update agent_exchanges set delivered_at = answered_at
+     where status in ('answered','failed') and delivered_at is null and answered_at < now() - interval '1 day';
+  end if;
+end $$

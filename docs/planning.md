@@ -181,8 +181,26 @@ starts a turn, and a finished one is archived like any workstream.
 Work the PM delegated comes back the same way whatever happens to it: when it
 is done, fails, stalls or is cancelled, or never starts, one `pm.report` line
 lands in the conversation that delegated it, also when the server restarted in
-between. If that conversation is gone, the project's PM conversation gets it.
-The line does not start a turn; the PM reads it in its next one.
+between. If that conversation is gone, the project's PM conversation gets it,
+and a breakout that was handed back passes it to the conversation it came from.
+The report also starts a turn of that PM as soon as it is free, and reports that
+land within a few seconds of each other share one. In it the PM takes the next
+step under the project's autonomy: `delegate` lets it retry or start work, with
+`board` or `review` that is a card for you. A turn with nothing to do or say
+leaves no message. When a turn fails, or a restart cuts it off, the PM is woken
+again; after three failures in a row the conversation says so, and it is still
+tried, up to an hour apart. Stop a woken turn and it stays stopped: the PM reads those
+reports in the next turn you start. In a woken turn, starting a worker becomes a
+card at any autonomy when the last three things this conversation delegated all
+failed or stalled since you last wrote, or when the run it would continue is
+paused on a limit that only you can lift.
+
+A run that pauses on a usage limit continues by itself when the limit resets, up
+to three times in a row, unless the project switched that off
+(`autoContinue`). Only a pause that waits for you is reported to the PM. A run
+that works for 60 minutes without doing anything new is parked and reported as
+stalled; resume it to go on from its last safe point. Waiting for your approval
+or for another computer does not count.
 `create_task`, `update_task` and refinement proposals also carry a
 `designDecision` (`required` or `not_required`) and a `designReason`; the decision
 is recorded on the ticket objective and shown before approval. A required decision

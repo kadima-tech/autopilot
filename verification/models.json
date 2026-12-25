@@ -145,6 +145,10 @@
       "kind": "tla+",
       "covers": [
         "apps/server/src/domain/delegations.rs",
+        "apps/server/src/domain/wakes.rs",
+        "apps/server/src/domain/planning_turns.rs",
+        "apps/server/src/domain/usage_limit.rs",
+        "apps/server/src/domain/lease_fence.rs",
         "apps/server/src/domain/agent_threads.rs",
         "apps/server/src/domain/planning_actions.rs",
         "apps/server/src/domain/run_completion.rs",

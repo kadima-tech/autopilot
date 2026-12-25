@@ -4,7 +4,8 @@ A TLC-checked model of work that somebody hands to an agent: a project
 manager's `delegate` or investigation, a run's `ap delegate`, an MCP client's
 `propose_work`. Each stretch of that work (an **episode**) ends in exactly one
 report for whoever handed it over, whatever crashes, moves or is sent twice in
-between. CI runs every check below on each pull request (`Formal models`,
+between, and a project manager (PM) who handed it over gets a turn for it. CI
+runs every check below on each pull request (`Formal models`,
 [`../README.md`](../README.md)).
 
 ```sh
@@ -27,22 +28,28 @@ Everything is in `apps/server/src/domain/`.
 | `HandOn` | `run_completion.rs`: another repository, an investigation that hands over to engineering, a steer (`delegations.rs` `hand_on`) |
 | `StaleEnd` of a run | `follow` reports only the run that carries the delegation now |
 | `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode |
-| `Boot` | `main.rs` calls `planning_actions.rs` `recover_applying` and `delegations.rs` `recover` before it serves anything |
+| `Deadline` | `lease_fence.rs` `park_stuck`, called by `worker_hub.rs` `run_upkeep` |
+| `Pause`, `Continue` | `run_completion.rs` stores when the limit resets (`usage_limit.rs` `decide_run_pause`); `continue_paused_runs` starts the next run then, or reports that the pause waits for the user |
+| `News`, `Wake` | `wakes.rs` `due` reads what is unhandled from the database every 2 seconds; the request key of a woken turn is new each time |
+| `StartTurn` | `wakes.rs` `take`, when a turn of the PM is leased |
+| `FinishTurn`, `TurnFails`, `Stop` | `wakes.rs` `settle`, in the transaction that ends the turn |
+| `Boot` | `main.rs` calls `planning_actions.rs` `recover_applying` and `delegations.rs` `recover` before it serves anything, and `worker_hub.rs` `recover_turns` ends the turns that were cut off |
 
 ## The checks
 
 Results with TLC `2026.12.16` (the pinned jar), on a laptop with 14 cores; all
-of them together take 9 seconds:
+of them together take 40 seconds:
 
 | Check | What is broken | Result |
 |---|---|---|
-| `safety` | nothing: two delegations, four faults | pass: 9,476 states |
-| `liveness` | nothing: two delegations, two faults | pass: 2,347 states |
-| `liveness-faults` | nothing: one delegation, four faults | pass: 310 states |
+| `safety` | nothing: two delegations, three faults | pass: 256,901 states |
+| `liveness` | nothing: two delegations, two faults | pass: 80,788 states |
+| `liveness-faults` | nothing: one delegation, four faults | pass: 3,636 states |
 | `reaches_both_episodes` | nothing: stalled, resumed, finished and reported twice must be reachable | breaks `NeverReportsBothEpisodes` in 7 steps |
+| `reaches_both_handled` | nothing: a PM that handled both of those reports must be reachable | breaks `NeverHandlesBothEpisodes` in 13 steps |
 | `nobody_told` | a run's end writes no report | breaks `EveryEndIsReported` in 5 steps |
 | `report_after_end` | the report is a later step that only the server's memory knows of | breaks `EveryEndIsReported` in 5 steps |
-| `report_after_end-crash` | the same, with a crash in between | breaks `EveryEpisodeIsReported` in 11 steps |
+| `report_after_end-crash` | the same, with a crash in between | breaks `EveryEpisodeIsReported` in 8 steps |
 | `stalled_not_an_end` | a parked run is not reported | breaks `EveryEndIsReported` in 5 steps |
 | `link_after_start` | the run starts first, who asked for it is stored later | breaks `EveryRunHasAReturnAddress` in 4 steps |
 | `link_after_start-crash` | the same, with a crash in between | breaks `EveryDelegationComesBack` in 7 steps |
@@ -52,6 +59,14 @@ of them together take 9 seconds:
 | `any_run_ends` | the ending of a run that handed its work on counts | breaks `ReportMeansStopped` in 6 steps |
 | `handed_on_is_ended` | a run that hands its work on reports it as ended | breaks `ReportMeansStopped` in 5 steps |
 | `no_recovery` | a restart forgets the work that waited for its next run | breaks `EveryDelegationComesBack` in 6 steps |
+| `no_deadline` | a run that gets nowhere is never ended | breaks `EveryDelegationComesBack` in 5 steps |
+| `paused_forever` | nothing continues a paused run | breaks `EveryDelegationComesBack` in 6 steps |
+| `pause_is_ended` | a run that will continue by itself reports that it stopped | breaks `ReportMeansStopped` in 5 steps |
+| `no_wake` | a report lands in the chat but starts no turn | breaks `EveryEndIsHandled` in 6 steps |
+| `wake_in_memory` | the wake is a signal, which a crash loses | breaks `EveryEndIsHandled` in 8 steps |
+| `handled_at_start` | a report is ticked off when a turn starts with it | breaks `HandledMeansATurnHadIt` in 7 steps |
+| `stop_ticks_off` | a report is ticked off when the user stops its turn | breaks `HandledMeansATurnHadIt` in 7 steps |
+| `reused_wake_key` | the next episode wakes with the request key of the last one | breaks `EveryEndIsHandled` in 11 steps |
 
 ## The rules
 
@@ -64,14 +79,25 @@ of them together take 9 seconds:
 | `ReportMeansStopped` | A report never arrives while the work goes on elsewhere. |
 | `EveryDelegationComesBack` | Whatever crashes, what was asked for comes back. |
 | `EveryEpisodeIsReported` | So does every later stretch of it. |
+| `HandledMeansATurnHadIt` | A report is ticked off by a turn that completed with it, not by one that only started. |
+| `HandledOnce` | No report is handled twice. |
+| `EveryEndIsHandled` | Every report gets such a turn, whatever crashes or fails, unless the work goes on or the user stopped the turn. |
 
 ## Assumptions and what is left out
 
-- **A run ends at some point.** Leases that expire and recoveries that run out
-  see to a lost worker ([`../leases`](../leases/README.md)). An agent that works
-  on without getting anywhere is not ended by anything yet.
-- **What the delegator does with a report.** It is stored and in the chat;
-  nothing here wakes a project manager or records that one read it.
+- **A run that gets nowhere is ended by its deadline**, and nothing else
+  promises that a run ends. Progress is something the run had not done before,
+  so a loop whose steps all differ is only ended by the worker's own limit of
+  eight hours. A run that waits for a person or for a computer has no deadline.
+- **What the PM does with a report.** Its turn completes with it; whether it
+  acted well is not a question for a model. A run or an MCP client that
+  delegated reads its reports itself and is not woken.
+- **Turns that keep failing** are tried again later each time, up to an hour
+  apart, and the user is told after three. The model has no clock: it only says
+  that they are tried again.
+- **Answers to questions** (`agent_threads.rs`) wake the chat that asked in the
+  same way, from the same query. Only reports are modelled.
+- **A turn the user starts** is modelled only while a stopped turn left reports.
 - **Work a ticket's discovery holds.** At a restart it is left to discovery,
   which settles a ticket with nothing running by itself
   (`plugins/discovery.rs` `settle_stopped`).
@@ -80,4 +106,5 @@ of them together take 9 seconds:
 - **A refused planning action** has its row in `agent_reports`, but its chat
   hears of it from the action's own result and gets no second line.
 - **The review of a change** that delegated work opened.
-- **Bounds.** Two delegations with two episodes each, and four faults.
+- **Bounds.** Two delegations with two episodes each, and three faults; one
+  delegation with four.

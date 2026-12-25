@@ -25,7 +25,7 @@ use crate::domain::planning_turns::{self, Conversation};
 use crate::domain::tasks::{create_task_from, Origin};
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker};
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{agent_threads, applications, board_start, delegations, discovery, mcp_access, note_refinement, planning_playbook, project_mcps, project_tasks};
+use crate::domain::{agent_threads, applications, board_start, delegations, discovery, mcp_access, note_refinement, planning_playbook, project_mcps, project_tasks, wakes};
 
 pub const PENDING_APPROVAL_MESSAGE: &str = "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.";
 pub const TASK_NOT_IN_PROJECT: &str = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
@@ -133,6 +133,32 @@ fn applies_itself(action: &Map<String, Value>, autonomy: PlanningAutonomy) -> bo
         && !application_needs_approval(action)
         && !playbook_needs_approval(action)
         && (autonomy == PlanningAutonomy::Delegate || (autonomy == PlanningAutonomy::Board && !starts_worker(kind)))
+}
+
+const REPEATED_FAILURES: i64 = 3;
+
+/// Whether work a woken turn would start waits for the user after all: what this chat delegated keeps failing, or the
+/// run stopped at a limit only the user can lift.
+async fn needs_the_user(db: &PgPool, turn_id: &str, chat_id: &str, action: &Map<String, Value>) -> Result<bool> {
+    if !starts_worker(kind_of(action)) && !matches!(kind_of(action), "delegate" | "message_workstream") {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from chat_turns where id = $1 and data->>'continuation' in ($4, $5)) and (
+           (select r.status = 'paused' from runs r where r.workstream_id = $3 order by r.created_at desc limit 1) is true
+           or (select count(*) = $6 and bool_and(last.outcome in ('failed','stalled')) from (
+                 select outcome from agent_reports
+                  where chat_id = $2 and created_at > coalesce((select max(created_at) from events where chat_id = $2 and type = 'user.message'), '-infinity')
+                  order by created_at desc, delegation_id limit $6) last))",
+    )
+    .bind(turn_id)
+    .bind(chat_id)
+    .bind(action.get("workstreamId").and_then(Value::as_str))
+    .bind(wakes::REPORTS)
+    .bind(wakes::REPLIES)
+    .bind(REPEATED_FAILURES)
+    .fetch_one(db)
+    .await?)
 }
 
 async fn task_has_active_work(db: &PgPool, task_id: &str) -> Result<bool> {
@@ -504,12 +530,13 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
             require_application(db, &t.project_id, application).await?;
         }
     }
-    if c.kind() == "agent" && !applies_itself(&action, settings(db, &t.project_id).await?.autonomy) {
+    let automatic = applies_itself(&action, settings(db, &t.project_id).await?.autonomy) && !needs_the_user(db, &t.id, &c.id, &action).await?;
+    if c.kind() == "agent" && !automatic {
         return Err(thrown(AGENT_THREAD_NEEDS_APPROVAL));
     }
     if kind == "delegate" {
         let task = task.expect("a delegation names its task");
-        return propose_delegation(p, t, c, &request_key, &reason, action, &task).await;
+        return propose_delegation(p, t, c, &request_key, &reason, action, &task, automatic).await;
     }
     let action_id = new_id("paction");
     let task_id = task.as_ref().map(|task| text(task, "id"));
@@ -527,8 +554,6 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
     .execute(db)
     .await?;
     event(db, c, Some(&t.id), "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
-    let autonomy = settings(db, &t.project_id).await?.autonomy;
-    let automatic = applies_itself(&action, autonomy);
     let outcome = if automatic { Some(apply_action(p, &action_id).await?) } else { None };
     if !automatic {
         event(db, c, Some(&t.id), "panel.focus", json!({ "panel": "decision", "actionId": action_id, "reason": reason })).await?;
@@ -556,7 +581,8 @@ fn proposal_answer(action_id: &str, automatic: bool, outcome: Option<Value>) -> 
     })
 }
 
-async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: &str, reason: &str, action: Map<String, Value>, task: &Map<String, Value>) -> Result<Value> {
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct part of the delegation record")]
+async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: &str, reason: &str, action: Map<String, Value>, task: &Map<String, Value>, automatic: bool) -> Result<Value> {
     let _one = PROPOSING.lock().await;
     let db = p.db();
     let existing = sqlx::query("select id,status,result from planning_actions where conversation_id=$1 and request_key=$2")
@@ -588,7 +614,6 @@ async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, reques
     .execute(db)
     .await?;
     event(db, c, Some(&t.id), "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
-    let automatic = settings(db, &t.project_id).await?.autonomy == PlanningAutonomy::Delegate;
     let mut outcome = None;
     if automatic {
         outcome = Some(match apply_action(p, &action_id).await {
