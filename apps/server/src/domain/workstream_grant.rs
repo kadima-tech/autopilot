@@ -5,7 +5,7 @@ use anyhow::Result;
 use autopilot_contracts::credential_files::CREDENTIAL_FILE_TOOL;
 use autopilot_contracts::credential_broker::{profile_billing_mode, project_billing_mode};
 use autopilot_contracts::needs::{listed, Condition, Need, NeedOrigin, NeedStrength};
-use autopilot_contracts::project_mcps::project_mcp_agent;
+use autopilot_contracts::agent_roles::AgentJob;
 use autopilot_contracts::stream::chat_hint;
 use autopilot_contracts::views::{project_harness_policy, WorkstreamKind};
 use autopilot_contracts::workstream_permissions::{PermissionAccess, PermissionArea};
@@ -467,8 +467,7 @@ async fn forge_remote(db: &PgPool, context: &RunContext, runtime_id: &str, remot
     if url.is_empty() || remote_host(Some(url)).is_none() {
         return Ok(None);
     }
-    let public_key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
-    let public_key = public_key.flatten().filter(|key| !key.is_empty());
+    let public_key = crate::domain::runtimes::public_key(db, runtime_id).await?;
     let access = context.plugin_host.sealed_forge_access(url, public_key.as_deref()).await;
     Ok(Some(json!({ "url": url, "access": access, "refreshUrl": FORGE_ACCESS_PATH })))
 }
@@ -759,10 +758,9 @@ async fn grant(
         (Some(_), Some(repo)) => lease_project_files(db, &text_or(repo, "id", "")).await?,
         _ => Vec::new(),
     };
-    let public_key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
-    let public_key = public_key.flatten().filter(|key| !key.is_empty());
     let project_id = id(&project, "project_id");
-    let mcp = lease_project_mcp(db, project_id.as_deref(), &[project_mcp_agent(Some("workstream"), &adapter).as_str()], public_key.as_deref()).await?;
+    let kind = WorkstreamKind::from_stored(text(&project, "kind").as_deref());
+    let mcp = lease_project_mcp(db, project_id.as_deref(), AgentJob::Run(kind), runtime_id).await?;
 
     let tool_token = random_uuid();
     let mut open_change_url: Option<String> = None;
@@ -781,8 +779,8 @@ async fn grant(
         Some(project_id) => project_repos(db, project_id).await?,
         None => Vec::new(),
     };
-    let investigating = text(&project, "kind").as_deref() == Some("investigation");
-    let releasing = text(&project, "kind").as_deref() == Some(WorkstreamKind::Release.as_str());
+    let investigating = kind == WorkstreamKind::Investigation;
+    let releasing = kind == WorkstreamKind::Release;
     let engineering = !investigating && !releasing;
     crate::plugins::refresh_harness_registry(db).await?;
     let node_judges = crate::domain::workflow_dispatch::entry_reaches(&configuration, "ticket.ready", "discovery");
@@ -951,7 +949,7 @@ async fn grant(
         }
     }
     let memory_blocked = match &project_id {
-        Some(project_id) => crate::domain::workstream_permissions::blocked_for_project(db, project_id, WorkstreamKind::from_stored(text(&project, "kind").as_deref()), PermissionArea::Memory, PermissionAccess::Read).await?,
+        Some(project_id) => crate::domain::workstream_permissions::blocked_for_project(db, project_id, kind, PermissionArea::Memory, PermissionAccess::Read).await?,
         None => None,
     };
     if let Some(project_id) = project_id.as_ref().filter(|_| memory_blocked.is_none()) {

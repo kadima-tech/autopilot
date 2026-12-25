@@ -78,12 +78,12 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `23edf4c5`. Since `cd1b2103`, the
+The pin in `verification/models.json` is `23edf4c5`. Since `1dfd5444`, the
 transaction that records a run's ending also records that its change goes to
 review (`run_completion.rs`). A requested change starts a new run, so no step
 here changed; [`../delegation`](../delegation/README.md) has the reviews.
 
-At `cd1b2103`, since `cd9b3c51`, a run
+At `1dfd5444`, since `cd9b3c51`, a run
 without progress for an hour is parked and its lease ended in one transaction
 (`lease_fence.rs` `park_stuck`): `stalled`, from which only `UserRetry` goes
 on, though here with recoveries left. The server itself now takes the

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use autopilot_contracts::chat::STEP_NEVER_RAN;
+use autopilot_contracts::workflow_events::{set_node_containers, PluginNode};
 use support::worker::{admit, wait_for, with, Worker};
 use support::{start, Database};
 
@@ -25,11 +26,12 @@ fn register_review() {
         .into_iter()
         .flat_map(|(plugin, manifest)| {
             let manifest: Value = serde_json::from_str(manifest).unwrap();
-            let nodes: Vec<(String, Value)> = manifest["contributes"].as_array().unwrap().iter().filter(|c| c["kind"] == "node").map(|c| (plugin.to_string(), c.clone())).collect();
-            nodes
+            let name = manifest["name"].as_str().unwrap().to_string();
+            let nodes = manifest["contributes"].as_array().unwrap().iter().filter(|c| c["kind"] == "node");
+            nodes.map(|node| PluginNode { plugin: plugin.to_string(), plugin_name: name.clone(), node: node.clone() }).collect::<Vec<_>>()
         })
         .collect();
-    autopilot_contracts::workflow_events::set_node_containers(nodes);
+    set_node_containers(nodes);
 }
 
 async fn queue_review(db: &PgPool) -> (String, String) {

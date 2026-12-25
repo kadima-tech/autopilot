@@ -30,9 +30,7 @@ pub async fn forge_access_for_run(db: &PgPool, host: &PluginHost, token: &str) -
     if url.is_empty() {
         return Ok(Err("This run's workstream has no repository on a forge".into()));
     }
-    let public_key: Option<Option<String>> =
-        sqlx::query_scalar("select public_key from runtimes where id = $1").bind(&active.runtime_id).fetch_optional(db).await?;
-    let public_key = public_key.flatten().filter(|key| !key.is_empty());
+    let public_key = crate::domain::runtimes::public_key(db, active.runtime_id.as_deref().unwrap_or_default()).await?;
     let access = split_git_config_env(&host.forge_git_env(&url).await);
     let has_credential = !access.env.is_empty() || !access.config.is_empty();
     let sealed = match public_key {
