@@ -22,6 +22,7 @@ A repository registers its formal (TLA+) models in
 | [`switch/`](switch/README.md) | A run moving to another computer while it works, as the code does it, on the user's own computers and on ones made on demand. |
 | [`attached/`](attached/README.md) | Phones, emulators and simulators that runs take turns with, and the limit on how many are made. |
 | [`reach/`](reach/README.md) | What a run does on another computer without moving there ends with its lease. |
+| [`delegation/`](delegation/README.md) | Work handed to an agent ends in one report for whoever handed it over, as the code does it. |
 | [`LeaseHolder.tla`](LeaseHolder.tla) | The reconnect rule every kind of lease holder keeps (below). |
 
 ## Run them locally

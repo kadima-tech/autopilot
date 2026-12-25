@@ -1,19 +1,22 @@
 use anyhow::{bail, Result};
 use autopilot_contracts::commands::TaskCreate;
+use autopilot_contracts::delegations::{DelegationKind, DelegatorKind};
 use autopilot_contracts::domain::Risk;
 use autopilot_contracts::harness_credentials::CredentialCiphertext;
 use autopilot_contracts::project_vault::{decrypt_project_vault_file, ProjectVaultFileRef};
 use base64::Engine;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 use crate::domain::agent_tools::{self, ImageInput, ToolAnswer};
 use crate::domain::credential_broker::open_broker_vault_key;
+use crate::domain::delegations::{self, DelegatedBy, NewDelegation, Whose};
 use crate::domain::harness_credentials::vault_envelope_for_runtime;
-use crate::domain::mcp_access::{self, Holder, McpClient, McpRefusal};
+use crate::domain::ids::random_uuid;
+use crate::domain::mcp_access::{self, sha256_hex, Holder, McpClient, McpRefusal};
 use crate::domain::planning_actions::Planning;
+use crate::domain::tasks::{create_task_from, Origin};
 use crate::domain::workstream_lifecycle::{request_change, ChangeRequestInput};
-use crate::domain::{device_holds, devices, env_switch, project_playbook, project_vault, reach, routing, tasks};
+use crate::domain::{device_holds, devices, env_switch, project_playbook, project_vault, reach, routing};
 
 fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
@@ -55,6 +58,7 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
             answered(agent_tools::attach_image(db, p.reach.data_dir, &run_token().await?, &image).await?)
         }
         "delegate" => delegate(p, client, input).await,
+        "list_reports" => list_reports(p, client, input).await,
         "read_playbook" => {
             let project = project_of(p, client, input, "project:read").await?;
             let configuration = routing::project_configuration(db, &project).await?.unwrap_or(Value::Null);
@@ -93,6 +97,39 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
     }
 }
 
+/// Who a caller delegates as. A run's work belongs to its workstream, so a later run of it still finds the reports.
+async fn delegator(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<(DelegatedBy, Option<String>)> {
+    let run_id = match (&client.holder, text(input, "runId")) {
+        (Holder::Run { run_id, .. }, named) => {
+            if named.is_some() {
+                mcp_access::holder_run_token(p.db(), client, named).await?;
+            }
+            Some(run_id.clone())
+        }
+        (Holder::Device { .. }, Some(run_id)) => {
+            mcp_access::holder_run_token(p.db(), client, Some(run_id)).await?;
+            Some(run_id.to_string())
+        }
+        _ => None,
+    };
+    if let Some(run_id) = &run_id {
+        if let Some(workstream_id) = delegations::workstream_of(p.db(), run_id).await? {
+            return Ok((DelegatedBy::Workstream(workstream_id), Some(run_id.clone())));
+        }
+    }
+    Ok((DelegatedBy::Client { id: client.id.clone(), chat: None }, None))
+}
+
+/// One request is one delegation: under the caller's key, or for a run under what it asked for, since agents retry a call without saying so.
+async fn delegation_key(db: &sqlx::PgPool, client: &McpClient, run_id: Option<&str>, payload: &TaskCreate, stated: Option<&str>) -> Result<String> {
+    let caller = run_id.map_or_else(|| client.id.clone(), |run_id| format!("{}{run_id}", mcp_access::RUN_CLIENT_PREFIX));
+    Ok(match (stated, run_id) {
+        (Some(key), _) => format!("{caller}:key:{key}"),
+        (None, Some(_)) => delegations::repeatable_key(db, &format!("{caller}:work:{}", sha256_hex(serde_json::to_string(payload)?.as_bytes()))).await?,
+        (None, None) => format!("{caller}:call:{}", random_uuid()),
+    })
+}
+
 async fn delegate(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<Value> {
     let project = project_of(p, client, input, "work:propose").await?;
     let Some(title) = text(input, "title") else { bail!(McpRefusal("delegate needs a title.".into())) };
@@ -113,8 +150,31 @@ async fn delegate(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result
         ticket: false,
         runtime_id: None,
     };
-    let created = changed(tasks::create_task(&p.reach, &payload, &client.id).await?)?;
-    Ok(json!({ "projectId": project, "workstreamId": created["workstreamId"], "runId": created["runId"], "branch": created["branch"], "requiresApproval": created["requiresApproval"] }))
+    let (by, run_id) = delegator(p, client, input).await?;
+    let delegation = NewDelegation {
+        request_key: delegation_key(p.db(), client, run_id.as_deref(), &payload, text(input, "requestKey")).await?,
+        project_id: project.clone(),
+        kind: DelegationKind::Work,
+        title: title.to_string(),
+        ticket_id: None,
+        by,
+    };
+    let created = changed(create_task_from(&p.reach, &payload, &client.id, &Origin { delegation: Some(&delegation), ..Origin::default() }).await?)?;
+    let mut answer = json!({ "projectId": project, "duplicate": created["duplicate"] == true });
+    for key in ["delegationId", "workstreamId", "runId", "branch", "requiresApproval"] {
+        answer[key] = created[key].clone();
+    }
+    Ok(answer)
+}
+
+async fn list_reports(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<Value> {
+    mcp_access::require_any_project(p.db(), client, "project:read").await?;
+    let (by, _) = delegator(p, client, input).await?;
+    let whose = match &by {
+        DelegatedBy::Workstream(id) => Whose::Delegator(DelegatorKind::Workstream, id),
+        DelegatedBy::Client { id, .. } | DelegatedBy::Chat { id, .. } => Whose::Delegator(DelegatorKind::Client, id),
+    };
+    Ok(json!({ "delegations": delegations::list(p.db(), whose).await? }))
 }
 
 async fn read_vault_file(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<Value> {
@@ -173,8 +233,7 @@ async fn decrypt_on_server(db: &sqlx::PgPool, file: &Value, ciphertext: &Value) 
     let (project_id, repo_id, path) = (field("projectId"), field("repoId"), field("path"));
     let reference = ProjectVaultFileRef { project_id: &project_id, repo_id: &repo_id, path: &path };
     let bytes = decrypt_project_vault_file(&vault_key, &ciphertext, reference).map_err(|_| McpRefusal(format!("{path} could not be decrypted with the broker's vault key.")))?;
-    let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
-    if digest != field("sha256") {
+    if sha256_hex(&bytes) != field("sha256") {
         bail!(McpRefusal(format!("{path} does not match what the vault recorded.")));
     }
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))

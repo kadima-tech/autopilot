@@ -31,7 +31,7 @@ pub fn refused(error: impl Into<String>) -> Value {
     json!({ "ok": false, "error": error.into() })
 }
 
-fn answer(outcome: Result<Value, String>) -> Value {
+pub fn answer(outcome: Result<Value, String>) -> Value {
     match outcome {
         Ok(result) => done(result),
         Err(error) => refused(error),

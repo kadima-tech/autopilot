@@ -195,7 +195,7 @@ pub async fn delegate(hub: &WorkerHub, project_id: &str, text: &str, request_key
             );
             source["conversationId"].as_str().unwrap_or_default().to_string()
         }
-        (None, None) => agent_threads::ensure_pm_conversation(db, project_id).await?,
+        (None, None) => agent_threads::ensure_pm_conversation(&mut *db.acquire().await?, project_id).await?,
     };
     let outgoing = Outgoing { text: message, request_key: Some(pm_key), ..Outgoing::default() };
     let result = Box::pin(chat_engine::send_message(hub, ChatSurface::Planning, &conversation_id, outgoing)).await.map_err(|err| {

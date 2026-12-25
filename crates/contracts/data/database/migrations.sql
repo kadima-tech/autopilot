@@ -1859,3 +1859,7 @@ update leases l set status = 'expired'
    select 1 from leases newer where newer.run_id = l.run_id and newer.status = 'active'
       and (newer.epoch, newer.created_at, newer.id) > (l.epoch, l.created_at, l.id));
 create unique index if not exists leases_one_active_idx on leases (run_id) where status = 'active'
+
+-- migration
+-- Delegated work can end before a workstream is made for it.
+alter table pm_reports alter column workstream_id drop not null

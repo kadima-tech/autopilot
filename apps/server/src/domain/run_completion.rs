@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use autopilot_contracts::attachments::parse_image_output;
+use autopilot_contracts::delegations::DelegationOutcome;
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::visual_evidence::{is_visual_path, screenshot_caption, visual_evidence_for, MAX_CAPTURE_NOTE};
@@ -16,6 +17,7 @@ use crate::domain::agent_tools::{publish_run_image, ImageInput};
 use crate::domain::app_settings::effective_configuration;
 use crate::domain::approvals;
 use crate::domain::board_start::{start_successor, Outcome, Overrides};
+use crate::domain::delegations;
 use crate::domain::ids::new_id;
 use crate::domain::forge_workspace::{unpushed_after_run, FinishedRunReport};
 use crate::domain::hosted_commands::Reach;
@@ -26,6 +28,7 @@ use crate::domain::repo_manager::{branch_diff_stat, check_merge, commit_all, dif
 use crate::domain::repo_switch::{repo_switch_message, repo_switch_objective, repo_switch_of, RepoSwitchRequest};
 use crate::domain::run_checkpoint::observe_checkpoint_event;
 use crate::domain::store::append_workstream;
+use crate::domain::tasks::{create_task_from, Origin};
 use crate::domain::usage_limit::decide_run_pause;
 use crate::domain::worker_hub::{ExecRequest, WorkerHub};
 use crate::domain::workstream_lifecycle::{self as lifecycle, append, record_change_failure, record_unpushed_work, requested_change, row, text, unpushed_of, Row};
@@ -384,7 +387,15 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         };
         ("run.cancelled", json!({ "runId": run_id, "reason": reason }))
     };
-    append(db, &workstream_id, &[event], "worker").await?;
+    let ticket_id = ws.as_ref().and_then(|ws| ws.get("project_task_id")).and_then(Value::as_str);
+    let hands_off = final_status == "completed" && repo_switch.is_none() && investigation_hands_off(db, ticket_id, &workstream_id).await?;
+    let steered = was_interrupted && final_status != "completed";
+    let mut tx = db.begin().await?;
+    if repo_switch.is_some() || hands_off || steered {
+        delegations::hand_on(&mut tx, run_id).await?;
+    }
+    append_workstream(&mut tx, &workstream_id, &[event], "worker").await?;
+    tx.commit().await?;
     if pause.is_none() && ws.as_ref().is_some_and(|ws| ws.get("kind").and_then(Value::as_str) == Some("investigation")) {
         if let Err(err) = crate::plugins::discovery::investigation_ended(reach, &workstream_id, run_id, stored_error.as_deref()).await {
             eprintln!("[server] discovery could not continue after investigation {workstream_id}: {err:#}");
@@ -398,10 +409,8 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         return apply_repo_switch(reach, &run, ws, &request).await;
     }
 
-    if let (true, Some(ws)) = (final_status == "completed", &ws) {
-        if investigation_hands_off(db, ws.get("project_task_id").and_then(Value::as_str), &workstream_id).await? {
-            return hand_off_investigation(reach, &run, ws).await;
-        }
+    if let (true, Some(ws)) = (hands_off, &ws) {
+        return hand_off_investigation(reach, &run, ws).await;
     }
 
     if let (true, true, Some(_)) = (final_status == "completed", integrated, &repo_id) {
@@ -416,12 +425,17 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     }
 
     apply_queued_messages(db, &run).await?;
+    let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
+    if steered {
+        let mut tx = db.begin().await?;
+        delegations::not_handed_on(&mut tx, &workstream_id, DelegationOutcome::Cancelled, STEERED_AWAY).await?;
+        tx.commit().await?;
+    }
     if let Some(task_id) = ws.as_ref().and_then(|ws| ws.get("project_task_id")).and_then(Value::as_str).filter(|id| !id.is_empty()) {
         if let Err(err) = crate::plugins::discovery::settle_stopped(db, Some(task_id), 0.0).await {
             eprintln!("[server] could not settle the discovery of {task_id} after run {run_id}: {err:#}");
         }
     }
-    let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
     Ok(())
 }
 
@@ -463,6 +477,8 @@ async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+const STEERED_AWAY: &str = "Its run was interrupted, and no message to continue with followed.";
 
 pub const HANDOFF_ACTION: &str = "handoff_start";
 
@@ -520,18 +536,20 @@ async fn hand_off(reach: &Reach<'_>, run: &Row, workstream_id: &str, actor: &str
     lifecycle::archive(reach, workstream_id, actor, &handoff.closed, None).await?.ok();
     let started = start_successor(reach, &handoff.task_id, actor, &handoff.trigger, handoff.overrides()).await?;
     if let Err(error) = &started {
+        let detail = handoff_detail(handoff, error);
         let request = approvals::Request {
             workstream_id,
             task_id: run.get("task_id").and_then(Value::as_str),
             run_id: run.get("id").and_then(Value::as_str),
             action: HANDOFF_ACTION,
             title: &handoff.title,
-            detail: &handoff_detail(handoff, error),
+            detail: &detail,
             severity: "urgent",
             scope: handoff.scope(error),
         };
         let mut tx = db.begin().await?;
         lifecycle::restore_in(&mut tx, workstream_id, actor).await?;
+        delegations::not_handed_on(&mut tx, workstream_id, DelegationOutcome::Stalled, request.detail).await?;
         approvals::request(&mut tx, &new_id("apv"), &request, "system").await?;
         tx.commit().await?;
     }
@@ -609,7 +627,7 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
                 }
             }
             let started = match autopilot_contracts::commands::parse_command("task.create", Some(&payload)) {
-                Ok(autopilot_contracts::commands::CommandInput::TaskCreate(input)) => match crate::domain::tasks::create_task(reach, &input, actor_id).await? {
+                Ok(autopilot_contracts::commands::CommandInput::TaskCreate(input)) => match create_task_from(reach, &input, actor_id, &Origin { succeeds: Some(&workstream_id), ..Origin::default() }).await? {
                     Ok(result) => match result.get("workstreamId").and_then(Value::as_str) {
                         Some(id) => Ok(Some(id.to_string())),
                         None => Err("no workstream was created".into()),
@@ -619,8 +637,12 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
                 Ok(_) => Err("the work could not be started".into()),
                 Err(error) => Err(error.message().to_string()),
             };
-            if started.is_err() {
-                lifecycle::restore(db, &workstream_id, actor_id).await?;
+            if let Err(error) = &started {
+                let reason = repo_switch_message(request, Err(error.as_str()));
+                let mut tx = db.begin().await?;
+                lifecycle::restore_in(&mut tx, &workstream_id, actor_id).await?;
+                delegations::not_handed_on(&mut tx, &workstream_id, DelegationOutcome::Stalled, &reason).await?;
+                tx.commit().await?;
             }
             started
         }

@@ -533,7 +533,7 @@
                 "openWorldHint": false,
                 "readOnlyHint": false
               },
-              "description": "Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the new workstream and run ids.",
+              "description": "Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the delegation, workstream and run ids; list_reports says how it ended. Sent again by the same run while the first is still open, it returns the first one with duplicate set instead of starting another.",
               "inputSchema": {
                 "additionalProperties": false,
                 "properties": {
@@ -561,6 +561,15 @@
                     "description": "Repository to work in; defaults to the project's first.",
                     "type": "string"
                   },
+                  "requestKey": {
+                    "description": "Your own key for this request. The same key is always the same delegation, however often it is sent.",
+                    "maxLength": 200.0,
+                    "type": "string"
+                  },
+                  "runId": {
+                    "description": "The run that delegates, for a device token. A run token delegates as its own run.",
+                    "type": "string"
+                  },
                   "title": {
                     "description": "Short title for the work.",
                     "type": "string"
@@ -573,6 +582,35 @@
               },
               "name": "delegate",
               "title": "Delegate work to another agent"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "project:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "The work you delegated, newest first, each with its workstream, branch and change request and one report per ending: done, failed, stalled or cancelled, with a summary. A run token reads what its workstream delegated; a client reads its own. Work that was taken up again keeps its earlier report, marked superseded.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "runId": {
+                    "description": "The run whose workstream delegated the work, for a device token.",
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "name": "list_reports",
+              "title": "Read how delegated work ended"
             },
             {
               "_meta": {

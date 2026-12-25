@@ -9,8 +9,10 @@ use autopilot_contracts::views::{project_allows_harness, project_harness_account
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool, Row};
 
+use crate::domain::agent_threads::{self, Investigation};
 use crate::domain::app_settings::{effective_configuration, load_app_settings};
 use crate::domain::attachments::{insert_attachment, prepare_attachments, with_ticket_images, ImageInput, PreparedAttachment};
+use crate::domain::delegations::{self, NewDelegation};
 use crate::domain::harness_resolver::{
     check_harness_access, harness_availability, resolve_harness_account, resolve_workstream_harness, HarnessResolution,
     ModelSource,
@@ -254,36 +256,40 @@ pub struct Continuing {
     pub change: Option<Value>,
 }
 
+/// What a new workstream comes from, beyond its own description.
+#[derive(Default)]
+pub struct Origin<'a> {
+    pub continuing: Option<&'a Continuing>,
+    pub kind: Option<WorkstreamKind>,
+    /// The workstream whose delegation the new one takes over.
+    pub succeeds: Option<&'a str>,
+    pub delegation: Option<&'a NewDelegation>,
+    /// The question it answers, when it is an investigation an agent asked for.
+    pub answers: Option<&'a Investigation<'a>>,
+}
+
 pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
-    create_task_continuing(reach, payload, actor_id, None).await
+    create_task_from(reach, payload, actor_id, &Origin::default()).await
 }
 
-pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, continuing: Option<&Continuing>) -> anyhow::Result<Result<Value, String>> {
-    create_workstream_task(reach, payload, actor_id, continuing, None).await
-}
-
-pub async fn create_task_of_kind(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, kind: WorkstreamKind) -> anyhow::Result<Result<Value, String>> {
-    create_workstream_task(reach, payload, actor_id, None, Some(kind)).await
-}
-
-async fn create_workstream_task(
-    reach: &Reach<'_>,
-    payload: &TaskCreate,
-    actor_id: &str,
-    continuing: Option<&Continuing>,
-    kind: Option<WorkstreamKind>,
-) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(reach.db, &payload.project_id, Box::pin(create_workstream_task_as_owner(reach, payload, actor_id, continuing, kind))).await?
+/// With a delegation whose request was made before, returns what that request made and creates nothing.
+pub async fn create_task_from(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, origin: &Origin<'_>) -> anyhow::Result<Result<Value, String>> {
+    if let Some(delegation) = origin.delegation {
+        if let Some(made) = delegations::made_for(reach.db, &delegation.request_key).await? {
+            return Ok(Ok(made));
+        }
+    }
+    crate::profile_scope::for_owner(reach.db, &payload.project_id, Box::pin(create_workstream_task_as_owner(reach, payload, actor_id, origin))).await?
 }
 
 async fn create_workstream_task_as_owner(
     reach: &Reach<'_>,
     payload: &TaskCreate,
     actor_id: &str,
-    continuing: Option<&Continuing>,
-    kind: Option<WorkstreamKind>,
+    origin: &Origin<'_>,
 ) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
+    let continuing = origin.continuing;
     let project_id = payload.project_id.clone();
     let mut title = payload.title.clone();
     let mut objective = payload.objective.clone();
@@ -521,6 +527,14 @@ async fn create_workstream_task_as_owner(
     record.insert("confidence".into(), json!(confidence));
 
     let mut tx = db.begin().await?;
+    let mut delegation_id = None;
+    if let Some(delegation) = origin.delegation {
+        delegation_id = delegations::open(&mut tx, delegation).await?;
+        if delegation_id.is_none() {
+            tx.rollback().await?;
+            return Ok(delegations::made_for(db, &delegation.request_key).await?.ok_or_else(|| "This work was already delegated.".into()));
+        }
+    }
     let (provider, external_id) = match &link {
         Some((_, external_id, provider)) => (Some(provider.clone()), external_id.clone()),
         None => (None, None),
@@ -541,7 +555,7 @@ async fn create_workstream_task_as_owner(
     .bind(&provider)
     .bind(&external_id)
     .bind(investigation)
-    .bind(match kind {
+    .bind(match origin.kind {
         Some(kind) => kind.as_str(),
         None if investigation => "investigation",
         None => "work",
@@ -637,13 +651,17 @@ async fn create_workstream_task_as_owner(
     } else {
         events.push(("run.queued", json!({ "runId": run_id, "taskId": task_id, "attempt": 1, "adapter": adapter, "model": model })));
     }
+    delegations::bind(&mut tx, &workstream_id, delegation_id.as_deref(), project_task_id.as_deref(), origin.succeeds).await?;
+    if let Some(asked) = origin.answers {
+        agent_threads::open_investigation(&mut tx, &project_id, asked, &workstream_id, &run_id).await?;
+    }
     append_workstream(&mut tx, &workstream_id, &events, actor_id).await?;
     if project_task_id.is_some() {
         stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
     }
     tx.commit().await?;
 
-    Ok(Ok(json!({
+    let mut created = json!({
         "workstreamId": workstream_id,
         "taskId": task_id,
         "runId": run_id,
@@ -654,7 +672,11 @@ async fn create_workstream_task_as_owner(
         "adapter": adapter,
         "model": model,
         "profileId": profile_id,
-    })))
+    });
+    if let Some(delegation) = delegation_id {
+        created["delegationId"] = json!(delegation);
+    }
+    Ok(Ok(created))
 }
 
 async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<Vec<(&'static str, Value)>> {

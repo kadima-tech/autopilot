@@ -10,6 +10,7 @@ pub enum PmReportKind {
     Failed,
     Blocked,
     NeedsDecision,
+    Cancelled,
 }
 
 impl PmReportKind {
@@ -19,6 +20,7 @@ impl PmReportKind {
             PmReportKind::Failed => "Failed",
             PmReportKind::Blocked => "Blocked",
             PmReportKind::NeedsDecision => "Needs a decision",
+            PmReportKind::Cancelled => "Cancelled",
         }
     }
 }
@@ -123,6 +125,7 @@ pub struct PmReport {
     pub pm_handles: Vec<PmReportStep>,
     #[contract(default)]
     pub escalated: Vec<PmReportStep>,
+    /// Empty when the work ended before a workstream was made for it.
     pub workstream_id: String,
     pub workstream_title: String,
     #[contract(nullable, default)]
@@ -144,8 +147,11 @@ pub struct PmReport {
 
 pub const PM_REPORT_EVENT: &str = "pm.report";
 
+/// Delegated work that ended before a run was made for it. No event of that name is stored; its report is the record.
+pub const WORK_NOT_STARTED: &str = "work.not_started";
+
 pub const PM_REPORTABLE_EVENT_TYPES: &[&str] =
-    &["run.completed", "run.failed", "run.stalled", "change.failed", "approval.requested"];
+    &["run.completed", "run.failed", "run.stalled", "run.paused", "run.cancelled", WORK_NOT_STARTED, "change.failed", "approval.requested"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PmReportSource {
@@ -190,7 +196,8 @@ pub fn pm_report_dedupe_key(kind: &str, payload: &Map<String, Value>) -> Option<
     let run_id = text(payload, "runId");
     let keyed = |prefix: &str, id: String| (!id.is_empty()).then(|| format!("{prefix}{id}"));
     match kind {
-        "run.completed" | "run.failed" | "run.stalled" => keyed("run:", run_id),
+        "run.completed" | "run.failed" | "run.stalled" | "run.paused" | "run.cancelled" => keyed("run:", run_id),
+        WORK_NOT_STARTED => keyed("delegation:", text(payload, "delegationId")),
         "change.failed" => keyed("change-failed:", run_id),
         "approval.requested" => keyed("approval:", text(payload, "approvalId")),
         _ => None,
@@ -240,9 +247,10 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             let images = shots.len() as f64;
             let visual_evidence = parse_visual_evidence(p.get("visualEvidence").unwrap_or(&Value::Null));
             if files == 0.0 && images == 0.0 {
+                let summary = first_line(p, "summary");
                 let mut draft = Draft::new(
                     PmReportKind::Completed,
-                    format!("{name} finished with no changes."),
+                    format!("{name} finished with no changes.{}", if summary.is_empty() { String::new() } else { format!(" {summary}") }),
                     "Nothing to review.",
                     None,
                     &[Op::Report],
@@ -299,6 +307,38 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             );
             draft.attention_key = run_attention;
             Some(draft)
+        }
+        "run.paused" => {
+            let reason = first_line(p, "reason");
+            let mut draft = Draft::new(
+                PmReportKind::Blocked,
+                format!("{name} stopped before it finished: {}.", if reason.is_empty() { "the account reached its usage limit" } else { reason.trim_end_matches('.') }),
+                "No one is working on it now.",
+                Some("Resume the run, or run it with another account."),
+                &[Op::Report, Op::FileNote, Op::RetryRun],
+            );
+            draft.attention_key = run_attention;
+            Some(draft)
+        }
+        "run.cancelled" => {
+            let reason = first_line(p, "reason");
+            Some(Draft::new(
+                PmReportKind::Cancelled,
+                format!("{name} was stopped: {}.", if reason.is_empty() { "cancelled" } else { reason.trim_end_matches('.') }),
+                "No one is working on it now.",
+                None,
+                &[Op::Report, Op::UpdatePlan, Op::StartWork],
+            ))
+        }
+        WORK_NOT_STARTED => {
+            let reason = first_line(p, "reason");
+            Some(Draft::new(
+                PmReportKind::Blocked,
+                format!("{name} is not being worked on: {}.", if reason.is_empty() { "the work could not start" } else { reason.trim_end_matches('.') }),
+                "No worker is running for it.",
+                Some("Settle what is missing, then start it again."),
+                &[Op::Report, Op::UpdatePlan, Op::StartWork],
+            ))
         }
         "change.failed" => {
             let error = first_line(p, "error");
@@ -469,6 +509,7 @@ mod tests {
         assert!(report.title.starts_with("For your information"));
         let terse = pm_report_for_event(&source("run.completed", json!({ "runId": "r2", "summary": "Looked around." })), &subject()).unwrap();
         assert_eq!(terse.text.lines().count(), 1);
+        assert!(terse.text.ends_with("finished with no changes. Looked around."), "{}", terse.text);
         assert!(terse.escalated.is_empty());
         assert_eq!(ops(&terse.pm_handles), vec![PmOperation::Report]);
     }
@@ -505,8 +546,20 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_is_information_and_a_pause_or_a_start_that_never_was_blocks() {
+        let stopped = pm_report_for_event(&source("run.cancelled", json!({ "runId": "r1", "reason": "Stopped by the user." })), &subject()).unwrap();
+        assert_eq!((stopped.kind, stopped.disposition), (PmReportKind::Cancelled, PmReportDisposition::Informational));
+        assert_eq!(stopped.happened, "“Fix login” was stopped: Stopped by the user.");
+        let paused = pm_report_for_event(&source("run.paused", json!({ "runId": "r1", "reason": "Usage limit reached" })), &subject()).unwrap();
+        assert_eq!((paused.kind, paused.disposition), (PmReportKind::Blocked, PmReportDisposition::DecisionRequired));
+        let unstarted = pm_report_for_event(&source(WORK_NOT_STARTED, json!({ "delegationId": "d1", "reason": "Which login?" })), &subject()).unwrap();
+        assert_eq!((unstarted.kind, unstarted.run_id.as_deref()), (PmReportKind::Blocked, None));
+        assert!(unstarted.happened.contains("Which login?"));
+    }
+
+    #[test]
     fn events_that_are_not_reportable_or_lack_an_identity_give_no_report() {
-        assert!(pm_report_for_event(&source("run.cancelled", json!({ "runId": "r1" })), &subject()).is_none());
+        assert!(pm_report_for_event(&source("run.queued", json!({ "runId": "r1" })), &subject()).is_none());
         assert!(pm_report_for_event(&source("agent.message", json!({ "runId": "r1", "text": "hi" })), &subject()).is_none());
         assert_eq!(pm_report_dedupe_key("approval.requested", &Map::new()), None);
     }
@@ -526,6 +579,9 @@ mod tests {
             ("run.completed", json!({ "runId": "r" })),
             ("run.failed", json!({ "runId": "r", "error": "x" })),
             ("run.stalled", json!({ "runId": "r" })),
+            ("run.paused", json!({ "runId": "r" })),
+            ("run.cancelled", json!({ "runId": "r" })),
+            (WORK_NOT_STARTED, json!({ "delegationId": "d" })),
             ("change.failed", json!({ "runId": "r", "error": "x" })),
             ("approval.requested", json!({ "approvalId": "a", "action": "x", "title": "x" })),
         ];
