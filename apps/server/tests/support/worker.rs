@@ -213,6 +213,48 @@ pub async fn accept_events(db: &PgPool) {
     sqlx::raw_sql("drop function refuse_event() cascade; drop sequence refused").execute(db).await.unwrap();
 }
 
+/// Holds back every write to `table` for which `when` is true, so a test can stop the server in the middle of one.
+pub struct HeldBack(sqlx::pool::PoolConnection<sqlx::Postgres>);
+
+const HELD_BACK: i64 = 7_302_026;
+const WAITS_TO_WRITE: &str = "from pg_locks where locktype = 'advisory' and not granted and (classid::bigint << 32) + objid::bigint = 7302026";
+
+impl HeldBack {
+    pub async fn writes(db: &PgPool, table: &str, when: &str) -> HeldBack {
+        let mut holder = db.acquire().await.unwrap();
+        sqlx::query("select pg_advisory_lock($1)").bind(HELD_BACK).execute(&mut *holder).await.unwrap();
+        sqlx::raw_sql(&format!(
+            "create function hold_back() returns trigger language plpgsql as $$ begin perform pg_advisory_xact_lock_shared({HELD_BACK}); return new; end $$;
+             create trigger hold_back before insert or update on {table} for each row when ({when}) execute function hold_back();"
+        ))
+        .execute(db)
+        .await
+        .unwrap();
+        HeldBack(holder)
+    }
+
+    pub async fn events(db: &PgPool, kind: &str) -> HeldBack {
+        HeldBack::writes(db, "events", &format!("new.type = '{kind}'")).await
+    }
+
+    /// Waits until the server is in the middle of such a write.
+    pub async fn reached(&self, db: &PgPool) {
+        wait_for(db, &format!("select exists (select 1 {WAITS_TO_WRITE})")).await;
+    }
+
+    /// Undoes the write, as when the connection it came from is gone.
+    pub async fn undo(self, db: &PgPool) {
+        sqlx::query(&format!("select pg_terminate_backend(pid) {WAITS_TO_WRITE}")).execute(db).await.unwrap();
+        wait_for(db, &format!("select not exists (select 1 {WAITS_TO_WRITE})")).await;
+        self.release(db).await;
+    }
+
+    pub async fn release(mut self, db: &PgPool) {
+        sqlx::query("select pg_advisory_unlock($1)").bind(HELD_BACK).execute(&mut *self.0).await.unwrap();
+        sqlx::raw_sql("drop function hold_back() cascade").execute(db).await.unwrap();
+    }
+}
+
 /// From here on the database refuses to commit an approval that waits without its card, or is answered and still has one.
 pub async fn require_cards(db: &PgPool) {
     sqlx::raw_sql(

@@ -339,21 +339,27 @@ with `planning_events_legacy`.
     `STEER_REASON` and is delivered next. Delivery is one message per turn,
     steers first then send order, serialised per chat and claimed by a
     conditional status update, with the message's own request key as the
-    turn's, so a repeat returns the same turn. A completed turn delivers the
-    next message; a failed or stopped turn holds queued messages (a steer
-    still goes) until `chat.pending.deliver`. A delivery that fails marks the
-    message `failed` with its reason and holds the ones behind it.
+    turn's, so a repeat returns the same turn. A turn that completed or failed
+    delivers the next message; a stopped turn, and one paused by its usage
+    limit, holds queued messages (a steer still goes) until
+    `chat.pending.deliver`. A delivery that fails marks the message `failed`
+    with its reason, which stays visible until someone retries, edits or
+    removes it, and the next one goes.
     `chat.pending.update` (text, mode) and `chat.pending.remove` work until
-    delivery starts. Boot puts a `delivering` row back to pending and
-    delivers what waited behind a completed turn. The delivered
+    delivery starts. At boot and every ten seconds `resume_pending` delivers
+    what waits in a chat where nothing works any more, by the same rule; a
+    row that a crash left `delivering` is pending again first. The delivered
     `user.message` carries `delivery: { mode, sentAt }`; the PM objective
     adds `deliveryNote`, and `CHAT_DELIVERY_RULES` tells the PM and breakout
     how to answer a queued message and acknowledge a steer.
-    The workstream keeps its own queue (`messageWorkstream`/
-    `applyQueuedMessages` in `commands.ts`): its follow-up is a run
-    continuation that merges the messages recorded during a run, and its
-    interrupt commits the run's partial work. Moving it here would change
-    worker-run behaviour, so it stays until that is a decision of its own.
+    A workstream's pending message is delivered by `message_workstream`, which
+    marks the row delivered in the transaction that records the message and
+    starts the run. Messages that reach a workstream another way while a run
+    works (`run.message`, or one that lost the race with a run's start) are
+    owed in `owed_messages`, and the next run merges them
+    (`docs/server.md`, "What an ended run leaves"). A workstream whose next
+    run a message starts is not archived by itself, and when its work goes on
+    in another workstream the messages move there with it.
   - **Spec checks.** Attachments only where `composer.attachments`; a per-turn
     harness only where `harness.allowPerTurnOverride` (a workstream follow-up
     keeps its harness); `interrupt` only where `composer.interrupt`; a decision

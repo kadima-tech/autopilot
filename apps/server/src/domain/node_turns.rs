@@ -10,7 +10,7 @@ use sqlx::{PgConnection, PgPool, Row};
 
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::{last_progress, Fence, PROGRESS_MINUTES};
-use crate::domain::owed_starts;
+use crate::domain::{owed_starts, owed_steps};
 use crate::domain::review_handoffs::Moving;
 use crate::domain::runtimes::public_key;
 use crate::domain::store::append_chat;
@@ -133,6 +133,9 @@ pub async fn insert_turn(tx: &mut PgConnection, input: &Value) -> Result<String,
     .map_err(fail)?;
     if workstream_id.is_none() {
         owed_starts::settle_with(tx, project_task_id.as_deref(), None).await.map_err(fail)?;
+        if let Some(ticket_id) = &project_task_id {
+            owed_steps::settle_discovery_of(tx, ticket_id).await.map_err(fail)?;
+        }
     }
     Ok(id)
 }

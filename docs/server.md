@@ -820,9 +820,32 @@ a cancelled run, a server restart in the middle and the proposal.
    start it, and its approval is stored before the start, which
    `start_owed_handoffs` repeats if it was cut short); the
   change request opened, or the open one pushed, on the forge
-  (`workstream_lifecycle::auto_open_change`); and the chat's next pending
-  message delivered (`chat_engine::turn_ended`). Afterwards the `runtime`
-  hint, and dispatch wakes.
+  (`workstream_lifecycle::auto_open_change`); the messages that waited for
+  the run; and the chat's next pending message delivered
+  (`chat_engine::turn_ended`). Afterwards the `runtime` hint, and dispatch
+  wakes. The card that asks to commit past the file limit is stored with the
+  ending itself.
+- **What an ended run leaves.** Each step after a run's ending is a row that is
+  stored with the ending and goes when the step is done, so a crash in between
+  repeats the step instead of losing it. The signal loop looks for them at boot
+  and every five seconds (`AUTOPILOT_SIGNAL_POLL_MS`), and leaves a workstream
+  alone while this process is ending its run (`review_handoffs::Moving`):
+  - `runs.start_owed`: the next workstream (`domain/owed_starts.rs`).
+  - `review_handoffs`: a change that goes to a review agent.
+  - `owed_steps` (`domain/owed_steps.rs`): opening or updating the change
+    request of a run that goes to no review agent, and giving an
+    investigation's findings to the discovery that waits for them. A step that
+    fails waits 5 s, then twice as long each time, up to 5 min. A forge returns
+    the change request it has for the branch, so opening it twice makes one.
+    After eight failures discovery's ticket goes to a person.
+  - `owed_messages` (`domain/owed_messages.rs`): messages that came while a run
+    worked. Whether a message starts a run or waits is decided and stored
+    under the workstream's lock (`workstream_messages::message_workstream`), so
+    it cannot fall between a run's end and the next one, and two at once start
+    one run. The next run takes all that wait, in the transaction that deletes
+    the rows. A stop, and closing the work, holds them (`held`) until someone
+    writes again. When the work goes on in a new workstream, the transaction
+    that makes it moves them there, with the chat's queue (`move_to`).
 
 The steering interrupt flag (a run a steering message stopped keeps its
 partial work) is a row, `run_steering_interrupts`, written by
@@ -1156,9 +1179,11 @@ start nothing to the TypeScript engine's recorded answers.
   delegation and episode) and the `pm.report` line in the delegator's chat, in
   the transaction that records the ending. **An ending that must not be reported
   calls `hand_on` in that same transaction**, as a switch of repository, an
-  investigation that hands over to engineering and a steer do; whoever hands on
-  calls `not_handed_on` when the next run does not start. `recover` reports at
-  boot what was left without a next run and owes no start (`runs.start_owed`).
+  investigation that hands over to engineering and a steer whose message waits
+  do; whoever hands on calls `not_handed_on` when the next run does not start.
+  `recover` reports at boot what was left without a next run, owes no start
+  (`runs.start_owed`) and has no message that starts one
+  (`owed_messages::GOES_ON`).
   `GET /api/projects/{id}/delegations` and the tool `list_reports` read them. The models are in
   [`verification/delegation`](../verification/delegation/README.md).
 - **The review of finished work** (`domain/review_handoffs.rs`): when the
@@ -1655,6 +1680,8 @@ Where an answer deliberately differs from what the TypeScript API gave:
 - **Leases** expire 60 s after their last fenced message, not 30 s, and a
   lapsed lease whose run had already finished is marked `expired` instead of
   left `active`.
+- **Work whose next run waits** is not archived: a message that stopped a run
+  without a change request archived the work it went on with.
 
 ## Settings
 

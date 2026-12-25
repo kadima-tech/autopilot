@@ -219,6 +219,7 @@ impl Registrar {
     }
 
     /// `agent` is `<plugin id>/<contribution>`; `event` may be a link-less signal: `signal.pr.merged`, `signal.pr.closed`, `signal.ticket.moved` or `signal.design.approved`.
+    /// A signal can arrive more than once, with the same `signalSeq` in its payload; handle it once.
     pub fn workflow(&mut self, agent: &str, capability: &str, event: &str, handle: impl Fn(&WorkflowEvent) -> Result<Value> + 'static) {
         self.workflow.push(WorkflowHandler { agent: agent.into(), capability: capability.into(), event: event.into(), handle: Box::new(handle) });
     }

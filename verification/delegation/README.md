@@ -6,7 +6,9 @@ manager's `delegate` or investigation, a run's `ap delegate`, an MCP client's
 report for whoever handed it over, whatever crashes, moves or is sent twice in
 between, and a project manager (PM) who handed it over gets a turn for it.
 `ReviewHandoff.tla` looks inside one such stretch whose change goes to a review
-agent: from the end of the engineer's run to the report with the verdict. CI
+agent: from the end of the engineer's run to the report with the verdict.
+`RunLeftovers.tla` looks at what the end of a run leaves on its workstream:
+the messages that waited for it, the change to open and the signal. CI
 runs every check below on each pull request (`Formal models`,
 [`../README.md`](../README.md)).
 
@@ -28,8 +30,8 @@ Everything is in `apps/server/src/domain/`.
 | `End` of work that was handed on and did not start | `delegations.rs` `not_handed_on`; for a ticket's next step in one transaction with the approval that starts it later (`run_completion.rs` `hand_off`) |
 | `EndAgain` | the key of `agent_reports` is the delegation and the episode, and only an open delegation is reported |
 | `Move`, `StaleEnd` of a lease | `lease_fence.rs`; in detail in [`../leases`](../leases/README.md) and [`../switch`](../switch/README.md) |
-| `HandOn` | `run_completion.rs`: another repository, an investigation that hands over to engineering, a steer (`delegations.rs` `hand_on`). For the first two the same transaction stores that the next start is owed (`owed_starts.rs` `owe`) |
-| `"owed"` | `runs.start_owed`. The transaction that makes the next workstream settles it (`owed_starts.rs` `settle_with`). After a crash `delegations.rs` `recover` leaves such work alone, and the signal loop starts it (`run_completion.rs` `start_owed_runs`) |
+| `HandOn` | `run_completion.rs`: another repository, an investigation that hands over to engineering, a steer (`delegations.rs` `hand_on`). For the first two the same transaction stores that the next start is owed (`owed_starts.rs` `owe`); for a steer the message that waits says it (`owed_messages.rs` `GOES_ON`) |
+| `"owed"` | `runs.start_owed`, or a row in `owed_messages`. The transaction that makes the next workstream settles it (`owed_starts.rs` `settle_with`). After a crash `delegations.rs` `recover` leaves such work alone, and the signal loop starts it (`run_completion.rs` `start_owed_runs`) |
 | `CannotStart` | `run_completion.rs` `reopen`: the workstream open again, the report and what was owed, in one transaction, for a ticket with the card that asks to start it |
 | `StaleEnd` of a run | `follow` reports only the run that carries the delegation now |
 | `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode. For a ticket's next step that a card started, a start that a crash cut short is repeated (`run_completion.rs` `start_owed_handoffs`) |
@@ -58,16 +60,27 @@ Of `ReviewHandoff.tla`, in `review_handoffs.rs` unless it says otherwise:
 | `PersonWrites`, `PersonSettles` | `run_started`; `settled_by_a_person` |
 | `Boot` | `node_turns.rs` `recover` ends the review that was cut off; `delegations.rs` `recover` leaves work in review alone |
 
+Of `RunLeftovers.tla`:
+
+| Model action | Code |
+|---|---|
+| `Write` | `workstream_messages.rs` `message_workstream` and `commands.rs` `message_run`: under the workstream's lock, a message starts a run or gets its row in `owed_messages` |
+| `Deliver` | `owed_messages.rs` `deliver`, from the end of the run and from the signal loop (`sweep`): the rows go in the transaction that queues the run |
+| `End` | `run_completion.rs` `complete_run` stores the ending with `owed_steps.rs` `owe_change` and the signal |
+| `Stop` | `commands.rs` `cancel_run`, and closing the work (`workstream_lifecycle.rs`): `owed_messages.rs` `hold` |
+| `Open` | `owed_steps.rs` `take` and `sweep`, with `workstream_lifecycle.rs` `auto_open_change` |
+| `Hand`, `Handled`, `HandingFails` | `signals.rs` `hand_to`: a row in `signal_deliveries` for each receiver that handled it. The key of `Act` is the signal's number |
+
 ## The checks
 
 Results with TLC `2026.12.16` (the pinned jar), on a laptop with 14 cores; all
-of them together take a minute:
+of them together take under two minutes:
 
 | Check | What is broken | Result |
 |---|---|---|
-| `safety` | nothing: two delegations, three faults | pass: 289,813 states |
-| `liveness` | nothing: two delegations, two faults | pass: 88,840 states |
-| `liveness-faults` | nothing: one delegation, four faults | pass: 3,858 states |
+| `safety` | nothing: two delegations, three faults | pass: 259,752 states |
+| `liveness` | nothing: two delegations, two faults | pass: 81,535 states |
+| `liveness-faults` | nothing: one delegation, four faults | pass: 3,648 states |
 | `reaches_both_episodes` | nothing: stalled, resumed, finished and reported twice must be reachable | breaks `NeverReportsBothEpisodes` in 7 steps |
 | `reaches_both_handled` | nothing: a PM that handled both of those reports must be reachable | breaks `NeverHandlesBothEpisodes` in 13 steps |
 | `nobody_told` | a run's end writes no report | breaks `EveryEndIsReported` in 5 steps |
@@ -125,6 +138,22 @@ of them together take a minute:
 | `rounds_in_memory` | a restart counts the rounds from one again | breaks `RoundsAreBounded` in 18 steps |
 | `no_round_limit` | a review may always send the work back | breaks `RoundsAreBounded` in 16 steps |
 
+`RunLeftovers.tla`, with two receivers of the signal:
+
+| Check | What is broken | Result |
+|---|---|---|
+| `leftovers-safety` | nothing: three messages, four faults | pass: 10,142 states |
+| `leftovers-liveness` | nothing: three messages, three faults | pass: 7,688 states |
+| `leftovers-reaches_given_after_a_stop` | nothing: a message that a stop held and a later run got must be reachable | breaks `NeverGivenAfterAStop` in 6 steps |
+| `decided_before_lock` | whether a message starts a run is read first and acted on later | breaks `OneRunAtATime` in 5 steps |
+| `messages_in_memory` | only the task that follows an ending delivers what waited | breaks `EveryMessageIsGiven` in 12 steps |
+| `delivered_in_steps` | the run starts, and that its messages are given is stored later | breaks `NoMessageTwice` in 7 steps |
+| `stop_holds_nothing` | after a stop, the messages that waited start a run | breaks `AStopHolds` in 5 steps |
+| `opening_in_memory` | only that task knows that the change must be opened | breaks `EveryChangeIsOpened` in 10 steps |
+| `marked_first` | a signal counts as handled before it is | breaks `EverySignalIsHandled` in 10 steps |
+| `failure_is_handled` | a signal counts as handled when its receiver failed | breaks `EverySignalIsHandled` in 8 steps |
+| `no_signal_key` | a receiver cannot tell that it had the signal | breaks `NoSignalTwice` in 7 steps |
+
 ## The rules
 
 | Rule | In plain words |
@@ -155,6 +184,18 @@ And of a review:
 | `ApprovalIsOfThisWork` | An approval that is reported is the newest review's. |
 | `HighRiskIsNeverApproved` | The last word on a high-risk change is a person's. |
 | `EveryEpisodeIsReported` | Whatever breaks off, the work comes back. |
+
+And of what a run leaves:
+
+| Rule | In plain words |
+|---|---|
+| `OneRunAtATime` | Two agents never work on one branch, whoever writes when. |
+| `NoMessageTwice` | A message is given to one run. |
+| `AStopHolds` | A stop is the last word until somebody writes again. |
+| `NoSignalTwice` | A receiver acts on a signal once, however often it gets it. |
+| `EveryMessageIsGiven` | Whatever crashes, a message that waits gets a run, unless a stop holds it. |
+| `EveryChangeIsOpened` | So is the change of a run that ended opened, |
+| `EverySignalIsHandled` | and every receiver handles the signal. |
 
 ## Assumptions and what is left out
 
@@ -191,5 +232,16 @@ And of a review:
   and is lost when that fails. The engineer gets the comments either way.
 - **A person who goes on after the report** starts a new episode, whose rounds
   count from one.
+- **What is given up.** A message that cannot start a run is reported instead, a
+  signal is given up after ten tries and discovery's findings go to a person
+  after eight. `RunLeftovers.tla` has no clock: there each is tried again until
+  it works.
+- **A receiver that is a plugin** has to use the signal's number itself. That it
+  does is assumed, not enforced.
+- **Work that goes on in a new workstream** takes the waiting messages with it in
+  the transaction that makes it (`owed_messages.rs` `move_to`). The model has one
+  workstream.
+- **The chat's queue** (`chat_engine.rs`) is not modelled. A message that fails
+  is shown and does not hold up those behind it.
 - **Bounds.** Two delegations with two episodes each, and three faults; one
   delegation with four.

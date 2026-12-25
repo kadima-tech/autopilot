@@ -2,7 +2,7 @@ use anyhow::Result;
 use autopilot_contracts::commit_limit::{CommitLimitRefusal, COMMIT_LIMIT_ACTION};
 use autopilot_contracts::js;
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::domain::approvals;
 use crate::domain::hosted_commands::Reach;
@@ -18,12 +18,13 @@ fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
 }
 
-pub async fn open_approval(db: &PgPool, run: &Row, workstream_id: &str, error: &str) -> Result<Option<String>> {
-    let Some(refusal) = CommitLimitRefusal::parse(error) else { return Ok(None) };
+/// Asks a person whether the refused run may commit anyway, in the transaction that ends it.
+pub async fn open_approval(tx: &mut PgConnection, run: &Row, workstream_id: &str, error: &str) -> Result<()> {
+    let Some(refusal) = CommitLimitRefusal::parse(error) else { return Ok(()) };
     let run_id = text(run, "id");
     let task_id = text(run, "task_id");
     let title: Option<String> = match task_id {
-        Some(task_id) => sqlx::query_scalar("select title from tasks where id = $1").bind(task_id).fetch_optional(db).await?.flatten(),
+        Some(task_id) => sqlx::query_scalar("select title from tasks where id = $1").bind(task_id).fetch_optional(&mut *tx).await?.flatten(),
         None => None,
     };
     let approval_id = new_id("apv");
@@ -37,10 +38,7 @@ pub async fn open_approval(db: &PgPool, run: &Row, workstream_id: &str, error: &
     });
     let (approval_title, detail) = (refusal.approval_title(), refusal.approval_detail());
     let request = approvals::Request { workstream_id, task_id, run_id, action: COMMIT_LIMIT_ACTION, title: &approval_title, detail: &detail, severity: "normal", scope };
-    let mut tx = db.begin().await?;
-    approvals::request(&mut tx, &approval_id, &request, "system").await?;
-    tx.commit().await?;
-    Ok(Some(approval_id))
+    approvals::request(tx, &approval_id, &request, "system").await
 }
 
 pub async fn resolve(reach: &Reach<'_>, approval: &Row, approved: bool, note: Option<&str>, actor_id: &str) -> Result<Result<(), String>> {

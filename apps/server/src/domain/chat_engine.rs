@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
+use autopilot_contracts::delegations::DelegationOutcome;
 use autopilot_contracts::commands::{ChatDecide, ChatPendingDeliver, ChatPendingUpdate, ChatSend, ChatStop, CommandInput};
 use autopilot_contracts::js;
 use autopilot_contracts::domain::ChatDeliveryMode;
@@ -18,9 +19,11 @@ use crate::domain::planning_turns::{self, MessageInput};
 use crate::domain::supervisor_turns;
 use crate::domain::turn_store;
 use crate::domain::worker_hub::WorkerHub;
+use crate::domain::workstream_messages::{message_workstream, stop_for_steering, Message};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::planning_actions::{self, Planning};
-use crate::domain::{board_start, planning_refinement};
+use crate::domain::review_handoffs::Moving;
+use crate::domain::{board_start, delegations, owed_messages, planning_refinement};
 
 pub const STEER_REASON: &str = "Interrupted: the user sent a message to change course.";
 const STOPPED: &str = "Stopped by user";
@@ -236,12 +239,22 @@ struct Enqueued<'a> {
     delivery: Option<Value>,
     interrupt: bool,
     actor_id: &'a str,
+    pending_id: Option<&'a str>,
 }
 
 async fn enqueue(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Enqueued<'_>) -> Result<Value> {
     if surface == ChatSurface::Workstream {
-        let sent = crate::domain::workstream_messages::message_workstream(hub, id, input.text, input.attachments, input.actor_id, input.interrupt, "work", &Map::new()).await?;
-        return sent.map_err(|error| chat_error(StatusCode::BAD_REQUEST, &error));
+        let message = Message {
+            workstream_id: id,
+            text: input.text,
+            attachments: input.attachments,
+            actor_id: input.actor_id,
+            interrupt: input.interrupt,
+            mode: "work",
+            annotation: Map::new(),
+            pending_id: input.pending_id,
+        };
+        return message_workstream(hub, message).await?.map_err(|error| chat_error(StatusCode::BAD_REQUEST, &error));
     }
     planning_enqueue(hub, id, input.text, input.attachments, input.request_key, input.harness, input.delivery).await
 }
@@ -276,10 +289,13 @@ async fn send_pending(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Ou
             delivery: None,
             interrupt: input.interrupt,
             actor_id: &input.actor_id,
+            pending_id: None,
         };
         match enqueue(hub, surface, id, direct).await {
             Ok(mut result) => {
-                result["queued"] = json!(false);
+                if result["queued"].is_null() {
+                    result["queued"] = json!(false);
+                }
                 return Ok(result);
             }
             Err(err) => {
@@ -343,7 +359,9 @@ async fn stop_turn(hub: &WorkerHub, surface: ChatSurface, id: &str, active: &tur
     if surface == ChatSurface::Workstream {
         let run_id = turn_store::text(active, "id").unwrap_or_default();
         if reason == STEER_REASON {
-            crate::domain::workstream_messages::stop_for_steering(hub.db(), id, &run_id, DECIDING_ACTOR).await?;
+            let mut tx = hub.db().begin().await?;
+            stop_for_steering(&mut tx, id, &run_id, DECIDING_ACTOR).await?;
+            tx.commit().await?;
         } else {
             unwrap_command(crate::domain::commands::cancel_run_command(hub.db(), &run_id, DECIDING_ACTOR).await?)?;
         }
@@ -440,6 +458,7 @@ impl Drop for DeliveryLock {
     }
 }
 
+/// Delivers the first message that waits. After a stop only a message that was sent to change course goes.
 pub async fn deliver_next(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_only: bool) -> Result<()> {
     if !ENGINE_SURFACES.contains(&surface.as_str()) {
         return Ok(());
@@ -452,16 +471,26 @@ pub async fn deliver_next(hub: &WorkerHub, surface: ChatSurface, id: &str, steer
 
 async fn deliver_locked(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_only: bool) -> Result<()> {
     let db = hub.db();
+    // Deliveries hold the lock this one has, so one that is still marked was cut short.
+    sqlx::query("update chat_pending_messages set status = 'pending', updated_at = now() where surface = $1 and chat_id = $2 and status = 'delivering'")
+        .bind(surface.as_str())
+        .bind(id)
+        .execute(db)
+        .await?;
     loop {
         if turn_store::active_turn(db, surface.as_str(), id).await?.is_some() {
             return Ok(());
         }
-        let Some(row) = head(db, surface, id).await? else { return Ok(()) };
-        let status: String = row.try_get("status")?;
+        let next = sqlx::query(&format!(
+            "select * from chat_pending_messages where surface = $1 and chat_id = $2 and status = 'pending' and (mode = 'steer' or not $3) order by {ORDER} limit 1"
+        ))
+        .bind(surface.as_str())
+        .bind(id)
+        .bind(steer_only)
+        .fetch_optional(db)
+        .await?;
+        let Some(row) = next else { return Ok(()) };
         let mode: String = row.try_get("mode")?;
-        if status == "failed" || (steer_only && mode != "steer") {
-            return Ok(());
-        }
         let pending_id: String = row.try_get("id")?;
         let claimed: Option<String> = sqlx::query_scalar(
             "update chat_pending_messages set status = 'delivering', error = null, updated_at = now() where id = $1 and status = 'pending' returning id",
@@ -484,7 +513,7 @@ async fn deliver_locked(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_o
         );
         let key: String = row.try_get("request_key")?;
         let text: String = row.try_get("text")?;
-        let next = Enqueued { text: &text, attachments: &attachments, request_key: Some(&key), harness, delivery: Some(delivery), interrupt: false, actor_id: DECIDING_ACTOR };
+        let next = Enqueued { text: &text, attachments: &attachments, request_key: Some(&key), harness, delivery: Some(delivery), interrupt: false, actor_id: DECIDING_ACTOR, pending_id: Some(&pending_id) };
         match enqueue(hub, surface, id, next).await {
             Ok(result) => {
                 sqlx::query(
@@ -505,16 +534,25 @@ async fn deliver_locked(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_o
                         .bind(autopilot_contracts::js::truncate(&err.to_string(), 2000))
                         .execute(db)
                         .await?;
+                    if surface == ChatSurface::Workstream && !owed_messages::goes_on(db, id).await? {
+                        let mut tx = db.begin().await?;
+                        delegations::not_handed_on(&mut tx, id, DelegationOutcome::Stalled, &err.to_string()).await?;
+                        tx.commit().await?;
+                    }
                 }
             }
         }
         changed(db, surface, id).await?;
-        return Ok(());
     }
 }
 
+/// A stopped chat, and one that waits for its usage limit, keeps its queue until someone sends it on.
+fn keeps_queue(status: &str) -> bool {
+    matches!(status, "cancelled" | "paused")
+}
+
 pub async fn turn_ended(hub: &WorkerHub, surface: ChatSurface, id: &str, status: &str) -> Result<()> {
-    deliver_next(hub, surface, id, status != "completed").await
+    deliver_next(hub, surface, id, keeps_queue(status)).await
 }
 
 async fn not_waiting(db: &PgPool, id: &str) -> Result<anyhow::Error> {
@@ -575,21 +613,46 @@ async fn deliver_pending(hub: &WorkerHub, surface: ChatSurface, chat: &str, id: 
     Ok(json!({ "delivering": true, "waiting": waiting(db, surface, chat).await?, "head": head.as_ref().map(pending_view).transpose()? }))
 }
 
+/// Work that was closed, or goes on in a next workstream, starts nothing here. A run that started after the closing opened it again.
+async fn takes_messages(db: &PgPool, workstream_id: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "select not exists (select 1 from runs r where r.workstream_id = w.id and r.start_owed)
+            and (not w.archived or exists (
+              select 1 from runs r where r.workstream_id = w.id
+                 and r.created_at > (select max(e.created_at) from events e where e.workstream_id = w.id and e.type = 'workstream.archived')))
+           from workstreams w where w.id = $1",
+    )
+    .bind(workstream_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Delivers what waits in chats where nothing works any more: after a restart, or when a delivery was missed.
 pub async fn resume_pending(hub: &WorkerHub) -> Result<usize> {
     let db = hub.db();
-    sqlx::query("update chat_pending_messages set status = 'pending', updated_at = now() where status = 'delivering' and surface = any($1::text[])")
-        .bind(ENGINE_SURFACES)
-        .execute(db)
-        .await?;
-    let chats: Vec<(String, String)> =
-        sqlx::query_as("select distinct surface, chat_id from chat_pending_messages where status = 'pending' and surface = any($1::text[])").bind(ENGINE_SURFACES).fetch_all(db).await?;
+    let chats: Vec<(String, String, String)> = sqlx::query_as(
+        "select p.surface, p.chat_id, latest.status
+           from (select distinct surface, chat_id from chat_pending_messages where status in ('pending','delivering') and surface = any($1::text[])) p
+           cross join lateral (select status from chat_turns_all t where t.surface = p.surface and t.chat_id = p.chat_id order by created_at desc, id desc limit 1) latest",
+    )
+    .bind(ENGINE_SURFACES)
+    .fetch_all(db)
+    .await?;
     let mut resumed = 0;
-    for (surface, id) in chats {
-        let latest = turn_store::latest_turn(db, &surface, &id).await?;
-        if latest.is_some_and(|turn| turn_store::text(&turn, "status").as_deref() != Some("completed")) {
+    for (surface, id, status) in chats {
+        let surface = surface_of(&surface);
+        let mut _held = None;
+        if surface == ChatSurface::Workstream {
+            let Some(moving) = Moving::unless_held(&id) else { continue };
+            _held = Some(moving);
+            if !takes_messages(db, &id).await? {
+                continue;
+            }
+        }
+        if turn_store::active_turn(db, surface.as_str(), &id).await?.is_some() {
             continue;
         }
-        let _ = deliver_next(hub, surface_of(&surface), &id, false).await;
+        deliver_next(hub, surface, &id, keeps_queue(&status)).await?;
         resumed += 1;
     }
     Ok(resumed)

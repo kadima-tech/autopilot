@@ -470,7 +470,7 @@ async fn discovery_stopped(db: &PgPool, task_id: &str, workstream_id: Option<&st
         .bind(&turns)
         .fetch_optional(db)
         .await?;
-    if turn.is_some() {
+    if turn.is_some() || crate::domain::owed_steps::owes_discovery(db, workstream_id.unwrap_or_default()).await? {
         return Ok(None);
     }
     let Some(workstream_id) = workstream_id.filter(|id| !id.is_empty()) else {

@@ -2,6 +2,7 @@
 
 pub mod cleanup;
 pub mod delegation;
+pub mod forge;
 pub mod git;
 pub mod http_stub;
 pub mod parity;

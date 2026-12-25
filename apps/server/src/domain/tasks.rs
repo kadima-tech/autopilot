@@ -26,7 +26,7 @@ use crate::domain::run_checkpoint::read_run_checkpoint;
 use crate::domain::slug::slugify;
 use crate::domain::store::append_workstream;
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker, task_worker_request, WorkerChoice, WorkerChoiceSource};
-use crate::domain::{accounts, applications, approvals, job_needs, owed_starts};
+use crate::domain::{accounts, applications, approvals, job_needs, owed_messages, owed_starts};
 use crate::stream;
 
 const SUPERSEDED_PAUSE_REASON: &str = "Superseded by a later run on this workstream.";
@@ -660,6 +660,7 @@ async fn create_workstream_task_as_owner(
         agent_threads::open_investigation(&mut tx, &project_id, asked, &workstream_id, &run_id).await?;
     }
     append_workstream(&mut tx, &workstream_id, &events, actor_id).await?;
+    owed_messages::move_to(&mut tx, &workstream_id, project_task_id.as_deref(), origin.succeeds).await?;
     if project_task_id.is_some() {
         stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
     }
@@ -698,11 +699,41 @@ async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> 
     Ok(closed.into_iter().map(|run_id| ("run.cancelled", json!({ "runId": run_id, "reason": SUPERSEDED_PAUSE_REASON }))).collect())
 }
 
-pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(db, workstream_id, Box::pin(start_continuation_as_owner(db, workstream_id, text, actor_id, attachments, mode))).await?
+/// The next run of a workstream, chosen and not stored yet.
+pub struct Continuation {
+    /// The workstream's latest run when this was chosen.
+    pub after: Option<String>,
+    workstream_id: String,
+    text: String,
+    title: String,
+    mode: String,
+    risk: String,
+    requires_approval: bool,
+    routing: RoutingDecision,
+    policy_name: &'static str,
+    reasons: Vec<String>,
+    notice: Option<String>,
+    profile_id: Option<String>,
+    needs: Value,
 }
 
-async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
+pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
+    let next = match prepare_continuation(db, workstream_id, text, attachments.len(), mode).await? {
+        Ok(next) => next,
+        Err(error) => return Ok(Err(error)),
+    };
+    let mut tx = db.begin().await?;
+    let started = next.start(&mut tx, actor_id, attachments).await?;
+    tx.commit().await?;
+    Ok(Ok(started))
+}
+
+/// Chooses how the workstream's next run works, or says why it cannot start.
+pub async fn prepare_continuation(db: &PgPool, workstream_id: &str, text: &str, images: usize, mode: &str) -> anyhow::Result<Result<Continuation, String>> {
+    crate::profile_scope::for_owner(db, workstream_id, Box::pin(prepare_continuation_as_owner(db, workstream_id, text, images, mode))).await?
+}
+
+async fn prepare_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &str, images: usize, mode: &str) -> anyhow::Result<Result<Continuation, String>> {
     let Some(ws) = row_json(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
     let previous: Option<Value> =
         sqlx::query_scalar("select to_jsonb(r) from runs r where workstream_id = $1 order by created_at desc limit 1").bind(workstream_id).fetch_optional(db).await?;
@@ -769,7 +800,6 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
         Err(error) => return Ok(Err(error)),
     };
     let adapter = routing.adapter.clone();
-    let model = Some(routing.model.clone()).filter(|model| !model.is_empty());
     let preferred_profile = match (&stored, &notice) {
         (Some(stored), _) => stored.profile_id.clone().filter(|_| routing.harness_fallback.is_none()),
         (None, Some(_)) => project_harness_account(&policy, &adapter).map(str::to_string),
@@ -779,7 +809,7 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
         Ok(account) => account,
         Err(error) => return Ok(Err(error)),
     };
-    let label = if text.is_empty() { format!("{} attached image{}", attachments.len(), if attachments.len() == 1 { "" } else { "s" }) } else { text.to_string() };
+    let label = if text.is_empty() { format!("{images} attached image{}", if images == 1 { "" } else { "s" }) } else { text.to_string() };
     let title = if label.encode_utf16().count() > 70 { format!("{}…", js::slice(&label, 0, 67)) } else { label };
     let mut reasons = vec!["follow-up message".to_string()];
     if stored.is_some() {
@@ -790,74 +820,92 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
     if !routing.model_reason.is_empty() {
         reasons.push(routing.model_reason.clone());
     }
-    let policy_name = if stored.is_some() { "task" } else { "continuation" };
-    let task_id = new_id("task");
-    let run_id = new_id("run");
+    Ok(Ok(Continuation {
+        after: previous.as_ref().map(|run| self::text(run, "id")),
+        workstream_id: workstream_id.into(),
+        text: text.into(),
+        title,
+        mode: mode.into(),
+        risk,
+        requires_approval,
+        routing,
+        policy_name: if stored.is_some() { "task" } else { "continuation" },
+        reasons,
+        notice,
+        profile_id: account.profile_id,
+        needs: json!(job_needs::carried(db, workstream_id).await?),
+    }))
+}
 
-    let needs = job_needs::carried(db, workstream_id).await?;
-    let mut tx = db.begin().await?;
-    let task_routing = json!({
-        "adapter": adapter, "model": model, "policy": policy_name, "reasons": reasons, "mode": routing.mode, "routedBy": routing.routed_by,
-        "fallback": routing.fallback, "fallbackReason": routing.fallback_reason, "confidence": routing.confidence,
-    });
-    sqlx::query("insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval, routing) values ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb)")
-        .bind(&task_id)
-        .bind(workstream_id)
-        .bind(&title)
-        .bind(text)
-        .bind(&risk)
-        .bind(requires_approval)
-        .bind(&task_routing)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("insert into runs (id, task_id, workstream_id, attempt, status, mode, adapter, model, profile_id, needs) values ($1,$2,$3,1,$4,$5,$6,$7,$8,$9)")
-        .bind(&run_id)
-        .bind(&task_id)
-        .bind(workstream_id)
-        .bind(if requires_approval { "pending_approval" } else { "queued" })
-        .bind(mode)
-        .bind(&adapter)
-        .bind(&model)
-        .bind(&account.profile_id)
-        .bind(json!(needs))
-        .execute(&mut *tx)
-        .await?;
-    for attachment in attachments {
-        sqlx::query("update attachments set task_id = $2, run_id = $3 where id = $1 and workstream_id = $4")
-            .bind(attachment.get("id").and_then(Value::as_str).unwrap_or_default())
+impl Continuation {
+    /// Stores the run as the workstream's next one, with the images its message brought.
+    pub async fn start(self, tx: &mut PgConnection, actor_id: &str, attachments: &[Value]) -> anyhow::Result<Value> {
+        let Continuation { workstream_id, text, title, risk, requires_approval, routing, policy_name, reasons, .. } = &self;
+        let adapter = &routing.adapter;
+        let model = Some(&routing.model).filter(|model| !model.is_empty());
+        let task_id = new_id("task");
+        let run_id = new_id("run");
+        let task_routing = json!({
+            "adapter": adapter, "model": model, "policy": policy_name, "reasons": reasons, "mode": routing.mode, "routedBy": routing.routed_by,
+            "fallback": routing.fallback, "fallbackReason": routing.fallback_reason, "confidence": routing.confidence,
+        });
+        sqlx::query("insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval, routing) values ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb)")
             .bind(&task_id)
-            .bind(&run_id)
             .bind(workstream_id)
+            .bind(title)
+            .bind(text)
+            .bind(risk)
+            .bind(requires_approval)
+            .bind(&task_routing)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("insert into runs (id, task_id, workstream_id, attempt, status, mode, adapter, model, profile_id, needs) values ($1,$2,$3,1,$4,$5,$6,$7,$8,$9)")
+            .bind(&run_id)
+            .bind(&task_id)
+            .bind(workstream_id)
+            .bind(if *requires_approval { "pending_approval" } else { "queued" })
+            .bind(&self.mode)
+            .bind(adapter)
+            .bind(model)
+            .bind(&self.profile_id)
+            .bind(&self.needs)
+            .execute(&mut *tx)
+            .await?;
+        for attachment in attachments {
+            sqlx::query("update attachments set task_id = $2, run_id = $3 where id = $1 and workstream_id = $4")
+                .bind(attachment.get("id").and_then(Value::as_str).unwrap_or_default())
+                .bind(&task_id)
+                .bind(&run_id)
+                .bind(workstream_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let shown_model = model.cloned().unwrap_or_default();
+        let mut routed = json!({
+            "taskId": task_id, "adapter": adapter, "model": shown_model, "policy": policy_name, "reasons": reasons,
+            "overridden": routing.mode == "explicit", "modelReason": routing.model_reason, "mode": routing.mode, "routedBy": routing.routed_by,
+            "fallback": routing.fallback, "fallbackReason": routing.fallback_reason, "confidence": routing.confidence,
+        });
+        if let Some(note) = &routing.harness_fallback {
+            routed["harnessFallback"] = json!(note);
+        }
+        let mut events: Vec<(&str, Value)> = vec![
+            ("task.created", json!({ "taskId": task_id, "title": title, "objective": text, "risk": risk, "requiresApproval": requires_approval, "attachments": [] })),
+            ("routing.decided", routed),
+        ];
+        events.extend(superseded_pause_events(tx, workstream_id).await?);
+        if let Some(notice) = &self.notice {
+            events.push(("run.progress", json!({ "runId": run_id, "message": notice })));
+        }
+        if *requires_approval {
+            let approval = request_execution_approval(tx, workstream_id, &task_id, &run_id, risk, title, text).await?;
+            events.push(("approval.requested", approval));
+        } else {
+            events.push(("run.queued", json!({ "runId": run_id, "taskId": task_id, "attempt": 1, "adapter": adapter, "model": shown_model })));
+        }
+        append_workstream(tx, workstream_id, &events, actor_id).await?;
+        Ok(json!({ "workstreamId": workstream_id, "taskId": task_id, "runId": run_id, "requiresApproval": requires_approval }))
     }
-    let mut events: Vec<(&str, Value)> = vec![
-        ("task.created", json!({ "taskId": task_id, "title": title, "objective": text, "risk": risk, "requiresApproval": requires_approval, "attachments": [] })),
-        (
-            "routing.decided",
-            json!({
-                "taskId": task_id, "adapter": adapter, "model": model.clone().unwrap_or_default(), "policy": policy_name, "reasons": reasons,
-                "overridden": routing.mode == "explicit", "modelReason": routing.model_reason, "mode": routing.mode, "routedBy": routing.routed_by,
-                "fallback": routing.fallback, "fallbackReason": routing.fallback_reason, "confidence": routing.confidence,
-            }),
-        ),
-    ];
-    if let Some(note) = &routing.harness_fallback {
-        events[1].1["harnessFallback"] = json!(note);
-    }
-    events.extend(superseded_pause_events(&mut tx, workstream_id).await?);
-    if let Some(notice) = &notice {
-        events.push(("run.progress", json!({ "runId": run_id, "message": notice })));
-    }
-    if requires_approval {
-        let approval = request_execution_approval(&mut tx, workstream_id, &task_id, &run_id, &risk, &title, text).await?;
-        events.push(("approval.requested", approval));
-    } else {
-        events.push(("run.queued", json!({ "runId": run_id, "taskId": task_id, "attempt": 1, "adapter": adapter, "model": model.clone().unwrap_or_default() })));
-    }
-    append_workstream(&mut tx, workstream_id, &events, actor_id).await?;
-    tx.commit().await?;
-    Ok(Ok(json!({ "workstreamId": workstream_id, "taskId": task_id, "runId": run_id, "requiresApproval": requires_approval })))
 }
 
 pub async fn retry_task(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {

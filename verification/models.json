@@ -162,14 +162,18 @@
         "apps/server/src/domain/store.rs",
         "apps/server/src/domain/tasks.rs",
         "crates/contracts/src/delegations.rs",
-        "apps/server/src/domain/owed_starts.rs"
+        "apps/server/src/domain/owed_starts.rs",
+        "apps/server/src/domain/owed_messages.rs",
+        "apps/server/src/domain/owed_steps.rs",
+        "apps/server/src/domain/workstream_messages.rs",
+        "apps/server/src/domain/signals.rs"
       ],
       "files": [
         "verification/delegation/**",
         "verification/tlc.sh"
       ],
       "check": "verification/delegation/check.sh",
-      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
+      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under two minutes.",
       "assumptions": "verification/delegation/README.md",
       "pin": "e805779eb3df5520cc7c4db365092886bfed2ee4"
     }

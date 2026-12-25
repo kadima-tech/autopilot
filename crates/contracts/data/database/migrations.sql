@@ -1894,3 +1894,21 @@ alter table runs add column if not exists start_owed boolean not null default fa
 alter table agent_reports drop constraint if exists agent_reports_outcome_check;
 alter table agent_reports add constraint agent_reports_outcome_check
   check (outcome in ('done','failed','stalled','cancelled','approved','out_of_rounds','needs_person'))
+
+-- migration
+-- A signal is delivered again until every receiver handled it. The messages
+-- that wait for a run that works now are owed to the run after it.
+do $$
+begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'signals' and column_name = 'attempts') then
+    alter table signals add column failed_at timestamptz;
+    alter table signals add column attempts integer not null default 0;
+    alter table signals add column next_at timestamptz not null default now();
+    alter table signals add column error text;
+    insert into owed_messages (event_seq, workstream_id)
+      select distinct e.seq, e.workstream_id from events e join runs r on r.workstream_id = e.workstream_id
+       where e.type = 'user.message' and r.status in ('queued','leased','running','recovering','pending_approval')
+         and e.seq >= (select min(first.seq) from events first where first.run_id = r.id and first.type in ('run.queued','approval.requested'))
+      on conflict do nothing;
+  end if;
+end $$
