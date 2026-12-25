@@ -62,7 +62,7 @@ pnpm test             # docs portal and plugin suites
 pnpm contracts:test   # the contracts crate and its frozen fixtures
 pnpm server:test      # the Rust control plane
 pnpm worker:test      # the Rust worker and its harness plugins
-pnpm native:test      # native app logic
+pnpm native:test      # every crate of the native app
 pnpm native:clippy
 pnpm docs:check
 ```

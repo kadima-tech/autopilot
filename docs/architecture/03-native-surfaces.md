@@ -907,7 +907,7 @@ pnpm native                # build, start or attach to the local stack, run the 
 pnpm native --release      # the same with a release build
 pnpm native -- --screen projects --workstream ws_…
 pnpm native:build          # cargo build apps/native (debug)
-pnpm native:test           # autopilot-shared unit tests
+pnpm native:test           # every crate under apps/native
 pnpm native:clippy
 cargo run -p autopilot-ui --example gallery   # in apps/native: every UI component
 # One turn with its activity tree open, no server; --state all|queued|completed|error|…
