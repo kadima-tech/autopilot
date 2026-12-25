@@ -29,6 +29,15 @@ impl RunSink for Recorded {
     }
 }
 
+/// Writes a program for a test to run. Another process writes it: Linux refuses to run a file that a command this process is starting still holds open for writing.
+#[cfg(unix)]
+pub fn script(path: &Path, text: &str) {
+    let written = std::process::Command::new("/bin/sh").args(["-c", "printf %s \"$1\" > \"$0\" && chmod 755 \"$0\""]).arg(path).arg(text).status().unwrap();
+    assert!(written.success(), "{} was not written", path.display());
+    // macOS checks a new executable the first time it runs, which can outlast a command's time limit.
+    std::process::Command::new(path).output().unwrap();
+}
+
 pub fn context(worktree: &Path) -> AdapterContext {
     context_with(worktree, Arc::new(Recorded::default()))
 }

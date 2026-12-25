@@ -1,19 +1,23 @@
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use autopilot_contracts::project_services::{DockerCheck, DOCKER_INSTALL_FIX, DOCKER_START_FIX};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Mutex;
 
 use super::docker::Docker;
 
 pub const PROBE_IMAGE: &str = "busybox:1.37";
+pub const NAME_PREFIX: &str = "autopilot-docker-check-";
 const PROBE_PORT: u16 = 8080;
+const LIVES_FOR: Duration = Duration::from_secs(5 * 60);
+const ABANDONED_AFTER: Duration = Duration::from_secs(10 * 60);
+const FINISH_LIMIT: Duration = Duration::from_secs(10);
 const PASSED_FOR: Duration = Duration::from_secs(10 * 60);
 const FAILED_FOR: Duration = Duration::from_secs(2 * 60);
 const ANSWER_LIMIT: Duration = Duration::from_secs(15);
 
-static PROBED: Mutex<Option<(Instant, Result<(), String>)>> = Mutex::new(None);
+static PROBED: Mutex<Option<(Instant, Result<(), String>)>> = Mutex::const_new(None);
 
 pub async fn check() -> DockerCheck {
     let Some(docker) = Docker::installed() else {
@@ -39,30 +43,46 @@ fn verdict(installed: bool, running: bool, loopback: Option<bool>, version: Opti
 }
 
 async fn loopback(docker: &Docker) -> Result<(), String> {
-    if let Some((at, result)) = PROBED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+    let mut probed = PROBED.lock().await;
+    if let Some((at, result)) = probed.as_ref() {
         let keep = if result.is_ok() { PASSED_FOR } else { FAILED_FOR };
         if at.elapsed() < keep {
             return result.clone();
         }
     }
-    let result = probe(docker).await;
-    *PROBED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), result.clone()));
+    let result = probe(docker, std::process::id()).await;
+    *probed = Some((Instant::now(), result.clone()));
     result
 }
 
-async fn probe(docker: &Docker) -> Result<(), String> {
-    let name = format!("autopilot-docker-check-{}", std::process::id());
-    docker.remove(&name).await;
+/// Gives a check that is under way the time to remove its container.
+pub async fn finished() {
+    let _ = tokio::time::timeout(FINISH_LIMIT, PROBED.lock()).await;
+}
+
+async fn probe(docker: &Docker, process: u32) -> Result<(), String> {
+    remove_abandoned(docker).await;
+    let name = docker.own_name(NAME_PREFIX, &process.to_string());
     let result = probe_container(docker, &name).await;
     docker.remove(&name).await;
     result
 }
 
+/// Any worker's, once it is too old to be in use: a worker whose data directory is gone never comes back for its own.
+async fn remove_abandoned(docker: &Docker) {
+    for name in docker.all_named(NAME_PREFIX).await {
+        let abandoned = docker.is_own_name(NAME_PREFIX, &name) || docker.older_than(&name, ABANDONED_AFTER).await;
+        if abandoned && docker.remove(&name).await {
+            crate::logfile::line(&format!("removed the Docker check container {name}, left by a check that was cut off"));
+        }
+    }
+}
+
 async fn probe_container(docker: &Docker, name: &str) -> Result<(), String> {
     docker.ensure_image(PROBE_IMAGE).await.map_err(|error| format!("{error}. The check needs that image; give this computer access to Docker Hub, then restart the worker"))?;
-    let port = PROBE_PORT.to_string();
+    let serve = format!("httpd -p {PROBE_PORT}; exec sleep {}", LIVES_FOR.as_secs());
     docker
-        .run_throwaway(name, &format!("127.0.0.1::{PROBE_PORT}"), PROBE_IMAGE, &["httpd", "-f", "-p", &port])
+        .run_throwaway(name, &format!("127.0.0.1::{PROBE_PORT}"), PROBE_IMAGE, &["sh", "-c", &serve])
         .await
         .map_err(|error| format!("Docker runs but could not start a container ({error}). {DOCKER_START_FIX}"))?;
     let Some((host, published)) = docker.published(name, PROBE_PORT).await else {
@@ -107,6 +127,8 @@ fn unreachable_problem(host: &str, port: u16, error: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::engines::fake_engine::FakeEngine;
 
     #[tokio::test]
     async fn a_listening_http_server_answers_and_a_closed_port_does_not() {
@@ -119,8 +141,7 @@ mod tests {
             socket.write_all(b"HTTP/1.0 404 Not Found\r\n\r\n").await.unwrap();
         });
         assert_eq!(http_status_line("127.0.0.1", port).await.unwrap(), "HTTP/1.0 404 Not Found");
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
-        assert!(http_status_line("127.0.0.1", closed).await.is_err());
+        assert!(http_status_line("127.0.0.1", 1).await.is_err());
     }
 
     #[test]
@@ -131,6 +152,52 @@ mod tests {
         assert_eq!(signature(&a), signature(&b));
         assert_ne!(signature(&a), signature(&verdict(true, false, None, None, Some("not running".into()))));
         assert!(unreachable_problem("127.0.0.1", 55000, "refused").contains("127.0.0.1:55000"));
+    }
+
+    #[cfg(unix)]
+    async fn killed_halfway(docker: Docker, process: u32, made: impl Fn() -> bool) {
+        let check = tokio::spawn(async move { probe(&docker, process).await });
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !made() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the check made no container");
+        check.abort();
+        let _ = check.await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_killed_halfway_leaves_no_container_once_the_worker_checks_again() {
+        let fake = FakeEngine::new();
+        let docker = Docker::of_worker(fake.bin(), &fake.dir().join("worker"));
+        fake.hang_after_create(true);
+        killed_halfway(docker.clone(), 1, || !fake.containers().is_empty()).await;
+        assert_eq!(fake.containers().len(), 1, "the kill came before the container started");
+        fake.hang_after_create(false);
+        let _ = probe(&docker, 2).await;
+        assert_eq!(fake.containers(), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_removes_what_other_workers_abandoned_but_not_what_they_are_using() {
+        let fake = FakeEngine::new();
+        let other = Docker::of_worker(fake.bin(), &fake.dir().join("other")).own_name(NAME_PREFIX, "7");
+        fake.put("autopilot-docker-check-1", "created", "autopilot.services\n");
+        fake.made_at("autopilot-docker-check-1", "2026-12-23T16:53:54.518617174Z");
+        fake.put(&other, "running", "autopilot.services\n");
+        fake.put("autopilot-svc-p-db", "exited", "autopilot.services\n");
+        fake.made_at("autopilot-svc-p-db", "2026-12-20T14:21:41Z");
+        fake.put("autopilot-docker-check-notes", "exited", "someone.else\n");
+        fake.made_at("autopilot-docker-check-notes", "2026-12-20T14:21:41Z");
+
+        let _ = probe(&Docker::of_worker(fake.bin(), &fake.dir().join("worker")), 2).await;
+        let mut kept = [other, "autopilot-docker-check-notes".to_owned(), "autopilot-svc-p-db".to_owned()];
+        kept.sort();
+        assert_eq!(fake.containers(), kept);
     }
 
     #[tokio::test]
