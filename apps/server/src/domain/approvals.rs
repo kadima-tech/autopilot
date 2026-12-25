@@ -83,6 +83,32 @@ pub(crate) async fn answer(tx: &mut PgConnection, conversation: Option<&Conversa
     append_approval_events(tx, conversation, answer.run_id, &events, answer.actor_id).await
 }
 
+/// Set on an approved card until what it starts has started, or has become a new card.
+const START_OWED: &str = "startOwed";
+
+/// Notes that an approved card owes a start, in the transaction that stores the answer.
+pub(crate) async fn owe_start(tx: &mut PgConnection, approval_id: &str) -> sqlx::Result<()> {
+    sqlx::query("update approvals set scope = scope || jsonb_build_object($2::text, true) where id = $1").bind(approval_id).bind(START_OWED).execute(tx).await?;
+    Ok(())
+}
+
+/// The start an approved card owed is made. False when it owed none any more.
+pub(crate) async fn settle_start(tx: &mut PgConnection, approval_id: &str) -> sqlx::Result<bool> {
+    let settled = sqlx::query("update approvals set scope = scope - $2::text where id = $1 and scope->$2::text = 'true'").bind(approval_id).bind(START_OWED).execute(tx).await?;
+    Ok(settled.rows_affected() > 0)
+}
+
+/// Settles every start owed for a ticket, in the transaction that makes the ticket's next workstream.
+pub(crate) async fn settle_ticket_starts(tx: &mut PgConnection, ticket_id: &str) -> sqlx::Result<()> {
+    sqlx::query("update approvals set scope = scope - $2::text where scope->>'taskId' = $1 and scope->$2::text = 'true'").bind(ticket_id).bind(START_OWED).execute(tx).await?;
+    Ok(())
+}
+
+/// The approved cards that still owe a start, with their workstreams.
+pub(crate) async fn owed_starts(db: &PgPool) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as("select id, workstream_id from approvals where status = 'approved' and scope->$1::text = 'true' order by resolved_at, id").bind(START_OWED).fetch_all(db).await
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Decision {
     Approve,

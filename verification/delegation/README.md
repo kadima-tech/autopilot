@@ -27,7 +27,7 @@ Everything is in `apps/server/src/domain/`.
 | `Move`, `StaleEnd` of a lease | `lease_fence.rs`; in detail in [`../leases`](../leases/README.md) and [`../switch`](../switch/README.md) |
 | `HandOn` | `run_completion.rs`: another repository, an investigation that hands over to engineering, a steer (`delegations.rs` `hand_on`) |
 | `StaleEnd` of a run | `follow` reports only the run that carries the delegation now |
-| `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode |
+| `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode. For a ticket's next step that a card started, a start that a crash cut short is repeated (`run_completion.rs` `start_owed_handoffs`) |
 | `Boot` | `main.rs` calls `planning_actions.rs` `recover_applying` and `delegations.rs` `recover` before it serves anything |
 
 ## The checks

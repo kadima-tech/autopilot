@@ -137,7 +137,7 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         if decision.auto_approve || decision.remember {
             return Ok(Err("Starting the next step is approved one start at a time".into()));
         }
-        return crate::domain::run_completion::resolve_handoff(reach, &approval, decision.approved, decision.note, actor_id).await;
+        return crate::domain::run_completion::resolve_handoff(reach, approval_id, decision.approved, decision.note, actor_id).await;
     }
 
     if is_investigate_approval_action(&action) {
