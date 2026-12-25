@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessInstance, HarnessModelCatalog, HarnessUsage};
+use autopilot_worker_kit::autopilot_mcp::Servers;
 use autopilot_worker_kit::harness::definitions_from_json;
 use autopilot_worker_kit::models::ModelProbe;
 use autopilot_worker_kit::sessions::SessionFile;
@@ -36,6 +37,10 @@ impl WorkerHarness for Codex {
 
     async fn import_session(&self, ctx: &AdapterContext, session_id: &str, from: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
         adapter::import_session(ctx, session_id, from, files).await
+    }
+
+    fn own_mcp_servers(&self) -> anyhow::Result<Servers> {
+        adapter::own_mcp_servers(&adapter::ambient_home())
     }
 
     async fn account(&self, config_dir: &Path) -> Option<String> {

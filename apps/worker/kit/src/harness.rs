@@ -6,8 +6,10 @@ use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessInstance, HarnessModelCatalog, HarnessUsage};
 use autopilot_contracts::harnesses::HarnessDefinition;
 
+use crate::autopilot_mcp::{add_with_cli, Servers};
 use crate::context::{AdapterContext, AdapterResult};
 use crate::env::Env;
+use crate::mcp::RunMcpServer;
 use crate::models::ModelProbe;
 use crate::sessions::SessionFile;
 
@@ -74,6 +76,14 @@ pub trait WorkerHarness: Send + Sync {
 
     fn signed_in(&self) -> Option<bool> {
         None
+    }
+
+    /// The MCP servers in the user's own configuration.
+    fn own_mcp_servers(&self) -> anyhow::Result<Servers>;
+
+    /// Adds an MCP server to the user's own configuration and leaves the rest of it as it is.
+    async fn add_mcp_server(&self, binary: &str, server: &RunMcpServer) -> anyhow::Result<()> {
+        add_with_cli(binary, &[], server).await
     }
 }
 

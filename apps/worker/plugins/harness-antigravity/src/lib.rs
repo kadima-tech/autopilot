@@ -1,11 +1,12 @@
 
 mod conversations;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
+use autopilot_worker_kit::autopilot_mcp::{self, json_servers, Servers};
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::finalize_run;
@@ -13,6 +14,8 @@ use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env};
 use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::sessions::{report_session, SessionFile};
 use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
+use autopilot_worker_kit::mcp::RunMcpServer;
+use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::models::{
     clean_lines, cli_model_catalog, dedupe, default_model_line, from_id, is_bullet, is_list_heading, model_id_str, strip_bullet, ModelProbe,
 };
@@ -26,8 +29,27 @@ const DEFINITION: &str = include_str!("../../../../../plugins/harness-antigravit
 
 pub struct Antigravity;
 
+fn own_servers() -> anyhow::Result<Servers> {
+    json_servers(&home_dir().join(".gemini").join("config").join("mcp_config.json"), "mcpServers")
+}
+
+/// A folder to add to the run whose plugin brings Autopilot's server; agy reads servers from nowhere else for one run.
+async fn plugin_folder(ctx: &AdapterContext, server: &RunMcpServer) -> anyhow::Result<PathBuf> {
+    let folder = session_home(ctx, "agy-tools").await?;
+    let plugin = folder.join(".agents").join("plugins").join(autopilot_mcp::NAME);
+    tokio::fs::create_dir_all(&plugin).await?;
+    tokio::fs::write(plugin.join("plugin.json"), json!({ "name": autopilot_mcp::NAME }).to_string()).await?;
+    let servers = json!({ "mcpServers": { "tools": { "command": server.command, "args": server.args } } });
+    tokio::fs::write(plugin.join("mcp_config.json"), servers.to_string()).await?;
+    Ok(folder)
+}
+
 #[async_trait]
 impl WorkerHarness for Antigravity {
+    fn own_mcp_servers(&self) -> anyhow::Result<Servers> {
+        own_servers()
+    }
+
     fn id(&self) -> &'static str {
         "antigravity"
     }
@@ -126,8 +148,14 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         }
     }
     args.push("--dangerously-skip-permissions".into());
+    let tool_env = agent_tool_env(ctx).await?;
+    let own = own_servers().unwrap_or_default();
+    // agy names a plugin's server after the plugin, so it would stand beside the user's entry; theirs acts for the run by itself.
+    if let Some(server) = autopilot_mcp::for_run(&tool_env, &own).filter(|_| autopilot_mcp::own(&own).is_none()) {
+        args.extend(["--add-dir".into(), plugin_folder(ctx, &server).await?.display().to_string()]);
+    }
     args.extend(extra_args(ctx));
-    let env = merged(merged(process_env(), agent_tool_env(ctx).await?), [("NO_COLOR", "1"), ("CI", "1")]);
+    let env = merged(merged(process_env(), tool_env), [("NO_COLOR", "1"), ("CI", "1")]);
 
     ctx.step(format!("Starting Antigravity ({mode}, effort {effort})"), 1, 3);
     let mut stream = Stream::new(ToolCalls::new());
@@ -257,5 +285,17 @@ mod tests {
     fn a_bulleted_or_bare_list_is_accepted() {
         let models = parse_antigravity_models("Available models\n- gemini-3-pro\ngemini-3-flash\nSome prose:  here\n");
         assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gemini-3-pro", "gemini-3-flash"]);
+    }
+
+    #[tokio::test]
+    async fn the_runs_plugin_starts_the_runs_own_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = autopilot_worker_kit::testing::context(dir.path());
+        ctx.workspace_kind = autopilot_contracts::chat::ChatWorkspace::Scratch;
+        let folder = plugin_folder(&ctx, &autopilot_mcp::server("autopilot".into(), Path::new("/run/bin/ap"))).await.unwrap();
+        let plugin = folder.join(".agents/plugins/autopilot");
+        let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(plugin.join(name)).unwrap()).unwrap();
+        assert_eq!(read("plugin.json"), json!({ "name": "autopilot" }));
+        assert_eq!(read("mcp_config.json")["mcpServers"]["tools"], json!({ "command": "/run/bin/ap", "args": ["mcp"] }));
     }
 }

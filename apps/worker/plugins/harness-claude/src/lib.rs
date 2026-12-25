@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessInstance, HarnessModelCatalog, HarnessUsage};
+use autopilot_worker_kit::autopilot_mcp::{add_with_cli, Servers};
 use autopilot_worker_kit::harness::definitions_from_json;
+use autopilot_worker_kit::mcp::RunMcpServer;
 use autopilot_worker_kit::models::ModelProbe;
 use autopilot_worker_kit::sessions::SessionFile;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, Env, WorkerHarness, WorkerPlugin};
@@ -37,6 +39,14 @@ impl WorkerHarness for Claude {
 
     async fn import_session(&self, ctx: &AdapterContext, session_id: &str, _from: &str, files: &[SessionFile]) -> anyhow::Result<bool> {
         adapter::import_session(ctx, session_id, files).await
+    }
+
+    fn own_mcp_servers(&self) -> anyhow::Result<Servers> {
+        adapter::own_mcp_servers(&credentials::settings_dir())
+    }
+
+    async fn add_mcp_server(&self, binary: &str, server: &RunMcpServer) -> anyhow::Result<()> {
+        add_with_cli(binary, &["--scope", "user"], server).await
     }
 
     fn config_env(&self, config_path: &Path) -> Env {
