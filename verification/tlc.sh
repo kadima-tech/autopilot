@@ -22,8 +22,8 @@
 #
 # Needs Java 11+ and tla2tools.jar: TLA2TOOLS names the jar (default
 # $AUTOPILOT_TOOLCHAIN_HOME/tla/tla2tools.jar, which verification/install-tools.sh
-# installs), JAVA the java binary (default: java on PATH), TLC_FLAGS extra TLC
-# options and JAVA_OPTS extra JVM options. TLC's full output, with the
+# installs with its libraries in lib/ next to it), JAVA the java binary (default:
+# java on PATH), TLC_FLAGS extra TLC options and JAVA_OPTS extra JVM options. TLC's full output, with the
 # counterexample, goes to <model>/out/<check>.out (git-ignored).
 
 tlc_start() {
@@ -63,7 +63,7 @@ tlc_check() {
   out="$here/out/$name.out"
   started=$(date +%s)
   # shellcheck disable=SC2086
-  (cd "$work" && "$java" -XX:+UseParallelGC ${JAVA_OPTS:-} -cp "$jar" tlc2.TLC -workers "$workers" ${TLC_FLAGS:-} \
+  (cd "$work" && "$java" -XX:+UseParallelGC ${JAVA_OPTS:-} -cp "$jar:$(dirname "$jar")/lib/*" tlc2.TLC -workers "$workers" ${TLC_FLAGS:-} \
       -metadir "$work/states-$name" -config "$name.cfg" "$module.tla") >"$out" 2>&1 || true
   took=$(( $(date +%s) - started ))
   broken=$(grep -o -E '(Invariant|Temporal property|Action property) [A-Za-z0-9_]* (is|was) violated' "$out" | awk '{print $(NF-2)}' | head -1)
