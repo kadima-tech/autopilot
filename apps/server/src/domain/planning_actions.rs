@@ -484,10 +484,15 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
         if let Some(problem) = project_mcp_problem(&fields) {
             return Err(thrown(problem));
         }
-        if let Some(mcp_id) = action.get("mcpId").and_then(Value::as_str) {
-            if project_mcps::load_project_mcp(&mut *db.acquire().await?, &t.project_id, mcp_id).await?.is_none() {
-                return Err(thrown("That MCP server is not one of this project's. Use an id from context.project.mcps."));
-            }
+        let stored = match action.get("mcpId").and_then(Value::as_str) {
+            Some(mcp_id) => project_mcps::load_project_mcp(&mut *db.acquire().await?, &t.project_id, mcp_id)
+                .await?
+                .map(|server| server.access)
+                .ok_or_else(|| thrown("That MCP server is not one of this project's. Use an id from context.project.mcps."))?,
+            None => Vec::new(),
+        };
+        if let Some(problem) = project_mcps::access_problem(&fields.access, &stored) {
+            return Err(thrown(problem));
         }
     }
     if kind == "remove_mcp" {
