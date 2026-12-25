@@ -168,9 +168,9 @@ pub fn access_line(access: &[String], agents: &[McpAgent]) -> String {
         .filter(|agent| access.contains(&agent.key))
         .count();
     match (granted, total) {
-        (0, _) => "No agents".to_owned(),
-        (n, t) if n == t => format!("All {t} agent{}", if t == 1 { "" } else { "s" }),
-        (n, t) => format!("{n} of {t} agents"),
+        (0, _) => "No roles".to_owned(),
+        (n, t) if n == t => format!("All {t} role{}", if t == 1 { "" } else { "s" }),
+        (n, t) => format!("{n} of {t} roles"),
     }
 }
 
@@ -403,12 +403,12 @@ mod tests {
     }
 
     #[test]
-    fn access_reads_as_a_count_of_the_agents() {
+    fn access_reads_as_a_count_of_the_roles() {
         let agents = agents();
-        assert_eq!(access_line(&[], &agents), "No agents");
-        assert_eq!(access_line(&["codex".into()], &agents), "1 of 3 agents");
+        assert_eq!(access_line(&[], &agents), "No roles");
+        assert_eq!(access_line(&["codex".into()], &agents), "1 of 3 roles");
         let all: Vec<String> = agents.iter().map(|a| a.key.clone()).collect();
-        assert_eq!(access_line(&all, &agents), "All 3 agents");
+        assert_eq!(access_line(&all, &agents), "All 3 roles");
     }
 
     #[test]

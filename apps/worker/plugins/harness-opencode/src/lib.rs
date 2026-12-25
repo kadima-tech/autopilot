@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use anyhow::Context;
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
-use autopilot_worker_kit::autopilot_mcp::{self, json_servers, Servers};
+use autopilot_contracts::project_mcps::ProjectMcpTransport;
+use autopilot_worker_kit::autopilot_mcp::{json_servers, Servers};
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::command::{output, CommandOptions};
 use autopilot_worker_kit::env::{merged, process_env};
@@ -15,7 +17,7 @@ use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env};
 use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::str_of;
-use autopilot_worker_kit::mcp::RunMcpServer;
+use autopilot_worker_kit::mcp::{RunMcp, RunMcpServer};
 use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, LiveProbe, ModelProbe};
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
@@ -46,14 +48,27 @@ fn config_home(env: &Env) -> PathBuf {
     env.get("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()).map_or_else(|| home_dir().join(".config"), PathBuf::from)
 }
 
-/// The user's own overlay, if they have one, with Autopilot's server in it.
-fn config_content(own: Option<&String>, server: &RunMcpServer) -> anyhow::Result<String> {
-    let mut content: Value = own.filter(|text| !text.trim().is_empty()).map_or(Ok(json!({})), |text| serde_json::from_str(text))?;
-    let command: Vec<&String> = server.command.iter().chain(&server.args).collect();
-    let servers = content.as_object_mut().and_then(|config| config.entry("mcp").or_insert_with(|| json!({})).as_object_mut());
-    let servers = servers.ok_or_else(|| anyhow::anyhow!("{CONFIG_CONTENT_ENV} is not a configuration"))?;
-    servers.insert(server.key.clone(), json!({ "type": "local", "command": command }));
-    Ok(content.to_string())
+fn entry(server: &RunMcpServer) -> Value {
+    match server.transport {
+        ProjectMcpTransport::Stdio => json!({ "type": "local", "command": server.command_line(), "environment": server.variables() }),
+        ProjectMcpTransport::Http => json!({ "type": "remote", "url": server.url, "headers": server.headers() }),
+    }
+}
+
+/// The user's own overlay, if they have one, with the run's servers in it.
+fn add_servers(ctx: &AdapterContext, env: &mut Env) -> anyhow::Result<()> {
+    let own = env.get(CONFIG_CONTENT_ENV).filter(|text| !text.trim().is_empty());
+    let mut content: Value = own.map_or(Ok(json!({})), |text| serde_json::from_str(text))?;
+    let overlay = content.as_object_mut().and_then(|config| config.entry("mcp").or_insert_with(|| json!({})).as_object_mut());
+    let overlay = overlay.with_context(|| format!("{CONFIG_CONTENT_ENV} is not a configuration"))?;
+    let mut own = own_servers(&config_home(env)).unwrap_or_default();
+    own.extend(overlay.clone());
+    let run = RunMcp::for_run(ctx, env, &own);
+    if run.all().next().is_some() {
+        overlay.extend(run.all().map(|server| (server.key.clone(), entry(server))));
+        env.insert(CONFIG_CONTENT_ENV.into(), content.to_string());
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -176,13 +191,8 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         local::write_provider(&config_home, &item.base_url, &item.model_id).await?;
         ctx.progress(format!("Local model {} at {}", item.model, local::host_label(&item.base_url)));
     }
-    if let Some(server) = autopilot_mcp::for_run(&env, &own_servers(&config_home(&env)).unwrap_or_default()) {
-        match config_content(env.get(CONFIG_CONTENT_ENV), &server) {
-            Ok(content) => {
-                env.insert(CONFIG_CONTENT_ENV.into(), content);
-            }
-            Err(err) => ctx.log(&format!("opencode: Autopilot's MCP server was not added: {err}")),
-        }
+    if let Err(err) = add_servers(ctx, &mut env) {
+        ctx.progress(format!("This run has no MCP servers from Autopilot: {err:#}"));
     }
     let mut args: Vec<String> = vec!["run".into(), "--format".into(), "json".into(), "--dir".into(), ctx.worktree.display().to_string(), "-m".into(), model];
     if let Some(session) = ctx.resume_session_id.as_ref() {
@@ -297,6 +307,8 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_worker_kit::testing;
+    use autopilot_worker_kit::tools::command_file;
 
     #[test]
     fn a_tool_part_is_one_completed_call_with_its_timing_exit_code_and_diff() {
@@ -344,14 +356,29 @@ mod tests {
     }
 
     #[test]
-    fn autopilots_server_joins_the_users_own_overlay() {
-        let server = autopilot_mcp::server("autopilot".into(), Path::new("/run/ap"));
-        let own = r#"{"theme":"x","mcp":{"docs":{"type":"remote","url":"https://docs.example/mcp"}}}"#.to_owned();
-        let content: Value = serde_json::from_str(&config_content(Some(&own), &server).unwrap()).unwrap();
-        assert_eq!(content["mcp"]["autopilot"], json!({ "type": "local", "command": ["/run/ap", "mcp"] }));
-        assert_eq!((&content["theme"], &content["mcp"]["docs"]["type"]), (&json!("x"), &json!("remote")));
-        assert!(config_content(None, &server).is_ok());
-        assert!(config_content(Some(&r#"{"mcp":1}"#.to_owned()), &server).is_err());
+    fn the_runs_servers_join_the_users_own_overlay_and_leave_theirs() {
+        let config = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(config.path().join("opencode")).unwrap();
+        std::fs::write(config.path().join("opencode/opencode.json"), r#"{"mcp":{"notes":{"type":"local","command":["mine"]}}}"#).unwrap();
+        let mut ctx = testing::context(Path::new("/repo"));
+        ctx.mcp = Some(testing::project_servers());
+        let content = |own: &str| {
+            let mut env = testing::run_tools();
+            env.insert("XDG_CONFIG_HOME".into(), config.path().display().to_string());
+            env.insert(CONFIG_CONTENT_ENV.into(), own.into());
+            add_servers(&ctx, &mut env).map(|()| serde_json::from_str::<Value>(&env[CONFIG_CONTENT_ENV]).unwrap())
+        };
+        let mine = json!({ "type": "remote", "url": "https://mine.example/mcp" });
+        let merged = content(&json!({ "theme": "x", "mcp": { "tracker": mine } }).to_string()).unwrap();
+        let expected = json!({
+            "tracker": mine,
+            "notes-2": { "type": "local", "command": ["npx", "notes"], "environment": { "NOTES_KEY": "key-1" } },
+            "tracker-2": { "type": "remote", "url": "https://tracker.example/mcp", "headers": { "Authorization": "Bearer token-1" } },
+            "autopilot": { "type": "local", "command": [command_file(Path::new("/run/bin")), "mcp"], "environment": {} },
+        });
+        assert_eq!((&merged["theme"], &merged["mcp"]), (&json!("x"), &expected));
+        assert_eq!(content("").unwrap()["mcp"].as_object().unwrap().len(), 3);
+        assert!(content(r#"{"mcp":1}"#).is_err());
     }
 
     #[test]

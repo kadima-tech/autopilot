@@ -1574,7 +1574,7 @@ async fn project_mcps(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         "insert into project_mcp_servers (id, project_id, name, description, transport, command, args, url, credentials, access, created_at)
            values ('pmcp_stdio', 'proj_mcps', 'Docs', 'Reads the docs', 'stdio', 'npx', '[\"-y\", \"docs-mcp\"]'::jsonb, null,
                    '[{\"envVar\": \"TOKEN\", \"label\": \"API token\"}, {\"envVar\": \"SECRET\", \"label\": \"Secret\"}]'::jsonb,
-                   '[\"pm\", \"claude\"]'::jsonb, now() - interval '5 days')",
+                   '[\"pm\", \"engineering\"]'::jsonb, now() - interval '5 days')",
         "insert into project_mcp_servers (id, project_id, name, transport, url, auth, oauth_client_id, oauth_connected, oauth_expires_at, created_at)
            values ('pmcp_oauth', 'proj_mcps', 'Linear', 'http', 'https://mcp.linear.app/sse', 'oauth', 'cid', true, now() + interval '1 hour', now() - interval '4 days')",
         "insert into project_mcp_servers (id, project_id, name, transport, url, auth, oauth_error, created_at)
@@ -1626,7 +1626,7 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
             Some(save(json!({
                 "name": " Docs ", "description": " Reads the docs ", "transport": "stdio", "command": " npx ", "args": ["-y", "docs-mcp"],
                 "url": "https://ignored.example", "credentials": [{ "envVar": "TOKEN", "label": "API token" }, { "envVar": "SECRET", "label": "Secret" }],
-                "access": ["pm", "claude", "pm"], "oauthClientId": "ignored",
+                "access": ["pm", "engineering", "pm"], "oauthClientId": "ignored",
             }))),
         )
         .await;

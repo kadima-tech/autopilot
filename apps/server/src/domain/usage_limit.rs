@@ -7,6 +7,9 @@ use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 use crate::db::stored_object;
+use crate::domain::projector::lock_workstream;
+use crate::domain::store::append_workstream;
+use crate::domain::tasks::continue_paused_run;
 use crate::domain::views::list_harness_views;
 
 pub const MAX_AUTO_CONTINUES: i64 = 3;
@@ -280,6 +283,51 @@ pub async fn decide_run_pause(db: &PgPool, run: &Map<String, Value>, project_id:
         auto_continue,
         api_credits: billed_to_api_credits(run),
     })))
+}
+
+const CONTINUE_SWITCHED_OFF: &str = "Automatic continue was switched off for this project, so the paused run waits for you to resume it.";
+
+/// Continues the paused runs whose limit reset. One that cannot continue waits for the user from then on.
+pub async fn continue_paused_runs(db: &PgPool) -> anyhow::Result<usize> {
+    let due: Vec<(String, String, String)> = sqlx::query_as(
+        "select r.id, r.workstream_id, w.project_id from runs r join workstreams w on w.id = r.workstream_id
+          where r.status = 'paused' and r.paused_until <= now() order by r.paused_until",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut continued = 0;
+    for (run_id, workstream_id, project_id) in due {
+        let refused = if auto_continue_enabled(db, &project_id).await? {
+            match continue_paused_run(db, &run_id).await? {
+                Ok(_) => {
+                    continued += 1;
+                    continue;
+                }
+                Err(error) => format!("The usage limit reset, but the run could not continue by itself: {error}"),
+            }
+        } else {
+            CONTINUE_SWITCHED_OFF.to_string()
+        };
+        wait_for_user(db, &workstream_id, &run_id, &refused).await?;
+    }
+    Ok(continued)
+}
+
+async fn wait_for_user(db: &PgPool, workstream_id: &str, run_id: &str, reason: &str) -> anyhow::Result<()> {
+    let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, workstream_id).await?;
+    let latest: Option<bool> = sqlx::query_scalar(
+        "update runs r set paused_until = null where r.id = $1 and r.status = 'paused'
+         returning not exists (select 1 from runs n where n.workstream_id = r.workstream_id and n.created_at > r.created_at)",
+    )
+    .bind(run_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if latest == Some(true) {
+        let payload = json!({ "runId": run_id, "reason": reason, "autoContinue": false, "maxContinues": MAX_AUTO_CONTINUES });
+        append_workstream(&mut tx, workstream_id, &[("run.paused", payload)], "system").await?;
+    }
+    Ok(tx.commit().await?)
 }
 
 #[cfg(test)]

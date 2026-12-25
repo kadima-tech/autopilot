@@ -303,7 +303,11 @@
             "active": false,
             "activeWorkstreams": 0.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "default",
               "autoApproveTools": "default",
@@ -317,7 +321,11 @@
             },
             "createdAt": "<generated>",
             "description": "",
-            "effectiveConfiguration": {},
+            "effectiveConfiguration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "hasRemote": true,
             "id": "proj_notes",
             "integrations": [],
@@ -475,7 +483,11 @@
             "active": true,
             "activeWorkstreams": 3.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "default",
               "autoApproveTools": "default",
@@ -489,7 +501,11 @@
             },
             "createdAt": "<generated>",
             "description": "",
-            "effectiveConfiguration": {},
+            "effectiveConfiguration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "hasRemote": true,
             "id": "<id>",
             "integrations": [],
@@ -933,7 +949,11 @@
             "active": false,
             "activeWorkstreams": 0.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "default",
               "autoApproveTools": "default",
@@ -947,7 +967,11 @@
             },
             "createdAt": "<generated>",
             "description": "",
-            "effectiveConfiguration": {},
+            "effectiveConfiguration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "hasRemote": true,
             "id": "proj_notes",
             "integrations": [],
@@ -1105,7 +1129,11 @@
             "active": true,
             "activeWorkstreams": 3.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "default",
               "autoApproveTools": "default",
@@ -1119,7 +1147,11 @@
             },
             "createdAt": "<generated>",
             "description": "",
-            "effectiveConfiguration": {},
+            "effectiveConfiguration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "hasRemote": true,
             "id": "<id>",
             "integrations": [],
@@ -1167,7 +1199,11 @@
             "active": true,
             "activeWorkstreams": 0.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "default",
               "autoApproveTools": "default",
@@ -1181,7 +1217,11 @@
             },
             "createdAt": "<generated>",
             "description": "",
-            "effectiveConfiguration": {},
+            "effectiveConfiguration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "hasRemote": true,
             "id": "<id>",
             "integrations": [],
@@ -1229,7 +1269,11 @@
             "active": false,
             "activeWorkstreams": 0.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "default",
               "autoApproveTools": "default",
@@ -1243,7 +1287,11 @@
             },
             "createdAt": "<generated>",
             "description": "",
-            "effectiveConfiguration": {},
+            "effectiveConfiguration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "hasRemote": true,
             "id": "<id>",
             "integrations": [],
