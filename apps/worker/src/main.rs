@@ -19,9 +19,10 @@ mod instance_lock;
 mod instances;
 mod lease;
 mod logfile;
+#[cfg(test)]
+mod mcp_live;
 mod opening;
 mod phones;
-mod private_file;
 mod profile_usage;
 mod project_files;
 mod reach;

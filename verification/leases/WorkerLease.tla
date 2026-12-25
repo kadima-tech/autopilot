@@ -12,7 +12,9 @@
 (*                               fence_lease_ending, expire, recover,      *)
 (*                               adopt, interrupt_lease, interrupt_run,    *)
 (*                               open_lease (the insert: epoch, and none   *)
-(*                               while the run has an active lease)        *)
+(*                               while the run has an active lease or on a *)
+(*                               device that is going), end_with_device    *)
+(*   apps/server/src/domain/made_devices.rs  drain_failed, gone            *)
 (*   crates/contracts/data/database/migrations.sql                         *)
 (*                               leases_one_active_idx, the unique index   *)
 (*   apps/server/src/domain/workstream_grant.rs  claim_candidate, grant    *)
@@ -40,7 +42,9 @@ CONSTANTS
     FixRecoverFinished, \* TRUE: recover finishes a run whose completion was taken (today's code, #930)
     FixInterruptOnce,   \* TRUE: only the caller that moved the lease out of active interrupts the run (today's code, #1044)
     FixInterruptCurrent, \* TRUE: an interruption writes nothing once the run finished or has a later lease (today's code)
-    OneActiveIndex      \* TRUE: the database refuses a second active lease of a run (leases_one_active_idx, today's schema)
+    OneActiveIndex,     \* TRUE: the database refuses a second active lease of a run (leases_one_active_idx, today's schema)
+    FixGrantChecksDevice, \* TRUE: no lease is granted on a made device that is draining or gone (today's code)
+    MaxGone             \* bound on made devices that go away
 
 Mutations == {"none",
               "M1_disconnect_expires",   \* 64c55b9f: a dropped socket stalled its runs
@@ -52,7 +56,7 @@ Mutations == {"none",
 
 ASSUME Mutation \in Mutations
 ASSUME FixKeyByLease \in BOOLEAN /\ FixRecoverFinished \in BOOLEAN /\ FixInterruptOnce \in BOOLEAN
-ASSUME FixInterruptCurrent \in BOOLEAN /\ OneActiveIndex \in BOOLEAN
+ASSUME FixInterruptCurrent \in BOOLEAN /\ OneActiveIndex \in BOOLEAN /\ FixGrantChecksDevice \in BOOLEAN
 
 Epochs == 1..(MaxRecoveries + 1)
 NoEpoch == 0
@@ -78,6 +82,7 @@ VARIABLES
     toWorker,
     \* --- bounds ---
     wRestarts, sRestarts, drops,
+    gone,        \* the workers whose made device is draining or gone (made_devices.state)
     \* --- ghosts: what the properties look at ---
     accepted,    \* the completion the control plane took, if any
     pushed,      \* epochs whose turn pushed its work to the branch
@@ -88,7 +93,7 @@ VARIABLES
 server == <<lease, run, recoveries, finishing, intr>>
 worker == <<inc, conn, stopping, tasks, cancelled, active>>
 net == <<toServer, toWorker>>
-bounds == <<wRestarts, sRestarts, drops>>
+bounds == <<wRestarts, sRestarts, drops, gone>>
 ghosts == <<accepted, pushed, ended, harnessFailed, staleApplied>>
 vars == <<server, worker, net, bounds, ghosts>>
 
@@ -124,6 +129,7 @@ Init ==
     /\ wRestarts = [w \in Workers |-> 0]
     /\ sRestarts = 0
     /\ drops = [w \in Workers |-> 0]
+    /\ gone = {}
     /\ accepted = NoFinish
     /\ pushed = {}
     /\ ended = {}
@@ -155,9 +161,13 @@ Goto(i, pc) == intr' = [intr EXCEPT ![i] = IF pc = "idle" THEN Idle ELSE [@ EXCE
 (* OneActiveIndex: the insert meets leases_one_active_idx while the run has *)
 (* an active lease, `on conflict do nothing` gives no row, and the claim    *)
 (* leaves the run as it is (GrantError::Held).                              *)
+(* Dispatch chose w from a snapshot, so w can be a made device that began   *)
+(* to drain, or went, since. FixGrantChecksDevice: the insert reads the     *)
+(* device's row under a lock and gives no row then.                         *)
 Grant(w) ==
     /\ run \in {"queued", "recovering"}
     /\ OneActiveIndex => ActiveLeases = {}
+    /\ FixGrantChecksDevice => w \notin gone
     /\ conn[w] = "up"
     /\ ~stopping[w]
     /\ ~\E e \in ActiveLeases : lease[e].rt = w
@@ -327,7 +337,21 @@ ServerRestart ==
           /\ intr' = [i \in Interrupters |-> IF i = "recover" /\ recovers /\ ~finishes
                                               THEN Interruption("recover", NoEpoch)
                                               ELSE Idle]
-    /\ UNCHANGED <<recoveries, inc, stopping, tasks, cancelled, active, wRestarts, drops, ghosts>>
+    /\ UNCHANGED <<recoveries, inc, stopping, tasks, cancelled, active, wRestarts, drops, gone, ghosts>>
+
+(* made_devices::drain_failed and gone: the device's row leaves `ready` and *)
+(* end_with_device ends its active lease and interrupts the run, all in one *)
+(* transaction. Its worker can stay connected and go on for a while, so     *)
+(* nothing changes there: what it still sends is stale.                     *)
+DeviceGoes(w) ==
+    /\ w \notin gone
+    /\ Cardinality(gone) < MaxGone
+    /\ gone' = gone \cup {w}
+    /\ LET held == {e \in ActiveLeases : lease[e].rt = w}
+           current == held /= {} /\ StillCurrent(CHOOSE e \in held : TRUE)
+       IN /\ lease' = [e \in Epochs |-> IF e \in held THEN [lease[e] EXCEPT !.st = "expired"] ELSE lease[e]]
+          /\ run' = IF ~current THEN run ELSE IF recoveries < MaxRecoveries THEN "recovering" ELSE "parked"
+    /\ UNCHANGED <<recoveries, finishing, intr, worker, net, wRestarts, sRestarts, drops, ghosts>>
 
 -----------------------------------------------------------------------------
 (* The sockets *)
@@ -346,7 +370,7 @@ Disconnect(w) ==
        THEN /\ lease' = [e \in Epochs |-> IF lease[e].st = "active" /\ lease[e].rt = w THEN [lease[e] EXCEPT !.st = "expired"] ELSE lease[e]]
             /\ run' = IF run = "leased" THEN "stalled" ELSE run
        ELSE UNCHANGED <<lease, run>>
-    /\ UNCHANGED <<recoveries, finishing, intr, inc, stopping, tasks, cancelled, active, wRestarts, sRestarts, ghosts>>
+    /\ UNCHANGED <<recoveries, finishing, intr, inc, stopping, tasks, cancelled, active, wRestarts, sRestarts, gone, ghosts>>
 
 (* hello, then lease_fence::adopt for this runtime's active leases.        *)
 (* adopt: a lease of another incarnation, of a run the worker no longer    *)
@@ -472,7 +496,7 @@ Restart(w) ==
     /\ active' = [active EXCEPT ![w] = {}]
     /\ toServer' = [toServer EXCEPT ![w] = <<>>]
     /\ toWorker' = [toWorker EXCEPT ![w] = <<>>]
-    /\ UNCHANGED <<server, sRestarts, drops, ghosts>>
+    /\ UNCHANGED <<server, sRestarts, drops, gone, ghosts>>
 
 (* Nothing left to do: the run ended or parked and nothing is in flight.   *)
 Done ==
@@ -490,6 +514,7 @@ Next ==
     \/ \E e \in Epochs : Expire(e)
     \/ \E i \in Interrupters : InterruptStep(i)
     \/ ServerRestart
+    \/ \E w \in Workers : DeviceGoes(w)
     \/ \E w \in Workers : Disconnect(w)
     \/ \E w \in Workers : Connect(w)
     \/ \E w \in Workers : WorkerTakesLease(w)
@@ -510,12 +535,16 @@ TypeOK ==
     /\ \A i \in Interrupters : intr[i].pc \in Steps /\ intr[i].e \in {NoEpoch} \cup Epochs
     /\ \A e \in Epochs : lease[e].st \in {"none", "active", "expired", "completed"}
     /\ \A w \in Workers : conn[w] \in {"up", "down"} /\ tasks[w] \subseteq Epochs
+    /\ gone \subseteq Workers
 
 (* The control plane never holds two active leases for one run.            *)
 OneActiveLease == Cardinality(ActiveLeases) <= 1
 
 (* A run somebody holds is not offered to anybody else.                    *)
 HeldRunNotQueued == ActiveLeases /= {} => run \notin {"queued", "recovering"}
+
+(* No run is held by a device that is draining or gone.                    *)
+NoLeaseOnGoneDevice == \A e \in ActiveLeases : lease[e].rt \notin gone
 
 (* A message is only ever applied to the lease it was sent under.          *)
 StaleWritesRejected == ~staleApplied

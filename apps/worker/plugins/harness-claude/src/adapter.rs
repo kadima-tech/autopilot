@@ -40,6 +40,7 @@ pub(crate) struct Stream {
     pub last_error: String,
     pub tools: ToolCalls,
     pub resume_missing: bool,
+    mcp: RunMcp,
     permission_mode: String,
     resuming: bool,
     started: bool,
@@ -52,6 +53,7 @@ impl Stream {
             last_error: String::new(),
             tools,
             resume_missing: false,
+            mcp: RunMcp::default(),
             permission_mode: permission_mode.to_owned(),
             resuming,
             started: false,
@@ -107,16 +109,13 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let profile_env = apply_profile(ctx).await?;
     let tool_env = agent_tool_env(ctx).await?;
     let homes = homes(ctx, &profile_env).await?;
-    let mcp = RunMcp::of_run(ctx.mcp.as_ref(), &tool_env, &own_mcp_servers(&homes.config).unwrap_or_default());
+    let mcp = RunMcp::for_run(ctx, &tool_env, &own_mcp_servers(&homes.config).unwrap_or_default());
     let settings = claude_run_settings(ctx, mcp.autopilot.as_ref().map(|server| server.key.as_str()));
     let settings_file = run_files.join("autopilot-settings.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);
     if ctx.mcp.is_some() || mcp.autopilot.is_some() {
-        args.extend(mcp.claude_args(&run_files).await?);
-    }
-    if let Some(project) = ctx.mcp.as_ref() {
-        ctx.progress(project.summary());
+        args.extend(mcp.claude_args(&run_files)?);
     }
     // A long system prompt does not fit on a Windows command line.
     if !fits_command_line(&binary, &args) {
@@ -146,7 +145,8 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
 
     ctx.step(format!("Starting Claude Code ({})", model.as_deref().unwrap_or("default model")), 1, 3);
 
-    let mut stream = Stream::new(&permission_mode, ctx.resume_session_id.is_some(), ToolCalls::new());
+    let new_stream = |resuming| Stream { mcp: mcp.clone(), ..Stream::new(&permission_mode, resuming, ToolCalls::new()) };
+    let mut stream = new_stream(ctx.resume_session_id.is_some());
     let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
     let mut result = run_harness(
         ctx,
@@ -158,7 +158,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         if let Some(at) = args.iter().position(|arg| arg == "--resume") {
             args.drain(at..at + 2);
         }
-        stream = Stream::new(&permission_mode, false, ToolCalls::new());
+        stream = new_stream(false);
         let mut on_line = |line: &str| handle_line(ctx, &mut stream, line);
         result = run_harness(
             ctx,
@@ -173,6 +173,15 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Claude Code finished without file changes.").await
+}
+
+fn server_started(init: &Value, key: &str) -> Option<bool> {
+    let server = init.get("mcp_servers")?.as_array()?.iter().find(|server| server["name"] == key)?;
+    match server["status"].as_str()? {
+        "connected" => Some(true),
+        "failed" => Some(false),
+        _ => None,
+    }
 }
 
 pub(crate) fn own_mcp_servers(config: &Path) -> anyhow::Result<Servers> {
@@ -304,7 +313,7 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
             }
             let mode = event.get("permissionMode").and_then(Value::as_str).unwrap_or(&stream.permission_mode).to_owned();
             ctx.progress(format!("Claude session {} · {mode}", session.chars().take(8).collect::<String>()));
-            if let Some(report) = ctx.mcp.as_ref().and_then(|mcp| event.get("mcp_servers").and_then(|listed| mcp.claude_report(listed))) {
+            if let Some(report) = stream.mcp.start_report(|key| server_started(&event, key)) {
                 ctx.emit("run.progress", report);
             }
         }
@@ -585,20 +594,12 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use autopilot_contracts::project_mcps::ProjectMcpTransport;
-    use autopilot_worker_kit::mcp::{RunMcp, RunMcpServer};
     use autopilot_worker_kit::testing::{context_with, Recorded};
-    use serde_json::json;
 
     #[tokio::test]
     #[ignore]
     async fn a_live_run_commits_what_claude_wrote() {
-        let dir = std::env::temp_dir().join(format!("autopilot-claude-live-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "start"]] {
-            autopilot_worker_kit::git::git(&dir, args).await.unwrap();
-        }
+        let dir = repository("live").await;
         let sink = Arc::new(Recorded::default());
         let mut ctx = context_with(&dir, sink.clone());
         ctx.model = "claude/haiku".into();
@@ -613,35 +614,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    const PROBE_SERVER: &str = r#"
-const rl = require("readline").createInterface({ input: process.stdin });
-const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
-rl.on("line", (line) => {
-  const msg = JSON.parse(line);
-  if (msg.id === undefined) return;
-  if (msg.method === "initialize") send(msg.id, { protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "probe", version: "1.0.0" } });
-  else if (msg.method === "tools/list") send(msg.id, { tools: [{ name: "ping", description: "Answers pong", inputSchema: { type: "object", properties: {} } }] });
-  else if (msg.method === "tools/call") send(msg.id, { content: [{ type: "text", text: "pong" }] });
-  else send(msg.id, {});
-});
-"#;
-
-    fn granted_probe(command: &str, args: Vec<String>, env: Vec<(String, String)>) -> RunMcp {
-        RunMcp {
-            servers: vec![RunMcpServer {
-                id: "pmcp_probe".into(),
-                key: "probe".into(),
-                name: "Probe".into(),
-                transport: ProjectMcpTransport::Stdio,
-                command: Some(command.into()),
-                args,
-                url: None,
-                env,
-            }],
-            ..Default::default()
-        }
-    }
-
     async fn repository(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("autopilot-claude-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -650,28 +622,6 @@ rl.on("line", (line) => {
             autopilot_worker_kit::git::git(&dir, args).await.unwrap();
         }
         dir
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn a_live_run_sees_the_granted_mcp_servers_tools() {
-        let dir = repository("mcp-live").await;
-        let server = dir.with_extension("probe.js");
-        std::fs::write(&server, PROBE_SERVER).unwrap();
-        let sink = Arc::new(Recorded::default());
-        let mut ctx = context_with(&dir, sink.clone());
-        ctx.model = "claude/haiku".into();
-        ctx.mcp = Some(granted_probe("node", vec![server.display().to_string()], Vec::new()));
-        ctx.prompt.task = "List the full name of every tool you have whose name starts with mcp__, one per line, and nothing else. If there are none, reply NONE.".into();
-        let outcome = super::run(&ctx).await;
-        let _ = std::fs::remove_file(&server);
-        let _ = std::fs::remove_dir_all(&dir);
-        outcome.unwrap();
-        let events = sink.events.lock().unwrap();
-        let said: Vec<&str> = events.iter().filter(|(kind, _)| kind == "agent.message").filter_map(|(_, payload)| payload["text"].as_str()).collect();
-        assert!(said.iter().any(|text| text.contains("mcp__probe__ping")), "the agent does not see the granted server's tool: {said:?}");
-        let reported = events.iter().find(|(kind, payload)| kind == "run.progress" && payload.contains_key("mcp"));
-        assert_eq!(reported.map(|(_, payload)| payload["mcp"].clone()), Some(json!([{ "id": "pmcp_probe", "error": null }])));
     }
 
     #[cfg(unix)]
@@ -688,7 +638,7 @@ servers='[]'
 if [ -n "$config" ]; then
   cp "$config" "$here/mcp-config.json"
   ls -l "$config" | cut -c1-10 > "$here/mcp-config.mode"
-  grep -q '"probe"' "$config" && servers='[{"name":"probe","status":"connected"}]'
+  grep -q '"notes"' "$config" && servers='[{"name":"notes","status":"connected"}]'
 fi
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"session-1\",\"mcp_servers\":$servers}"
 echo '{"type":"result","subtype":"success","result":"done"}'
@@ -706,7 +656,7 @@ echo '{"type":"result","subtype":"success","result":"done"}'
         std::env::set_var("AUTOPILOT_CLAUDE_BIN", &stand_in);
         let sink = Arc::new(Recorded::default());
         let mut ctx = context_with(&dir, sink.clone());
-        ctx.mcp = Some(granted_probe("npx", vec!["probe-server".into()], vec![("PROBE_TOKEN".into(), "probe-secret".into())]));
+        ctx.mcp = Some(autopilot_worker_kit::testing::project_servers());
         let outcome = super::run(&ctx).await;
         std::env::remove_var("AUTOPILOT_CLAUDE_BIN");
         let argv = std::fs::read_to_string(bin.join("argv")).unwrap_or_default();
@@ -718,13 +668,13 @@ echo '{"type":"result","subtype":"success","result":"done"}'
         let argv: Vec<&str> = argv.lines().collect();
         assert!(argv.contains(&"--mcp-config"), "claude was not given the granted servers: {argv:?}");
         assert!(!argv.contains(&"--strict-mcp-config"), "the user's own servers stay: {argv:?}");
-        assert!(!argv.iter().any(|arg| arg.contains("probe-secret")), "a credential value is on the command line");
+        assert!(!argv.iter().any(|arg| arg.contains("key-1") || arg.contains("token-1")), "a credential value is on the command line");
         let config: serde_json::Value = serde_json::from_str(&config).expect("the --mcp-config file is JSON");
-        assert_eq!(config["mcpServers"]["probe"]["command"], "npx");
-        assert_eq!(config["mcpServers"]["probe"]["env"]["PROBE_TOKEN"], "probe-secret");
+        assert_eq!(config["mcpServers"]["notes"]["command"], "npx");
+        assert_eq!(config["mcpServers"]["notes"]["env"]["NOTES_KEY"], "key-1");
         assert_eq!(mode.trim(), "-rw-------", "the config holds credentials and is private to the user");
         let events = sink.events.lock().unwrap();
         let reported = events.iter().find(|(kind, payload)| kind == "run.progress" && payload.contains_key("mcp"));
-        assert_eq!(reported.map(|(_, payload)| payload["mcp"].clone()), Some(json!([{ "id": "pmcp_probe", "error": null }])));
+        assert_eq!(reported.map(|(_, payload)| payload["mcp"].clone()), Some(serde_json::json!([{ "id": "pmcp_notes", "error": null }])));
     }
 }

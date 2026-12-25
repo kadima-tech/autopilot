@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
 use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCatalog};
+use autopilot_contracts::project_mcps::ProjectMcpTransport;
 use autopilot_worker_kit::autopilot_mcp::{self, json_servers, Servers};
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::env::{merged, process_env};
@@ -14,8 +15,9 @@ use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env};
 use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::sessions::{report_session, SessionFile};
 use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
-use autopilot_worker_kit::mcp::RunMcpServer;
+use autopilot_worker_kit::mcp::{RunMcp, RunMcpServer};
 use autopilot_worker_kit::paths::home_dir;
+use autopilot_worker_kit::private_file;
 use autopilot_worker_kit::models::{
     clean_lines, cli_model_catalog, dedupe, default_model_line, from_id, is_bullet, is_list_heading, model_id_str, strip_bullet, ModelProbe,
 };
@@ -29,18 +31,29 @@ const DEFINITION: &str = include_str!("../../../../../plugins/harness-antigravit
 
 pub struct Antigravity;
 
+/// Autopilot's own server in the run's plugin, which has Autopilot's name already.
+const OWN_TOOLS: &str = "tools";
+
 fn own_servers() -> anyhow::Result<Servers> {
     json_servers(&home_dir().join(".gemini").join("config").join("mcp_config.json"), "mcpServers")
 }
 
-/// A folder to add to the run whose plugin brings Autopilot's server; agy reads servers from nowhere else for one run.
-async fn plugin_folder(ctx: &AdapterContext, server: &RunMcpServer) -> anyhow::Result<PathBuf> {
+fn entry(server: &RunMcpServer) -> Value {
+    match server.transport {
+        ProjectMcpTransport::Stdio => json!({ "command": server.command, "args": server.args, "env": server.variables() }),
+        ProjectMcpTransport::Http => json!({ "serverUrl": server.url, "headers": server.headers() }),
+    }
+}
+
+/// A folder to add to the run whose plugin brings its servers; agy reads servers from nowhere else for one run.
+async fn plugin_folder(ctx: &AdapterContext, run: &RunMcp) -> anyhow::Result<PathBuf> {
     let folder = session_home(ctx, "agy-tools").await?;
     let plugin = folder.join(".agents").join("plugins").join(autopilot_mcp::NAME);
-    tokio::fs::create_dir_all(&plugin).await?;
-    tokio::fs::write(plugin.join("plugin.json"), json!({ "name": autopilot_mcp::NAME }).to_string()).await?;
-    let servers = json!({ "mcpServers": { "tools": { "command": server.command, "args": server.args } } });
-    tokio::fs::write(plugin.join("mcp_config.json"), servers.to_string()).await?;
+    let project = run.servers.iter().map(|server| (server.key.clone(), entry(server)));
+    let servers: Servers = project.chain(run.autopilot.iter().map(|server| (OWN_TOOLS.to_owned(), entry(server)))).collect();
+    for (file, content) in [("plugin.json", json!({ "name": autopilot_mcp::NAME })), ("mcp_config.json", json!({ "mcpServers": servers }))] {
+        private_file::write(&plugin.join(file), content.to_string().as_bytes())?;
+    }
     Ok(folder)
 }
 
@@ -150,9 +163,14 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     args.push("--dangerously-skip-permissions".into());
     let tool_env = agent_tool_env(ctx).await?;
     let own = own_servers().unwrap_or_default();
-    // agy names a plugin's server after the plugin, so it would stand beside the user's entry; theirs acts for the run by itself.
-    if let Some(server) = autopilot_mcp::for_run(&tool_env, &own).filter(|_| autopilot_mcp::own(&own).is_none()) {
-        args.extend(["--add-dir".into(), plugin_folder(ctx, &server).await?.display().to_string()]);
+    let mut mcp = RunMcp::for_run(ctx, &tool_env, &own);
+    mcp.keep_clear_of(&[OWN_TOOLS.to_owned()]);
+    if autopilot_mcp::own(&own).is_some() {
+        // agy names a plugin's server after the plugin, so ours would stand beside the user's entry; theirs acts for the run by itself.
+        mcp.autopilot = None;
+    }
+    if mcp.all().next().is_some() {
+        args.extend(["--add-dir".into(), plugin_folder(ctx, &mcp).await?.display().to_string()]);
     }
     args.extend(extra_args(ctx));
     let env = merged(merged(process_env(), tool_env), [("NO_COLOR", "1"), ("CI", "1")]);
@@ -244,6 +262,8 @@ fn step(ctx: &AdapterContext, stream: &mut Stream, step: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_worker_kit::testing;
+    use autopilot_worker_kit::tools::command_file;
 
     #[test]
     fn a_turn_is_read_from_the_stream() {
@@ -288,14 +308,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_runs_plugin_starts_the_runs_own_command() {
+    async fn the_runs_plugin_has_exactly_the_runs_servers() {
         let dir = tempfile::tempdir().unwrap();
-        let mut ctx = autopilot_worker_kit::testing::context(dir.path());
+        let mut ctx = testing::context(dir.path());
         ctx.workspace_kind = autopilot_contracts::chat::ChatWorkspace::Scratch;
-        let folder = plugin_folder(&ctx, &autopilot_mcp::server("autopilot".into(), Path::new("/run/bin/ap"))).await.unwrap();
+        ctx.mcp = Some(testing::project_servers());
+        let run = RunMcp::for_run(&ctx, &testing::run_tools(), &Servers::new());
+        let folder = plugin_folder(&ctx, &run).await.unwrap();
         let plugin = folder.join(".agents/plugins/autopilot");
         let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(plugin.join(name)).unwrap()).unwrap();
         assert_eq!(read("plugin.json"), json!({ "name": "autopilot" }));
-        assert_eq!(read("mcp_config.json")["mcpServers"]["tools"], json!({ "command": "/run/bin/ap", "args": ["mcp"] }));
+        let expected = json!({
+            "notes": { "command": "npx", "args": ["notes"], "env": { "NOTES_KEY": "key-1" } },
+            "tracker": { "serverUrl": "https://tracker.example/mcp", "headers": { "Authorization": "Bearer token-1" } },
+            "tools": { "command": command_file(Path::new("/run/bin")), "args": ["mcp"], "env": {} },
+        });
+        assert_eq!(read("mcp_config.json"), json!({ "mcpServers": expected }));
     }
 }

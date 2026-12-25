@@ -6,6 +6,7 @@ use autopilot_contracts::harnesses::{
     harness_definitions_problem, plugin_harness_definitions, set_harness_definitions, HarnessDefinition,
 };
 use autopilot_contracts::views::PluginsInEffect;
+use autopilot_contracts::workflow_events::PluginNode;
 use autopilot_contracts::workspace::{active_plugins, PluginManifest};
 use sqlx::PgPool;
 
@@ -89,7 +90,7 @@ pub async fn refresh_harness_registry(db: &PgPool) -> Result<()> {
     Ok(())
 }
 
-fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlugin]) -> Vec<(String, serde_json::Value)> {
+fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlugin]) -> Vec<PluginNode> {
     let mut contributions = Vec::new();
     for plugin in active_plugins(installed) {
         for contribution in &plugin.manifest.contributes {
@@ -97,7 +98,7 @@ fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlug
                 continue;
             }
             if let Ok(value) = serde_json::to_value(contribution) {
-                contributions.push((plugin.manifest.id.clone(), value));
+                contributions.push(PluginNode { plugin: plugin.manifest.id.clone(), plugin_name: plugin.manifest.name.clone(), node: value });
             }
         }
     }

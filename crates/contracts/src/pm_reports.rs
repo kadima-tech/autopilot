@@ -60,6 +60,9 @@ pub enum PmOperation {
 pub const PM_HANDLED_OPERATIONS: &[PmOperation] =
     &[PmOperation::Report, PmOperation::FileNote, PmOperation::UpdatePlan, PmOperation::ProposeFollowUp];
 
+/// What the project manager may also do where the project lets it start workers without asking.
+pub const PM_DELEGATED_OPERATIONS: &[PmOperation] = &[PmOperation::RetryRun, PmOperation::StartWork];
+
 impl PmOperation {
     pub fn label(self) -> &'static str {
         match self {
@@ -84,19 +87,21 @@ pub fn pm_report_rules() -> &'static str {
     constants::text("PM_REPORT_RULES")
 }
 
-pub fn pm_may_handle(operation: PmOperation) -> bool {
-    PM_HANDLED_OPERATIONS.contains(&operation)
+pub fn pm_may_handle(operation: PmOperation, acts: bool) -> bool {
+    PM_HANDLED_OPERATIONS.contains(&operation) || acts && PM_DELEGATED_OPERATIONS.contains(&operation)
 }
 
-pub fn apply_escalation_boundary(operations: &[PmOperation]) -> (Vec<PmOperation>, Vec<PmOperation>) {
+/// Splits what can follow a report between the project manager and the user. `acts` is a project that lets its manager
+/// start workers without asking.
+pub fn apply_escalation_boundary(operations: &[PmOperation], acts: bool) -> (Vec<PmOperation>, Vec<PmOperation>) {
     let mut unique: Vec<PmOperation> = Vec::new();
     for operation in operations {
         if !unique.contains(operation) {
             unique.push(*operation);
         }
     }
-    let handles = unique.iter().copied().filter(|operation| pm_may_handle(*operation)).collect();
-    let escalated = unique.iter().copied().filter(|operation| !pm_may_handle(*operation)).collect();
+    let handles = unique.iter().copied().filter(|operation| pm_may_handle(*operation, acts)).collect();
+    let escalated = unique.iter().copied().filter(|operation| !pm_may_handle(*operation, acts)).collect();
     (handles, escalated)
 }
 
@@ -150,8 +155,11 @@ pub const PM_REPORT_EVENT: &str = "pm.report";
 /// Delegated work that ended before a run was made for it. No event of that name is stored; its report is the record.
 pub const WORK_NOT_STARTED: &str = "work.not_started";
 
+/// A project manager whose turns for reports keep failing. No event of that name is stored either.
+pub const PM_NOT_WOKEN: &str = "pm.not_woken";
+
 pub const PM_REPORTABLE_EVENT_TYPES: &[&str] =
-    &["run.completed", "run.failed", "run.stalled", "run.paused", "run.cancelled", WORK_NOT_STARTED, "change.failed", "approval.requested"];
+    &["run.completed", "run.failed", "run.stalled", "run.paused", "run.cancelled", WORK_NOT_STARTED, PM_NOT_WOKEN, "change.failed", "approval.requested"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PmReportSource {
@@ -167,6 +175,8 @@ pub struct PmReportSubject {
     pub workstream_title: String,
     pub project_task_id: Option<String>,
     pub changed_files: Option<f64>,
+    /// The project lets its manager start workers without asking.
+    pub pm_acts: bool,
 }
 
 fn text(payload: &Map<String, Value>, key: &str) -> String {
@@ -198,6 +208,7 @@ pub fn pm_report_dedupe_key(kind: &str, payload: &Map<String, Value>) -> Option<
     match kind {
         "run.completed" | "run.failed" | "run.stalled" | "run.paused" | "run.cancelled" => keyed("run:", run_id),
         WORK_NOT_STARTED => keyed("delegation:", text(payload, "delegationId")),
+        PM_NOT_WOKEN => keyed("wake:", text(payload, "wakeId")),
         "change.failed" => keyed("change-failed:", run_id),
         "approval.requested" => keyed("approval:", text(payload, "approvalId")),
         _ => None,
@@ -340,6 +351,16 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
                 &[Op::Report, Op::UpdatePlan, Op::StartWork],
             ))
         }
+        PM_NOT_WOKEN => {
+            let reason = first_line(p, "reason");
+            Some(Draft::new(
+                PmReportKind::Blocked,
+                format!("I could not take in what came back from delegated work: {}.", if reason.is_empty() { "my turns fail" } else { reason.trim_end_matches('.') }),
+                "The work itself is not affected. I keep trying, at most an hour apart.",
+                Some("Check this project's planning agent and its account, or send me a message."),
+                &[Op::Report],
+            ))
+        }
         "change.failed" => {
             let error = first_line(p, "error");
             Some(Draft::new(
@@ -413,9 +434,11 @@ pub fn pm_report_for_event(source: &PmReportSource, subject: &PmReportSubject) -
     }
     let dedupe_key = pm_report_dedupe_key(&source.kind, &source.payload)?;
     let draft = draft_for(source, subject)?;
-    let (handles, escalated) = apply_escalation_boundary(&draft.operations);
+    let acts = subject.pm_acts && matches!(source.kind.as_str(), "run.failed" | "run.stalled" | "run.cancelled" | WORK_NOT_STARTED);
+    let (handles, escalated) = apply_escalation_boundary(&draft.operations, acts);
+    let user_action = draft.user_action.filter(|_| !acts);
     let disposition =
-        if draft.user_action.is_some() { PmReportDisposition::DecisionRequired } else { PmReportDisposition::Informational };
+        if user_action.is_some() { PmReportDisposition::DecisionRequired } else { PmReportDisposition::Informational };
     let run_id = text(&source.payload, "runId");
     let mut report = PmReport {
         dedupe_key,
@@ -425,7 +448,7 @@ pub fn pm_report_for_event(source: &PmReportSource, subject: &PmReportSubject) -
         title: pm_report_title(draft.kind, disposition),
         happened: draft.happened,
         means: draft.means,
-        user_action: draft.user_action,
+        user_action,
         pm_handles: handles.into_iter().map(step).collect(),
         escalated: escalated.into_iter().map(step).collect(),
         workstream_id: subject.workstream_id.clone(),
@@ -570,10 +593,11 @@ mod tests {
         handled.sort_unstable();
         assert_eq!(handled.len(), 4);
         for op in [PmOperation::Merge, PmOperation::Deploy, PmOperation::ApproveDesign, PmOperation::ApproveRequest, PmOperation::RetryRun, PmOperation::StartWork, PmOperation::ChangeProjectState] {
-            assert!(!pm_may_handle(op), "{op:?}");
+            assert!(!pm_may_handle(op, false), "{op:?}");
+            assert_eq!(pm_may_handle(op, true), matches!(op, PmOperation::RetryRun | PmOperation::StartWork), "{op:?}");
         }
         use PmOperation::*;
-        assert_eq!(apply_escalation_boundary(&[Report, Merge, FileNote, Merge, Deploy]), (vec![Report, FileNote], vec![Merge, Deploy]));
+        assert_eq!(apply_escalation_boundary(&[Report, Merge, FileNote, Merge, Deploy], false), (vec![Report, FileNote], vec![Merge, Deploy]));
         let events = [
             ("run.completed", json!({ "runId": "r", "diffstat": { "files": 1, "additions": 1, "deletions": 0 } })),
             ("run.completed", json!({ "runId": "r" })),
@@ -582,15 +606,29 @@ mod tests {
             ("run.paused", json!({ "runId": "r" })),
             ("run.cancelled", json!({ "runId": "r" })),
             (WORK_NOT_STARTED, json!({ "delegationId": "d" })),
+            (PM_NOT_WOKEN, json!({ "wakeId": "w" })),
             ("change.failed", json!({ "runId": "r", "error": "x" })),
             ("approval.requested", json!({ "approvalId": "a", "action": "x", "title": "x" })),
         ];
         for (kind, payload) in events {
             let report = pm_report_for_event(&source(kind, payload), &subject()).unwrap();
-            assert!(report.pm_handles.iter().all(|step| pm_may_handle(step.operation)), "{kind}");
-            assert!(report.escalated.iter().all(|step| !pm_may_handle(step.operation)), "{kind}");
+            assert!(report.pm_handles.iter().all(|step| pm_may_handle(step.operation, false)), "{kind}");
+            assert!(report.escalated.iter().all(|step| !pm_may_handle(step.operation, false)), "{kind}");
             assert_eq!(report.disposition == PmReportDisposition::DecisionRequired, report.user_action.is_some(), "{kind}");
         }
+    }
+
+    #[test]
+    fn a_manager_that_starts_workers_itself_does_not_ask_for_a_retry() {
+        let subject = PmReportSubject { pm_acts: true, ..subject() };
+        let failed = pm_report_for_event(&source("run.failed", json!({ "runId": "r", "error": "x" })), &subject).unwrap();
+        assert_eq!((failed.disposition, failed.user_action.as_deref()), (PmReportDisposition::Informational, None));
+        assert!(ops(&failed.pm_handles).contains(&PmOperation::RetryRun) && failed.escalated.is_empty(), "{}", failed.text);
+        let paused = pm_report_for_event(&source("run.paused", json!({ "runId": "r" })), &subject).unwrap();
+        assert_eq!(paused.disposition, PmReportDisposition::DecisionRequired, "an account's limit is the user's to lift");
+        let done = json!({ "runId": "r", "diffstat": { "files": 1, "additions": 1, "deletions": 0 } });
+        let done = pm_report_for_event(&source("run.completed", done), &subject).unwrap();
+        assert!(ops(&done.escalated).contains(&PmOperation::Merge));
     }
 
     #[test]

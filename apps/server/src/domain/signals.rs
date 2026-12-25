@@ -287,6 +287,9 @@ pub fn start_dispatch(core: Core) {
             if let Err(err) = deliver_pending(&core.reach()).await {
                 eprintln!("[server] signal delivery failed: {err:#}");
             }
+            if let Err(err) = crate::domain::run_completion::start_owed_handoffs(&core.reach()).await {
+                eprintln!("[server] could not look for starts that are still owed: {err:#}");
+            }
             if let Err(err) = crate::domain::run_completion::start_owed_runs(&core.reach()).await {
                 eprintln!("[server] could not look for runs that still owe a start: {err:#}");
             }

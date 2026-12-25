@@ -8,10 +8,11 @@ use autopilot_contracts::harness::{
     empty_harness_model_catalog, DetectedHarness, HarnessAllowanceKind, HarnessInstance, HarnessModelCatalog, HarnessModelStatus, HarnessUsage,
     HarnessUsageStatus, HarnessUsageWindow,
 };
+use autopilot_contracts::project_mcps::ProjectMcpTransport;
 use autopilot_worker_kit::sessions::report_session;
 use autopilot_worker_kit::autopilot_mcp::{self, Servers};
 use autopilot_worker_kit::binaries::harness_binary;
-use autopilot_worker_kit::mcp::RunMcpServer;
+use autopilot_worker_kit::mcp::{RunMcp, RunMcpServer};
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::{finalize_run, writable_git_dirs};
 use autopilot_worker_kit::harness::definitions_from_json;
@@ -19,12 +20,13 @@ use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::{num, str_of, text};
 use autopilot_worker_kit::models::{ok_catalog, parse_provider_models, ModelProbe};
 use autopilot_worker_kit::paths::home_dir;
+use autopilot_worker_kit::private_file;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, run_harness, setting, vault_credential, HarnessRun};
 use autopilot_worker_kit::sandbox::sandbox_mode;
 use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::usage::{array_of, bool_of, empty_usage, fetch_usage_json, unavailable, usage_failure};
-use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
+use autopilot_worker_kit::{AdapterContext, AdapterResult, Env, WorkerHarness, WorkerPlugin};
 use serde_json::{json, Value};
 
 const DEFINITION: &str = include_str!("../../../../../plugins/harness-dsh/definition.json");
@@ -223,7 +225,10 @@ fn own_servers(files: &[PathBuf]) -> anyhow::Result<Servers> {
 }
 
 fn server_config(name: &str, server: &RunMcpServer) -> Value {
-    json!({ "serverName": name, "transport": "stdio", "command": server.command, "args": server.args })
+    match server.transport {
+        ProjectMcpTransport::Stdio => json!({ "serverName": name, "transport": "stdio", "command": server.command, "args": server.args, "env": server.variables() }),
+        ProjectMcpTransport::Http => json!({ "serverName": name, "transport": "streamable-http", "url": server.url, "headers": server.headers() }),
+    }
 }
 
 fn new_server(server: &RunMcpServer) -> Value {
@@ -236,6 +241,14 @@ fn server_patch(server: &RunMcpServer, own: &Servers) -> Value {
         Some(entry) => json!({ "id": server.key, "config": server_config(entry["serverName"].as_str().unwrap_or(autopilot_mcp::NAME), server) }),
         None => new_server(server),
     }
+}
+
+/// A row for each of the run's servers, which may have neither the id nor the name of one of the user's.
+fn run_servers(ctx: &AdapterContext, tool_env: &Env, own: &Servers) -> Vec<Value> {
+    let mut mcp = RunMcp::for_run(ctx, tool_env, own);
+    let taken: Vec<String> = own.iter().flat_map(|(id, entry)| [Some(id.as_str()), entry["serverName"].as_str()]).flatten().map(str::to_owned).collect();
+    mcp.keep_clear_of(&taken);
+    mcp.all().map(|server| server_patch(server, own)).collect()
 }
 
 /// The user's patch for every profile with one more row; an empty list has to go, because a file holds one list.
@@ -307,10 +320,10 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let tool_env = agent_tool_env(ctx).await?;
     let mut patch: Vec<Value> = route_patch(&home, &profile, &provider, setting(ctx, "effort").as_deref()).into_iter().collect();
     let own = own_servers(&[home.join("profiles").join(&profile).join(PATCH_FILE), home.join(PATCH_FILE)]).unwrap_or_default();
-    patch.extend(autopilot_mcp::for_run(&tool_env, &own).map(|server| server_patch(&server, &own)));
+    patch.extend(run_servers(ctx, &tool_env, &own));
     if !patch.is_empty() {
         let file = session_home(ctx, "dsh-run").await?.join(PATCH_FILE);
-        tokio::fs::write(&file, Value::Array(patch).to_string()).await?;
+        private_file::write(&file, Value::Array(patch).to_string().as_bytes())?;
         args.splice(2..2, ["--patch".into(), file.display().to_string()]);
     }
     if let Some(credential) = ctx.credential.as_ref() {
@@ -412,6 +425,7 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_worker_kit::testing;
 
     fn replay(events: &[Value]) -> (Vec<Value>, usize) {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -486,8 +500,20 @@ mod tests {
         let ap = |key: &str| autopilot_mcp::server(key.into(), Path::new("/run/bin/ap"));
         let own = servers_in("- insert:\n    - id: tools\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: mine, transport: stdio, command: ap, args: [mcp] }\n");
         assert_eq!(autopilot_mcp::own(&own).unwrap().name, "tools");
-        assert_eq!(server_patch(&ap("tools"), &own), json!({ "id": "tools", "config": { "serverName": "mine", "transport": "stdio", "command": "/run/bin/ap", "args": ["mcp"] } }));
+        assert_eq!(server_patch(&ap("tools"), &own), json!({ "id": "tools", "config": { "serverName": "mine", "transport": "stdio", "command": "/run/bin/ap", "args": ["mcp"], "env": {} } }));
         assert_eq!(server_patch(&ap("autopilot"), &Servers::new())["insert"][0]["config"]["serverName"], "autopilot");
+    }
+
+    #[test]
+    fn a_projects_servers_stand_beside_the_users_by_id_and_by_name() {
+        let own = servers_in("- insert:\n    - id: notes\n      name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: tracker, transport: stdio, command: mine }\n");
+        let mut ctx = testing::context(Path::new("/repo"));
+        ctx.mcp = Some(testing::project_servers());
+        let added: Vec<Value> = run_servers(&ctx, &testing::run_tools(), &own).iter().map(|row| row["insert"][0].clone()).collect();
+        assert_eq!(added.iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>(), ["notes-2", "tracker-2", "autopilot"]);
+        assert_eq!(added[0]["config"], json!({ "serverName": "notes-2", "transport": "stdio", "command": "npx", "args": ["notes"], "env": { "NOTES_KEY": "key-1" } }));
+        let headers = json!({ "Authorization": "Bearer token-1" });
+        assert_eq!(added[1]["config"], json!({ "serverName": "tracker-2", "transport": "streamable-http", "url": "https://tracker.example/mcp", "headers": headers }));
     }
 
     #[test]

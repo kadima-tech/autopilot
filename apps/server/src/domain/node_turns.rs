@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use autopilot_contracts::agent_roles::AgentJob;
 use autopilot_contracts::js;
 use regex::Regex;
 use autopilot_contracts::chat::{ChatSurface, AGENT_TURN_TYPES};
@@ -10,6 +11,7 @@ use sqlx::{PgPool, Row};
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::Fence;
 use crate::domain::owed_starts;
+use crate::domain::runtimes::public_key;
 use crate::domain::store::append_chat;
 use crate::plugin_host::PluginHost;
 
@@ -393,8 +395,8 @@ async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, r
     if fixed_workspace_mode(mode.as_deref(), ready) != Some("forge") || url.trim().is_empty() {
         return Ok(None);
     }
-    let key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
-    let access = host.sealed_forge_access(&url, key.flatten().as_deref().filter(|key| !key.is_empty())).await;
+    let key = public_key(db, runtime_id).await?;
+    let access = host.sealed_forge_access(&url, key.as_deref()).await;
     if access.is_null() {
         return Ok(None);
     }
@@ -415,8 +417,7 @@ async fn discovery_repositories(db: &PgPool, host: &PluginHost, runtime_id: &str
     use crate::plugins::discovery::repository_unavailable;
     let rows: Vec<(String, Option<String>, Option<String>)> =
         sqlx::query_as("select name, remote_url, default_branch from repos where project_id = $1 order by sort_order asc, created_at asc").bind(project_id).fetch_all(db).await?;
-    let key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
-    let key = key.flatten().filter(|key| !key.is_empty());
+    let key = public_key(db, runtime_id).await?;
     let mut repositories = Vec::new();
     let mut lines = Vec::new();
     for (name, remote, branch) in rows {
@@ -519,9 +520,8 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             (Some(workstream_id), true) => data_dir.join("node-turns").join(workstream_id).join("session"),
             _ => data_dir.join("node-turns").join(turn_id),
         };
-        let public_key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
         let project_id = turn.get("project_id").and_then(Value::as_str);
-        let mcp = crate::domain::project_mcps::lease_project_mcp(db, project_id, &[adapter.as_str()], public_key.flatten().as_deref()).await?;
+        let mcp = crate::domain::project_mcps::lease_project_mcp(db, project_id, AgentJob::Step(&field("agent")), runtime_id).await?;
         let mut lease = serde_json::Map::new();
         lease.insert("type".into(), json!("lease"));
         if let Some(mcp) = mcp {

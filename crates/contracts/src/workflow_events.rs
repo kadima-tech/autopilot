@@ -50,6 +50,8 @@ struct CatalogFile {
 struct CatalogContainer {
     id: String,
     plugin: String,
+    #[serde(default)]
+    plugin_name: String,
     title: String,
     surface: Option<String>,
     capability: String,
@@ -284,6 +286,23 @@ pub fn container_capability(agent: &str) -> Option<String> {
     container_by_id(agent).map(|container| container.capability)
 }
 
+pub fn surface_capability(surface: ChatSurface) -> Option<String> {
+    container_for_surface(surface.as_str()).map(|container| container.capability)
+}
+
+/// A capability agents work in, and what to call it.
+pub struct AgentCapability {
+    pub capability: String,
+    pub title: String,
+}
+
+/// Every capability an agent works in: the built-in chats, then the plugin steps that run an agent.
+pub fn agent_capabilities() -> Vec<AgentCapability> {
+    let built_in = catalog().iter().map(|container| AgentCapability { capability: container.capability.clone(), title: container.title.clone() });
+    let plugins = extra_containers().into_iter().filter(|container| container.harness_choice || container.output.is_some() || container.surface.is_some());
+    built_in.chain(plugins.map(|container| AgentCapability { capability: container.capability, title: container.plugin_name })).collect()
+}
+
 pub fn container_surface(agent: &str) -> Option<String> {
     container_by_id(agent).and_then(|container| container.surface)
 }
@@ -298,10 +317,17 @@ pub fn workflow_capabilities(workflow: &ProjectWorkflow) -> Vec<String> {
     capabilities
 }
 
-pub fn set_node_containers(contributions: Vec<(String, Value)>) {
+/// A `node` contribution and the plugin it comes from.
+pub struct PluginNode {
+    pub plugin: String,
+    pub plugin_name: String,
+    pub node: Value,
+}
+
+pub fn set_node_containers(contributions: Vec<PluginNode>) {
     let mut containers = Vec::new();
-    for (plugin_id, contribution) in contributions {
-        let Some(container) = container_from_contribution(&plugin_id, &contribution) else { continue };
+    for contribution in contributions {
+        let Some(container) = container_from_contribution(&contribution) else { continue };
         if catalog().iter().any(|builtin| builtin.id == container.id) || containers.iter().any(|existing: &CatalogContainer| existing.id == container.id) {
             continue;
         }
@@ -314,7 +340,8 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<CatalogContainer> {
+fn container_from_contribution(from: &PluginNode) -> Option<CatalogContainer> {
+    let (plugin_id, contribution) = (&from.plugin, &from.node);
     if contribution.get("kind").and_then(Value::as_str) != Some("node") {
         return None;
     }
@@ -341,6 +368,7 @@ fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<
     Some(CatalogContainer {
         id: format!("{plugin_id}/{id}"),
         plugin: plugin_id.to_string(),
+        plugin_name: from.plugin_name.clone(),
         title: contribution.get("title").and_then(Value::as_str).unwrap_or(id).to_string(),
         surface: contribution.get("surface").and_then(Value::as_str).map(str::to_string),
         capability: capability.to_string(),
@@ -584,9 +612,10 @@ mod tests {
     #[test]
     fn a_plugin_container_is_leased_without_panicking() {
         assert!(lease_fields("example.plugin/agent").is_none());
-        set_node_containers(vec![(
-            "example.plugin".into(),
-            json!({
+        set_node_containers(vec![PluginNode {
+            plugin: "example.plugin".into(),
+            plugin_name: "Example".into(),
+            node: json!({
                 "id": "agent",
                 "kind": "node",
                 "title": "Example",
@@ -598,7 +627,7 @@ mod tests {
                 "activity": "intent-only",
                 "output": { "kind": "json-file", "file": "verdict.json", "maxBytes": 65536 }
             }),
-        )]);
+        }]);
         let fields = lease_fields("example.plugin/agent").expect("the plugin container is registered");
         assert_eq!(container_capability("example.plugin/agent").as_deref(), Some("example"));
         assert_eq!(container_capability("autopilot.engineering/agent").as_deref(), Some("engineering"));
@@ -622,8 +651,12 @@ mod tests {
         let prompt = crate::prompt_parts::compose_prompt(&chat.prompt_parts, &crate::prompt_parts::PromptContext::default());
         assert_eq!(prompt.system, crate::prompt_parts::review_rules());
 
-        let review = |title: &str| json!({ "id": "agent", "kind": "node", "title": title, "capability": "review", "subscribes": ["design.approved"] });
-        set_node_containers(vec![("acme.review".into(), review("Review")), ("other.review".into(), review("Other review"))]);
+        let review = |plugin: &str, title: &str| PluginNode {
+            plugin: plugin.into(),
+            plugin_name: title.into(),
+            node: json!({ "id": "agent", "kind": "node", "title": title, "capability": "review", "subscribes": ["design.approved"] }),
+        };
+        set_node_containers(vec![review("acme.review", "Review"), review("other.review", "Other review")]);
         let mut workflow = default_project_workflow().clone();
         let mut node = workflow.nodes.iter().find(|node| node.id == "engineering").unwrap().clone();
         node.id = "review".into();

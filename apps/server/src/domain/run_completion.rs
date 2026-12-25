@@ -11,7 +11,7 @@ use base64::Engine;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::db::stored_json;
 use crate::domain::agent_tools::{publish_run_image, ImageInput};
@@ -32,6 +32,7 @@ use crate::domain::repo_switch::{repo_switch_message, repo_switch_objective, rep
 use crate::domain::run_checkpoint::observe_checkpoint_event;
 use crate::domain::store::append_workstream;
 use crate::domain::tasks::{create_task_from, Origin};
+use crate::domain::tool_approvals::Conversation;
 use crate::domain::usage_limit::decide_run_pause;
 use crate::domain::worker_hub::{ExecRequest, WorkerHub};
 use crate::domain::workstream_lifecycle::{self as lifecycle, append, record_change_failure, record_unpushed_work, requested_change, row, text, unpushed_of, Row};
@@ -596,55 +597,93 @@ async fn hand_off(reach: &Reach<'_>, run: &Row, workstream_id: &str, actor: &str
         }
         Err(error) => error,
     };
-    let detail = handoff_detail(handoff, &error);
-    let request = approvals::Request {
-        workstream_id,
-        task_id: run.get("task_id").and_then(Value::as_str),
-        run_id: run.get("id").and_then(Value::as_str),
-        action: HANDOFF_ACTION,
-        title: &handoff.title,
-        detail: &detail,
-        severity: "urgent",
-        scope: handoff.scope(&error),
-    };
+    let id = |key: &str| run.get(key).and_then(Value::as_str);
     let mut tx = db.begin().await?;
-    if !reopen(&mut tx, run, workstream_id, actor, request.detail).await? {
+    ask_to_start(&mut tx, workstream_id, id("task_id"), id("id"), handoff, &error, actor).await?;
+    if !owed_starts::settle(&mut *tx, &text(run, "id")).await? {
         return Ok(Ok(None));
     }
-    approvals::request(&mut tx, &new_id("apv"), &request, "system").await?;
     tx.commit().await?;
     Ok(Err(error))
 }
 
-pub async fn resolve_handoff(reach: &Reach<'_>, approval: &Row, approved: bool, note: Option<&str>, actor_id: &str) -> anyhow::Result<Result<(), String>> {
-    let db = reach.db;
-    let (approval_id, workstream_id) = (text(approval, "id"), text(approval, "workstream_id"));
-    let scope = stored_json(approval.get("scope").unwrap_or(&Value::Null));
-    let handoff = Handoff::from_scope(&scope);
+/// Opens the workstream again with a card that starts the next step.
+async fn ask_to_start(tx: &mut PgConnection, workstream_id: &str, task_id: Option<&str>, run_id: Option<&str>, handoff: &Handoff, error: &str, actor: &str) -> anyhow::Result<()> {
+    let detail = handoff_detail(handoff, error);
+    let request =
+        approvals::Request { workstream_id, task_id, run_id, action: HANDOFF_ACTION, title: &handoff.title, detail: &detail, severity: "urgent", scope: handoff.scope(error) };
+    lifecycle::restore_in(tx, workstream_id, actor).await?;
+    delegations::not_handed_on(tx, workstream_id, DelegationOutcome::Stalled, request.detail).await?;
+    approvals::request(tx, &new_id("apv"), &request, "system").await
+}
+
+/// Held from the answer until its start is settled, so the sweep leaves a start that is under way alone.
+static STARTING: Mutex<()> = Mutex::const_new(());
+
+pub async fn resolve_handoff(reach: &Reach<'_>, approval_id: &str, approved: bool, note: Option<&str>, actor_id: &str) -> anyhow::Result<Result<(), String>> {
+    let _one = STARTING.lock().await;
+    let Some(approval) = row(reach.db, "approvals", approval_id).await?.filter(|approval| text(approval, "status") == "pending") else {
+        return Ok(Err("Approval already resolved".into()));
+    };
+    if approved && handoff_of(&approval).is_none() {
+        return Ok(Err("This card does not say what to start.".into()));
+    }
+    let conversation = Conversation::Workstream(text(&approval, "workstream_id"));
+    let answer = approvals::Answer { approval_id, run_id: approval.get("run_id").and_then(Value::as_str), approved, note, details: Vec::new(), actor_id };
+    let mut tx = reach.db.begin().await?;
+    approvals::answer(&mut tx, Some(&conversation), answer, Vec::new()).await?;
     if approved {
-        let Some(handoff) = &handoff else { return Ok(Err("This card does not say what to start.".into())) };
-        lifecycle::archive(reach, &workstream_id, actor_id, &handoff.closed, None).await?.ok();
-        if let Err(error) = start_successor(reach, &handoff.task_id, actor_id, &handoff.trigger, handoff.overrides()).await? {
-            lifecycle::restore(db, &workstream_id, actor_id).await?;
-            return Ok(Err(format!("{} still could not start: {error}", handoff.title)));
+        approvals::owe_start(&mut tx, approval_id).await?;
+    }
+    stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
+    tx.commit().await?;
+    if approved { start_owed(reach, approval_id).await } else { Ok(Ok(())) }
+}
+
+fn handoff_of(approval: &Row) -> Option<Handoff> {
+    Handoff::from_scope(&stored_json(approval.get("scope").unwrap_or(&Value::Null)))
+}
+
+/// Starts what an approved card still owes. A start that fails becomes a new card.
+async fn start_owed(reach: &Reach<'_>, approval_id: &str) -> anyhow::Result<Result<(), String>> {
+    let db = reach.db;
+    let Some(approval) = row(db, "approvals", approval_id).await? else { return Ok(Ok(())) };
+    let handoff = handoff_of(&approval).ok_or_else(|| anyhow::anyhow!("approval {approval_id} does not say what to start"))?;
+    let (workstream_id, actor) = (text(&approval, "workstream_id"), text(&approval, "resolved_by"));
+    let start = async {
+        lifecycle::archive(reach, &workstream_id, &actor, &handoff.closed, None).await?.ok();
+        start_successor(reach, &handoff.task_id, &actor, &handoff.trigger, handoff.overrides()).await
+    };
+    let started = start.await.unwrap_or_else(|err| Err(format!("{err:#}")));
+    let mut tx = db.begin().await?;
+    let Err(error) = started else {
+        approvals::settle_start(&mut tx, approval_id).await?;
+        tx.commit().await?;
+        return Ok(Ok(()));
+    };
+    let id = |key: &str| approval.get(key).and_then(Value::as_str);
+    ask_to_start(&mut tx, &workstream_id, id("task_id"), id("run_id"), &handoff, &error, &actor).await?;
+    if !approvals::settle_start(&mut tx, approval_id).await? {
+        // The error came after the next workstream was made, so nothing is left to ask.
+        tx.rollback().await?;
+        return Ok(Ok(()));
+    }
+    stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
+    tx.commit().await?;
+    Ok(Err(format!("{} still could not start: {error}", handoff.title)))
+}
+
+/// Starts the next steps still owed after the server stopped, or could not store how a start went.
+pub async fn start_owed_handoffs(reach: &Reach<'_>) -> anyhow::Result<()> {
+    let Ok(_one) = STARTING.try_lock() else { return Ok(()) };
+    for (approval_id, workstream_id) in approvals::owed_starts(reach.db).await? {
+        match crate::profile_scope::for_owner(reach.db, &workstream_id, start_owed(reach, &approval_id)).await? {
+            Ok(Ok(())) => println!("[server] settled the start that approval {approval_id} still owed"),
+            Ok(Err(error)) => println!("[server] the start that approval {approval_id} owed is a card again: {error}"),
+            Err(err) => eprintln!("[server] could not start what approval {approval_id} owes: {err:#}"),
         }
     }
-    let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(&approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor_id)
-        .execute(db)
-        .await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
-    if let Some(note) = note.filter(|note| !note.is_empty()) {
-        resolved["note"] = json!(note);
-    }
-    append(db, &workstream_id, &[("approval.resolved", resolved)], actor_id).await?;
-    let mut conn = db.acquire().await?;
-    stream::publish_hint(&mut conn, StreamHintKind::Board).await?;
-    Ok(Ok(()))
+    Ok(())
 }
 
 async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &RepoSwitchRequest) -> anyhow::Result<()> {
