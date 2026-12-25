@@ -784,7 +784,9 @@ a cancelled run, a server restart in the middle and the proposal.
   `workspace.exec` on the run's computer, `publish_run_image`); the
   completion event with its images, visual evidence and follow-ups; a
   repository switch or an investigation's hand-off (the workstream is
-  archived, and its ticket started again through the board's start); the
+  archived, and its ticket started again through the board's start; when that
+  fails, a card asks to start it, and its approval is stored before the start,
+  which `start_owed_handoffs` repeats if it was cut short); the
   change request opened, or the open one pushed, on the forge
   (`workstream_lifecycle::auto_open_change`); and the chat's next pending
   message delivered (`chat_engine::turn_ended`). Afterwards the `runtime`
