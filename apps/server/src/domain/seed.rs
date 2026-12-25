@@ -6,6 +6,7 @@ use autopilot_contracts::database::seed_project;
 use sqlx::PgPool;
 
 use crate::domain::repo_manager::{mirror_path, Mirrors, GIT_NETWORK_TIMEOUT_MS};
+use crate::domain::task_worker::new_project_configuration;
 
 async fn git(cwd: &Path, args: &[&str]) -> Result<()> {
     let output = tokio::process::Command::new("git")
@@ -46,10 +47,11 @@ pub async fn ensure_seed(db: &PgPool, data_dir: &Path) -> Result<()> {
 
     let source = seed_path.to_string_lossy().into_owned();
     let mirror = mirror_path(data_dir, &seed.repo.id).to_string_lossy().into_owned();
-    sqlx::query("insert into projects (id, name, slug) values ($1,$2,$3)")
+    sqlx::query("insert into projects (id, name, slug, configuration) values ($1,$2,$3,$4)")
         .bind(&seed.project.id)
         .bind(&seed.project.name)
         .bind(&seed.project.slug)
+        .bind(new_project_configuration(Default::default()))
         .execute(db)
         .await?;
     sqlx::query("insert into repos (id, project_id, name, mirror_path, remote_url, default_branch) values ($1,$2,$3,$4,$5,$6)")

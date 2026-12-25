@@ -7,7 +7,7 @@ use sqlx::{PgConnection, PgExecutor, PgPool, Row};
 use crate::domain::{device_holds, made_devices};
 use crate::domain::projector::lock_workstream;
 use crate::domain::run_checkpoint::{
-    mark_run_resumed, park_run_checkpoint, parked_reason, record_run_interruption, safe_point_of, RunCheckpoint, RunIdentity,
+    ensure_run_checkpoint, mark_run_resumed, park_run_checkpoint, parked_reason, read_run_checkpoint, record_run_interruption, safe_point_of, RunCheckpoint, RunIdentity,
     MAX_RUN_RECOVERIES,
 };
 use crate::domain::store::append_workstream;
@@ -285,19 +285,19 @@ async fn note_interruption(tx: &mut PgConnection, run: &RunIdentity, reason: &st
     Ok((checkpoint, recoverable))
 }
 
-pub(crate) async fn park_run(tx: &mut PgConnection, run: &RunIdentity, checkpoint: &RunCheckpoint, reason: &str) -> Result<()> {
-    let parked = parked_reason(checkpoint, reason);
+/// Stops a run that nothing recovers by itself any more; resuming it continues from its last safe point.
+pub(crate) async fn park_run(tx: &mut PgConnection, run: &RunIdentity, parked: &str) -> Result<()> {
     lock_workstream(&mut *tx, &run.workstream_id).await?;
     let parking: Option<String> = sqlx::query_scalar(
         "update runs set runtime_id = null, error = $2, waiting = null, finished_at = now()
           where id = $1 and status not in ('completed','failed','cancelled') returning id",
     )
     .bind(&run.id)
-    .bind(&parked)
+    .bind(parked)
     .fetch_optional(&mut *tx)
     .await?;
     if parking.is_some() {
-        park_run_checkpoint(&mut *tx, &run.id, &parked).await?;
+        park_run_checkpoint(&mut *tx, &run.id, parked).await?;
         append_workstream(tx, &run.workstream_id, &[("run.stalled", json!({ "runId": run.id, "reason": parked }))], SYSTEM).await?;
     }
     Ok(())
@@ -349,7 +349,7 @@ async fn interrupt_run(tx: &mut PgConnection, run: &RunIdentity, epoch: Option<i
         .execute(tx)
         .await?;
     } else {
-        park_run(tx, run, &checkpoint, reason).await?;
+        park_run(tx, run, &parked_reason(&checkpoint, reason)).await?;
     }
     Ok(true)
 }
@@ -379,6 +379,52 @@ pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
         ended.push(Ended { runtime_id, workstream_id: run.workstream_id });
     }
     Ok(ended)
+}
+
+const PROGRESS_MINUTES: i32 = 60;
+
+/// When the run last did something it had not done before under this lease. Repeating the same step is not progress, and
+/// neither is thinking. Null while it waits for a person or for another computer.
+const LAST_PROGRESS: &str = "select max(first) from (
+    select min(e.created_at) as first from events e
+     where e.run_id = l.run_id and e.created_at >= l.created_at and e.type not in ('agent.thinking','run.interrupted','run.resumed')
+     group by e.type, e.payload - '{runId,callId,durationMs}'::text[]
+     union all select l.created_at
+     union all select max(a.resolved_at) from approvals a where a.run_id = l.run_id) steps
+   where not exists (select 1 from approvals a where a.run_id = l.run_id and a.status = 'pending')
+     and not exists (select 1 from env_switches s where s.run_id = l.run_id and s.status in ('preparing','ready'))";
+
+/// Parks the runs that kept a computer busy for an hour without getting any further.
+pub async fn park_stuck(db: &PgPool) -> Result<Vec<(String, Ended)>> {
+    let stuck = |lease: Option<&str>| {
+        format!(
+            "select {RUN_COLUMNS}, l.id as lease_id, l.runtime_id from leases l join runs r on r.id = l.run_id
+              where l.status = 'active' and r.status in ('leased','running') and l.created_at < now() - make_interval(mins => {PROGRESS_MINUTES})
+                and ({LAST_PROGRESS}) < now() - make_interval(mins => {PROGRESS_MINUTES}){}",
+            if lease.is_some() { " and l.id = $1 for update of l" } else { "" }
+        )
+    };
+    let mut parked = Vec::new();
+    for row in sqlx::query(&stuck(None)).fetch_all(db).await? {
+        let (lease_id, run): (String, RunIdentity) = (row.try_get("lease_id")?, to_run(&row)?);
+        let mut tx = db.begin().await?;
+        lock_workstream(&mut tx, &run.workstream_id).await?;
+        if sqlx::query(&stuck(Some(&lease_id))).bind(&lease_id).fetch_optional(&mut *tx).await?.is_none() {
+            continue;
+        }
+        sqlx::query("update leases set status = 'expired' where id = $1").bind(&lease_id).execute(&mut *tx).await?;
+        ensure_run_checkpoint(&mut tx, &run).await?;
+        let checkpoint = read_run_checkpoint(&mut tx, &run.id).await?;
+        let reason = format!(
+            "No progress for {PROGRESS_MINUTES} minutes: the worker was busy but did nothing new. Resume this run to continue from {}.",
+            safe_point_of(checkpoint.as_ref(), false)
+        );
+        park_run(&mut tx, &run, &reason).await?;
+        tx.commit().await?;
+        announce_runtime(db).await?;
+        parked.push((run.id, Ended { runtime_id: row.try_get("runtime_id")?, workstream_id: run.workstream_id }));
+    }
+    Ok(parked)
 }
 
 pub async fn next_expiry(db: &PgPool) -> sqlx::Result<Option<f64>> {

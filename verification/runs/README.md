@@ -78,7 +78,14 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `cd9b3c51`. The database now refuses a
+The pin in `verification/models.json` is `1dfd5444`. Since `cd9b3c51`, a run
+without progress for an hour is parked and its lease ended in one transaction
+(`lease_fence.rs` `park_stuck`): `stalled`, from which only `UserRetry` goes
+on, though here with recoveries left. The server itself now takes the
+`UserRetry` step for a run paused on a usage limit when the limit resets
+(`usage_limit.rs` `continue_paused_runs`).
+
+At `cd9b3c51`, since `9aea48f7`, the database refuses a
 second active lease of a run, and an interruption writes nothing for a run
 that finished or was leased again. This model's grant and interruption are
 single steps that already do so (`LeaseMatchesStatus`, `TerminalIsFinal`), so

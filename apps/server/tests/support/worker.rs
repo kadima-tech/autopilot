@@ -260,3 +260,26 @@ pub fn with(base: &Value, extra: Value) -> Value {
     merged
 }
 
+
+/// A signed-in Claude account in a locked vault.
+pub async fn seed_claude_account(db: &PgPool) {
+    for statement in [
+        "insert into credential_vaults (id, recovery_wrap) values ('vault_install', '{\"v\": 1, \"alg\": \"hkdf-sha256+xchacha20poly1305-ietf\", \"salt\": \"c2FsdA\", \"nonce\": \"bm9uY2U\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",
+        "insert into harness_profiles (id, harness_id, name, created_at) values ('prof_claude', 'claude', 'Work', now() - interval '1 day')",
+        "insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
+           ('hcred_claude', 'prof_claude', 'claude', 'claude_code_oauth_token', 'vault_install',
+            '{\"v\": 1, \"alg\": \"xchacha20poly1305-ietf\", \"nonce\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",
+    ] {
+        execute(db, statement).await;
+    }
+}
+
+/// Lets the connected worker open that account.
+pub async fn share_claude_account(db: &PgPool) {
+    sqlx::query("insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, recipient_fingerprint, envelope) values ('vault_install', 'runtime', $1, $2, '{}'::jsonb)")
+        .bind(RUNTIME)
+        .bind(runtime_fingerprint(KEY).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+}

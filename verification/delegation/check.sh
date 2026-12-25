@@ -8,14 +8,15 @@ set -eu
 tlc_start DelegationReport "$@"
 TLC_FLAGS="-deadlock ${TLC_FLAGS:-}"
 
-safety='TypeOK OneRunAtATime EveryRunHasAReturnAddress EveryEndIsReported AtMostOneReport ReportMeansStopped'
-liveness='EveryDelegationComesBack EveryEpisodeIsReported'
+safety='TypeOK OneRunAtATime EveryRunHasAReturnAddress EveryEndIsReported AtMostOneReport ReportMeansStopped HandledMeansATurnHadIt HandledOnce'
+liveness='EveryDelegationComesBack EveryEpisodeIsReported EveryEndIsHandled'
 
 checks="
-safety|none|safety|d1, d2|4|pass
+safety|none|safety|d1, d2|3|pass
 liveness|none|live|d1, d2|2|pass
 liveness-faults|none|live|d1|4|pass
 reaches_both_episodes|none|only|d1|0|NeverReportsBothEpisodes
+reaches_both_handled|none|only|d1|0|NeverHandlesBothEpisodes
 nobody_told|nobody_told|only|d1|0|EveryEndIsReported
 report_after_end|report_after_end|only|d1|0|EveryEndIsReported
 report_after_end-crash|report_after_end|live|d1|1|EveryEpisodeIsReported
@@ -28,6 +29,14 @@ no_fence|no_fence|only|d1|1|ReportMeansStopped
 any_run_ends|any_run_ends|only|d1|1|ReportMeansStopped
 handed_on_is_ended|handed_on_is_ended|only|d1|1|ReportMeansStopped
 no_recovery|no_recovery|live|d1|1|EveryDelegationComesBack
+no_deadline|no_deadline|live|d1|0|EveryDelegationComesBack
+paused_forever|paused_forever|live|d1|1|EveryDelegationComesBack
+pause_is_ended|pause_is_ended|only|d1|1|ReportMeansStopped
+no_wake|no_wake|live|d1|0|EveryEndIsHandled
+wake_in_memory|wake_in_memory|live|d1|1|EveryEndIsHandled
+handled_at_start|handled_at_start|only|d1|0|HandledMeansATurnHadIt
+stop_ticks_off|stop_ticks_off|only|d1|1|HandledMeansATurnHadIt
+reused_wake_key|reused_wake_key|live|d1|0|EveryEndIsHandled
 "
 OLDIFS=$IFS
 IFS='

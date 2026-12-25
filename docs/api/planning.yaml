@@ -169,7 +169,8 @@ paths:
         board changes itself, `delegate` may also start workers), the harness
         and model of the PM and of the workers it starts, standing
         instructions, and whether a run paused on a usage limit continues when
-        the limit resets. Fields left out take their defaults.
+        the limit resets. Fields left out take their defaults; an autonomy
+        left out is `review`, although a new project starts with `delegate`.
       parameters:
         - $ref: "#/components/parameters/PlanningProjectId"
       requestBody:

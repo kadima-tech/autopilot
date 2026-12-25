@@ -27,6 +27,7 @@ use crate::domain::ids::new_id;
 use crate::domain::repo_manager::mirror_path;
 use crate::domain::slug::{project_slug, slugify};
 use crate::domain::store::append_workstream_at;
+use crate::domain::task_worker::new_project_configuration;
 
 type Row = Map<String, Value>;
 type StoredMessage = (i64, Map<String, Value>);
@@ -1434,8 +1435,8 @@ async fn import_projects(db: &PgPool, data_dir: &Path, payload: &ProjectImportCo
         sqlx::query(
             "insert into projects
                (id, name, slug, organization, sort_order, external_source, external_id,
-                workspace_count, open_workspace_count, last_active_at, owner_profile_id)
-             values ($1,$2,$3,$4,$5,'conductor',$6,$7,$8,$9::timestamptz,$10)",
+                workspace_count, open_workspace_count, last_active_at, owner_profile_id, configuration)
+             values ($1,$2,$3,$4,$5,'conductor',$6,$7,$8,$9::timestamptz,$10,$11)",
         )
         .bind(project_id)
         .bind(&candidate.name)
@@ -1447,6 +1448,7 @@ async fn import_projects(db: &PgPool, data_dir: &Path, payload: &ProjectImportCo
         .bind(candidate.open_workspace_count as i32)
         .bind(&candidate.last_active_at)
         .bind(&owner)
+        .bind(new_project_configuration(Map::new()))
         .execute(&mut *tx)
         .await?;
         sqlx::query(
