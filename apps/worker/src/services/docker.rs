@@ -1,9 +1,11 @@
 use std::time::{Duration, Instant};
 
+use autopilot_contracts::js::{now_ms, parse_date_ms};
 use autopilot_contracts::project_services::ComposeService;
 use autopilot_worker_kit::command::{self, CommandOptions, CommandOutput};
 use indexmap::IndexMap;
 
+use super::check;
 use super::engine::{volume_name, LABEL};
 use crate::engines::containers::{inspect_running, last_line, Engine as ContainerEngine, Runtime};
 use crate::engines::owner::{list_format, Listed, Owner};
@@ -163,8 +165,8 @@ impl Docker {
         self.cli(&["stop", "--time", "10", name]).await.ok()
     }
 
-    pub async fn remove(&self, name: &str) {
-        self.cli(&["rm", "-f", "-v", name]).await;
+    pub async fn remove(&self, name: &str) -> bool {
+        self.cli(&["rm", "-f", "-v", name]).await.ok()
     }
 
     pub async fn remove_volume(&self, volume: &str) {
@@ -178,7 +180,27 @@ impl Docker {
     pub async fn running_services(&self) -> Vec<Listed> {
         let filter = format!("label={LABEL}");
         let out = self.cli(&["ps", "--filter", &filter, "--format", &list_format(LABEL)]).await;
-        out.stdout.lines().filter_map(Listed::labelled).collect()
+        out.stdout.lines().filter_map(Listed::labelled).filter(|listed| !listed.name.starts_with(check::NAME_PREFIX)).collect()
+    }
+
+    pub fn own_name(&self, prefix: &str, id: &str) -> String {
+        self.owner.name(prefix, id)
+    }
+
+    pub fn is_own_name(&self, prefix: &str, name: &str) -> bool {
+        self.owner.id_in(prefix, name).is_some()
+    }
+
+    /// Autopilot's containers whose name starts with this, stopped ones too.
+    pub async fn all_named(&self, prefix: &str) -> Vec<String> {
+        let label = format!("label={LABEL}");
+        let out = self.cli(&["ps", "--all", "--filter", &label, "--format", "{{.Names}}"]).await;
+        out.stdout.lines().map(str::trim).filter(|name| name.starts_with(prefix)).map(str::to_owned).collect()
+    }
+
+    pub async fn older_than(&self, name: &str, age: Duration) -> bool {
+        let out = self.cli(&["container", "inspect", "--format", "{{.Created}}", name]).await;
+        parse_date_ms(&out.stdout).is_some_and(|made| now_ms() - made > age.as_millis() as f64)
     }
 
     pub async fn stop_left_running(&self) -> Vec<String> {
@@ -230,6 +252,11 @@ pub fn run_args(spec: &ContainerSpec<'_>, owner: &Owner) -> (Vec<String>, Vec<(S
 
 #[cfg(test)]
 impl Docker {
+    #[cfg(unix)]
+    pub fn of_worker(bin: std::path::PathBuf, data_dir: &std::path::Path) -> Docker {
+        Docker { runtime: Runtime::at(ContainerEngine::Docker, bin), owner: Owner::of(data_dir) }
+    }
+
     pub fn of_another_worker(&self) -> Docker {
         Docker { runtime: self.runtime.clone(), owner: Owner::default() }
     }
@@ -284,7 +311,7 @@ mod tests {
     #[tokio::test]
     async fn a_workers_sweep_leaves_another_workers_services_running() {
         let fake = crate::engines::fake_engine::FakeEngine::new();
-        let worker = |data_dir: &str| Docker { runtime: Runtime::at(ContainerEngine::Docker, fake.bin()), owner: Owner::of(&fake.dir().join(data_dir)) };
+        let worker = |data_dir: &str| Docker::of_worker(fake.bin(), &fake.dir().join(data_dir));
         worker("first").run_throwaway("autopilot-svc-p-first", "127.0.0.1::1", "img", &[]).await.unwrap();
         worker("second").run_throwaway("autopilot-svc-p-second", "127.0.0.1::1", "img", &[]).await.unwrap();
         fake.put("autopilot-svc-p-old", "running", "autopilot.services\n");

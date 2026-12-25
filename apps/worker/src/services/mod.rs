@@ -524,7 +524,7 @@ async fn start_stopped(docker: &Docker, name: &str, engine: Engine, container: &
 
 pub async fn sweep() -> Vec<String> {
     match Docker::installed() {
-        Some(docker) => docker.stop_left_running().await,
+        Some(docker) => tokio::join!(docker.stop_left_running(), check::finished()).0,
         None => Vec::new(),
     }
 }
