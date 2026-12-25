@@ -594,18 +594,12 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use autopilot_worker_kit::testing::{context_with, project_servers, Recorded};
-    use serde_json::json;
+    use autopilot_worker_kit::testing::{context_with, Recorded};
 
     #[tokio::test]
     #[ignore]
     async fn a_live_run_commits_what_claude_wrote() {
-        let dir = std::env::temp_dir().join(format!("autopilot-claude-live-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "start"]] {
-            autopilot_worker_kit::git::git(&dir, args).await.unwrap();
-        }
+        let dir = repository("live").await;
         let sink = Arc::new(Recorded::default());
         let mut ctx = context_with(&dir, sink.clone());
         ctx.model = "claude/haiku".into();
@@ -665,7 +659,7 @@ echo '{"type":"result","subtype":"success","result":"done"}'
         std::env::set_var("AUTOPILOT_CLAUDE_BIN", &stand_in);
         let sink = Arc::new(Recorded::default());
         let mut ctx = context_with(&dir, sink.clone());
-        ctx.mcp = Some(project_servers());
+        ctx.mcp = Some(autopilot_worker_kit::testing::project_servers());
         let outcome = super::run(&ctx).await;
         std::env::remove_var("AUTOPILOT_CLAUDE_BIN");
         let argv = std::fs::read_to_string(bin.join("argv")).unwrap_or_default();
@@ -684,6 +678,6 @@ echo '{"type":"result","subtype":"success","result":"done"}'
         assert_eq!(mode.trim(), "-rw-------", "the config holds credentials and is private to the user");
         let events = sink.events.lock().unwrap();
         let reported = events.iter().find(|(kind, payload)| kind == "run.progress" && payload.contains_key("mcp"));
-        assert_eq!(reported.map(|(_, payload)| payload["mcp"].clone()), Some(json!([{ "id": "pmcp_notes", "error": null }])));
+        assert_eq!(reported.map(|(_, payload)| payload["mcp"].clone()), Some(serde_json::json!([{ "id": "pmcp_notes", "error": null }])));
     }
 }
