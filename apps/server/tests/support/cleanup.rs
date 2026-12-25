@@ -18,57 +18,27 @@ pub fn database_parent() -> PathBuf {
     std::path::absolute(parent).unwrap()
 }
 
-const STOP_DATABASE: &str = r#"
-trap '' HUP INT TERM
-read -r _ && exit 0
-socket=$(sed -n 5p "$FOLDER/pg/postmaster.pid" 2>/dev/null)
-name=${FOLDER##*/}
-signal=QUIT
-quiet=0
-round=0
-while [ "$quiet" -lt 10 ] && [ "$round" -lt 200 ]; do
-  round=$((round + 1))
-  [ "$round" -eq 100 ] && signal=KILL
-  if pkill -"$signal" -f -- "-D .*/$name/pg( |\$)"; then
-    quiet=0
-  else
-    quiet=$((quiet + 1))
-    rm -rf "$FOLDER"
-  fi
-  sleep 0.1
-done
-case $socket in */pgl-*) rm -rf "$socket" "$socket.log" ;; esac
-"#;
-
-const STOP_SERVER: &str = r#"
-trap '' HUP INT TERM
-read -r _ && exit 0
-kill -TERM "$SERVER"
-round=0
-while kill -0 "$SERVER" && [ "$round" -lt 50 ]; do
-  round=$((round + 1))
-  sleep 0.1
-done
-kill -KILL "$SERVER"
-"#;
+const STOP_WITH_TEST: &str = include_str!("../../../../scripts/stop-with-test.sh");
 
 /// A process of its own that outlives this one: once this one is gone, however it ended, it stops what this one started.
 pub struct Watchdog(Child);
 
 impl Watchdog {
     pub fn over_database(folder: &Path) -> Watchdog {
-        Watchdog::start(STOP_DATABASE, "FOLDER", folder.as_os_str())
+        Watchdog::start(folder.as_os_str())
     }
 
     pub fn over_server(pid: u32) -> Watchdog {
-        Watchdog::start(STOP_SERVER, "SERVER", pid.to_string().as_ref())
+        let mut watchdog = Watchdog::start(OsStr::new(""));
+        writeln!(watchdog.0.stdin.as_mut().unwrap(), "server {pid}").expect("naming the server to its watchdog");
+        watchdog
     }
 
-    fn start(script: &str, name: &str, value: &OsStr) -> Watchdog {
+    fn start(folder: &OsStr) -> Watchdog {
         end_with_the_runner();
         let child = Command::new("/bin/sh")
-            .args(["-c", script])
-            .env(name, value)
+            .args(["-c", STOP_WITH_TEST])
+            .env("FOLDER", folder)
             .current_dir("/")
             .process_group(0)
             .stdin(Stdio::piped())

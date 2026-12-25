@@ -7,6 +7,7 @@ import { bundleOpenApi, resolve, type Bundle, type OperationRef } from "../opena
 import { specValidator, type SpecValidator } from "../openapi-validate";
 import { abs } from "../repo";
 import type { JsonSchema } from "../schema";
+import { watchOver } from "./watchdog";
 
 let cached: { bundle: Bundle; validator: SpecValidator } | null = null;
 
@@ -64,6 +65,7 @@ async function startOn(binary: string, port: number, env: Record<string, string>
   const cwd = path.join(home, "checkout");
   execFileSync("git", ["init", "--quiet", cwd]);
   let log = "";
+  const watchdog = watchOver(home);
   const child: ChildProcess = spawn(binary, [], {
     cwd,
     env: {
@@ -81,14 +83,15 @@ async function startOn(binary: string, port: number, env: Record<string, string>
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  if (child.pid) watchdog.server(child.pid);
   child.stdout!.on("data", (chunk) => (log += chunk));
   child.stderr!.on("data", (chunk) => (log += chunk));
   const base = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 120_000;
   for (;;) {
     if (child.exitCode !== null) {
+      watchdog.cleanUp();
       if (!/address (already )?in use/i.test(log)) throw new Error(`The API exited while starting:\n${log}`);
-      rmSync(home, { recursive: true, force: true });
       return null;
     }
     if (log.includes(`listening on ${base}`)) {
@@ -99,7 +102,7 @@ async function startOn(binary: string, port: number, env: Record<string, string>
       }
     }
     if (Date.now() > deadline) {
-      child.kill("SIGKILL");
+      watchdog.cleanUp();
       throw new Error(`The API did not answer within two minutes:\n${log}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -113,8 +116,9 @@ async function startOn(binary: string, port: number, env: Record<string, string>
         const exited = new Promise((resolve) => child.once("exit", resolve));
         child.kill("SIGTERM");
         await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000))]);
-        if (child.exitCode === null) child.kill("SIGKILL");
       }
+      if (child.exitCode === null) return watchdog.cleanUp();
+      watchdog.dismiss();
       rmSync(home, { recursive: true, force: true });
     },
   };
