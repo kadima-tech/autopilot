@@ -1,0 +1,13 @@
+[package]
+name = "xattr"
+version = "0.2.3"
+description = "Stands in for xattr 0.2, which GPUI's HTTP client pins and which does not compile on Linux with libc 0.2.190 or later: it re-exports xattr 1"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+xattr1 = { package = "xattr", version = "1" }
+
+[lints]
+workspace = true

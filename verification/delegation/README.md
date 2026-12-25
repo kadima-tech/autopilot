@@ -28,7 +28,9 @@ Everything is in `apps/server/src/domain/`.
 | `End` of work that was handed on and did not start | `delegations.rs` `not_handed_on`; for a ticket's next step in one transaction with the approval that starts it later (`run_completion.rs` `hand_off`) |
 | `EndAgain` | the key of `agent_reports` is the delegation and the episode, and only an open delegation is reported |
 | `Move`, `StaleEnd` of a lease | `lease_fence.rs`; in detail in [`../leases`](../leases/README.md) and [`../switch`](../switch/README.md) |
-| `HandOn` | `run_completion.rs`: another repository, an investigation that hands over to engineering, a steer (`delegations.rs` `hand_on`) |
+| `HandOn` | `run_completion.rs`: another repository, an investigation that hands over to engineering, a steer (`delegations.rs` `hand_on`). For the first two the same transaction stores that the next start is owed (`owed_starts.rs` `owe`) |
+| `"owed"` | `runs.start_owed`. The transaction that makes the next workstream settles it (`owed_starts.rs` `settle_with`). After a crash `delegations.rs` `recover` leaves such work alone, and the signal loop starts it (`run_completion.rs` `start_owed_runs`) |
+| `CannotStart` | `run_completion.rs` `reopen`: the workstream open again, the report and what was owed, in one transaction, for a ticket with the card that asks to start it |
 | `StaleEnd` of a run | `follow` reports only the run that carries the delegation now |
 | `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode. For a ticket's next step that a card started, a start that a crash cut short is repeated (`run_completion.rs` `start_owed_handoffs`) |
 | `Deadline` | `lease_fence.rs` `park_stuck`, called by `worker_hub.rs` `run_upkeep` |
@@ -62,14 +64,14 @@ of them together take a minute:
 
 | Check | What is broken | Result |
 |---|---|---|
-| `safety` | nothing: two delegations, three faults | pass: 256,901 states |
-| `liveness` | nothing: two delegations, two faults | pass: 80,788 states |
-| `liveness-faults` | nothing: one delegation, four faults | pass: 3,636 states |
+| `safety` | nothing: two delegations, three faults | pass: 289,813 states |
+| `liveness` | nothing: two delegations, two faults | pass: 88,840 states |
+| `liveness-faults` | nothing: one delegation, four faults | pass: 3,858 states |
 | `reaches_both_episodes` | nothing: stalled, resumed, finished and reported twice must be reachable | breaks `NeverReportsBothEpisodes` in 7 steps |
 | `reaches_both_handled` | nothing: a PM that handled both of those reports must be reachable | breaks `NeverHandlesBothEpisodes` in 13 steps |
 | `nobody_told` | a run's end writes no report | breaks `EveryEndIsReported` in 5 steps |
 | `report_after_end` | the report is a later step that only the server's memory knows of | breaks `EveryEndIsReported` in 5 steps |
-| `report_after_end-crash` | the same, with a crash in between | breaks `EveryEpisodeIsReported` in 8 steps |
+| `report_after_end-crash` | the same, with a crash in between | breaks `EveryEpisodeIsReported` in 14 steps |
 | `stalled_not_an_end` | a parked run is not reported | breaks `EveryEndIsReported` in 5 steps |
 | `link_after_start` | the run starts first, who asked for it is stored later | breaks `EveryRunHasAReturnAddress` in 4 steps |
 | `link_after_start-crash` | the same, with a crash in between | breaks `EveryDelegationComesBack` in 7 steps |
@@ -77,6 +79,8 @@ of them together take a minute:
 | `no_report_key` | an ending that is sent again is reported again | breaks `AtMostOneReport` in 6 steps |
 | `no_fence` | the previous lease of a moved run may still end it | breaks `ReportMeansStopped` in 6 steps |
 | `any_run_ends` | the ending of a run that handed its work on counts | breaks `ReportMeansStopped` in 6 steps |
+| `owed_is_ended` | a restart reports work as stopped and then starts its next run | breaks `ReportMeansStopped` in 8 steps |
+| `owed_not_settled` | the next run starts and is still owed, so a restart starts another | breaks `OneRunAtATime` in 9 steps |
 | `handed_on_is_ended` | a run that hands its work on reports it as ended | breaks `ReportMeansStopped` in 5 steps |
 | `no_recovery` | a restart forgets the work that waited for its next run | breaks `EveryDelegationComesBack` in 6 steps |
 | `no_deadline` | a run that gets nowhere is never ended | breaks `EveryDelegationComesBack` in 5 steps |

@@ -754,6 +754,7 @@ create table if not exists runs (
   touched        jsonb,
   created_at     timestamptz not null default now()
 );
+create index if not exists runs_start_owed_idx on runs (id) where start_owed;
 
 -- Images attached to a task or a steering message.
 --

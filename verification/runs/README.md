@@ -78,10 +78,14 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `1ce2ee1f`. Since `de099777`, the
+The pin in `verification/models.json` is `1ce2ee1f`. Since `857dba11`, the
 transaction that records a run's ending also records that its change goes to
 review (`run_completion.rs`). A requested change starts a new run, so no step
 here changed; [`../delegation`](../delegation/README.md) has the reviews.
+
+At `857dba11`, the ending of a run whose work goes
+on in another run now also stores that it owes that start, which is repeated when
+it was cut short. The next run is a run of its own, so no step changed.
 
 At `de099777`, a grant on a made device that is
 draining or gone now gives no lease. The run stays `queued`, as after any

@@ -8,6 +8,7 @@ members = [
     "crates/platform",
     "crates/plugin-sdk",
     "crates/reach",
+    "crates/xattr",
     "apps/server",
     "apps/plugin-runner",
     "apps/worker",
@@ -56,3 +57,6 @@ publish = false
 # the native view responsive while our own crates stay quick to rebuild.
 [profile.dev.package."*"]
 opt-level = 2
+
+[patch.crates-io]
+xattr = { path = "crates/xattr" }
