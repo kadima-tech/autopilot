@@ -507,12 +507,6 @@ async fn archive_closing(reach: &Reach<'_>, workstream_id: &str, actor_id: &str,
     Ok(Ok(result))
 }
 
-pub async fn restore(db: &PgPool, workstream_id: &str, actor_id: &str) -> anyhow::Result<()> {
-    let mut tx = db.begin().await?;
-    restore_in(&mut tx, workstream_id, actor_id).await?;
-    Ok(tx.commit().await?)
-}
-
 pub async fn restore_in(tx: &mut PgConnection, workstream_id: &str, actor_id: &str) -> anyhow::Result<()> {
     append_workstream(tx, workstream_id, &[("workstream.unarchived", json!({ "reason": "restored by user" }))], actor_id).await.map(drop)
 }
