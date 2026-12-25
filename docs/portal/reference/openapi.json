@@ -44399,7 +44399,7 @@
     "/api/projects/{projectId}/planning/settings": {
       "put": {
         "summary": "Save a project's planning settings",
-        "description": "Replaces the project's planning settings: the autonomy the PM works\nwith (`review` waits for the user on every proposal, `board` applies\nboard changes itself, `delegate` may also start workers), the harness\nand model of the PM and of the workers it starts, standing\ninstructions, and whether a run paused on a usage limit continues when\nthe limit resets. Fields left out take their defaults.\n",
+        "description": "Replaces the project's planning settings: the autonomy the PM works\nwith (`review` waits for the user on every proposal, `board` applies\nboard changes itself, `delegate` may also start workers), the harness\nand model of the PM and of the workers it starts, standing\ninstructions, and whether a run paused on a usage limit continues when\nthe limit resets. Fields left out take their defaults; an autonomy\nleft out is `review`, although a new project starts with `delegate`.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/PlanningProjectId"

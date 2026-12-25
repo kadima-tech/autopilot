@@ -195,6 +195,10 @@ card at any autonomy when the last three things this conversation delegated all
 failed or stalled since you last wrote, or when the run it would continue is
 paused on a limit that only you can lift.
 
+A new project starts with `delegate`, also one imported from Conductor. A project
+that was made before that became the default and never chose stays on `review`,
+and so does one whose stored setting cannot be read.
+
 A run that pauses on a usage limit continues by itself when the limit resets, up
 to three times in a row, unless the project switched that off
 (`autoContinue`). Only a pause that waits for you is reported to the PM. A run
