@@ -24,6 +24,12 @@ texture; when the pinned version has it, replace `harness/layer.rs` with it and
 delete the layer subclass. Re-check the pinned macOS helper crates (`objc`,
 `core-graphics`, `image`, `raw-window-handle`) against what `gpui` links.
 
+CI builds and tests the native crates on Linux too (`native-rust` in
+`.github/workflows/native.yml`), so an upgrade may need another `-dev` package
+there. Check whether `cargo tree -i xattr@0.2.3` still names `zed-async-tar`;
+when nothing asks for `xattr` 0.2, delete `crates/xattr` and its
+`[patch.crates-io]` entry.
+
 ## Bumping the TLA+ tools
 
 The formal models (`verification/`, the `Formal models` CI check) run on the

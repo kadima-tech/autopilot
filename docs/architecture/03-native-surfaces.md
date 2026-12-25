@@ -919,6 +919,11 @@ pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--wor
 AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
 ```
 
+CI (`.github/workflows/native.yml`) runs `pnpm native:test`'s tests on every pull
+request and on `main`: `native-rust` runs every native crate on Linux, and
+`native-macos` runs the crates with tests that only build on macOS (`shared`,
+`ui` and `voice`) on a hosted Mac.
+
 `--capture <png> [--capture-delay-ms N] [--exit-after-capture]
 [--capture-hidden]` writes a screenshot of the window. To drive a session end
 to end, start the binary with `--control` and `AUTOPILOT_NATIVE_TEST_INPUT=1`,
