@@ -687,15 +687,12 @@ echo '{"type":"result","subtype":"success","result":"done"}'
     #[cfg(unix)]
     #[tokio::test]
     async fn the_granted_mcp_servers_are_handed_to_claude() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = repository("mcp").await;
         let bin = dir.with_extension("bin");
         let _ = std::fs::remove_dir_all(&bin);
         std::fs::create_dir_all(&bin).unwrap();
         let stand_in = bin.join("claude");
-        std::fs::write(&stand_in, STAND_IN).unwrap();
-        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        autopilot_worker_kit::testing::script(&stand_in, STAND_IN);
         std::env::set_var("AUTOPILOT_CLAUDE_BIN", &stand_in);
         let sink = Arc::new(Recorded::default());
         let mut ctx = context_with(&dir, sink.clone());
