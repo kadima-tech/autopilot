@@ -246,6 +246,9 @@ async fn broker_mint(server: &Server, db: &sqlx::PgPool, vendor: &Vendor) -> Vec
         "insert into runs (id, task_id, workstream_id, adapter, status) values
            ('run_broker', 'task_broker', 'ws_broker', 'codex', 'running'),
            ('run_broker_done', 'task_broker', 'ws_broker', 'codex', 'completed')",
+        "insert into runs (id, task_id, workstream_id, adapter, status)
+           select 'run_broker_' || lease, 'task_broker', 'ws_broker', 'codex', 'running'
+             from unnest(array['reused','busy','empty','down','crash','held','revoked','reconnect','gen','missing','pending']) as lease",
         "insert into runtimes (id, name, token, status, fingerprint, approval_state, capabilities) values
            ('rt_broker', 'Builder', 'tok', 'online', 'rtfp-broker', 'approved', '{}'::jsonb),
            ('rt_pending', 'Stranger', 'tok', 'online', 'rtfp-pending', 'pending', '{}'::jsonb)",
@@ -291,18 +294,18 @@ async fn broker_mint(server: &Server, db: &sqlx::PgPool, vendor: &Vendor) -> Vec
     run(db, &[
         "insert into leases (id, run_id, runtime_id, epoch, expires_at, status, broker_token, broker_account_id, broker_generation) values
            ('lease_ok', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-ok', 'brk_ok', 1),
-           ('lease_reused', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-reused', 'brk_reused', 1),
-           ('lease_busy', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-busy', 'brk_busy', 1),
-           ('lease_empty', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-empty', 'brk_empty', 1),
-           ('lease_down', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-down', 'brk_down', 1),
-           ('lease_crash', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-crash', 'brk_crash', 1),
-           ('lease_held', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-held', 'brk_held', 1),
-           ('lease_revoked', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-revoked', 'brk_revoked', 1),
-           ('lease_reconnect', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-reconnect', 'brk_reconnect', 1),
-           ('lease_gen', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-gen', 'brk_gen', 1),
-           ('lease_missing', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-missing', 'brk_nobody', 1),
-           ('lease_expired', 'run_broker', 'rt_broker', 1, now() - interval '1 minute', 'active', 'cap-expired', 'brk_ok', 1),
-           ('lease_pending', 'run_broker', 'rt_pending', 1, now() + interval '1 hour', 'active', 'cap-pending', 'brk_ok', 1),
+           ('lease_reused', 'run_broker_reused', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-reused', 'brk_reused', 1),
+           ('lease_busy', 'run_broker_busy', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-busy', 'brk_busy', 1),
+           ('lease_empty', 'run_broker_empty', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-empty', 'brk_empty', 1),
+           ('lease_down', 'run_broker_down', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-down', 'brk_down', 1),
+           ('lease_crash', 'run_broker_crash', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-crash', 'brk_crash', 1),
+           ('lease_held', 'run_broker_held', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-held', 'brk_held', 1),
+           ('lease_revoked', 'run_broker_revoked', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-revoked', 'brk_revoked', 1),
+           ('lease_reconnect', 'run_broker_reconnect', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-reconnect', 'brk_reconnect', 1),
+           ('lease_gen', 'run_broker_gen', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-gen', 'brk_gen', 1),
+           ('lease_missing', 'run_broker_missing', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-missing', 'brk_nobody', 1),
+           ('lease_expired', 'run_broker', 'rt_broker', 1, now() - interval '1 minute', 'expired', 'cap-expired', 'brk_ok', 1),
+           ('lease_pending', 'run_broker_pending', 'rt_pending', 1, now() + interval '1 hour', 'active', 'cap-pending', 'brk_ok', 1),
            ('lease_done', 'run_broker_done', 'rt_broker', 1, now() + interval '1 hour', 'active', 'cap-done', 'brk_ok', 1),
            ('lease_released', 'run_broker', 'rt_broker', 1, now() + interval '1 hour', 'completed', 'cap-released', 'brk_ok', 1)",
         "insert into chat_turns (id, surface, chat_id, conversation_id, status, adapter, runtime_id, lease_id, token, expires_at, broker_token, broker_account_id, broker_generation)

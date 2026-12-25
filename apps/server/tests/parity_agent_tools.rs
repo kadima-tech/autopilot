@@ -83,8 +83,8 @@ async fn seed(db: &sqlx::PgPool) {
         "insert into runtimes (id, name, token, status, fingerprint, approval_state, capabilities) values
            ('rt_tools', 'Builder', 'tok', 'online', 'rtfp-tools', 'approved', '{}'::jsonb)",
         "insert into leases (id, run_id, runtime_id, epoch, expires_at, status, tool_token) values
-           ('lease_live', 'run_live', 'rt_tools', 1, now() + interval '1 hour', 'active', 'tok-live-run'),
-           ('lease_expired', 'run_live', 'rt_tools', 1, now() - interval '1 minute', 'active', 'tok-expired'),
+           ('lease_expired', 'run_live', 'rt_tools', 1, now() - interval '1 minute', 'expired', 'tok-expired'),
+           ('lease_live', 'run_live', 'rt_tools', 2, now() + interval '1 hour', 'active', 'tok-live-run'),
            ('lease_done', 'run_done', 'rt_tools', 1, now() + interval '1 hour', 'active', 'tok-done'),
            ('lease_pinned', 'run_pinned', 'rt_tools', 1, now() + interval '1 hour', 'active', 'tok-pinned')",
         "insert into tool_leases (lease_id, tool_key, tool_id, version, scope_kind, scope_id) values ('lease_pinned', 'image.add', 'tool_image', 1, 'role', 'engineering')",

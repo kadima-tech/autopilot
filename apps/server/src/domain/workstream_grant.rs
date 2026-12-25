@@ -329,8 +329,13 @@ pub async fn move_run(hub: &WorkerHub, computer: &Computer, run_id: &str, moving
 pub async fn claim_run(hub: &WorkerHub, computer: &Computer, run_id: &str) -> Result<Option<Value>> {
     let context = hub.run_context();
     let db = hub.db();
-    let Some(run) = row_of(db, &format!("{CANDIDATES} where r.status in ('queued','recovering') and r.id = $1"), run_id).await? else { return Ok(None) };
-    let Some(claimed) = alone(run_id, claim_candidate(hub, context, computer, &run)).await else { return Ok(None) };
+    let claim = async {
+        match row_of(db, &format!("{CANDIDATES} where r.status in ('queued','recovering') and r.id = $1"), run_id).await? {
+            Some(run) => claim_candidate(hub, context, computer, &run).await,
+            None => Ok(None),
+        }
+    };
+    let Some(claimed) = alone(run_id, claim).await else { return Ok(None) };
     let lease = claimed?;
     if let Some(lease) = &lease {
         let workstream_id = lease["workstreamId"].as_str().unwrap_or_default();
