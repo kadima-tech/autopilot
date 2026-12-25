@@ -13,7 +13,8 @@ The harness also runs with the user's own configuration, as it would in their
 terminal: its own config directory (`~/.claude`, `~/.codex`, `~/.grok`, …)
 with their skills, agents, plugins, settings and MCP servers, and the worker's
 environment (cloud CLI profiles, `KUBECONFIG`, the SSH agent, API keys of
-other tools). The project's MCP servers are added alongside the user's own.
+other tools). The project's MCP servers that the agent's role may use are added
+alongside the user's own, which every role keeps ([MCP servers by role](mcp.md#the-projects-servers-by-role)).
 The worker keeps back only its own configuration (`AUTOPILOT_*`,
 `RUNTIME_*`, `CONTROL_URL`, `DATA_DIR`, `PORT`) and the harnesses' sign-in
 variables, which each run gets from the account the platform chose for it. A

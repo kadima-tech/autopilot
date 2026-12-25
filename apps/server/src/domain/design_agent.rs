@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::Result;
+use autopilot_contracts::agent_roles::AgentJob;
 use autopilot_contracts::chat::{ChatSurface, CHAT_AGENT_STREAM_TYPES};
 use autopilot_contracts::stream::{chat_hint, StreamHintKind};
 use autopilot_contracts::views::{project_harness_account, project_harness_policy};
@@ -21,6 +22,7 @@ use crate::domain::harness_profiles::profile_payload;
 use crate::domain::harness_resolver::{check_harness_access_for, DESIGN_ACCESS};
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::Fence;
+use crate::domain::project_mcps::lease_project_mcp;
 use crate::domain::project_playbook::{playbook_prompt, project_playbook};
 use crate::domain::store::append_chat;
 use crate::domain::tools::tool_approval_url;
@@ -135,7 +137,7 @@ async fn claim(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, 
     getrandom::getrandom(&mut secret)?;
     let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
     let Some(epoch) = claim_turn(db, turn_id, runtime_id, &lease_id, Some(&token), Some("Designing…")).await? else { return Ok(None) };
-    match grant(db, context, job, &configuration, profile_id.as_deref(), profile, delivered.credential, (&lease_id, epoch, &token)).await {
+    match grant(db, context, runtime_id, job, &configuration, profile_id.as_deref(), profile, delivered.credential, (&lease_id, epoch, &token)).await {
         Ok(Ok(lease)) => Ok(Some(lease)),
         Ok(Err(refused)) => {
             fail_now(db, turn_id, &refused).await?;
@@ -152,6 +154,7 @@ async fn claim(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, 
 async fn grant(
     db: &PgPool,
     context: &DesignLeaseContext<'_>,
+    runtime_id: &str,
     job: &TurnRow,
     configuration: &Value,
     profile_id: Option<&str>,
@@ -213,6 +216,9 @@ async fn grant(
     });
     if let Some(broker) = broker {
         lease["broker"] = broker;
+    }
+    if let Some(mcp) = lease_project_mcp(db, Some(&text(job, "project_id")), AgentJob::Chat(ChatSurface::Design), runtime_id).await? {
+        lease["mcp"] = mcp;
     }
     lease["resumeSessionId"] = Value::Null;
     lease["tools"] = json!({

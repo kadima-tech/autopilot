@@ -87,7 +87,6 @@
       "claude"
     ],
     "adapter": "claude",
-    "mcpServers": true,
     "homepage": "https://claude.com/claude-code",
     "npmPackage": "@anthropic-ai/claude-code",
     "versionArgs": [
@@ -206,7 +205,6 @@
       "codex"
     ],
     "adapter": "codex",
-    "mcpServers": true,
     "homepage": "https://github.com/openai/codex",
     "npmPackage": "@openai/codex",
     "versionArgs": [

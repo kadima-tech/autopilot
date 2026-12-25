@@ -10564,10 +10564,6 @@
           "fallbackRank": {
             "type": "number",
             "description": "Position in the default chat fallback order; lower first."
-          },
-          "mcpServers": {
-            "type": "boolean",
-            "description": "Its worker half can give a run the project's MCP servers."
           }
         },
         "required": [
@@ -41869,7 +41865,7 @@
     "/api/projects/{id}/mcps": {
       "get": {
         "summary": "List a project's MCP servers",
-        "description": "The project's own MCP servers for its MCPs tab: each one's state\n(`configured`, `missing_credentials`, `needs_sign_in` or\n`unavailable`), which of its credentials are stored (never a value),\nan OAuth server's sign-in (never a token) and the agents granted it,\nplus the agents the project can grant. Writes are the\n`project.mcp.save`, `project.mcp.remove`, `project.mcp.credential`,\n`project.mcp.oauth.start` and `project.mcp.oauth.disconnect` commands;\nan agent started in the project is leased only the servers granted to\nit.\n",
+        "description": "The project's own MCP servers for its MCPs tab: each one's state\n(`configured`, `missing_credentials`, `needs_sign_in` or\n`unavailable`), which of its credentials are stored (never a value),\nan OAuth server's sign-in (never a token) and the agent roles that\nmay use it (`access`), plus the roles the project has (`agents`: `pm`,\n`engineering`, `discovery` and so on). Writes are the\n`project.mcp.save`, `project.mcp.remove`, `project.mcp.credential`,\n`project.mcp.oauth.start` and `project.mcp.oauth.disconnect` commands;\n`project.mcp.save` sets the roles with `access`. An agent is leased\nonly the servers of its role, whatever harness it runs on.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectsProjectId"
@@ -41877,7 +41873,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The agents that can be granted a server, and the servers.",
+            "description": "The roles that can be given a server, and the servers.",
             "content": {
               "application/json": {
                 "schema": {
