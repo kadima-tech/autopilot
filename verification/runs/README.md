@@ -78,8 +78,15 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `9aea48f7`. Since the previous pin
-(`eb1f65d3`), a move also takes the phones the run holds along, in the same
+The pin in `verification/models.json` is `68a0cbf9`. Since `65d2483c`, a run
+without progress for an hour is parked and its lease ended in one transaction
+(`lease_fence.rs` `park_stuck`): `stalled`, from which only `UserRetry` goes
+on, though here with recoveries left. The server itself now takes the
+`UserRetry` step for a run paused on a usage limit when the limit resets
+(`usage_limit.rs` `continue_paused_runs`). `65d2483c` itself marks runs that
+hand their work on and changed no step here.
+
+At `9aea48f7`, since `eb1f65d3`, a move also takes the phones the run holds along, in the same
 transaction, and is dropped when one it needs is not there. This model leaves
 moves out, so no step here changed; [`../attached`](../attached/README.md) has
 the phones.

@@ -122,3 +122,9 @@ and used it, and a second run on the same emulator.
 - **Left out:** the permission to use a phone, locked phones, changed settings,
   which of several fitting phones a run gets, and turning an unused emulator
   off (it is turned on again before a run gets it).
+
+## Pin
+
+At `68a0cbf9`, `lease_fence.rs` also ends the lease of a run without progress
+for an hour (`park_stuck`). To a phone that is a run that ended, which gives
+up its phones as before, so no step here changed.

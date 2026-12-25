@@ -116,3 +116,9 @@ above do reach a run that moved twice and completed.
 - **Left out:** which computer is chosen ([`../routing`](../routing/README.md)),
   the lease table's own races ([`../leases`](../leases/README.md)), and what is
   inside the conversation.
+
+## Pin
+
+At `68a0cbf9`, `lease_fence.rs` also ends the lease of a run without progress
+for an hour (`park_stuck`). It leaves a run alone while a switch is under way,
+so no step here changed.
