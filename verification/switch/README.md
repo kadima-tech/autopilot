@@ -122,3 +122,6 @@ above do reach a run that moved twice and completed.
 At `68a0cbf9`, `lease_fence.rs` also ends the lease of a run without progress
 for an hour (`park_stuck`). It leaves a run alone while a switch is under way,
 so no step here changed.
+
+At `b4544240`, the query for a run's last progress in `lease_fence.rs` moved into a
+function that review turns share. It reads the same, so no step here changed.
