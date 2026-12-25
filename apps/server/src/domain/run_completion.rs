@@ -14,6 +14,7 @@ use sqlx::PgPool;
 use crate::db::stored_json;
 use crate::domain::agent_tools::{publish_run_image, ImageInput};
 use crate::domain::app_settings::effective_configuration;
+use crate::domain::approvals;
 use crate::domain::board_start::{start_successor, Outcome, Overrides};
 use crate::domain::ids::new_id;
 use crate::domain::forge_workspace::{unpushed_after_run, FinishedRunReport};
@@ -519,27 +520,20 @@ async fn hand_off(reach: &Reach<'_>, run: &Row, workstream_id: &str, actor: &str
     lifecycle::archive(reach, workstream_id, actor, &handoff.closed, None).await?.ok();
     let started = start_successor(reach, &handoff.task_id, actor, &handoff.trigger, handoff.overrides()).await?;
     if let Err(error) = &started {
-        lifecycle::restore(db, workstream_id, actor).await?;
-        let approval_id = new_id("apv");
-        sqlx::query("insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ($1,$2,$3,$4,$5,$6::jsonb,'pending')")
-            .bind(&approval_id)
-            .bind(workstream_id)
-            .bind(run.get("task_id").and_then(Value::as_str))
-            .bind(run.get("id").and_then(Value::as_str))
-            .bind(HANDOFF_ACTION)
-            .bind(handoff.scope(error))
-            .execute(db)
-            .await?;
-        let requested = json!({
-            "approvalId": approval_id,
-            "runId": run.get("id"),
-            "action": HANDOFF_ACTION,
-            "title": handoff.title,
-            "detail": handoff_detail(handoff, error),
-            "severity": "urgent",
-            "scope": handoff.scope(error),
-        });
-        append(db, workstream_id, &[("approval.requested", requested)], "system").await?;
+        let request = approvals::Request {
+            workstream_id,
+            task_id: run.get("task_id").and_then(Value::as_str),
+            run_id: run.get("id").and_then(Value::as_str),
+            action: HANDOFF_ACTION,
+            title: &handoff.title,
+            detail: &handoff_detail(handoff, error),
+            severity: "urgent",
+            scope: handoff.scope(error),
+        };
+        let mut tx = db.begin().await?;
+        lifecycle::restore_in(&mut tx, workstream_id, actor).await?;
+        approvals::request(&mut tx, &new_id("apv"), &request, "system").await?;
+        tx.commit().await?;
     }
     Ok(started)
 }

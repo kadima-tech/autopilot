@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::git::{commit, git};
-use support::worker::{admit, fence, wait_for, with, Worker};
+use support::worker::{admit, fence, require_cards, wait_for, with, Worker};
 use support::{start, Database, Server};
 
 fn discovering_workflow() -> Value {
@@ -122,6 +122,7 @@ async fn a_successor_that_cannot_start_leaves_a_card_that_starts_it() {
     let db = database.pool().await;
     let split = json!({ "status": "split_proposed", "summary": "Two packages.", "packages": [{ "title": "a", "risk": "r" }, { "title": "b", "risk": "r" }], "updatedAt": "2026-12-14T09:00:00.000Z" });
     seed(&db, &database.data_dir(), split).await;
+    require_cards(&db).await;
     let mut worker = Worker::connect(&server).await;
     admit(&server, &mut worker).await;
 

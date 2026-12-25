@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::parity::{command, rows_json};
-use support::worker::{admit, fence, wait_for, with, Worker, SETTLE};
+use support::worker::{admit, fence, require_cards, wait_for, with, Worker, SETTLE};
 use support::{start, Database};
 
 fn refused() -> String {
@@ -65,6 +65,7 @@ async fn a_refused_run_can_be_approved_once_and_is_refused_as_before_without_app
     ] {
         sqlx::query(&statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
+    require_cards(&db).await;
     let mut worker = Worker::connect(&server).await;
     admit(&server, &mut worker).await;
 
