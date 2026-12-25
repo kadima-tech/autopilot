@@ -11,6 +11,7 @@
         "apps/worker/src/main.rs",
         "apps/worker/src/state.rs",
         "apps/server/src/domain/lease_fence.rs",
+        "apps/server/src/domain/made_devices.rs",
         "apps/server/src/domain/workstream_grant.rs",
         "apps/server/src/domain/worker_hub.rs",
         "apps/server/src/domain/run_completion.rs",

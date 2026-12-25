@@ -49,11 +49,13 @@ pub struct NewLease<'a> {
     pub git: Option<&'a Value>,
 }
 
-/// `None` when the run already has an active lease, also one that another transaction is opening right now.
+/// `None` when the run already has an active lease, also one that another transaction is opening right now, or when its made device is draining or gone.
 pub async fn open_lease(db: impl PgExecutor<'_>, lease: &NewLease<'_>) -> sqlx::Result<Option<i32>> {
     sqlx::query_scalar(&format!(
-        "insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token, runtime_incarnation, git)
+        "with device as (select state from made_devices where device_id = $3 for share)
+         insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token, runtime_incarnation, git)
          select $1, $2, $3, coalesce(max(epoch), 0) + 1, now() + interval '{LEASE_TTL}', $4, $5, $6::jsonb from leases where run_id = $2
+         having not exists (select 1 from device where state in ('draining', 'gone'))
          on conflict (run_id) where status = 'active' do nothing
          returning epoch"
     ))
