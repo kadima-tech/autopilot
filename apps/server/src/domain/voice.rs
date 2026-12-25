@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 use autopilot_contracts::harnesses::harness_short_name;
 use autopilot_contracts::js;
+use autopilot_contracts::pending::PendingKind;
 use autopilot_contracts::voice::{
     supervisor_chat_tools, supervisor_tool_usage, voice_likely_note, voice_objective, voice_screen_problem, voice_screens, voice_sentence, voice_system_notice, VoiceScreen,
     VoiceTarget, VoiceTargetKind,
@@ -367,7 +368,8 @@ fn spoken_item(waits: &Found, report: Option<&Value>) -> Option<PendingItem> {
         }
         Source::Attention => ("attention", attention_description(waits, &title(&waits.workstream_title), report), in_workstream()?),
         Source::Review => {
-            let description = format!("Workstream \"{}\" in {name} went through review and the last word is the user's.", title(&waits.workstream_title));
+            let what = if waits.kind() == PendingKind::ReadyToMerge { "was approved in review and is ready for the user to merge" } else { "went through review and the last word is the user's" };
+            let description = format!("Workstream \"{}\" in {name} {what}.", title(&waits.workstream_title));
             ("review", description, in_workstream()?)
         }
         Source::Design => {

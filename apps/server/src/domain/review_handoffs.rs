@@ -38,6 +38,12 @@ macro_rules! open_stages {
     };
 }
 pub const OPEN: &str = open_stages!();
+/// The stages in which the change is the user's: to merge once it is approved, or to decide on.
+macro_rules! users_stages {
+    () => {
+        "('approved','needs_person','out_of_rounds')"
+    };
+}
 /// Whether review holds the work of the delegation `d`.
 macro_rules! in_review {
     () => {
@@ -48,10 +54,14 @@ pub const IN_REVIEW: &str = in_review!();
 /// Whether the delegation `d` is open with neither a run nor a review working on it.
 pub const UNSTARTED: &str = concat!("d.run_id is null and d.ended_at is null and not ", in_review!());
 
-/// Whether the change of the handoff `h` of the workstream `w` still waits on the person the review left it to.
-pub const AWAITS_A_PERSON: &str = "h.stage in ('needs_person','out_of_rounds') and h.resolved_at is null and not w.archived
+/// Whether the change of the handoff `h` of the workstream `w` still waits on the user, who merges it or decides on it.
+pub const AWAITS_THE_USER: &str = concat!(
+    "h.stage in ",
+    users_stages!(),
+    " and h.resolved_at is null and not w.archived
        and coalesce(w.pr_status->>'merged', 'false') <> 'true' and lower(coalesce(w.pr_status->>'state', '')) not in ('merged','closed')
-       and not exists (select 1 from runs r where r.workstream_id = h.workstream_id and r.id <> h.run_id and r.mode is distinct from 'question' and r.created_at > h.updated_at)";
+       and not exists (select 1 from runs r where r.workstream_id = h.workstream_id and r.id <> h.run_id and r.mode is distinct from 'question' and r.created_at > h.updated_at)"
+);
 
 /// The workstreams whose handoff a task of this process is moving on, so the sweep leaves them alone.
 static MOVING: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
@@ -115,7 +125,7 @@ async fn next_round(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<
     })
 }
 
-/// Records who ended the wait of a change that a review left to a person, and how, once it is over.
+/// Records who ended the wait of a reviewed change on the user, and how, once it is over.
 pub async fn release(tx: &mut PgConnection, workstream_id: &str, actor_id: &str) -> sqlx::Result<()> {
     sqlx::query(&format!(
         "update review_handoffs h set resolved_at = now(), resolved_by = $2,
@@ -123,7 +133,8 @@ pub async fn release(tx: &mut PgConnection, workstream_id: &str, actor_id: &str)
                                      when lower(coalesce(w.pr_status->>'state', '')) = 'closed' then 'closed'
                                      when w.archived then 'archived' else 'changes_requested' end
            from workstreams w
-          where w.id = h.workstream_id and h.workstream_id = $1 and h.stage in ('needs_person','out_of_rounds') and h.resolved_at is null and not ({AWAITS_A_PERSON})"
+          where w.id = h.workstream_id and h.workstream_id = $1 and h.stage in {} and h.resolved_at is null and not ({AWAITS_THE_USER})",
+        users_stages!()
     ))
     .bind(workstream_id)
     .bind(actor_id)
@@ -133,7 +144,10 @@ pub async fn release(tx: &mut PgConnection, workstream_id: &str, actor_id: &str)
 }
 
 async fn insert(tx: &mut PgConnection, workstream_id: &str, run_id: &str, max_rounds: i64, turn_id: Option<&str>) -> Result<()> {
-    sqlx::query("update review_handoffs set resolved_at = now(), resolved_by = 'system', resolved_with = 'resolved' where workstream_id = $1 and stage in ('needs_person','out_of_rounds') and resolved_at is null")
+    sqlx::query(concat!(
+        "update review_handoffs set resolved_at = now(), resolved_by = 'system', resolved_with = 'resolved' where workstream_id = $1 and resolved_at is null and stage in ",
+        users_stages!()
+    ))
         .bind(workstream_id)
         .execute(&mut *tx)
         .await?;

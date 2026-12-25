@@ -1,13 +1,15 @@
 mod support;
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use autopilot_server::domain::review_handoffs::queue_review;
 use autopilot_server::domain::store::append_workstream;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::delegation::{act, act_as, command, delegate, free, stage, PM_TOKEN};
-use support::review::{reported, reviewed, ticket_to_review, verdict};
+use support::delegation::{act, act_as, command, delegate, free, stage, Stage, PM_TOKEN};
+use support::review::{engineer, reported, review_lease, reviewed, reviewed_on, run_lease, ticket_to_review, to_review, verdict, Forge};
 use support::worker::{execute, wait_for};
 use support::{seed, start, Database, Server, TOKEN};
 
@@ -186,6 +188,103 @@ async fn a_change_the_review_leaves_to_a_person_waits_until_they_send_it_back() 
     assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new());
     let history = handled(&stage.server, "").await;
     assert_eq!((&history["items"][0]["id"], &history["items"][0]["decision"]), (&item["id"], &json!("changes_requested")), "{history}");
+    stage.close().await;
+}
+
+/// A change that the review agent approved, on a forge where the test can do what people do there.
+struct Approved {
+    stage: Stage,
+    forge: Arc<Forge>,
+    workstream: String,
+    branch: String,
+    item: Value,
+}
+
+async fn approved() -> Option<Approved> {
+    let forge = Arc::<Forge>::default();
+    let (mut stage, _) = reviewed_on(forge.clone()).await?;
+    let (workstream, review) = to_review(&mut stage).await;
+    assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new(), "a change in review waits on nobody");
+    verdict(&mut stage, &review, "approve", "The totals are right.").await;
+    reported(&stage, "approved").await;
+    let branch: String = sqlx::query_scalar("select branch from workstreams where id = $1").bind(&workstream).fetch_one(&stage.db).await.unwrap();
+    forge.set(&stage, &branch, "opened");
+    let item = ready(&stage).await;
+    Some(Approved { stage, forge, workstream, branch, item })
+}
+
+/// The one thing that waits, which is a change to merge.
+async fn ready(stage: &Stage) -> Value {
+    let items = pending(&stage.server, "").await;
+    assert_eq!(each(&items, "kind"), ["ready_to_merge"], "{items:?}");
+    items[0].clone()
+}
+
+/// Reads the change from the forge again, as the app does when it is open.
+async fn sync(stage: &Stage, workstream: &str) {
+    let (status, answer) = stage.server.call("GET", &format!("/api/workstreams/{workstream}/change"), None).await;
+    assert_eq!(status, 200, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approved_change_waits_until_the_user_merges_it() {
+    let Some(Approved { stage, workstream, item, .. }) = approved().await else { return };
+    assert_eq!((&item["title"], &item["actions"], &item["review"]["stage"]), (&json!("Merge Fix the cart"), &json!(["merge", "request_changes"]), &json!("approved")), "{item}");
+    assert_eq!((&item["links"]["workstreamId"], &item["links"]["changeNumber"]), (&json!(workstream), &json!(12)), "{item}");
+
+    let (status, answer) = command(&stage.server, "workstream.integrate", json!({ "workstreamId": workstream })).await;
+    assert_eq!((status, &answer["ok"]), (200, &json!(true)), "{answer}");
+    assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new());
+    let history = handled(&stage.server, "").await;
+    let merged = &history["items"][0];
+    assert_eq!((&merged["id"], &merged["kind"]), (&item["id"], &json!("ready_to_merge")), "{history}");
+    assert_eq!((&merged["decision"], &merged["outcome"], &merged["handledBy"]), (&json!("merged"), &json!("Merged"), &json!("user")), "{history}");
+    assert_eq!(history["items"].as_array().unwrap().len(), 1, "{history}");
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_merged_or_closed_on_the_forge_waits_no_longer_and_is_nobodys() {
+    for state in ["merged", "closed"] {
+        let Some(Approved { stage, forge, workstream, branch, .. }) = approved().await else { return };
+        forge.set(&stage, &branch, state);
+        sync(&stage, &workstream).await;
+        assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new(), "{state}");
+        assert_eq!(handled(&stage.server, "").await["items"], json!([]), "{state}");
+        let ended: (Option<String>, Option<String>) = sqlx::query_as("select resolved_by, resolved_with from review_handoffs").fetch_one(&stage.db).await.unwrap();
+        assert_eq!(ended, (Some("system".into()), Some(state.into())));
+        stage.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_push_takes_an_approved_change_off_the_list_until_it_is_approved_again() {
+    let Some(Approved { mut stage, workstream, item, .. }) = approved().await else { return };
+    let (status, answer) = command(&stage.server, "workstream.message", json!({ "workstreamId": workstream, "text": "Round the totals." })).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new());
+    let history = handled(&stage.server, "").await;
+    assert_eq!((&history["items"][0]["id"], &history["items"][0]["decision"]), (&item["id"], &json!("changes_requested")), "{history}");
+
+    let run = run_lease(&mut stage).await;
+    engineer(&mut stage, &run).await;
+    let review = review_lease(&mut stage).await;
+    assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new(), "the new push is in review");
+    verdict(&mut stage, &review, "approve", "The totals are round.").await;
+    wait_for(&stage.db, "select count(*) = 2 from review_handoffs where stage = 'approved'").await;
+    let again = ready(&stage).await;
+    assert_ne!(again["id"], item["id"]);
+    assert_eq!(again["review"]["summary"], "Review approved: The totals are round.", "{again}");
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_that_starts_again_takes_an_approved_change_off_the_list() {
+    let Some(Approved { stage, workstream, .. }) = approved().await else { return };
+    let turn = json!({ "agent": "autopilot.review/agent", "projectId": "proj_del", "title": "Review", "objective": "Look again", "adapter": "scripted", "workstreamId": workstream });
+    queue_review(&stage.db, &turn, &workstream, 3).await.unwrap();
+    assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new());
+    assert_eq!(handled(&stage.server, "").await["items"], json!([]));
     stage.close().await;
 }
 

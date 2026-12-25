@@ -1,4 +1,4 @@
-use crate::delegations::{DelegationReview, DelegatorKind};
+use crate::delegations::{DelegationReview, DelegatorKind, ReviewStage};
 use crate::design_review::{design_gates, DesignGate};
 use crate::needs_action::{Action, NeedsAction, Variant, Wait};
 use crate::{contract, view};
@@ -17,6 +17,8 @@ pub enum PendingKind {
     Setting,
     /// Work went through review and the last word is a person's.
     Review,
+    /// The review agent approved a change, and merging it is the user's.
+    ReadyToMerge,
     /// A design is ready for the user's decision.
     Design,
     /// Work failed, stalled or could not leave its computer.
@@ -66,7 +68,7 @@ pub struct PendingItem {
     pub links: PendingLinks,
     /// What the user can do about it, the main answer first.
     pub actions: Vec<Action>,
-    /// For a `review`: what the review agent said, and the rounds before it.
+    /// For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it.
     pub review: Option<DelegationReview>,
 }
 
@@ -196,6 +198,17 @@ pub fn proposal_kind(action_kind: &str) -> PendingKind {
     if action_kind == "refine_note" { PendingKind::Refinement } else { PendingKind::Proposal }
 }
 
+/// What a reviewed change is to the user, by the stage its review ended in.
+pub fn review_kind(stage: Option<ReviewStage>) -> PendingKind {
+    if stage == Some(ReviewStage::Approved) { PendingKind::ReadyToMerge } else { PendingKind::Review }
+}
+
+/// What the user can do about a reviewed change; one without a change request cannot be merged.
+pub fn review_actions(kind: PendingKind, has_change: bool) -> Vec<Action> {
+    let offered = if kind == PendingKind::ReadyToMerge { [Action::Merge, Action::RequestChanges] } else { [Action::RequestChanges, Action::Merge] };
+    offered.into_iter().filter(|action| has_change || *action != Action::Merge).collect()
+}
+
 pub fn gate_title(gate: DesignGate) -> &'static str {
     design_gates().iter().find(|known| known.id == gate).map_or("Decide on the design", |known| known.decision.as_str())
 }
@@ -282,6 +295,15 @@ mod tests {
         assert_eq!(decided(PendingKind::Failure, &["workstream.unpushed.cleared"], false), HandledDecision::Discarded);
         assert_eq!(decided(PendingKind::Question, &["attention.resolved"], false), HandledDecision::Answered);
         assert_eq!(decided(PendingKind::Question, &["workstream.archived"], true), HandledDecision::Archived);
+    }
+
+    #[test]
+    fn an_approved_change_is_there_to_be_merged() {
+        assert_eq!(review_kind(Some(ReviewStage::Approved)), PendingKind::ReadyToMerge);
+        assert_eq!(review_kind(Some(ReviewStage::NeedsPerson)), PendingKind::Review);
+        assert_eq!(review_actions(PendingKind::ReadyToMerge, true), [Action::Merge, Action::RequestChanges]);
+        assert_eq!(review_actions(PendingKind::Review, true), [Action::RequestChanges, Action::Merge]);
+        assert_eq!(review_actions(PendingKind::Review, false), [Action::RequestChanges]);
     }
 
     #[test]

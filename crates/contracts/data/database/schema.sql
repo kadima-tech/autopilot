@@ -1621,8 +1621,8 @@ create table if not exists review_handoffs (
  reviewed_head text,
  created_at timestamptz not null default now(),
  updated_at timestamptz not null default now(),
- -- When a change that was left to a person waited on them no longer, who ended
- -- that and how.
+ -- When a change that was the user's to merge or decide on waited on them no
+ -- longer, who ended that and how.
  resolved_at timestamptz,
  resolved_by text,
  resolved_with text,
@@ -1631,7 +1631,7 @@ create table if not exists review_handoffs (
 create unique index if not exists review_handoffs_open_idx on review_handoffs (workstream_id) where stage in ('opening','reviewing','returning');
 create index if not exists review_handoffs_workstream_idx on review_handoffs (workstream_id, created_at desc);
 create index if not exists review_handoffs_turn_idx on review_handoffs (turn_id);
-create index if not exists review_handoffs_waiting_idx on review_handoffs (updated_at) where stage in ('needs_person','out_of_rounds') and resolved_at is null;
+create index if not exists review_handoffs_waiting_idx on review_handoffs (updated_at) where stage in ('approved','needs_person','out_of_rounds') and resolved_at is null;
 create index if not exists review_handoffs_resolved_idx on review_handoffs (resolved_at desc) where resolved_at is not null;
 -- What happened to delegated work that is not its ending: its change request
 -- could not be opened, or it waits for an approval. The chat is woken for it

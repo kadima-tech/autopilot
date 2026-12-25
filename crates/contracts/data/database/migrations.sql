@@ -1896,8 +1896,8 @@ alter table agent_reports add constraint agent_reports_outcome_check
   check (outcome in ('done','failed','stalled','cancelled','approved','out_of_rounds','needs_person'))
 
 -- migration
--- Who decided a proposal, and who ended the wait of a change that was left to a
--- person. The waits that were over before this counts are nobody's.
+-- Who decided a proposal, and who ended the wait of a reviewed change on the
+-- user. The waits that were over before this counts are nobody's.
 alter table planning_actions add column if not exists decided_by text;
 alter table planning_actions add column if not exists decided_at timestamptz;
 do $$
@@ -1908,7 +1908,7 @@ begin
     alter table review_handoffs add column resolved_with text;
     update review_handoffs h set resolved_at = h.updated_at, resolved_by = 'system', resolved_with = 'resolved'
       from workstreams w
-     where w.id = h.workstream_id and h.stage in ('needs_person','out_of_rounds')
+     where w.id = h.workstream_id and h.stage in ('approved','needs_person','out_of_rounds')
        and (w.archived
          or coalesce(w.pr_status->>'merged', 'false') = 'true' or lower(coalesce(w.pr_status->>'state', '')) in ('merged','closed')
          or exists (select 1 from review_handoffs newer where newer.workstream_id = h.workstream_id and newer.id <> h.id and newer.created_at > h.created_at)

@@ -15585,7 +15585,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a `review`: what the review agent said, and the rounds before it."
+            "description": "For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it."
           }
         },
         "required": [
@@ -15614,6 +15614,7 @@
           "question",
           "setting",
           "review",
+          "ready_to_merge",
           "design",
           "failure"
         ],
@@ -40181,7 +40182,7 @@
     "/api/pending": {
       "get": {
         "summary": "List what waits on the user",
-        "description": "Everything that waits on the user, across the projects of the current\nprofile, oldest first. Items that have waited equally long are ordered\nby `id`, so the order is the same on every read and the next item is\nthe one after the current one.\n\nAn `id` stays the same for as long as the item waits. `kind` says what\nit is and `actions` what the user can do, the main answer first. Each\naction is carried out by the command or route that already exists:\n\n| Action | Carried out by |\n| --- | --- |\n| `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |\n| `always_allow` | `approval.resolve` with `remember: true` |\n| `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |\n| `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |\n| `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |\n| `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |\n| `request_changes` on a `review` | `workstream.message` |\n| `merge` | `workstream.integrate` |\n| `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |\n| `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |\n| `discard` | `workstream.unpushed.discard` |\n| `view_log`, `answer` | open `links.chat` |\n\nA `review` is work whose last review ended as `needs_person` or\n`out_of_rounds`. It waits until the change is merged or closed, the\nworkstream is archived, or another run or review starts on it. What\nthe project manager applies by itself, and permissions for devices and\ncomputers, which belong to no project, are not listed.\n\nThe stream sends `{ \"kind\": \"pending\", \"projectId\": … }` when the list\nof a project changes.\n",
+        "description": "Everything that waits on the user, across the projects of the current\nprofile, oldest first. Items that have waited equally long are ordered\nby `id`, so the order is the same on every read and the next item is\nthe one after the current one.\n\nAn `id` stays the same for as long as the item waits. `kind` says what\nit is and `actions` what the user can do, the main answer first. Each\naction is carried out by the command or route that already exists:\n\n| Action | Carried out by |\n| --- | --- |\n| `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |\n| `always_allow` | `approval.resolve` with `remember: true` |\n| `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |\n| `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |\n| `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |\n| `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |\n| `request_changes` on a `review` or a `ready_to_merge` | `workstream.message` |\n| `merge` | `workstream.integrate` |\n| `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |\n| `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |\n| `discard` | `workstream.unpushed.discard` |\n| `view_log`, `answer` | open `links.chat` |\n\nA `ready_to_merge` is a change that the review agent approved, and a\n`review` one whose last review ended as `needs_person` or\n`out_of_rounds`. Both wait until the change is merged or closed, in the\napp or on the forge, the workstream is archived, or another run or\nreview starts on it. What the project manager applies by itself, and permissions for devices and\ncomputers, which belong to no project, are not listed.\n\nThe stream sends `{ \"kind\": \"pending\", \"projectId\": … }` when the list\nof a project changes.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/PendingProjectId"

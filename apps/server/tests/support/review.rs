@@ -1,9 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
 use super::delegation::{delegate, finish, free, prompt, stage_with, Stage};
-use super::git::commit;
+use super::git::{commit, git};
 use super::http_stub::{serve, Stub};
 use super::worker::{execute, fence, wait_for, with};
 
@@ -27,9 +28,44 @@ pub fn gitlab(method: &str, target: &str, body: &str) -> (u16, String) {
     }
 }
 
+/// The state of change 12, which merging moves on along with the `main` of its repository.
+#[derive(Default)]
+pub struct Forge {
+    change: Mutex<Option<(PathBuf, String, &'static str)>>,
+}
+
+impl Forge {
+    /// Puts the change of `branch` in this state, as someone does on the forge itself.
+    pub fn set(&self, stage: &Stage, branch: &str, state: &'static str) {
+        *self.change.lock().unwrap() = Some((stage.database.data_dir().join("source"), branch.into(), state));
+    }
+
+    fn answer(&self, method: &str, target: &str) -> Option<(u16, String)> {
+        let mut change = self.change.lock().unwrap();
+        let (source, branch, state) = change.as_mut()?;
+        match (method, target.rsplit('/').next()?) {
+            ("GET", "12") => {}
+            ("PUT", "merge") => {
+                git(source, &["update-ref", "refs/heads/main", &format!("refs/heads/{branch}")]);
+                *state = "merged";
+            }
+            _ => return None,
+        }
+        let head = git(source, &["rev-parse", &format!("refs/heads/{branch}")]);
+        let merged = (*state == "merged").then_some(&head);
+        let answer = json!({ "iid": 12, "web_url": "https://gitlab.example.test/acme/app/-/merge_requests/12", "state": state, "merge_status": "can_be_merged",
+                             "source_branch": branch, "sha": head, "merge_commit_sha": merged });
+        Some((200, answer.to_string()))
+    }
+}
+
 /// A delegating project on a stub of GitLab whose workflow sends Engineering's changes to Review and its comments back.
 pub async fn reviewed() -> Option<(Stage, Stub)> {
-    let stub = serve(gitlab).await;
+    reviewed_on(Arc::default()).await
+}
+
+pub async fn reviewed_on(forge: Arc<Forge>) -> Option<(Stage, Stub)> {
+    let stub = serve(move |method, target, body| forge.answer(method, target).unwrap_or_else(|| gitlab(method, target, body))).await;
     let url = stub.url();
     let stage = stage_with(|data_dir: &Path| {
         let instead_of = format!("url.{}.insteadOf", data_dir.join("source").display());

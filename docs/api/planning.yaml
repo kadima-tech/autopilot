@@ -220,17 +220,18 @@ paths:
         | `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |
         | `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |
         | `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |
-        | `request_changes` on a `review` | `workstream.message` |
+        | `request_changes` on a `review` or a `ready_to_merge` | `workstream.message` |
         | `merge` | `workstream.integrate` |
         | `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |
         | `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |
         | `discard` | `workstream.unpushed.discard` |
         | `view_log`, `answer` | open `links.chat` |
 
-        A `review` is work whose last review ended as `needs_person` or
-        `out_of_rounds`. It waits until the change is merged or closed, the
-        workstream is archived, or another run or review starts on it. What
-        the project manager applies by itself, and permissions for devices and
+        A `ready_to_merge` is a change that the review agent approved, and a
+        `review` one whose last review ended as `needs_person` or
+        `out_of_rounds`. Both wait until the change is merged or closed, in the
+        app or on the forge, the workstream is archived, or another run or
+        review starts on it. What the project manager applies by itself, and permissions for devices and
         computers, which belong to no project, are not listed.
 
         The stream sends `{ "kind": "pending", "projectId": … }` when the list

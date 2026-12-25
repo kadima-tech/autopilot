@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use autopilot_contracts::delegations::DelegationReview;
+use autopilot_contracts::delegations::{DelegationReview, ReviewStage};
 use autopilot_contracts::design_review::{awaiting_gate, DesignGate, DesignStage};
 use autopilot_contracts::needs_action::{Action, NeedsAction, Variant, Wait};
 use autopilot_contracts::pending::{
-    approval_actions, attention_kind, decision_outcome, gate_actions, gate_title, proposal_kind, proposal_outcome, ChatPointer, HandledBy, HandledDecision, HandledFeed,
+    approval_actions, attention_kind, decision_outcome, gate_actions, gate_title, proposal_kind, proposal_outcome, review_actions, review_kind, ChatPointer, HandledBy, HandledDecision, HandledFeed,
     HandledItem, PendingFeed, PendingItem, PendingKind, PendingLinks,
 };
 use chrono::{DateTime, Utc};
@@ -72,7 +72,7 @@ impl Source {
                    from attention_items a join workstreams w on w.id = a.workstream_id"
             }
             Source::Review => {
-                "select h.id, w.project_id, h.workstream_id, w.project_task_id as ticket_id, h.run_id, h.updated_at as at, null::text as by, '{}'::jsonb as data
+                "select h.id, w.project_id, h.workstream_id, w.project_task_id as ticket_id, h.run_id, h.updated_at as at, null::text as by, jsonb_build_object('stage', h.stage) as data
                    from review_handoffs h join workstreams w on w.id = h.workstream_id"
             }
             Source::Design => {
@@ -95,7 +95,7 @@ impl Source {
             Source::Action => format!("{select} where a.status = 'pending' and a.decided_by is null"),
             Source::Setting => format!("{select} where a.status = 'pending'"),
             Source::Attention => format!("{select} where a.approval_id is null and not w.archived"),
-            Source::Review => format!("{select} where {}", review_handoffs::AWAITS_A_PERSON),
+            Source::Review => format!("{select} where {}", review_handoffs::AWAITS_THE_USER),
             Source::Design => format!(
                 "{select} where r.status <> 'handed_off' and v.created_at is not null and coalesce(t.status, '') not in ('done','cancelled')
                     and v.created_at > coalesce((select max(created_at) from design_gate_decisions where review_id = r.id and gate = g.gate), '-infinity')
@@ -115,7 +115,7 @@ impl Source {
                    from resolved_attention_items a join workstreams w on w.id = a.workstream_id where a.resolved_by = any($3)"
                 .into(),
             Source::Review => "select h.id, w.project_id, h.workstream_id, w.project_task_id as ticket_id, h.run_id, h.resolved_at as at, h.resolved_by as by,
-                        jsonb_build_object('decision', h.resolved_with) as data
+                        jsonb_build_object('stage', h.stage, 'decision', h.resolved_with) as data
                    from review_handoffs h join workstreams w on w.id = h.workstream_id where h.resolved_at is not null and h.resolved_by = any($3)"
                 .into(),
             Source::Design => "select r.id, r.project_id, null::text as workstream_id, r.project_task_id as ticket_id, null::text as run_id, d.created_at as at, d.actor_id as by,
@@ -248,13 +248,13 @@ impl Found {
         }
     }
 
-    fn kind(&self) -> PendingKind {
+    pub fn kind(&self) -> PendingKind {
         match self.source {
             Source::Approval => approval_actions(&self.wait(), None).0,
             Source::Action => proposal_kind(&text(&self.object("action"), "kind")),
             Source::Setting => PendingKind::Setting,
             Source::Attention => attention_kind(&self.wait()),
-            Source::Review => PendingKind::Review,
+            Source::Review => review_kind(ReviewStage::from_wire(&text(&self.data, "stage"))),
             Source::Design => PendingKind::Design,
         }
     }
@@ -269,7 +269,10 @@ impl Found {
             Source::Action => sentence(&proposed(&self.object("action"), &self.ticket_title.as_ref().map_or_else(|| "a ticket".into(), |title| format!("\"{title}\"")))),
             Source::Setting => format!("Enter {}", text(&self.data, "name")),
             Source::Attention => text(&self.data, "title"),
-            Source::Review => format!("Review {}", self.workstream_title.clone().unwrap_or_default()),
+            Source::Review => {
+                let verb = if self.kind() == PendingKind::ReadyToMerge { "Merge" } else { "Review" };
+                format!("{verb} {}", self.workstream_title.clone().unwrap_or_default())
+            }
             Source::Design => self.gate().map_or("Decide on the design", gate_title).into(),
         }
     }
@@ -379,8 +382,7 @@ fn item(found: &Found, asked: Option<&Asked>, review: Option<DelegationReview>, 
         Source::Setting => (text(&found.data, "purpose"), vec![Action::SetValue]),
         Source::Attention => (text(&found.data, "detail"), NeedsAction::of_wait(&found.wait()).actions),
         Source::Review => {
-            let merge = found.change_url.as_ref().map(|_| Action::Merge);
-            (review.as_ref().and_then(|review| review.summary.clone()).unwrap_or_default(), std::iter::once(Action::RequestChanges).chain(merge).collect())
+            (review.as_ref().and_then(|review| review.summary.clone()).unwrap_or_default(), review_actions(found.kind(), found.change_url.is_some()))
         }
         Source::Design => (String::new(), found.gate().map(gate_actions).unwrap_or_default()),
     };

@@ -203,7 +203,7 @@ ended:
 
 | Outcome | What happened | What is left |
 | --- | --- | --- |
-| `approved` | The review agent approved the change, or a person merged it first. | Merging. That is your step. |
+| `approved` | The review agent approved the change, or a person merged it first. | Merging. That is your step; the change waits in `GET /api/pending` as `ready_to_merge`. |
 | `out_of_rounds` | The last round (3 by default) still asked for changes. | You or the PM decide how to go on. |
 | `needs_person` | The review agent approved a high-risk change, or approved one without running the app. Or it could not decide or kept failing, or the change could not be opened. | You decide, with what the review found and the rounds before it. |
 

@@ -19554,7 +19554,7 @@
               "type": "null"
             }
           ],
-          "description": "For a `review`: what the review agent said, and the rounds before it."
+          "description": "For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it."
         }
       },
       "required": [
@@ -19582,6 +19582,7 @@
         "question",
         "setting",
         "review",
+        "ready_to_merge",
         "design",
         "failure"
       ]
