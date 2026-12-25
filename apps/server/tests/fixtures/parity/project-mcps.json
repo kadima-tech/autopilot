@@ -15,16 +15,36 @@
     "response": {
       "agents": [
         {
-          "key": "claude",
-          "label": "Claude Code"
-        },
-        {
-          "key": "codex",
-          "label": "Codex CLI"
-        },
-        {
           "key": "pm",
           "label": "Project manager"
+        },
+        {
+          "key": "engineering",
+          "label": "Engineering"
+        },
+        {
+          "key": "design",
+          "label": "Design"
+        },
+        {
+          "key": "canvas",
+          "label": "Canvas"
+        },
+        {
+          "key": "discovery",
+          "label": "Discovery"
+        },
+        {
+          "key": "formal",
+          "label": "Formal verification"
+        },
+        {
+          "key": "review",
+          "label": "Review"
+        },
+        {
+          "key": "debt",
+          "label": "Tech debt"
         }
       ],
       "projectId": "proj_mcps",
@@ -32,7 +52,7 @@
         {
           "access": [
             "pm",
-            "claude"
+            "engineering"
           ],
           "args": [
             "-y",

@@ -196,6 +196,7 @@ pub async fn unmoved_chat_tables(pool: &PgPool) -> Result<Vec<&'static str>> {
 pub async fn boot_database(pool: &PgPool) -> Result<()> {
     apply_schema(pool).await?;
     backfill_workstream_chat(pool).await.context("backfilling the workstream chat columns")?;
+    crate::domain::project_mcp_roles::convert_harness_access(pool).await.context("giving MCP servers to agent roles")?;
     crate::domain::tools::seed_tool_catalog(pool).await.context("seeding the tool catalog")?;
     Ok(())
 }
