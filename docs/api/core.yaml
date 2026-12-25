@@ -339,9 +339,9 @@ paths:
         workstreams, `kind: "chat"` with an `event` for other chats) carry
         an `id:` line, their sequence number. Every other kind is a hint
         that something changed (`projects`, `board`, `notes`,
-        `workspace`, a workstream's new view, a chat's turn, …) and has no
-        `id`. The stream starts with `retry: 1000` and sends a `: ping`
-        comment every 20 seconds.
+        `workspace`, `pending`, `activity`, a workstream's new view, a
+        chat's turn, …) and has no `id`. The stream starts with
+        `retry: 1000` and sends a `: ping` comment every 20 seconds.
       parameters:
         - name: cursor
           in: query

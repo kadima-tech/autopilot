@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use autopilot_contracts::discovery::discovery_attention;
 use autopilot_contracts::domain::{PushRefusalKind, WorkspaceMode, WorkstreamStatus};
 use autopilot_contracts::js;
+use autopilot_contracts::needs_action::Wait;
+use autopilot_contracts::pending::{attention_decision, attention_kind};
 use autopilot_contracts::schema::js_to_number;
 use autopilot_contracts::workstream_attention::{unpushed_attention_detail, unpushed_refused_attention};
 use autopilot_contracts::workstream_presentation::{auto_archive_reason, change_merged, linked_change_flags, AutoArchiveInput};
@@ -12,6 +14,8 @@ use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use sqlx::{PgConnection, Row};
 
+use crate::domain::ids::new_id;
+use crate::domain::review_handoffs;
 use crate::domain::signals::{reaction, Reaction, Role, SignalKind};
 
 pub const PAUSE_ATTENTION_DETAIL: &str = "Nothing continues this run by itself. Resume it when you are ready.";
@@ -639,7 +643,83 @@ fn finish_archive_reason(projection: &Projection, kind: Option<&str>, stored_arc
     })
 }
 
-pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<Option<i64>> {
+/// Why a workstream is projected again: the events just recorded, and whose they are.
+pub struct Cause<'a> {
+    pub actor_id: &'a str,
+    pub happened: &'a [&'a str],
+}
+
+struct Ended {
+    dedupe_key: String,
+    run_id: Option<String>,
+    kind: String,
+    title: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Stores the workstream's attention items. One that goes on waiting keeps its time, and one that is over goes to the history.
+async fn store_attention(tx: &mut PgConnection, workstream_id: &str, items: &[DerivedAttention], (was_archived, archived): (bool, bool), cause: &Cause<'_>) -> sqlx::Result<()> {
+    let keys: Vec<&str> = items.iter().map(|item| item.dedupe_key.as_str()).collect();
+    let read = |row: &sqlx::postgres::PgRow| -> sqlx::Result<Ended> {
+        Ok(Ended { dedupe_key: row.try_get("dedupe_key")?, run_id: row.try_get("run_id")?, kind: row.try_get("kind")?, title: row.try_get("title")?, created_at: row.try_get("created_at")? })
+    };
+    if !was_archived {
+        let ended = sqlx::query(
+            "select dedupe_key, run_id, kind, title, created_at from attention_items
+              where workstream_id = $1 and approval_id is null and ($3 or not dedupe_key = any($2)) order by created_at, dedupe_key",
+        )
+        .bind(workstream_id)
+        .bind(&keys)
+        .bind(archived)
+        .fetch_all(&mut *tx)
+        .await?;
+        for ended in ended.iter().map(read) {
+            let ended = ended?;
+            let wait = Wait { kind: ended.kind.clone(), ..Wait::default() };
+            let decision = attention_decision(attention_kind(&wait), cause.happened, archived);
+            sqlx::query(
+                "insert into resolved_attention_items (id, workstream_id, run_id, dedupe_key, kind, title, decision, created_at, resolved_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            )
+            .bind(new_id("ratt"))
+            .bind(workstream_id)
+            .bind(&ended.run_id)
+            .bind(&ended.dedupe_key)
+            .bind(&ended.kind)
+            .bind(&ended.title)
+            .bind(decision.as_str())
+            .bind(ended.created_at)
+            .bind(cause.actor_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    sqlx::query("delete from attention_items where workstream_id = $1 and not dedupe_key = any($2)").bind(workstream_id).bind(&keys).execute(&mut *tx).await?;
+    for item in items {
+        sqlx::query(
+            "insert into attention_items as known
+               (id, workstream_id, run_id, dedupe_key, kind, severity, title, detail, action, approval_id)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             on conflict (dedupe_key) do update set
+               run_id = excluded.run_id, kind = excluded.kind, severity = excluded.severity, title = excluded.title, detail = excluded.detail, action = excluded.action,
+               created_at = case when known.title = excluded.title then known.created_at else excluded.created_at end",
+        )
+        .bind(attention_id(&item.dedupe_key))
+        .bind(workstream_id)
+        .bind(&item.run_id)
+        .bind(&item.dedupe_key)
+        .bind(item.kind)
+        .bind(&item.severity)
+        .bind(&item.title)
+        .bind(&item.detail)
+        .bind(item.action)
+        .bind(&item.approval_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str, cause: &Cause<'_>) -> sqlx::Result<Option<i64>> {
     lock_workstream(tx, workstream_id).await?;
     let rows: Vec<(i64, String, Value)> = sqlx::query_as(&format!(
         "select seq, type, payload from events where workstream_id = $1 and {PROJECTION_EVENT_FILTER} order by seq asc"
@@ -657,9 +737,11 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
     let mut archived_changed = projection.archived_changed;
     let mut archived = projection.archived;
     let mut recorded = None;
+    let mut was_archived = false;
     if let Some(row) = stored {
         let kind: Option<String> = row.try_get("kind")?;
         let stored_archived: bool = row.try_get("archived")?;
+        was_archived = stored_archived;
         let linked = link.as_ref().is_some_and(|link| !link.url.is_empty() || (link.number.is_finite() && link.number > 0.0));
         if let Some(reason) = finish_archive_reason(&projection, kind.as_deref(), stored_archived, linked) {
             let seq: i64 = sqlx::query_scalar(
@@ -725,28 +807,9 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query("delete from attention_items where workstream_id = $1").bind(workstream_id).execute(&mut *tx).await?;
-    for item in &projection.attentions {
-        sqlx::query(
-            "insert into attention_items
-               (id, workstream_id, run_id, dedupe_key, kind, severity, title, detail, action, approval_id)
-             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-             on conflict (dedupe_key) do update set
-               severity = excluded.severity, title = excluded.title, detail = excluded.detail",
-        )
-        .bind(attention_id(&item.dedupe_key))
-        .bind(workstream_id)
-        .bind(&item.run_id)
-        .bind(&item.dedupe_key)
-        .bind(item.kind)
-        .bind(&item.severity)
-        .bind(&item.title)
-        .bind(&item.detail)
-        .bind(item.action)
-        .bind(&item.approval_id)
-        .execute(&mut *tx)
-        .await?;
-    }
+    let is_archived = if archived_changed { archived } else { was_archived };
+    store_attention(tx, workstream_id, &projection.attentions, (was_archived, is_archived), cause).await?;
+    review_handoffs::release(tx, workstream_id, cause.actor_id).await?;
     Ok(recorded)
 }
 

@@ -480,6 +480,23 @@ pub fn design_gates() -> &'static [DesignGateDefinition] {
     constant_table!("DESIGN_GATES", Vec<DesignGateDefinition>)
 }
 
+/// The gate a design waits at, from the stages it has a version of and the gates that were approved.
+pub fn awaiting_gate(handed_off: bool, produced: impl Fn(DesignStage) -> bool, approved: impl Fn(DesignGate) -> bool) -> Option<DesignGate> {
+    if handed_off {
+        return None;
+    }
+    if !approved(DesignGate::G1) {
+        return produced(DesignStage::Brief).then_some(DesignGate::G1);
+    }
+    if !produced(DesignStage::Critique) || !produced(DesignStage::Directions) {
+        return None;
+    }
+    if !approved(DesignGate::G2) {
+        return Some(DesignGate::G2);
+    }
+    (produced(DesignStage::Spec) && !approved(DesignGate::G3)).then_some(DesignGate::G3)
+}
+
 #[contract]
 pub enum DesignReviewStatus {
     InProgress,
@@ -924,6 +941,21 @@ pub struct DesignCapabilityView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_design_waits_at_the_first_gate_whose_work_is_there() {
+        use DesignGate::*;
+        use DesignStage::*;
+        let gate = |stages: &[DesignStage], gates: &[DesignGate]| awaiting_gate(false, |stage| stages.contains(&stage), |gate| gates.contains(&gate));
+        assert_eq!(gate(&[], &[]), None);
+        assert_eq!(gate(&[Brief], &[]), Some(G1));
+        assert_eq!(gate(&[Brief, Critique], &[G1]), None);
+        assert_eq!(gate(&[Brief, Critique, Directions], &[G1]), Some(G2));
+        assert_eq!(gate(&[Brief, Critique, Directions], &[G1, G2]), None);
+        assert_eq!(gate(&[Brief, Critique, Directions, Spec], &[G1, G2]), Some(G3));
+        assert_eq!(gate(&[Brief, Critique, Directions, Spec], &[G1, G2, G3]), None);
+        assert_eq!(awaiting_gate(true, |_| true, |_| false), None);
+    }
     use serde_json::json;
 
     #[test]

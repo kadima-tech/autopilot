@@ -911,6 +911,22 @@ create table if not exists attention_items (
 );
 create index if not exists attention_workstream_idx on attention_items (workstream_id);
 create index if not exists attention_dedupe_idx on attention_items (dedupe_key);
+-- What waited on the user in a workstream and does so no longer: the projector
+-- deletes the attention item and keeps this. resolved_by is the actor of the
+-- event that ended it.
+create table if not exists resolved_attention_items (
+  id             text primary key,
+  workstream_id  text not null references workstreams(id) on delete cascade,
+  run_id         text,
+  dedupe_key     text not null,
+  kind           text not null,
+  title          text not null,
+  decision       text not null,
+  created_at     timestamptz not null,
+  resolved_by    text not null,
+  resolved_at    timestamptz not null default now()
+);
+create index if not exists resolved_attention_idx on resolved_attention_items (resolved_at desc);
 
 -- Approval is a first-class record with scope + resolver, not a UI affordance.
 create table if not exists approvals (
@@ -926,6 +942,8 @@ create table if not exists approvals (
   resolved_at    timestamptz,
   resolved_by    text
 );
+create index if not exists approvals_pending_idx on approvals (requested_at) where status = 'pending';
+create index if not exists approvals_resolved_idx on approvals (resolved_at desc) where resolved_at is not null;
 
 -- Agent tool calls the user chose to "always allow" for a project
 -- (bash:<words> or tool:<Name>, see contracts/tool-approval.ts).
@@ -1425,8 +1443,13 @@ create table if not exists planning_actions (
  -- records the named client so an approval or start is attributable.
  actor_kind text, actor_id text, actor_name text,
  status text not null default 'pending', result jsonb, created_at timestamptz not null default now(),
+ -- Who applied or dismissed it. A pending action that has one is being applied
+ -- by the project manager itself and waits on nobody.
+ decided_by text, decided_at timestamptz,
  unique(conversation_id,request_key)
 );
+create index if not exists planning_actions_pending_idx on planning_actions (created_at) where status = 'pending';
+create index if not exists planning_actions_decided_idx on planning_actions (decided_at desc) where decided_at is not null;
 
 -- A named credential requested from a conversation, and its presence state.
 -- Values never live here: they are written to the existing project credential
@@ -1598,11 +1621,18 @@ create table if not exists review_handoffs (
  reviewed_head text,
  created_at timestamptz not null default now(),
  updated_at timestamptz not null default now(),
+ -- When a change that was left to a person waited on them no longer, who ended
+ -- that and how.
+ resolved_at timestamptz,
+ resolved_by text,
+ resolved_with text,
  check (stage in ('opening','reviewing','returning','returned','approved','out_of_rounds','needs_person','unreviewed','settled','superseded'))
 );
 create unique index if not exists review_handoffs_open_idx on review_handoffs (workstream_id) where stage in ('opening','reviewing','returning');
 create index if not exists review_handoffs_workstream_idx on review_handoffs (workstream_id, created_at desc);
 create index if not exists review_handoffs_turn_idx on review_handoffs (turn_id);
+create index if not exists review_handoffs_waiting_idx on review_handoffs (updated_at) where stage in ('needs_person','out_of_rounds') and resolved_at is null;
+create index if not exists review_handoffs_resolved_idx on review_handoffs (resolved_at desc) where resolved_at is not null;
 -- What happened to delegated work that is not its ending: its change request
 -- could not be opened, or it waits for an approval. The chat is woken for it
 -- like for a report, for an approval only while that is pending.

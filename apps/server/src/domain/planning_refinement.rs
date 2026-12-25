@@ -465,7 +465,7 @@ fn ids_of(answer: &Value) -> Vec<String> {
     answer.pointer("/result/actionIds").and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
 
-pub async fn decide_refinement(p: &Planning<'_>, conversation_id: &str, session_id: &str, approve: bool, action_ids: Option<&[String]>) -> Result<Value> {
+pub async fn decide_refinement(p: &Planning<'_>, conversation_id: &str, session_id: &str, approve: bool, action_ids: Option<&[String]>, by: &str) -> Result<Value> {
     let db = p.db();
     let c = conversation(db, conversation_id).await?;
     if refinement::get_refinement_session(db, &c.project_id, conversation_id, session_id).await?.is_none() {
@@ -488,7 +488,7 @@ pub async fn decide_refinement(p: &Planning<'_>, conversation_id: &str, session_
     }
     let mut results = Vec::new();
     for id in rows {
-        let outcome = if approve { planning_actions::apply_action(p, &id).await } else { planning_actions::dismiss(p, &id).await.map(|_| json!({ "ok": true })) };
+        let outcome = if approve { planning_actions::apply_action(p, &id, by).await } else { planning_actions::dismiss(p, &id, by).await.map(|_| json!({ "ok": true })) };
         results.push(match outcome {
             Ok(result) if !approve => {
                 let _ = result;
@@ -748,7 +748,7 @@ pub async fn refine_tool(p: &Planning<'_>, t: &Turn, c: &Conversation, raw: Opti
         _ => {
             let approve = payload.get("approve").and_then(Value::as_bool).unwrap_or(false);
             let ids: Option<Vec<String>> = payload.get("actionIds").and_then(|ids| serde_json::from_value(ids.clone()).ok());
-            let decided = decide_refinement(p, &c.id, &session.id, approve, ids.as_deref()).await?;
+            let decided = decide_refinement(p, &c.id, &session.id, approve, ids.as_deref(), &planning_actions::pm_actor(&c.id)).await?;
             let results = decided["results"].as_array().cloned().unwrap_or_default();
             let applied = results.iter().filter(|entry| entry["ok"] == Value::Bool(true)).count();
             event(

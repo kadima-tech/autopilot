@@ -681,7 +681,7 @@ async fn decide_approval(reach: &Reach<'_>, input: &ChatDecide, owner: &str) -> 
     unwrap_command(board_start::execute_command(reach, "approval.resolve", Value::Object(payload), DECIDING_ACTOR).await?)
 }
 
-const DECIDING_ACTOR: &str = "local-user";
+const DECIDING_ACTOR: &str = autopilot_contracts::pending::HandledBy::USER_ACTOR;
 
 async fn decide_design(reach: &Reach<'_>, input: &ChatDecide, widget: &str) -> Result<Value> {
     let review = &input.r#ref.id;
@@ -738,9 +738,9 @@ async fn decide_planning(p: &Planning<'_>, input: &ChatDecide, surface: ChatSurf
                 return Err(chat_error(StatusCode::NOT_FOUND, "Action not found in this conversation"));
             }
             if apply {
-                planning_actions::apply_action(p, &input.target_id).await
+                planning_actions::apply_action(p, &input.target_id, DECIDING_ACTOR).await
             } else {
-                planning_actions::dismiss(p, &input.target_id).await
+                planning_actions::dismiss(p, &input.target_id, DECIDING_ACTOR).await
             }
         }
         "planning.refinement" => {
@@ -752,7 +752,7 @@ async fn decide_planning(p: &Planning<'_>, input: &ChatDecide, surface: ChatSurf
             if found.is_none() {
                 return Err(chat_error(StatusCode::NOT_FOUND, "Refinement session not found in this conversation"));
             }
-            planning_refinement::decide_refinement(p, chat, &input.target_id, apply, input.ids.as_deref()).await
+            planning_refinement::decide_refinement(p, chat, &input.target_id, apply, input.ids.as_deref(), DECIDING_ACTOR).await
         }
         other => Err(chat_error(StatusCode::BAD_REQUEST, &format!("A {} chat has no {other} decisions.", surface.as_str()))),
     }

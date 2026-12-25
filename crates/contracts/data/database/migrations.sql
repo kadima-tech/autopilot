@@ -1894,3 +1894,72 @@ alter table runs add column if not exists start_owed boolean not null default fa
 alter table agent_reports drop constraint if exists agent_reports_outcome_check;
 alter table agent_reports add constraint agent_reports_outcome_check
   check (outcome in ('done','failed','stalled','cancelled','approved','out_of_rounds','needs_person'))
+
+-- migration
+-- Who decided a proposal, and who ended the wait of a change that was left to a
+-- person. The waits that were over before this counts are nobody's.
+alter table planning_actions add column if not exists decided_by text;
+alter table planning_actions add column if not exists decided_at timestamptz;
+do $$
+begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'review_handoffs' and column_name = 'resolved_at') then
+    alter table review_handoffs add column resolved_at timestamptz;
+    alter table review_handoffs add column resolved_by text;
+    alter table review_handoffs add column resolved_with text;
+    update review_handoffs h set resolved_at = h.updated_at, resolved_by = 'system', resolved_with = 'resolved'
+      from workstreams w
+     where w.id = h.workstream_id and h.stage in ('needs_person','out_of_rounds')
+       and (w.archived
+         or coalesce(w.pr_status->>'merged', 'false') = 'true' or lower(coalesce(w.pr_status->>'state', '')) in ('merged','closed')
+         or exists (select 1 from review_handoffs newer where newer.workstream_id = h.workstream_id and newer.id <> h.id and newer.created_at > h.created_at)
+         or exists (select 1 from runs r where r.workstream_id = h.workstream_id and r.id <> h.run_id and r.mode is distinct from 'question' and r.created_at > h.updated_at));
+  end if;
+end $$
+
+-- migration
+-- Clients hear that what waits on the user, or what a project manager is doing,
+-- changed, whichever statement changed it.
+create or replace function autopilot_notify_project(kind text, data jsonb) returns void language plpgsql as $$
+declare
+  project text := coalesce(
+    data->>'project_id',
+    (select w.project_id from workstreams w where w.id = data->>'workstream_id'),
+    (select r.project_id from design_reviews r where r.id = data->>'review_id'),
+    data#>>'{scope,chat,projectId}',
+    (select c.project_id from planning_conversations c where c.id = data->>'conversation_id'));
+begin
+  if project is not null then
+    perform pg_notify('autopilot_stream', json_build_object('kind', kind, 'projectId', project)::text);
+  end if;
+end $$;
+create or replace function autopilot_announce_project() returns trigger language plpgsql as $$
+begin
+  if tg_op = 'DELETE' then
+    perform autopilot_notify_project(tg_argv[0], to_jsonb(old));
+  elsif tg_op = 'INSERT' or old is distinct from new then
+    perform autopilot_notify_project(tg_argv[0], to_jsonb(new));
+  end if;
+  return null;
+end $$;
+drop trigger if exists autopilot_pending on approvals;
+create trigger autopilot_pending after insert or update of status or delete on approvals for each row execute function autopilot_announce_project('pending');
+drop trigger if exists autopilot_pending on planning_actions;
+create trigger autopilot_pending after insert or update of status, action, decided_by or delete on planning_actions for each row execute function autopilot_announce_project('pending');
+drop trigger if exists autopilot_pending on configuration_requests;
+create trigger autopilot_pending after insert or update of status or delete on configuration_requests for each row execute function autopilot_announce_project('pending');
+drop trigger if exists autopilot_pending on attention_items;
+create trigger autopilot_pending after insert or update or delete on attention_items for each row execute function autopilot_announce_project('pending');
+drop trigger if exists autopilot_pending on review_handoffs;
+create trigger autopilot_pending after insert or update of stage, resolved_at on review_handoffs for each row execute function autopilot_announce_project('pending');
+drop trigger if exists autopilot_pending on design_versions;
+create trigger autopilot_pending after insert on design_versions for each row execute function autopilot_announce_project('pending');
+drop trigger if exists autopilot_pending on design_gate_decisions;
+create trigger autopilot_pending after insert on design_gate_decisions for each row execute function autopilot_announce_project('pending');
+drop trigger if exists autopilot_pending on workstreams;
+create trigger autopilot_pending after update of archived on workstreams for each row when (old.archived is distinct from new.archived) execute function autopilot_announce_project('pending');
+drop trigger if exists autopilot_activity on chat_turns;
+create trigger autopilot_activity after insert or update of status on chat_turns for each row when (new.surface = 'planning') execute function autopilot_announce_project('activity');
+drop trigger if exists autopilot_activity on delegations;
+create trigger autopilot_activity after insert or update on delegations for each row execute function autopilot_announce_project('activity');
+drop trigger if exists autopilot_activity on project_initiatives;
+create trigger autopilot_activity after insert or update or delete on project_initiatives for each row execute function autopilot_announce_project('activity')

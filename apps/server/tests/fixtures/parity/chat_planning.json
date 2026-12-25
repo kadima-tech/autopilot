@@ -615,6 +615,10 @@
     "status": 200,
     "response": [
       {
+        "kind": "pending",
+        "projectId": "proj_plan"
+      },
+      {
         "event": {
           "actorId": "local-user",
           "chatId": "pconv_mcp",
@@ -648,6 +652,10 @@
         "projectId": "proj_plan"
       },
       {
+        "kind": "pending",
+        "projectId": "proj_plan"
+      },
+      {
         "event": {
           "actorId": "local-user",
           "chatId": "pconv_plan",
@@ -678,6 +686,10 @@
       {
         "conversationId": "pconv_plan",
         "kind": "planning",
+        "projectId": "proj_plan"
+      },
+      {
+        "kind": "pending",
         "projectId": "proj_plan"
       },
       {

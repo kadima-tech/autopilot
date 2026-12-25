@@ -381,6 +381,9 @@ pub struct WorkstreamView {
     /// The workstreams this one handed control to, oldest first.
     #[contract(default)]
     pub next: Vec<WorkstreamLink>,
+    /// Who handed this work over; absent for work nobody delegated. A review or another step has the parent of the work it judges.
+    #[contract(optional)]
+    pub parent: Option<crate::pending::WorkstreamParent>,
 }
 
 /// One execution attempt group attached to a planning task.
@@ -1144,6 +1147,9 @@ pub struct ProjectView {
     pub created_at: Option<String>,
     #[contract(optional)]
     pub updated_at: Option<String>,
+    /// What the project manager is doing or waiting on; absent when there is nothing to say.
+    #[contract(optional)]
+    pub activity: Option<crate::pending::ProjectActivity>,
 }
 
 /// Harness-native session metadata captured from the source tool.

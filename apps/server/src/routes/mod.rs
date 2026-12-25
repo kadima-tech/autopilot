@@ -28,6 +28,7 @@ mod investigations;
 mod mcp;
 mod memory;
 mod note_captures;
+mod pending;
 mod planning;
 mod project_mcps;
 mod project_services;
@@ -87,6 +88,7 @@ pub fn router() -> Router<AppState> {
         .merge(mcp::routes())
         .merge(memory::routes())
         .merge(note_captures::routes())
+        .merge(pending::routes())
         .merge(planning::routes())
         .merge(project_mcps::routes())
         .merge(project_services::routes())

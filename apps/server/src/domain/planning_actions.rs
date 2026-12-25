@@ -546,8 +546,8 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
     let action_id = new_id("paction");
     let task_id = task.as_ref().map(|task| text(task, "id"));
     sqlx::query(
-        "insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id)
-         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7)",
+        "insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id,decided_by)
+         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7,$8)",
     )
     .bind(&action_id)
     .bind(&c.id)
@@ -556,10 +556,11 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
     .bind(Value::Object(action.clone()))
     .bind(&reason)
     .bind(&task_id)
+    .bind(automatic.then(|| pm_actor(&c.id)))
     .execute(db)
     .await?;
     event(db, c, Some(&t.id), "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
-    let outcome = if automatic { Some(apply_action(p, &action_id).await?) } else { None };
+    let outcome = if automatic { Some(apply_action(p, &action_id, &pm_actor(&c.id)).await?) } else { None };
     if !automatic {
         event(db, c, Some(&t.id), "panel.focus", json!({ "panel": "decision", "actionId": action_id, "reason": reason })).await?;
     }
@@ -606,8 +607,8 @@ async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, reques
     let action_id = new_id("paction");
     supersede_task_delegates(db, &task_id, SUPERSEDED_BY_NEWER, None).await?;
     sqlx::query(
-        "insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id)
-         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7)",
+        "insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id,decided_by)
+         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7,$8)",
     )
     .bind(&action_id)
     .bind(&c.id)
@@ -616,12 +617,13 @@ async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, reques
     .bind(Value::Object(action.clone()))
     .bind(reason)
     .bind(&task_id)
+    .bind(automatic.then(|| pm_actor(&c.id)))
     .execute(db)
     .await?;
     event(db, c, Some(&t.id), "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
     let mut outcome = None;
     if automatic {
-        outcome = Some(match apply_action(p, &action_id).await {
+        outcome = Some(match apply_action(p, &action_id, &pm_actor(&c.id)).await {
             Ok(outcome) => outcome,
             Err(err) => json!({ "ok": false, "error": fail_unstarted_delegation(db, c, Some(&t.id), &action_id, &action, reason, &err, None).await? }),
         });
@@ -742,11 +744,12 @@ pub async fn propose_external_work(p: &Planning<'_>, input: &ExternalWork<'_>) -
         .await?
         .ok_or_else(|| thrown("Could not record the external work request."))?;
     supersede_task_delegates(db, &task_id, SUPERSEDED_BY_NEWER, None).await?;
+    let automatic = settings(db, input.project_id).await?.autonomy == PlanningAutonomy::Delegate;
     let action_id = new_id("paction");
     sqlx::query(
         "insert into planning_actions
-           (id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id,actor_kind,actor_id,actor_name)
-         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7,'mcp',$8,$9)
+           (id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id,actor_kind,actor_id,actor_name,decided_by)
+         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7,'mcp',$8,$9,$10)
          on conflict (conversation_id,request_key) do nothing",
     )
     .bind(&action_id)
@@ -758,6 +761,7 @@ pub async fn propose_external_work(p: &Planning<'_>, input: &ExternalWork<'_>) -
     .bind(&task_id)
     .bind(input.client_id)
     .bind(input.client_name)
+    .bind(automatic.then(|| pm_actor(&c.id)))
     .execute(db)
     .await?;
     let row = node_row(&read(&request_key).fetch_optional(db).await?.ok_or_else(|| thrown("Could not record the external work proposal."))?);
@@ -766,10 +770,9 @@ pub async fn propose_external_work(p: &Planning<'_>, input: &ExternalWork<'_>) -
     if row_id == action_id {
         event(db, &c, Some(&turn), "action.proposed", json!({ "actionId": action_id, "reason": input.reason, "action": action, "actor": actor })).await?;
     }
-    let automatic = settings(db, input.project_id).await?.autonomy == PlanningAutonomy::Delegate;
     let mut outcome = None;
     if automatic {
-        match apply_action(p, &row_id).await {
+        match apply_action(p, &row_id, &pm_actor(&c.id)).await {
             Ok(applied) => outcome = Some(applied),
             Err(err) => {
                 let action = action.as_object().cloned().unwrap_or_default();
@@ -786,7 +789,13 @@ pub async fn propose_external_work(p: &Planning<'_>, input: &ExternalWork<'_>) -
 }
 
 
-pub async fn apply_action(p: &Planning<'_>, id: &str) -> Result<Value> {
+/// The actor of what a project manager does by itself.
+pub fn pm_actor(conversation_id: &str) -> String {
+    format!("planning:{conversation_id}")
+}
+
+/// Applies a proposal that `by` approved. One that could not even be tried goes on waiting for the user.
+pub async fn apply_action(p: &Planning<'_>, id: &str, by: &str) -> Result<Value> {
     let _one = APPLYING.lock().await;
     {
         let mut busy = BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -794,9 +803,16 @@ pub async fn apply_action(p: &Planning<'_>, id: &str) -> Result<Value> {
             return Err(thrown("Action is already being applied"));
         }
     }
-    let applied = apply_now(p, id).await;
+    let applied = apply_now(p, id, by).await;
+    if applied.is_err() {
+        release_untried(p.db(), Some(id)).await?;
+    }
     BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(id);
     applied
+}
+
+async fn release_untried(db: &PgPool, id: Option<&str>) -> sqlx::Result<()> {
+    sqlx::query("update planning_actions set decided_by=null where status='pending' and decided_by is not null and ($1::text is null or id=$1)").bind(id).execute(db).await.map(drop)
 }
 
 pub fn busy(id: &str) -> bool {
@@ -1025,7 +1041,7 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
     }))
 }
 
-async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
+async fn apply_now(p: &Planning<'_>, id: &str, by: &str) -> Result<Value> {
     let db = p.db();
     let mut a = action_row(db, id).await?;
     let mut action = parsed_action(&a)?;
@@ -1136,7 +1152,7 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
     let c = conversation(db, &conversation_id).await?;
     let mut tx = db.begin().await?;
     let claimed: Option<String> =
-        sqlx::query_scalar("update planning_actions set status='applying' where id=$1 and status='pending' returning id").bind(id).fetch_optional(&mut *tx).await?;
+        sqlx::query_scalar("update planning_actions set status='applying',decided_by=$2,decided_at=now() where id=$1 and status='pending' returning id").bind(id).bind(by).fetch_optional(&mut *tx).await?;
     if claimed.is_none() {
         return Err(thrown("Action was already processed"));
     }
@@ -1155,7 +1171,7 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
     let command_actor = match &actor_id {
         Some(actor) if actor_kind.as_deref() == Some("mcp") => format!("mcp:{actor}"),
         Some(actor) => actor.clone(),
-        None => format!("planning:{conversation_id}"),
+        None => pm_actor(&conversation_id),
     };
     let ran = async {
         if kind == "save_playbook" {
@@ -1263,6 +1279,7 @@ const INTERRUPTED_ACTION: &str = "The server restarted while this was being appl
 
 /// Settles the actions a restart interrupted: a start that made its run was applied, and everything else says what to check.
 pub async fn recover_applying(db: &PgPool) -> Result<usize> {
+    release_untried(db, None).await?;
     let ids: Vec<String> = sqlx::query_scalar("select id from planning_actions where status='applying' order by created_at, id").fetch_all(db).await?;
     for id in &ids {
         let a = action_row(db, id).await?;
@@ -1324,15 +1341,16 @@ pub async fn resume_requested_tickets(p: &Planning<'_>, project_id: &str) -> Res
     Ok(())
 }
 
-pub async fn dismiss(p: &Planning<'_>, id: &str) -> Result<Value> {
+pub async fn dismiss(p: &Planning<'_>, id: &str, by: &str) -> Result<Value> {
     let db = p.db();
     let current = sqlx::query("select status,result from planning_actions where id=$1").bind(id).fetch_optional(db).await?.ok_or_else(|| thrown("Pending action not found"))?;
     let status: String = current.try_get("status")?;
     if status != "pending" {
         return Err(action_not_live(&status, current.try_get::<Option<Value>, _>("result")?.as_ref()));
     }
-    let a = sqlx::query("update planning_actions set status='dismissed' where id=$1 and status='pending' returning conversation_id,turn_id,action,reason,project_task_id")
+    let a = sqlx::query("update planning_actions set status='dismissed',decided_by=$2,decided_at=now() where id=$1 and status='pending' returning conversation_id,turn_id,action,reason,project_task_id")
         .bind(id)
+        .bind(by)
         .fetch_optional(db)
         .await?
         .ok_or_else(|| thrown("Pending action not found"))?;

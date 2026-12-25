@@ -3,10 +3,12 @@ use std::collections::{HashMap, HashSet};
 use autopilot_contracts::applications::project_applications;
 use autopilot_contracts::change_request::ChangeRequestStatus;
 use autopilot_contracts::credential_broker::BillingMode;
+use autopilot_contracts::delegations::DelegatorKind;
 use autopilot_contracts::domain::ProjectStage;
 use autopilot_contracts::harness::{empty_harness_model_catalog, HarnessModelCatalog, HarnessUsage};
 use autopilot_contracts::harness_settings::effective_project_configuration;
 use autopilot_contracts::harnesses::{harness_catalog, harness_definition};
+use autopilot_contracts::pending::{ChatPointer, WorkstreamParent};
 use autopilot_contracts::schema::{js_string_to_number, js_to_number, json_number};
 use autopilot_contracts::views::{ImportSource, ProjectRepositoryView, ProjectView, RuntimeStatus, WorkstreamKind};
 use autopilot_contracts::workstream_presentation::{workstream_presentation, CiObservation, PresentationInput, ACTIVE_WORKSTREAM_STATUSES};
@@ -23,7 +25,7 @@ use crate::domain::harness_instances::{
 use crate::domain::harness_profiles::{list_profiles, setting_fields};
 use crate::domain::model_selection::safe_model_catalog;
 use crate::domain::providers::provider_for_remote;
-use crate::domain::{accounts, app_settings, jev_routing, project_integrations, project_vault, runtimes};
+use crate::domain::{accounts, app_settings, jev_routing, project_activity, project_integrations, project_vault, runtimes};
 
 fn status_rank(status: Option<&Value>) -> u8 {
     match status.and_then(Value::as_str) {
@@ -400,7 +402,34 @@ pub fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
     }
 }
 
-fn workstream_view(row: &PgRow, attentions: Vec<Value>, links: (Vec<Value>, Vec<Value>)) -> sqlx::Result<Value> {
+/// Who handed over the work of each of these workstreams; a step has the parent of the work it judges, or of its ticket's.
+async fn parents_of(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, WorkstreamParent>> {
+    let rows = sqlx::query(
+        "select w.id, d.id as delegation_id, d.asker_kind, d.asker_id, d.asker_surface, d.asker_chat_id, coalesce(c.title, asker.title) as title
+           from workstreams w
+           left join lateral (select workstream_id, project_task_id from node_turns where step_workstream_id = w.id limit 1) step on true
+           join lateral (
+             select * from delegations d
+              where d.workstream_id = coalesce(step.workstream_id, w.id) or (step.workstream_id is null and d.ticket_id = step.project_task_id)
+              order by d.created_at desc, d.id desc limit 1) d on true
+           left join planning_conversations c on d.asker_kind = 'chat' and c.id = d.asker_id
+           left join workstreams asker on d.asker_kind = 'workstream' and asker.id = d.asker_id
+          where w.id = any($1)",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    let mut parents = HashMap::new();
+    for row in &rows {
+        let text = |name: &str| row.try_get::<Option<String>, _>(name);
+        let Some(kind) = DelegatorKind::from_wire(&row.try_get::<String, _>("asker_kind")?) else { continue };
+        let chat = text("asker_surface")?.zip(text("asker_chat_id")?).map(|(surface, id)| ChatPointer { surface, id });
+        parents.insert(row.try_get("id")?, WorkstreamParent { delegation_id: row.try_get("delegation_id")?, kind, id: row.try_get("asker_id")?, title: text("title")?, chat });
+    }
+    Ok(parents)
+}
+
+fn workstream_view(row: &PgRow, attentions: Vec<Value>, links: (Vec<Value>, Vec<Value>), parent: Option<WorkstreamParent>) -> sqlx::Result<Value> {
     let text = |name: &str| row.try_get::<Option<String>, _>(name);
     let id: String = row.try_get("id")?;
     let stats = parse_json(row.try_get("stats")?);
@@ -471,6 +500,9 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>, links: (Vec<Value>, Vec<
     if kind != WorkstreamKind::Work {
         view["kind"] = json!(kind.as_str());
     }
+    if let Some(parent) = parent {
+        view["parent"] = to_value(&parent);
+    }
     Ok(view)
 }
 
@@ -478,9 +510,10 @@ async fn workstream_views(db: &PgPool, rows: Vec<PgRow>) -> sqlx::Result<Vec<Val
     let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
     let mut attentions = load_attentions(db, &ids).await?;
     let mut links = crate::domain::workstream_steps::links_of(db, &ids).await?;
+    let mut parents = parents_of(db, &ids).await?;
     rows.iter()
         .zip(&ids)
-        .map(|(row, id)| workstream_view(row, attentions.remove(id).unwrap_or_default(), links.remove(id).unwrap_or_default()))
+        .map(|(row, id)| workstream_view(row, attentions.remove(id).unwrap_or_default(), links.remove(id).unwrap_or_default(), parents.remove(id)))
         .collect()
 }
 
@@ -578,6 +611,8 @@ pub async fn list_project_views(db: &PgPool, project_ids: &[String], owner: Opti
         repositories_by_project.entry(repo.try_get("project_id")?).or_default().push(view);
     }
 
+    let ids: Vec<String> = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<_>>()?;
+    let mut activities = project_activity::of_projects(db, owner, &ids).await?;
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
         let id: String = row.try_get("id")?;
@@ -626,6 +661,7 @@ pub async fn list_project_views(db: &PgPool, project_ids: &[String], owner: Opti
             created_at: iso_opt(row.try_get("created_at")?),
             updated_at: iso_opt(row.try_get("updated_at")?),
             repositories: Some(repositories),
+            activity: activities.remove(&id),
             id,
         });
     }

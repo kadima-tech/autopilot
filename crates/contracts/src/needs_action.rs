@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
 
+use crate::contract;
 use crate::discovery::{discovery_attention, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DISCOVERY_OPEN_STATUSES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,7 +14,8 @@ pub enum Variant {
     ProceedAnyway,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the user can do about something that waits on them.
+#[contract]
 pub enum Action {
     Answer,
     Choose,
@@ -25,39 +27,21 @@ pub enum Action {
     Discard,
     Approve,
     RequestChanges,
+    AlwaysAllow,
+    Deny,
+    Apply,
+    Dismiss,
+    SetValue,
+    Merge,
 }
 
 impl Action {
-    pub const ALL: [Action; 10] = [
-        Action::Answer,
-        Action::Choose,
-        Action::ReviewSplit,
-        Action::ConnectAccess,
-        Action::Retry,
-        Action::ViewLog,
-        Action::ProceedAnyway,
-        Action::Discard,
-        Action::Approve,
-        Action::RequestChanges,
-    ];
-
     pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|action| action.key() == key)
+        Self::from_wire(key)
     }
 
-    pub fn key(self) -> &'static str {
-        match self {
-            Action::Answer => "answer",
-            Action::Choose => "choose",
-            Action::ReviewSplit => "review_split",
-            Action::ConnectAccess => "connect_access",
-            Action::Retry => "retry",
-            Action::ViewLog => "view_log",
-            Action::ProceedAnyway => "proceed_anyway",
-            Action::Discard => "discard",
-            Action::Approve => "approve",
-            Action::RequestChanges => "request_changes",
-        }
+    pub const fn key(self) -> &'static str {
+        self.as_str()
     }
 
     pub fn label(self) -> &'static str {
@@ -72,6 +56,12 @@ impl Action {
             Action::Discard => "Discard unpushed commits",
             Action::Approve => "Approve",
             Action::RequestChanges => "Request changes",
+            Action::AlwaysAllow => "Always allow",
+            Action::Deny => "Deny",
+            Action::Apply => "Apply",
+            Action::Dismiss => "Dismiss",
+            Action::SetValue => "Enter the value",
+            Action::Merge => "Merge",
         }
     }
 }

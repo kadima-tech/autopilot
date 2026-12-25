@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 
 use autopilot_contracts::commands::{DesignCountSet, DesignDirectionDecide};
 use autopilot_contracts::design_review::{
-    design_mode_definitions, design_questions_text, design_skill_pack, design_skill_packs, normalize_design_count,
+    awaiting_gate, design_mode_definitions, design_questions_text, design_skill_pack, design_skill_packs, normalize_design_count,
     DesignArtifact, DesignArtifactFormat, DesignBuiltinOffering, DesignCapabilityView, DesignConversationEntry,
     DesignConversationKind, DesignConversationRole, DesignDirectionDecision, DesignDirectionSelectionView,
     DesignExecutionStatus, DesignExecutionView, DesignGate, DesignGateDecision, DesignGateDecisionView, DesignGrounding,
@@ -766,31 +766,21 @@ struct Progress {
 }
 
 fn derive_progress(versions: &[DesignVersionView], gates: &[DesignGateDecisionView], status: &str) -> Progress {
-    if status == "handed_off" {
-        return Progress { awaiting_gate: None, next_stage: None };
-    }
-    let progress = |awaiting_gate, next_stage| Progress { awaiting_gate, next_stage: Some(next_stage) };
+    let handed_off = status == "handed_off";
     let produced = |stage| latest_version(versions, stage).is_some();
     let approved = |gate| approved_gate(gates, gate).is_some();
-    if !approved(DesignGate::G1) {
-        return progress(produced(DesignStage::Brief).then_some(DesignGate::G1), DesignStage::Brief);
-    }
-    if !produced(DesignStage::Critique) {
-        return progress(None, DesignStage::Critique);
-    }
-    if !produced(DesignStage::Directions) {
-        return progress(None, DesignStage::Directions);
-    }
-    if !approved(DesignGate::G2) {
-        return progress(Some(DesignGate::G2), DesignStage::Directions);
-    }
-    if !produced(DesignStage::Spec) {
-        return progress(None, DesignStage::Spec);
-    }
-    if !approved(DesignGate::G3) {
-        return progress(Some(DesignGate::G3), DesignStage::Spec);
-    }
-    progress(None, DesignStage::Handoff)
+    let next_stage = if !approved(DesignGate::G1) {
+        DesignStage::Brief
+    } else if !produced(DesignStage::Critique) {
+        DesignStage::Critique
+    } else if !approved(DesignGate::G2) {
+        DesignStage::Directions
+    } else if !approved(DesignGate::G3) {
+        DesignStage::Spec
+    } else {
+        DesignStage::Handoff
+    };
+    Progress { awaiting_gate: awaiting_gate(handed_off, produced, approved), next_stage: (!handed_off).then_some(next_stage) }
 }
 
 fn build_view(

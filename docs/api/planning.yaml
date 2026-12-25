@@ -199,6 +199,147 @@ paths:
         "404":
           $ref: "#/components/responses/PlanningProjectNotFound"
 
+  /api/pending:
+    get:
+      summary: List what waits on the user
+      description: |
+        Everything that waits on the user, across the projects of the current
+        profile, oldest first. Items that have waited equally long are ordered
+        by `id`, so the order is the same on every read and the next item is
+        the one after the current one.
+
+        An `id` stays the same for as long as the item waits. `kind` says what
+        it is and `actions` what the user can do, the main answer first. Each
+        action is carried out by the command or route that already exists:
+
+        | Action | Carried out by |
+        | --- | --- |
+        | `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |
+        | `always_allow` | `approval.resolve` with `remember: true` |
+        | `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |
+        | `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |
+        | `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |
+        | `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |
+        | `request_changes` on a `review` | `workstream.message` |
+        | `merge` | `workstream.integrate` |
+        | `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |
+        | `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |
+        | `discard` | `workstream.unpushed.discard` |
+        | `view_log`, `answer` | open `links.chat` |
+
+        A `review` is work whose last review ended as `needs_person` or
+        `out_of_rounds`. It waits until the change is merged or closed, the
+        workstream is archived, or another run or review starts on it. What
+        the project manager applies by itself, and permissions for devices and
+        computers, which belong to no project, are not listed.
+
+        The stream sends `{ "kind": "pending", "projectId": … }` when the list
+        of a project changes.
+      parameters:
+        - $ref: "#/components/parameters/PendingProjectId"
+      responses:
+        "200":
+          description: The items, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PendingFeed" }
+              example:
+                items:
+                  - id: "review:rhand_4c1f0a77e2"
+                    kind: review
+                    projectId: proj_notes
+                    projectName: Notes
+                    title: Review Add sign-in
+                    subject: Add sign-in
+                    detail: The change is high risk, so a person decides. Sessions end after an hour now.
+                    since: "2026-12-25T09:41:10.000Z"
+                    ageSeconds: 1860
+                    links:
+                      workstreamId: ws_7e61b0c2aa
+                      delegationId: dlg_5b0c2f9a11
+                      ticketId: ptask_19af3c20d4
+                      ticketIdentifier: null
+                      chat: { surface: workstream, id: ws_7e61b0c2aa }
+                      runId: run_c02d9e4f17
+                      approvalId: null
+                      actionId: null
+                      configurationRequestId: null
+                      designReviewId: null
+                      changeUrl: https://github.com/acme/notes/pull/12
+                      changeNumber: 12
+                    actions: [request_changes, merge]
+                    review:
+                      stage: needs_person
+                      round: 1
+                      maxRounds: 3
+                      reviewedHead: 4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10
+                      summary: The change is high risk, so a person decides. Sessions end after an hour now.
+                      earlierRounds: []
+                count: 1
+
+  /api/pending/handled:
+    get:
+      summary: List what the user handled
+      description: |
+        What the user decided, across the projects of the current profile,
+        newest first: `decision`, what came of it in a few words (`outcome`),
+        when, and whether it was in the app (`user`) or by voice (`voice`).
+        An item keeps the `id` it had in `GET /api/pending`.
+
+        What the project manager or Autopilot settled is not listed: a
+        proposal applied under the project's autonomy, a failure the project
+        manager retried, or a change that was merged on the forge itself.
+        Decisions on proposals, failures and reviews are kept from the version
+        that added this list; answers to approvals go back further.
+      parameters:
+        - $ref: "#/components/parameters/PendingProjectId"
+        - name: limit
+          in: query
+          description: The most items in a page.
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: before
+          in: query
+          description: The `nextCursor` of the page before this one.
+          schema: { type: string }
+      responses:
+        "200":
+          description: A page of handled items, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HandledFeed" }
+              example:
+                items:
+                  - id: "action:paction_60d2b9c1f4"
+                    kind: proposal
+                    projectId: proj_notes
+                    projectName: Notes
+                    title: Start a worker on "Add search"
+                    subject: Add search
+                    decision: approved
+                    outcome: Agent started
+                    note: null
+                    handledBy: user
+                    handledAt: "2026-12-25T09:12:00.000Z"
+                    links:
+                      workstreamId: ws_7e61b0c2aa
+                      delegationId: dlg_5b0c2f9a11
+                      ticketId: ptask_19af3c20d4
+                      ticketIdentifier: null
+                      chat: { surface: planning, id: pconv_c692105db0 }
+                      runId: null
+                      approvalId: null
+                      actionId: paction_60d2b9c1f4
+                      configurationRequestId: null
+                      designReviewId: null
+                      changeUrl: null
+                      changeNumber: null
+                nextCursor: null
+        "400":
+          description: "`before` is not a cursor, or `limit` is out of range."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/projects/{projectId}/delegations:
     get:
       summary: Read the work a project delegated
@@ -852,6 +993,12 @@ paths:
 
 components:
   parameters:
+    PendingProjectId:
+      name: projectId
+      in: query
+      description: Only the items of this project. Left out, those of every project.
+      schema: { type: string }
+      example: proj_notes
     PlanningProjectId:
       name: projectId
       in: path

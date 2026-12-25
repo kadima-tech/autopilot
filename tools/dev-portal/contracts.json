@@ -1782,6 +1782,20 @@
       "description": ""
     },
     {
+      "kind": "pending",
+      "fields": [
+        "projectId"
+      ],
+      "description": "What waits on the user in this project changed, or what they handled; clients refetch `GET /api/pending`, `GET /api/pending/handled` and the project's view, whose `activity` can say what waits."
+    },
+    {
+      "kind": "activity",
+      "fields": [
+        "projectId"
+      ],
+      "description": "What the project manager is doing may have changed; clients refetch the project's view."
+    },
+    {
       "kind": "ready",
       "fields": [],
       "description": ""
@@ -2288,6 +2302,37 @@
         "sourcePath"
       ],
       "description": "A harness profile plus the credential it runs with."
+    },
+    "Action": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "choose",
+        "review_split",
+        "connect_access",
+        "retry",
+        "view_log",
+        "proceed_anyway",
+        "discard",
+        "approve",
+        "request_changes",
+        "always_allow",
+        "deny",
+        "apply",
+        "dismiss",
+        "set_value",
+        "merge"
+      ],
+      "description": "What the user can do about something that waits on them."
+    },
+    "ActivityState": {
+      "type": "string",
+      "enum": [
+        "working",
+        "delegating",
+        "waiting",
+        "tracking"
+      ]
     },
     "AddRepositoryAction": {
       "type": "object",
@@ -5467,6 +5512,22 @@
         "ref",
         "id"
       ]
+    },
+    "ChatPointer": {
+      "type": "object",
+      "properties": {
+        "surface": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface",
+        "id"
+      ],
+      "description": "A chat on one of the surfaces of `/api/chat`."
     },
     "ChatRef": {
       "type": "object",
@@ -12531,6 +12592,130 @@
       ],
       "description": "An intercepted command, as a tool approval carries it (`handling` is never `allow`)."
     },
+    "HandledBy": {
+      "type": "string",
+      "enum": [
+        "user",
+        "voice"
+      ],
+      "description": "How the user decided: in the app, or by voice."
+    },
+    "HandledDecision": {
+      "type": "string",
+      "enum": [
+        "approved",
+        "denied",
+        "dismissed",
+        "changes_requested",
+        "answered",
+        "provided",
+        "retried",
+        "discarded",
+        "merged",
+        "closed",
+        "archived",
+        "resolved"
+      ]
+    },
+    "HandledFeed": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/HandledItem"
+          },
+          "description": "Newest first."
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `before` of the next page; null on the last one."
+        }
+      },
+      "required": [
+        "items",
+        "nextCursor"
+      ]
+    },
+    "HandledItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The id it had while it waited."
+        },
+        "kind": {
+          "$ref": "#/components/schemas/PendingKind"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decision": {
+          "$ref": "#/components/schemas/HandledDecision"
+        },
+        "outcome": {
+          "type": "string",
+          "description": "The decision and what came of it, in a few words."
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handledBy": {
+          "$ref": "#/components/schemas/HandledBy"
+        },
+        "handledAt": {
+          "type": "string"
+        },
+        "links": {
+          "$ref": "#/components/schemas/PendingLinks"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "projectId",
+        "projectName",
+        "title",
+        "subject",
+        "decision",
+        "outcome",
+        "note",
+        "handledBy",
+        "handledAt",
+        "links"
+      ],
+      "description": "Something the user handled. What the project manager or Autopilot settled is not in the list."
+    },
     "HandoffAnswer": {
       "type": "object",
       "properties": {
@@ -19292,6 +19477,257 @@
         "state"
       ]
     },
+    "PendingFeed": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PendingItem"
+          },
+          "description": "Oldest first; what waits equally long is ordered by id."
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "count"
+      ]
+    },
+    "PendingItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The same for as long as the item waits."
+        },
+        "kind": {
+          "$ref": "#/components/schemas/PendingKind"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The ticket or workstream it is about."
+        },
+        "detail": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "ageSeconds": {
+          "type": "integer"
+        },
+        "links": {
+          "$ref": "#/components/schemas/PendingLinks"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "description": "What the user can do about it, the main answer first."
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/DelegationReview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a `review`: what the review agent said, and the rounds before it."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "projectId",
+        "projectName",
+        "title",
+        "subject",
+        "detail",
+        "since",
+        "ageSeconds",
+        "links",
+        "actions",
+        "review"
+      ],
+      "description": "Something that waits on the user."
+    },
+    "PendingKind": {
+      "type": "string",
+      "enum": [
+        "approval",
+        "proposal",
+        "refinement",
+        "question",
+        "setting",
+        "review",
+        "design",
+        "failure"
+      ]
+    },
+    "PendingLinks": {
+      "type": "object",
+      "properties": {
+        "workstreamId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "delegationId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ticketId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ticketIdentifier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The ticket's number in its tracker."
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/ChatPointer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The chat the item stands in."
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvalId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "configurationRequestId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "designReviewId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changeUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changeNumber": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "workstreamId",
+        "delegationId",
+        "ticketId",
+        "ticketIdentifier",
+        "chat",
+        "runId",
+        "approvalId",
+        "actionId",
+        "configurationRequestId",
+        "designReviewId",
+        "changeUrl",
+        "changeNumber"
+      ],
+      "description": "What an item is about; null for what it has none of."
+    },
     "PermissionAccess": {
       "type": "string",
       "enum": [
@@ -21529,6 +21965,39 @@
         "usage"
       ],
       "description": "One configured account's allowance as a runtime read it."
+    },
+    "ProjectActivity": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/components/schemas/ActivityState"
+        },
+        "text": {
+          "type": "string",
+          "description": "One line."
+        },
+        "since": {
+          "type": "string"
+        },
+        "conversationId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The project manager's conversation, when the activity belongs to one."
+        }
+      },
+      "required": [
+        "state",
+        "text",
+        "since",
+        "conversationId"
+      ],
+      "description": "What a project manager is doing or waiting on."
     },
     "ProjectAddRepository": {
       "type": "object",
@@ -26073,6 +26542,14 @@
         },
         "updatedAt": {
           "type": "string"
+        },
+        "activity": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ProjectActivity"
+            }
+          ],
+          "description": "What the project manager is doing or waiting on; absent when there is nothing to say."
         }
       },
       "required": [
@@ -30951,7 +31428,9 @@
         "projects",
         "runtime",
         "workspace",
-        "canvas"
+        "canvas",
+        "pending",
+        "activity"
       ],
       "description": "Refresh hints: idempotent, small, and meaningful to an open client as they are."
     },
@@ -31158,6 +31637,36 @@
             "kind",
             "projectId"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pending"
+            },
+            "projectId": {}
+          },
+          "required": [
+            "kind",
+            "projectId"
+          ],
+          "description": "What waits on the user in this project changed, or what they handled; clients refetch `GET /api/pending`, `GET /api/pending/handled` and the project's view, whose `activity` can say what waits."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "activity"
+            },
+            "projectId": {}
+          },
+          "required": [
+            "kind",
+            "projectId"
+          ],
+          "description": "What the project manager is doing may have changed; clients refetch the project's view."
         },
         {
           "type": "object",
@@ -35334,6 +35843,51 @@
         "workstreamId"
       ]
     },
+    "WorkstreamParent": {
+      "type": "object",
+      "properties": {
+        "delegationId": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/components/schemas/DelegatorKind"
+        },
+        "id": {
+          "type": "string",
+          "description": "The conversation, workstream or MCP client."
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The conversation's or workstream's title."
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/ChatPointer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The chat that hears how the work ends; null when none does."
+        }
+      },
+      "required": [
+        "delegationId",
+        "kind",
+        "id",
+        "title",
+        "chat"
+      ],
+      "description": "Who handed a workstream's work over."
+    },
     "WorkstreamPresentation": {
       "type": "object",
       "properties": {
@@ -36054,6 +36608,14 @@
             "$ref": "#/components/schemas/WorkstreamLink"
           },
           "description": "The workstreams this one handed control to, oldest first."
+        },
+        "parent": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/WorkstreamParent"
+            }
+          ],
+          "description": "Who handed this work over; absent for work nobody delegated. A review or another step has the parent of the work it judges."
         }
       },
       "required": [

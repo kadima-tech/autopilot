@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use autopilot_contracts::attachments::parse_image_outputs;
 use autopilot_contracts::commands::{ProjectTaskAssign, ProjectTaskIgnore, ProjectTaskWorker};
 use autopilot_contracts::stream::StreamHintKind;
+use autopilot_contracts::design_review::{awaiting_gate, DesignGate};
 use autopilot_contracts::domain::PROJECT_TASK_STATUSES;
 use autopilot_contracts::follow_ups::clean_follow_ups;
 use autopilot_contracts::harness_settings::effective_project_configuration;
@@ -266,23 +267,9 @@ impl DesignMeta {
     }
 
     fn awaiting_gate(&self, review: &Row) -> Option<&'static str> {
-        if text(review, "status").as_deref() == Some("handed_off") {
-            return None;
-        }
         let id = text(review, "id").unwrap_or_default();
-        if !self.approved(&id, "g1") {
-            return self.has_version(&id, "brief").then_some("g1");
-        }
-        if !self.has_version(&id, "critique") || !self.has_version(&id, "directions") {
-            return None;
-        }
-        if !self.approved(&id, "g2") {
-            return Some("g2");
-        }
-        if !self.has_version(&id, "spec") {
-            return None;
-        }
-        (!self.approved(&id, "g3")).then_some("g3")
+        let handed_off = text(review, "status").as_deref() == Some("handed_off");
+        awaiting_gate(handed_off, |stage| self.has_version(&id, stage.as_str()), |gate| self.approved(&id, gate.as_str())).map(DesignGate::as_str)
     }
 
     fn view_from_review(&self, review: &Row, design_ticket: Option<&Row>) -> Value {

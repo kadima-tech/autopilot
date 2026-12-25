@@ -78,6 +78,8 @@ message is a hint that tells the client which view to re-read:
 | `runtime` | — |  |
 | `workspace` | — |  |
 | `canvas` | `projectId` |  |
+| `pending` | `projectId` | What waits on the user in this project changed, or what they handled; clients refetch `GET /api/pending`, `GET /api/pending/handled` and the project's view, whose `activity` can say what waits. |
+| `activity` | `projectId` | What the project manager is doing may have changed; clients refetch the project's view. |
 | `ready` | — |  |
 <!-- /generated:stream-messages -->
 

@@ -19,6 +19,8 @@ pub enum StreamHintKind {
     Runtime,
     Workspace,
     Canvas,
+    Pending,
+    Activity,
 }
 
 pub const STREAM_HINT_KINDS: &[&str] = StreamHintKind::WIRE;
@@ -48,6 +50,8 @@ pub const STREAM_MESSAGES: &[StreamMessageDoc] = &[
     StreamMessageDoc { kind: "runtime", fields: &[], doc: "" },
     StreamMessageDoc { kind: "workspace", fields: &[], doc: "" },
     StreamMessageDoc { kind: "canvas", fields: &["projectId"], doc: "" },
+    StreamMessageDoc { kind: "pending", fields: &["projectId"], doc: "What waits on the user in this project changed, or what they handled; clients refetch `GET /api/pending`, `GET /api/pending/handled` and the project's view, whose `activity` can say what waits." },
+    StreamMessageDoc { kind: "activity", fields: &["projectId"], doc: "What the project manager is doing may have changed; clients refetch the project's view." },
     StreamMessageDoc { kind: "ready", fields: &[], doc: "" },
 ];
 

@@ -278,6 +278,12 @@
               {
                 "active": true,
                 "activeWorkstreams": 5.0,
+                "activity": {
+                  "conversationId": "pconv_stream",
+                  "since": "<generated>",
+                  "state": "working",
+                  "text": "Working on a reply"
+                },
                 "applications": [],
                 "configuration": {},
                 "configurationSources": {
@@ -609,12 +615,26 @@
             ]
           }
         }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "activity",
+          "projectId": "proj_stream"
+        }
       }
     ]
   },
   {
     "step": "typescript archive",
     "frames": [
+      {
+        "id": null,
+        "message": {
+          "kind": "pending",
+          "projectId": "proj_stream"
+        }
+      },
       {
         "id": "seq",
         "message": {
@@ -693,6 +713,13 @@
   {
     "step": "rust unarchive",
     "frames": [
+      {
+        "id": null,
+        "message": {
+          "kind": "pending",
+          "projectId": "proj_stream"
+        }
+      },
       {
         "id": "seq",
         "message": {
@@ -2135,6 +2162,34 @@
     "step": "typescript burst",
     "frames": [
       {
+        "id": null,
+        "message": {
+          "kind": "pending",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "pending",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "pending",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "pending",
+          "projectId": "proj_stream"
+        }
+      },
+      {
         "id": "seq",
         "message": {
           "event": {
@@ -3050,6 +3105,12 @@
               {
                 "active": true,
                 "activeWorkstreams": 5.0,
+                "activity": {
+                  "conversationId": "pconv_stream",
+                  "since": "<generated>",
+                  "state": "working",
+                  "text": "Working on a reply"
+                },
                 "applications": [],
                 "configuration": {},
                 "configurationSources": {
@@ -3709,6 +3770,12 @@
               {
                 "active": true,
                 "activeWorkstreams": 5.0,
+                "activity": {
+                  "conversationId": "pconv_stream",
+                  "since": "<generated>",
+                  "state": "working",
+                  "text": "Working on a reply"
+                },
                 "applications": [],
                 "configuration": {},
                 "configurationSources": {
@@ -4368,6 +4435,12 @@
               {
                 "active": true,
                 "activeWorkstreams": 5.0,
+                "activity": {
+                  "conversationId": "pconv_stream",
+                  "since": "<generated>",
+                  "state": "working",
+                  "text": "Working on a reply"
+                },
                 "applications": [],
                 "configuration": {},
                 "configurationSources": {
@@ -4973,6 +5046,12 @@
               {
                 "active": true,
                 "activeWorkstreams": 5.0,
+                "activity": {
+                  "conversationId": "pconv_stream",
+                  "since": "<generated>",
+                  "state": "working",
+                  "text": "Working on a reply"
+                },
                 "applications": [],
                 "configuration": {},
                 "configurationSources": {
@@ -5589,6 +5668,12 @@
               {
                 "active": true,
                 "activeWorkstreams": 5.0,
+                "activity": {
+                  "conversationId": "pconv_stream",
+                  "since": "<generated>",
+                  "state": "working",
+                  "text": "Working on a reply"
+                },
                 "applications": [],
                 "configuration": {},
                 "configurationSources": {

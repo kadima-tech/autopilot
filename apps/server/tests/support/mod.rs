@@ -5,6 +5,7 @@ pub mod delegation;
 pub mod git;
 pub mod http_stub;
 pub mod parity;
+pub mod review;
 pub mod worker;
 
 use std::io::{BufRead as _, BufReader};

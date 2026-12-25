@@ -58,6 +58,11 @@ Of `ReviewHandoff.tla`, in `review_handoffs.rs` unless it says otherwise:
 | `PersonWrites`, `PersonSettles` | `run_started`; `settled_by_a_person` |
 | `Boot` | `node_turns.rs` `recover` ends the review that was cut off; `delegations.rs` `recover` leaves work in review alone |
 
+The models leave out who decided and when a person was done with a change:
+`planning_actions.decided_by`, and `resolved_at` and its two columns on
+`review_handoffs`. They are written with the claim, the dismissal, or the event
+that ends the wait, and no step above reads them; the pending feed does.
+
 ## The checks
 
 Results with TLC `2026.12.16` (the pinned jar), on a laptop with 14 cores; all
