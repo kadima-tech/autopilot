@@ -65,7 +65,7 @@ impl Shelf {
     fn save(&self) {
         let Some(file) = &self.file else { return };
         let records: Vec<&Record> = self.slots.values().map(|slot| &slot.record).collect();
-        if let Err(error) = crate::private_file::write(file, &serde_json::to_vec_pretty(&records).unwrap_or_default()) {
+        if let Err(error) = autopilot_worker_kit::private_file::write(file, &serde_json::to_vec_pretty(&records).unwrap_or_default()) {
             eprintln!("[worker] could not save the kept desktops in {}: {error}", file.display());
         }
     }

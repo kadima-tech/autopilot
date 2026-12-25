@@ -113,9 +113,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let (codex_home, linked) = codex_home(ctx, &profile_env).await?;
     let mcp = run_mcp(ctx, &tool_env, &own_mcp_servers(&codex_home).unwrap_or_default());
     let mcp_config = mcp.codex_args();
-    if let Some(mcp) = ctx.mcp.as_ref() {
-        ctx.progress(mcp.summary());
-    }
     let extra = [mcp_config.clone(), extra_args(ctx)].concat();
     let args = codex_args(&CodexArgs {
         resume_session_id: ctx.resume_session_id.as_deref(),
@@ -172,7 +169,7 @@ pub(crate) fn own_mcp_servers(home: &Path) -> anyhow::Result<Servers> {
 
 /// Codex merges an override into the user's entry and refuses one with both a command and an address, so theirs stays when it has an address.
 fn run_mcp(ctx: &AdapterContext, tool_env: &Env, own: &Servers) -> RunMcp {
-    let mut mcp = RunMcp::of_run(ctx.mcp.as_ref(), tool_env, own);
+    let mut mcp = RunMcp::for_run(ctx, tool_env, own);
     if autopilot_mcp::own(own).is_some_and(|own| own.http) {
         mcp.autopilot = None;
     }
@@ -424,7 +421,7 @@ mod tests {
     fn autopilots_server_takes_the_place_of_the_users_command_but_not_of_an_address() {
         let home = tempfile::tempdir().unwrap();
         let ctx = autopilot_worker_kit::testing::context(home.path());
-        let tool_env = Env::from([(autopilot_worker_kit::tools::RUN_TOOLS_ENV.to_owned(), "/run/bin".to_owned())]);
+        let tool_env = autopilot_worker_kit::testing::run_tools();
         let key = |config: &str| {
             std::fs::write(home.path().join("config.toml"), config).unwrap();
             run_mcp(&ctx, &tool_env, &own_mcp_servers(home.path()).unwrap()).autopilot.map(|server| server.key)

@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 use crate::autopilot_mcp::{self, Servers};
+use crate::context::AdapterContext;
 use crate::env::Env;
 
 pub const UNREACHABLE: &str = "Server not reachable";
@@ -35,24 +36,56 @@ pub struct RunMcp {
     pub autopilot: Option<RunMcpServer>,
 }
 
+/// The most DeepSeek takes; a longer one leaves less of a tool's name everywhere.
+const KEY_LENGTH: usize = 32;
+
+/// A free name every harness takes: it starts with a letter and has no `__`, which stands between a server and its tool.
 pub(crate) fn key_of(name: &str, taken: &[String]) -> String {
-    let mut base: String = name
-        .trim()
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' })
-        .collect();
-    base = base.trim_matches('-').to_owned();
-    if base.is_empty() {
-        base = "mcp".into();
+    let separator = |c: char| c == '-' || c == '_';
+    let mut base = String::new();
+    for c in name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }) {
+        if !(separator(c) && base.ends_with(separator)) {
+            base.push(c);
+        }
     }
-    let mut key = base.clone();
+    let mut base = base.trim_matches(separator).to_owned();
+    if !base.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        base = format!("mcp-{base}").trim_end_matches('-').to_owned();
+    }
+    let numbered = |suffix: &str| {
+        let kept: String = base.chars().take(KEY_LENGTH - suffix.len()).collect();
+        kept.trim_end_matches(separator).to_owned() + suffix
+    };
+    let mut key = numbered("");
     let mut n = 2;
     while taken.contains(&key) {
-        key = format!("{base}-{n}");
+        key = numbered(&format!("-{n}"));
         n += 1;
     }
     key
+}
+
+impl RunMcpServer {
+    /// The variable and the token a remote server is given.
+    pub fn bearer(&self) -> Option<&(String, String)> {
+        self.env.first().filter(|_| self.transport == ProjectMcpTransport::Http)
+    }
+
+    /// The command and its arguments.
+    pub fn command_line(&self) -> Vec<&str> {
+        self.command.iter().chain(&self.args).map(String::as_str).collect()
+    }
+
+    /// The headers a remote server is sent.
+    pub fn headers(&self) -> Map<String, Value> {
+        self.bearer().map(|(_, token)| ("Authorization".to_owned(), format!("Bearer {token}").into())).into_iter().collect()
+    }
+
+    /// The variables a command is started with.
+    pub fn variables(&self) -> Map<String, Value> {
+        let local = self.transport == ProjectMcpTransport::Stdio;
+        self.env.iter().filter(|_| local).map(|(name, value)| (name.clone(), value.clone().into())).collect()
+    }
 }
 
 impl RunMcp {
@@ -88,20 +121,34 @@ impl RunMcp {
         run
     }
 
-    /// The project's servers and the run's own `ap mcp`, beside what the user's configuration already has.
-    pub fn of_run(project: Option<&RunMcp>, tool_env: &Env, own: &Servers) -> Self {
-        let mut run = project.cloned().unwrap_or_default();
+    /// The servers this run adds to the user's own, whose names stay theirs: the project's for the agent's role, and the run's `ap mcp`.
+    pub fn for_run(ctx: &AdapterContext, tool_env: &Env, own: &Servers) -> Self {
+        let mut run = ctx.mcp.clone().unwrap_or_default();
+        run.keep_clear_of(own.keys());
         run.autopilot = autopilot_mcp::for_run(tool_env, own).map(|mut server| {
-            let project: Vec<String> = run.servers.iter().map(|server| server.key.clone()).collect();
-            if project.contains(&server.key) {
-                server.key = autopilot_mcp::free_name(project.iter().chain(own.keys()));
+            if run.servers.iter().any(|project| project.key == server.key) {
+                server.key = autopilot_mcp::free_name(run.servers.iter().map(|server| &server.key).chain(own.keys()));
             }
             server
         });
+        if ctx.mcp.is_some() {
+            ctx.progress(run.summary());
+        }
         run
     }
 
-    fn all(&self) -> impl Iterator<Item = &RunMcpServer> {
+    /// Gives a project's server that has one of these names another one.
+    pub fn keep_clear_of<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
+        let mut taken: Vec<String> = names.into_iter().cloned().chain(self.autopilot.iter().map(|server| server.key.clone())).collect();
+        for server in &mut self.servers {
+            if taken.contains(&server.key) {
+                server.key = key_of(&server.name, &taken);
+            }
+            taken.push(server.key.clone());
+        }
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &RunMcpServer> {
         self.servers.iter().chain(&self.autopilot)
     }
 
@@ -126,37 +173,17 @@ impl RunMcp {
         let mut servers = Map::new();
         for server in self.all() {
             let entry = match server.transport {
-                ProjectMcpTransport::Stdio => {
-                    let env: Map<String, Value> = server.env.iter().map(|(name, value)| (name.clone(), Value::String(value.clone()))).collect();
-                    json!({ "type": "stdio", "command": server.command.clone().unwrap_or_default(), "args": server.args, "env": env })
-                }
-                ProjectMcpTransport::Http => {
-                    let mut entry = json!({ "type": "http", "url": server.url.clone().unwrap_or_default() });
-                    if let Some((_, token)) = server.env.first() {
-                        entry["headers"] = json!({ "Authorization": format!("Bearer {token}") });
-                    }
-                    entry
-                }
+                ProjectMcpTransport::Stdio => json!({ "type": "stdio", "command": server.command, "args": server.args, "env": server.variables() }),
+                ProjectMcpTransport::Http => json!({ "type": "http", "url": server.url, "headers": server.headers() }),
             };
             servers.insert(server.key.clone(), entry);
         }
         json!({ "mcpServers": servers })
     }
 
-    pub async fn claude_args(&self, dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    pub fn claude_args(&self, dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
         let file = dir.join("autopilot-mcp.json");
-        let mut options = tokio::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut handle = options.open(&file).await?;
-        // A file left from an earlier run keeps its mode.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).await?;
-        }
-        tokio::io::AsyncWriteExt::write_all(&mut handle, self.claude_config().to_string().as_bytes()).await?;
+        crate::private_file::write(&file, self.claude_config().to_string().as_bytes())?;
         Ok(vec!["--mcp-config".into(), file.display().to_string()])
     }
 
@@ -181,7 +208,7 @@ impl RunMcp {
                 }
                 ProjectMcpTransport::Http => {
                     args.extend(["-c".into(), format!("{at}.url={}", toml(server.url.as_deref().unwrap_or_default()))]);
-                    if let Some((name, _)) = server.env.first() {
+                    if let Some((name, _)) = server.bearer() {
                         args.extend(["-c".into(), format!("{at}.bearer_token_env_var={}", toml(name))]);
                     }
                 }
@@ -200,25 +227,16 @@ impl RunMcp {
         env
     }
 
-    pub fn claude_report(&self, listed: &Value) -> Option<Value> {
-        let statuses: HashMap<&str, &str> = listed
-            .as_array()?
-            .iter()
-            .filter_map(|entry| Some((entry.get("name")?.as_str()?, entry.get("status")?.as_str()?)))
-            .collect();
+    /// What the harness said of the project's servers: `started` answers for one by its name, or not at all.
+    pub fn start_report(&self, started: impl Fn(&str) -> Option<bool>) -> Option<Value> {
         let mut reports = Vec::new();
         let mut failed = Vec::new();
         for server in &self.servers {
-            let Some(status) = statuses.get(server.key.as_str()) else { continue };
-            let error = match *status {
-                "connected" => None,
-                "failed" => Some(UNREACHABLE),
-                _ => continue,
-            };
-            if error.is_some() {
+            let Some(started) = started(&server.key) else { continue };
+            if !started {
                 failed.push(server.name.as_str());
             }
-            reports.push(json!({ "id": server.id, "error": error }));
+            reports.push(json!({ "id": server.id, "error": (!started).then_some(UNREACHABLE) }));
         }
         if reports.is_empty() {
             return None;
@@ -315,12 +333,46 @@ mod tests {
         assert_eq!(run.codex_env(), [("GITHUB_TOKEN".to_owned(), "ghp_secret".to_owned())]);
     }
 
+    fn for_run(lease: &LeaseMcp, tool_env: &Env, own: Value) -> RunMcp {
+        let mut ctx = crate::testing::context(std::path::Path::new("/work"));
+        ctx.mcp = Some(RunMcp::open(lease, ""));
+        RunMcp::for_run(&ctx, tool_env, own.as_object().unwrap())
+    }
+
     #[test]
-    fn a_run_also_gets_autopilots_own_server_and_only_that_one_is_approved_beforehand() {
-        let tool_env = Env::from([(crate::tools::RUN_TOOLS_ENV.to_owned(), "/run/bin".to_owned())]);
+    fn a_projects_server_never_takes_the_name_of_one_of_the_users() {
         let mut lease = lease(None);
         lease.servers.remove(0);
-        let run = RunMcp::of_run(Some(&RunMcp::open(&lease, "")), &tool_env, &Servers::new());
+        lease.servers.push(LeaseMcpServer { id: "pmcp_3".into(), name: "Docs-search 2".into(), ..lease.servers[0].clone() });
+        let mut run = for_run(&lease, &Env::new(), json!({ "docs-search": { "command": "mine" } }));
+        let keys = |run: &RunMcp| run.servers.iter().map(|server| server.key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&run), ["docs-search-2", "docs-search-2-2"]);
+        run.keep_clear_of(&["docs-search-2".to_owned()]);
+        assert_eq!(keys(&run), ["docs-search", "docs-search-2-2"]);
+    }
+
+    #[test]
+    fn a_servers_name_is_one_every_harness_takes() {
+        for (name, key) in [
+            (" Docs  search! ", "docs-search"),
+            ("my_server", "my_server"),
+            ("a__b_-_c_", "a_b_c"),
+            ("1Password", "mcp-1password"),
+            ("文書", "mcp"),
+            ("a server whose name is much longer than that", "a-server-whose-name-is-much-long"),
+        ] {
+            assert_eq!(key_of(name, &[]), key);
+        }
+        let long = "a-server-whose-name-is-much-long".to_owned();
+        assert_eq!(key_of(&long, std::slice::from_ref(&long)), "a-server-whose-name-is-much-lo-2");
+    }
+
+    #[test]
+    fn a_run_also_gets_autopilots_own_server_and_only_that_one_is_approved_beforehand() {
+        let tool_env = crate::testing::run_tools();
+        let mut lease = lease(None);
+        lease.servers.remove(0);
+        let run = for_run(&lease, &tool_env, json!({}));
         assert_eq!(run.claude_config()["mcpServers"]["autopilot"]["args"], json!(["mcp"]));
         let args = run.codex_args();
         assert!(args.iter().any(|arg| arg.starts_with("mcp_servers.autopilot.command=")));
@@ -329,7 +381,7 @@ mod tests {
         assert!(!run.summary().contains("Autopilot"), "it is not one of the project's");
 
         lease.servers[0].name = "Autopilot".into();
-        let run = RunMcp::of_run(Some(&RunMcp::open(&lease, "")), &tool_env, &Servers::new());
+        let run = for_run(&lease, &tool_env, json!({}));
         assert_eq!(run.claude_config()["mcpServers"]["autopilot"]["url"], "https://docs.example/mcp");
         assert_eq!(run.autopilot.unwrap().key, "autopilot-2");
     }
@@ -358,14 +410,14 @@ mod tests {
     }
 
     #[test]
-    fn claude_init_reports_which_servers_started() {
+    fn a_report_names_only_the_servers_the_harness_spoke_of() {
         let (secret, public) = keys(7);
         let run = RunMcp::open(&lease(Some(sealed(&public))), &secret);
-        let report = run
-            .claude_report(&json!([{ "name": "github", "status": "failed" }, { "name": "docs-search", "status": "connected" }, { "name": "other", "status": "failed" }]))
-            .unwrap();
+        let report = run.start_report(|key| Some(key != "github")).unwrap();
         assert_eq!(report["mcp"], json!([{ "id": "pmcp_1", "error": UNREACHABLE }, { "id": "pmcp_2", "error": null }]));
-        assert!(report["message"].as_str().unwrap().contains("GitHub"));
-        assert!(run.claude_report(&json!([{ "name": "github", "status": "pending" }])).is_none());
+        assert_eq!(report["message"], "Project MCP servers that did not start: GitHub.");
+        let report = run.start_report(|key| (key == "github").then_some(true)).unwrap();
+        assert_eq!(report["mcp"], json!([{ "id": "pmcp_1", "error": null }]));
+        assert!(run.start_report(|_| None).is_none());
     }
 }
