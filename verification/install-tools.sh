@@ -5,10 +5,12 @@
 #   verification/install-tools.sh            $AUTOPILOT_TOOLCHAIN_HOME/tla/tla2tools.jar
 #   verification/install-tools.sh <dir>      <dir>/tla2tools.jar
 #
-# Bumping TLA+: change both lines below together (MAINTENANCE.md).
+# Bumping TLA+: change the version and the digest together (MAINTENANCE.md).
 set -eu
-TLA_VERSION=v1.8.0
-TLA_SHA256=b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+TLA_VERSION=1.8.0-20261216.023401-146
+TLA_SHA256=dc85d9ae0ddc5c5f96e11229c95415e606198b0565e23cc9faa4e9039a35713b
+# Upstream replaces the jar on its GitHub release with every build; these stay for 90 days.
+TLA_BUILDS=https://central.sonatype.com/repository/maven-snapshots/org/lamport/tla2tools/1.8.0-SNAPSHOT
 
 dir=${1:-${AUTOPILOT_TOOLCHAIN_HOME:?set AUTOPILOT_TOOLCHAIN_HOME or name a directory}/tla}
 jar="$dir/tla2tools.jar"
@@ -22,7 +24,7 @@ if [ -f "$jar" ] && [ "$(sha256 "$jar")" = "$TLA_SHA256" ]; then
   exit 0
 fi
 mkdir -p "$dir"
-curl -fsSL --retry 3 -o "$jar.part" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+curl -fsSL --retry 3 -o "$jar.part" "$TLA_BUILDS/tla2tools-$TLA_VERSION.jar"
 got=$(sha256 "$jar.part")
 if [ "$got" != "$TLA_SHA256" ]; then
   rm -f "$jar.part"
