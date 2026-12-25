@@ -63,6 +63,11 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal(applied.status, 200);
   assert.equal(applied.body.ok, true);
   assert.equal((await decide(external, second, { decision: "apply" })).status, 400, "a worker-start proposal starts one worker");
+  const delegated = await api.call("get", "/api/projects/{projectId}/delegations", { params: { projectId } });
+  assert.equal(delegated.status, 200);
+  assert.equal(delegated.body.delegations[0].ticketId, task.taskId);
+  assert.equal(delegated.body.delegations[0].delegator.kind, "client");
+  assert.equal((await api.call("get", "/api/projects/{projectId}/delegations", { params: { projectId: "nope" } })).status, 404);
   assert.equal((await message(external, { text: "Hello", requestId: "msg-4" })).status, 400, "the external-agents conversation hosts no turn");
 
   const breakout = (id: string, body: unknown) => api.call("post", "/api/planning/conversations/{id}/breakouts", { params: { id }, body });

@@ -30,6 +30,7 @@ pub mod computers;
 pub mod configuration;
 pub mod credential_broker;
 pub mod credential_files;
+pub mod delegations;
 pub mod design_review;
 pub mod devices;
 pub mod needs;

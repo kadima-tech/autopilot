@@ -988,11 +988,11 @@ every race:
 
 | Step | Statement | Where |
 |---|---|---|
-| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s); the insert is skipped while the run still has an `active` row, so a run holds one active lease at a time | `lease_fence::open_lease` |
+| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s); the unique index `leases_one_active_idx` allows a run one `active` row, and an insert that meets one adds nothing (`on conflict do nothing`), so the grant leaves the run to its holder | `lease_fence::open_lease` |
 | Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | `lease_fence.rs` |
 | Complete | the same fence, also setting `completed`, before the pushed ref is read | `fence_lease_ending` |
 | Move | in one transaction, `update … set status = 'moved' where id matches and it is active and unexpired`, then insert the next epoch's row on the other computer; no row updated means the run stays | `lease_fence::move_lease` |
-| Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | `lease_fence.rs` |
+| Expire | `update … set status = 'expired' where active and expired returning …`; a run that finished or has a newer lease is left alone | `lease_fence.rs` |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it: `update … set status = 'expired' where id matches and it is active`, and only the caller whose update moved the row interrupts the run | `lease_fence.rs` |
 | Slots | count `active` rows per runtime | dispatch |
 | Holder | read `active` rows | `WorkerHub::cancel_run` |
@@ -1002,7 +1002,10 @@ A completion and an expiry cannot both win: the fence wants an unexpired
 active row, the expiry an expired one; `tests/parity_runs.rs` races them and
 requires exactly one to win. Adopt and the expiry loop can both find one
 lapsed lease; whichever ends it interrupts the run, once
-(`tests/lease_interrupt_once.rs`). A lapsed lease whose run had already
+(`tests/lease_interrupt_once.rs`). Every interruption checks, under the
+workstream's lock, that the run has not finished and has no later lease;
+otherwise it writes nothing, because the projector turns `run.interrupted`
+into `recovering` whatever the run's status is. A lapsed lease whose run had already
 finished is marked `expired`.
 
 `run.cancel` and `run.message` are commands. A cancellation sends
@@ -1100,13 +1103,29 @@ start nothing to the TypeScript engine's recorded answers.
   (`agent_threads::ask`) starts a PM's answering turn; a worker's follow-up
   run is `workstream_messages::message_workstream` with the thread on the
   message.
-- **A worker's answer** (`agent_threads::listen_for_run_ends` and
-  `run_ended`): the server listens on the stream channel for a workstream
-  run's end. The run a question was started for
-  (or the first run started after it was asked) answers it with its last
-  agent message, or fails it with why the run ended; the asking PM's or Head
-  of Product's next turn starts (`wake_asker`), and the worker's next
-  waiting question is handed over as a follow-up run (`answerer_free`).
+- **A worker's answer** (`agent_threads::run_over`): the run a question was
+  started for (or the first run started after it was asked) answers it with its
+  last agent message, or fails it with why the run ended, in the transaction
+  that records the ending. Then `run_ended`, which listens on the stream
+  channel, starts the asking PM's or Head of Product's next turn (`wake_asker`)
+  and hands over the worker's next waiting question as a follow-up run
+  (`answerer_free`). `keep_delivering` answers at boot what an older server left
+  open, and every minute hands over questions whose worker is free.
+- **Delegations and their reports** (`domain/delegations.rs`): work that a PM,
+  a run or an MCP client hands over is a row in `delegations` with who asked,
+  written with the claim of the planning action or with the start itself, under
+  a request key. `store::append_workstream_at`, which every workstream event
+  goes through, calls `follow`: a start takes the workstream's delegation up,
+  and `run.completed`, `run.failed`, `run.stalled`, `run.paused` or
+  `run.cancelled` of that run writes the row in `agent_reports` (one per
+  delegation and episode) and the `pm.report` line in the delegator's chat, in
+  the transaction that records the ending. **An ending that must not be reported
+  calls `hand_on` in that same transaction**, as a switch of repository, an
+  investigation that hands over to engineering and a steer do; whoever hands on
+  calls `not_handed_on` when the next run does not start. `recover` reports at
+  boot what was left without a next run. `GET /api/projects/{id}/delegations`
+  and the tool `list_reports` read them. The model is
+  [`verification/delegation`](../verification/delegation/README.md).
 - An invalid tool input answers with zod's issues, but a contract's nested
   issues keep only their code, path and message (`tool_input.rs`).
 

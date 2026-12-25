@@ -86,6 +86,8 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
         seqs.push(seq);
     }
     if projects {
+        let recorded: Vec<(&str, &Map<String, Value>)> = events.iter().map(|(kind, payload, _)| (*kind, payload)).collect();
+        Box::pin(crate::domain::delegations::follow(tx, workstream_id, &recorded, &seqs)).await?;
         if let Some(seq) = refresh_workstream(tx, workstream_id).await? {
             seqs.push(seq);
         }

@@ -18,7 +18,7 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
 use crate::domain::project_playbook::project_playbook;
 use crate::domain::store::append_workstream;
-use crate::domain::tasks::create_task_of_kind;
+use crate::domain::tasks::{create_task_from, Origin};
 use crate::plugin_host::PluginHost;
 use crate::stream;
 
@@ -185,7 +185,7 @@ pub async fn start(reach: &Reach<'_>, input: &StartInput<'_>) -> Result<Result<R
         ticket: false,
         runtime_id: None,
     };
-    let created = match create_task_of_kind(reach, &payload, input.actor_id, WorkstreamKind::Release).await? {
+    let created = match create_task_from(reach, &payload, input.actor_id, &Origin { kind: Some(WorkstreamKind::Release), ..Origin::default() }).await? {
         Ok(created) => created,
         Err(error) => return Ok(Err(error)),
     };

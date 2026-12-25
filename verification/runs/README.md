@@ -78,8 +78,13 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `9aea48f7`. Since the previous pin
-(`eb1f65d3`), a move also takes the phones the run holds along, in the same
+The pin in `verification/models.json` is `cd9b3c51`. The database now refuses a
+second active lease of a run, and an interruption writes nothing for a run
+that finished or was leased again. This model's grant and interruption are
+single steps that already do so (`LeaseMatchesStatus`, `TerminalIsFinal`), so
+no step changed.
+
+At `9aea48f7`, since `eb1f65d3`, a move also takes the phones the run holds along, in the same
 transaction, and is dropped when one it needs is not there. This model leaves
 moves out, so no step here changed; [`../attached`](../attached/README.md) has
 the phones.

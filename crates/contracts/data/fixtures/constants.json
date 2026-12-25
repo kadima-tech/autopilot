@@ -2885,7 +2885,7 @@
     {
       "name": "delegate",
       "title": "Delegate work to another agent",
-      "description": "Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the new workstream and run ids.",
+      "description": "Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the delegation, workstream and run ids; list_reports says how it ended. Sent again by the same run while the first is still open, it returns the first one with duplicate set instead of starting another.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2916,6 +2916,15 @@
           "needs": {
             "type": "string",
             "description": "What its computer must have, such as macos, xcode>=16; it waits for one that does."
+          },
+          "requestKey": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Your own key for this request. The same key is always the same delegation, however often it is sent."
+          },
+          "runId": {
+            "type": "string",
+            "description": "The run that delegates, for a device token. A run token delegates as its own run."
           }
         },
         "required": [
@@ -2931,6 +2940,31 @@
       },
       "requiredScopes": [
         "work:propose"
+      ]
+    },
+    {
+      "name": "list_reports",
+      "title": "Read how delegated work ended",
+      "description": "The work you delegated, newest first, each with its workstream, branch and change request and one report per ending: done, failed, stalled or cancelled, with a summary. A run token reads what its workstream delegated; a client reads its own. Work that was taken up again keeps its earlier report, marked superseded.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "The run whose workstream delegated the work, for a device token."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "project:read"
       ]
     },
     {
@@ -3501,6 +3535,9 @@
     "run.completed",
     "run.failed",
     "run.stalled",
+    "run.paused",
+    "run.cancelled",
+    "work.not_started",
     "change.failed",
     "approval.requested"
   ],

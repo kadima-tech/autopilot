@@ -198,6 +198,51 @@ paths:
         "404":
           $ref: "#/components/responses/PlanningProjectNotFound"
 
+  /api/projects/{projectId}/delegations:
+    get:
+      summary: Read the work a project delegated
+      description: |
+        The 50 newest delegations of the project: work the project manager, a
+        run or an MCP client handed to an agent, with who hears how it ends.
+        Each has one report per ending (`done`, `failed`, `stalled` or
+        `cancelled`), newest first. A run started after an ending opens the
+        next episode and marks the earlier report `superseded`.
+      parameters:
+        - $ref: "#/components/parameters/PlanningProjectId"
+      responses:
+        "200":
+          description: The delegations, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delegations: { type: array, items: { $ref: "#/components/schemas/Delegation" } }
+                required: [delegations]
+              example:
+                delegations:
+                  - id: dlg_5b0c2f9a11
+                    projectId: proj_notes
+                    kind: work
+                    title: Add search
+                    delegator: { kind: chat, id: pconv_c692105db0 }
+                    ticketId: ptask_19af3c20d4
+                    workstreamId: ws_7e61b0c2aa
+                    runId: run_c02d9e4f17
+                    branch: autopilot/add-search
+                    changeUrl: null
+                    open: false
+                    createdAt: "2026-12-25T09:12:00.000Z"
+                    reports:
+                      - episode: 1
+                        outcome: done
+                        summary: Notes can be searched by title.
+                        runId: run_c02d9e4f17
+                        reportedAt: "2026-12-25T09:41:10.000Z"
+                        superseded: false
+        "404":
+          $ref: "#/components/responses/PlanningProjectNotFound"
+
   /api/planning/conversations/{id}:
     get:
       summary: Read a planning conversation

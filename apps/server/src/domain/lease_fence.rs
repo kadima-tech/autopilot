@@ -49,11 +49,12 @@ pub struct NewLease<'a> {
     pub git: Option<&'a Value>,
 }
 
+/// `None` when the run already has an active lease, also one that another transaction is opening right now.
 pub async fn open_lease(db: impl PgExecutor<'_>, lease: &NewLease<'_>) -> sqlx::Result<Option<i32>> {
     sqlx::query_scalar(&format!(
         "insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token, runtime_incarnation, git)
          select $1, $2, $3, coalesce(max(epoch), 0) + 1, now() + interval '{LEASE_TTL}', $4, $5, $6::jsonb from leases where run_id = $2
-         having count(*) filter (where status = 'active') = 0
+         on conflict (run_id) where status = 'active' do nothing
          returning epoch"
     ))
     .bind(lease.lease_id)
@@ -126,7 +127,7 @@ pub async fn give_up(db: &PgPool, run_id: &str, reason: &str) -> Result<()> {
         .await?;
     let Some(row) = row else { return Ok(()) };
     let mut tx = db.begin().await?;
-    interrupt_lease(&mut tx, row.try_get("lease_id")?, &to_run(&row)?.identity, reason).await?;
+    interrupt_lease(&mut tx, row.try_get("lease_id")?, &to_run(&row)?, reason).await?;
     Ok(tx.commit().await?)
 }
 
@@ -252,28 +253,16 @@ pub async fn note_resumed(db: &PgPool, lease: &Lease) -> Result<()> {
     append(db, &lease.workstream_id, "run.resumed", payload).await
 }
 
-struct Run {
-    identity: RunIdentity,
-    status: String,
-}
+const RUN_COLUMNS: &str = "r.id, r.workstream_id, r.branch, r.worktree_path, r.base_sha";
 
-const RUN_COLUMNS: &str = "r.id, r.workstream_id, r.branch, r.worktree_path, r.base_sha, r.status";
-
-fn to_run(row: &PgRow) -> sqlx::Result<Run> {
-    Ok(Run {
-        identity: RunIdentity {
-            id: row.try_get("id")?,
-            workstream_id: row.try_get("workstream_id")?,
-            branch: row.try_get("branch")?,
-            worktree_path: row.try_get("worktree_path")?,
-            base_sha: row.try_get("base_sha")?,
-        },
-        status: row.try_get("status")?,
+fn to_run(row: &PgRow) -> sqlx::Result<RunIdentity> {
+    Ok(RunIdentity {
+        id: row.try_get("id")?,
+        workstream_id: row.try_get("workstream_id")?,
+        branch: row.try_get("branch")?,
+        worktree_path: row.try_get("worktree_path")?,
+        base_sha: row.try_get("base_sha")?,
     })
-}
-
-fn is_finished(status: &str) -> bool {
-    matches!(status, "completed" | "failed" | "cancelled")
 }
 
 async fn note_interruption(tx: &mut PgConnection, run: &RunIdentity, reason: &str, lease_kept: bool) -> Result<(RunCheckpoint, bool)> {
@@ -321,20 +310,35 @@ pub async fn end_with_device(tx: &mut PgConnection, runtime_id: &str, reason: &s
         .fetch_all(&mut *tx)
         .await?;
     for row in rows {
-        interrupt_lease(tx, row.try_get("lease_id")?, &to_run(&row)?.identity, reason).await?;
+        interrupt_lease(tx, row.try_get("lease_id")?, &to_run(&row)?, reason).await?;
     }
     Ok(())
 }
 
 async fn interrupt_lease(tx: &mut PgConnection, lease_id: &str, run: &RunIdentity, reason: &str) -> Result<()> {
-    let ended = sqlx::query("update leases set status = 'expired' where id = $1 and status = 'active'").bind(lease_id).execute(&mut *tx).await?;
-    if ended.rows_affected() == 1 {
-        interrupt_run(tx, run, reason).await?;
+    lock_workstream(&mut *tx, &run.workstream_id).await?;
+    let ended: Option<i32> =
+        sqlx::query_scalar("update leases set status = 'expired' where id = $1 and status = 'active' returning epoch").bind(lease_id).fetch_optional(&mut *tx).await?;
+    if let Some(epoch) = ended {
+        interrupt_run(tx, run, Some(epoch), reason).await?;
     }
     Ok(())
 }
 
-async fn interrupt_run(tx: &mut PgConnection, run: &RunIdentity, reason: &str) -> Result<()> {
+/// Interrupts a run that lost the lease of `epoch`. `false`, with nothing written, when the run finished or was leased again since.
+async fn interrupt_run(tx: &mut PgConnection, run: &RunIdentity, epoch: Option<i32>, reason: &str) -> Result<bool> {
+    lock_workstream(&mut *tx, &run.workstream_id).await?;
+    let current: bool = sqlx::query_scalar(
+        "select exists (select 1 from runs where id = $1 and status not in ('completed','failed','cancelled'))
+            and not exists (select 1 from leases where run_id = $1 and epoch > $2)",
+    )
+    .bind(&run.id)
+    .bind(epoch)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !current {
+        return Ok(false);
+    }
     let (checkpoint, recoverable) = note_interruption(&mut *tx, run, reason, false).await?;
     if recoverable {
         sqlx::query(
@@ -347,7 +351,7 @@ async fn interrupt_run(tx: &mut PgConnection, run: &RunIdentity, reason: &str) -
     } else {
         park_run(tx, run, &checkpoint, reason).await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 pub struct Ended {
@@ -356,31 +360,23 @@ pub struct Ended {
 }
 
 pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
-    let expired: Vec<(String, String)> =
-        sqlx::query_as("update leases set status = 'expired' where status = 'active' and expires_at <= now() returning run_id, runtime_id")
+    let expired: Vec<(String, String, i32)> =
+        sqlx::query_as("update leases set status = 'expired' where status = 'active' and expires_at <= now() returning run_id, runtime_id, epoch")
             .fetch_all(db)
             .await?;
     let mut ended = Vec::new();
-    for (run_id, runtime_id) in expired {
-        let row = sqlx::query(&format!(
-            "select {RUN_COLUMNS}, exists (select 1 from leases where run_id = r.id and status = 'active') as held from runs r where r.id = $1"
-        ))
-        .bind(&run_id)
-        .fetch_optional(db)
-        .await?;
+    for (run_id, runtime_id, epoch) in expired {
+        let row = sqlx::query(&format!("select {RUN_COLUMNS} from runs r where r.id = $1")).bind(&run_id).fetch_optional(db).await?;
         let Some(row) = row else { continue };
-        if row.try_get::<bool, _>("held")? {
-            continue;
-        }
         let run = to_run(&row)?;
-        if is_finished(&run.status) {
+        let mut tx = db.begin().await?;
+        let interrupted = interrupt_run(&mut tx, &run, Some(epoch), "lease expired — worker stopped heartbeating").await?;
+        tx.commit().await?;
+        if !interrupted {
             continue;
         }
-        let mut tx = db.begin().await?;
-        interrupt_run(&mut tx, &run.identity, "lease expired — worker stopped heartbeating").await?;
-        tx.commit().await?;
         announce_runtime(db).await?;
-        ended.push(Ended { runtime_id, workstream_id: run.identity.workstream_id });
+        ended.push(Ended { runtime_id, workstream_id: run.workstream_id });
     }
     Ok(ended)
 }
@@ -402,17 +398,17 @@ pub async fn recover(db: &PgPool, reason: &str) -> Result<Recovered> {
         let run = to_run(row)?;
         match row.try_get::<Option<String>, _>("lease_id")? {
             None => {
-                if let Some(completion) = taken_completion(db, &run.identity.id).await? {
+                if let Some(completion) = taken_completion(db, &run.id).await? {
                     taken.push(completion);
                     continue;
                 }
                 let mut tx = db.begin().await?;
-                interrupt_run(&mut tx, &run.identity, reason).await?;
+                interrupt_run(&mut tx, &run, None, reason).await?;
                 tx.commit().await?;
             }
             Some(lease_id) => {
                 let mut tx = db.begin().await?;
-                note_interruption(&mut tx, &run.identity, reason, true).await?;
+                note_interruption(&mut tx, &run, reason, true).await?;
                 renew_lease(&mut tx, &lease_id).await?;
                 tx.commit().await?;
             }
@@ -463,7 +459,7 @@ pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, run
         let restarted = lease_incarnation.as_deref().zip(incarnation.filter(|value| !value.is_empty())).is_some_and(|(held, incoming)| held != incoming);
         let over = if restarted {
             Some("the worker restarted while this run was in flight")
-        } else if !running.has(&lease_id, &run.identity.id) {
+        } else if !running.has(&lease_id, &run.id) {
             Some("the worker no longer has this run in flight")
         } else if row.try_get::<bool, _>("lapsed")? {
             Some("the lease expired while the worker was away")
@@ -472,7 +468,7 @@ pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, run
         };
         let mut tx = db.begin().await?;
         match over {
-            Some(reason) => interrupt_lease(&mut tx, &lease_id, &run.identity, reason).await?,
+            Some(reason) => interrupt_lease(&mut tx, &lease_id, &run, reason).await?,
             None => {
                 renew_lease(&mut tx, &lease_id).await?;
                 adopted += 1;

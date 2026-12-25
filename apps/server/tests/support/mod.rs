@@ -5,8 +5,11 @@ pub mod http_stub;
 pub mod parity;
 pub mod worker;
 
+use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -63,17 +66,18 @@ pub async fn start_with(data_dir: &Path, database_url: &str, envs: &[(&str, &str
 
 pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
     for _ in 0..5 {
-        if let Some(server) = healthy(spawn_server(cwd, data_dir, database_url, envs)).await {
+        let (server, listening) = spawn_server(cwd, data_dir, database_url, envs);
+        if let Some(server) = healthy(server, &listening).await {
             return server;
         }
     }
     panic!("autopilot-server exited before it became healthy, five times");
 }
 
-fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
+fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> (Server, Arc<AtomicBool>) {
     let port = free_port();
     let binary = std::env::var("AUTOPILOT_SERVER_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_autopilot-server").to_string());
-    let child = Command::new(binary)
+    let mut child = Command::new(binary)
         .current_dir(cwd)
         .env("DATA_DIR", data_dir)
         .env("PORT", port.to_string())
@@ -88,17 +92,36 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
         .env_remove("AUTOPILOT_REMOTE_URL")
         .envs(envs.iter().copied())
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
         .expect("starting autopilot-server");
-    Server { child, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() }
+    let listening = listens_on(child.stdout.take().unwrap(), port);
+    (Server { child, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() }, listening)
 }
 
-async fn healthy(mut server: Server) -> Option<Server> {
+/// Turns true once this server says that it holds the port, so that another one's answer there does not count.
+fn listens_on(output: ChildStdout, port: u16) -> Arc<AtomicBool> {
+    let listening = Arc::new(AtomicBool::new(false));
+    let (told, end) = (listening.clone(), format!(":{port}"));
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if line.starts_with("[server] listening on ") && line.ends_with(&end) {
+                told.store(true, Ordering::Release);
+            }
+            println!("{line}");
+        }
+    });
+    listening
+}
+
+async fn healthy(mut server: Server, listening: &AtomicBool) -> Option<Server> {
     let deadline = Instant::now() + Duration::from_secs(600);
     loop {
-        if let Ok(response) = server.http.get(format!("{}/api/health", server.base)).send().await {
-            if response.status().is_success() {
-                return Some(server);
+        if listening.load(Ordering::Acquire) {
+            if let Ok(response) = server.http.get(format!("{}/api/health", server.base)).send().await {
+                if response.status().is_success() {
+                    return Some(server);
+                }
             }
         }
         if let Ok(Some(_)) = server.child.try_wait() {
