@@ -125,6 +125,6 @@ and used it, and a second run on the same emulator.
 
 ## Pin
 
-At `cd1b2103`, `lease_fence.rs` also ends the lease of a run without progress
+At `1dfd5444`, `lease_fence.rs` also ends the lease of a run without progress
 for an hour (`park_stuck`). To a phone that is a run that ended, which gives
 up its phones as before, so no step here changed.

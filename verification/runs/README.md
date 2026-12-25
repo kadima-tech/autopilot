@@ -78,7 +78,7 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `cd1b2103`. Since `cd9b3c51`, a run
+The pin in `verification/models.json` is `1dfd5444`. Since `cd9b3c51`, a run
 without progress for an hour is parked and its lease ended in one transaction
 (`lease_fence.rs` `park_stuck`): `stalled`, from which only `UserRetry` goes
 on, though here with recoveries left. The server itself now takes the

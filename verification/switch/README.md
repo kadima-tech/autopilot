@@ -119,6 +119,6 @@ above do reach a run that moved twice and completed.
 
 ## Pin
 
-At `cd1b2103`, `lease_fence.rs` also ends the lease of a run without progress
+At `1dfd5444`, `lease_fence.rs` also ends the lease of a run without progress
 for an hour (`park_stuck`). It leaves a run alone while a switch is under way,
 so no step here changed.
