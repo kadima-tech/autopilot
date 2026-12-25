@@ -1,16 +1,18 @@
 #!/bin/sh
 # Install the pinned tla2tools.jar, and the libraries it loads in lib/ next to
 # it, into $AUTOPILOT_TOOLCHAIN_HOME/tla (or the directory given), and check
-# their digests. Java 11+ is not installed here.
+# their digests. Each comes from our own release, or from Maven Central when that
+# fails. Java 11+ is not installed here.
 #
 #   verification/install-tools.sh            $AUTOPILOT_TOOLCHAIN_HOME/tla/tla2tools.jar
 #   verification/install-tools.sh <dir>      <dir>/tla2tools.jar
 #
-# Bumping TLA+: change the build and its digest together (MAINTENANCE.md).
+# Bumping TLA+: a new release of ours first, then the pins here (MAINTENANCE.md).
 set -eu
 TLA_BUILD=1.8.0-20261216.023401-146
 TLA_SHA256=dc85d9ae0ddc5c5f96e11229c95415e606198b0565e23cc9faa4e9039a35713b
-# Upstream replaces the jar on its GitHub release with every build; these stay for 90 days.
+MIRROR=https://github.com/kadima-tech/autopilot/releases/download/tla-tools-2026.12.16
+# Maven Central deletes these builds after 90 days.
 TLA_BUILDS=https://central.sonatype.com/repository/maven-snapshots/org/lamport/tla2tools/1.8.0-SNAPSHOT
 CENTRAL=https://repo1.maven.org/maven2
 
@@ -20,22 +22,28 @@ sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
 }
 
-# install <file> <sha256> <url>
+# install <file> <sha256> <Maven Central url>; our release has it under the same name
 install() {
   jar="$dir/$1"
   if [ -f "$jar" ] && [ "$(sha256 "$jar")" = "$2" ]; then
     echo "${3##*/} already at $jar"
     return 0
   fi
-  curl -fsSL --retry 3 -o "$jar.part" "$3"
-  got=$(sha256 "$jar.part")
-  if [ "$got" != "$2" ]; then
-    rm -f "$jar.part"
-    echo "$3 has sha256 $got, expected $2" >&2
-    exit 1
-  fi
-  mv "$jar.part" "$jar"
-  echo "installed ${3##*/} at $jar"
+  for url in "$MIRROR/${3##*/}" "$3"; do
+    if ! curl -fsSL --retry 3 -o "$jar.part" "$url"; then
+      echo "could not download $url" >&2
+      continue
+    fi
+    got=$(sha256 "$jar.part")
+    if [ "$got" = "$2" ]; then
+      mv "$jar.part" "$jar"
+      echo "installed $url at $jar"
+      return 0
+    fi
+    echo "$url has sha256 $got, expected $2" >&2
+  done
+  rm -f "$jar.part"
+  exit 1
 }
 
 mkdir -p "$dir/lib"

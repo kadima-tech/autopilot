@@ -27,33 +27,44 @@ delete the layer subclass. Re-check the pinned macOS helper crates (`objc`,
 ## Bumping the TLA+ tools
 
 The formal models (`verification/`, the `Formal models` CI check) run on the
-`tla2tools.jar` pinned by build and sha256 in `verification/install-tools.sh`.
-Upstream's CI replaces the jar on the GitHub release `v1.8.0` with every push
-to its `master` (tlaplus/tlaplus#1380), so the pin names a build on Maven
-Central's snapshot repository instead: the same CI run uploads it there under
-its own timestamp, and no later build overwrites it. That jar leaves out the
-libraries TLC loads (its `pom` names only one of them), so the script installs
-those too, from Maven Central releases, which stay.
+`tla2tools.jar` and the three libraries it loads that
+`verification/install-tools.sh` pins by sha256. The script takes them from our
+own pre-release `tla-tools-2026.12.16`, and from Maven Central when that fails;
+it checks the same digests either way.
 
-- **Trigger:** a new TLC is wanted, or the download answers 404. Sonatype
-  deletes snapshots after 90 days, so the pinned build goes around 2027-03-16;
-  CI's cached copy can hide that until the script changes or the cache expires.
-- **How:** take the newest build's `value` from `maven-metadata.xml` under the
-  script's `TLA_BUILDS`. Check that the `CI` run on tlaplus/tlaplus `master`
-  that uploaded it names that file in its log, that the jar's
-  `X-Git-Revision` is that run's commit, and that its classes are the same as
-  in the `v1.8.0` jar while that is still the same build. Take the libraries'
-  versions from `tlatools/org.lamport.tlatools/lib` at that commit. Then set
-  the build and the digests, run `pnpm formal` locally, and compare every line
-  with the models' READMEs: a different state count is fine, a `DRIFT` or
-  `ERROR` is not. The CI cache keys on the script, so the next run downloads
-  the new jar and reruns every check.
-- **Not `v1.7.4`**, the last release whose jar stays: it dates from August
-  2024, without the 2026 fixes for violations TLC missed
+We keep a copy because upstream keeps none that lasts. Its CI replaces the jar
+on the GitHub release `v1.8.0` with every push to its `master`
+(tlaplus/tlaplus#1380). The same run also uploads the build to Maven Central's
+snapshot repository under its own timestamp, where no later build overwrites
+it, but Sonatype deletes it after 90 days (the pinned one around 2027-03-16).
+That jar leaves out the libraries, and its `pom` names only one of them.
+
+- **Trigger:** a new TLC is wanted.
+- **How:**
+  1. Take the newest build's `value` from `maven-metadata.xml` under the
+     script's `TLA_BUILDS`. Check that the `CI` run on tlaplus/tlaplus `master`
+     that uploaded it names that file in its log, that the jar's
+     `X-Git-Revision` is that run's commit, and that its classes are the same
+     as in the `v1.8.0` jar while that is still the same build. Take the
+     libraries' versions from `tlatools/org.lamport.tlatools/lib` at that
+     commit.
+  2. Upload all four files, under their Maven Central names, to a new release
+     `tla-tools-<TLC version>`: `gh release create <tag> <files> --prerelease
+     --latest=false --target <main's commit>`, with the coordinates, licenses
+     and digests in its notes. Never replace files on an existing release, and
+     keep the old ones: older commits install from them.
+  3. Set `MIRROR`, the build, the library versions and the digests in the
+     script. Run `pnpm formal` locally and compare every line with the models'
+     READMEs: a different state count is fine, a `DRIFT` or `ERROR` is not. The
+     CI cache keys on the script, so the next run downloads the new files and
+     reruns every check.
+- **Not `v1.7.4`**, the last upstream release whose jar stays: it dates from
+  August 2024, without the 2026 fixes for violations TLC missed
   (tlaplus/tlaplus#1302, #1445, #1523 there), and it does not name the
   temporal property that broke, so the variants that must break one drift.
-- **When the digest does not match:** do not just take the new one. Find the
-  upstream CI run that made the file, as above, first.
+- **When a digest does not match:** do not just take the new one. Find out who
+  changed the file first; for a TLC build, find the upstream CI run that made
+  it, as above.
 
 ## Recurring patterns
 
@@ -214,6 +225,6 @@ Other candidates to watch: harness CLI upgrades in the worker image (a changed s
 - **2026-12-25:** fixed the flaky `worker-rust` test `reach::tests::a_port_there_is_reached_and_one_opened_there_leads_back`. It closed its listener and expected the port to refuse, but a command that a parallel test was starting still held a copy of the socket. It waits for the port to refuse now (the same change as in #1079). Four more tests expected a port they had just closed to refuse; they use a port that nothing gets. The server's and the portal's test harnesses also accepted any server that answered on the port they had picked; they now wait for their own. Written up under Recurring patterns.
 - **2026-12-25:** fixed the worker tests that run a stand-in program they just wrote (`adb`, `xcrun`, the container engine, `claude`, `opencode`). On Linux they failed now and then with `Text file busy`, and on a busy Mac the first run of `adb` timed out. All write it with `script` now. Found on the way and not fixed: `a_template_is_given_up_only_when_two_devices_in_a_row_lack_the_same` fails now and then because the server can lease a run to a made device that is already gone. Dispatch decides from a snapshot, and `open_lease` does not check the device again.
 - **2026-12-25:** every run starts its harness with Autopilot's MCP server (`apps/worker/kit/src/autopilot_mcp.rs`), a made device puts `ap` on its PATH, and `ap setup` does both for the user's own terminal and harnesses. Each harness takes the server in its own way (the table in `docs/mcp.md`), so **when a harness is upgraded**, start a run and ask it for its `autopilot` tools. What to look at: Codex refuses a command laid over an entry with a `url`, and with approvals set to `never` it refuses a tool unless `default_tools_approval_mode` is `approve`; Grok takes a server for one run only from `GROK_HOME`, so a run has a home that links the user's, and reads the sign-in from `GROK_AUTH_PATH`; Antigravity names a plugin's server `<plugin>_<server>`; DeepSeek takes rows from `--patch`, which now also carries the run's route, so a run no longer writes `cordis.patch.yml`. Moved the `worker-lease` pin: writing the `ap` command after a hello and the new subcommand touch no lease.
-- **2026-12-25:** moved the TLA+ tools pin to a download upstream does not replace. The `v1.8.0` jar on GitHub had a new digest again (`9b36e67c…`, TLC `2026.12.24.201134`). It is official: its SHA-1 is the one in the release notes, the log of upstream CI run 51657052861 shows the same sha256 as it uploads the file, its manifest names that run's commit (`cc8aa015fe`), and the only classes that differ from the pinned jar are the ones the five commits in between change (`Bags`, `MP`, `LiveWorker`). Every push there replaces it, so the pin now names the Maven Central build `1.8.0-20261216.023401-146`: the same TLC `2026.12.16` as before, and with `mailapi`, `gson` and `prettier4j` beside it 2,058 of the old jar's 2,102 files, byte for byte (the other 44 send email), so no result changes. See "Bumping the TLA+ tools" for when it expires.
+- **2026-12-25:** moved the TLA+ tools pin to a download upstream does not replace. The `v1.8.0` jar on GitHub had a new digest again (`9b36e67c…`, TLC `2026.12.24.201134`). It is official: its SHA-1 is the one in the release notes, the log of upstream CI run 51657052861 shows the same sha256 as it uploads the file, its manifest names that run's commit (`cc8aa015fe`), and the only classes that differ from the pinned jar are the ones the five commits in between change (`Bags`, `MP`, `LiveWorker`). Every push there replaces it, so the pin now names the Maven Central build `1.8.0-20261216.023401-146`: the same TLC `2026.12.16` as before, and with `mailapi`, `gson` and `prettier4j` beside it 2,058 of the old jar's 2,102 files, byte for byte (the other 44 send email), so no result changes. Maven Central deletes that build after 90 days, so all four files are also on our own pre-release `tla-tools-2026.12.16`, which the script tries first. See "Bumping the TLA+ tools".
 - **2026-12-25:** a project's MCP servers are given to agent roles (`crates/contracts/src/agent_roles.rs`) instead of harnesses. `convert_harness_access` (`apps/server/src/domain/project_mcp_roles.rs`) runs at every start: a server whose `access` names a harness goes to every role that ran on it in the project or whose settings let it, and the log says what changed; a server that names no harness is left alone. **Before a downgrade**, note who has which server, because an older server knows only harnesses and `pm`. An installed plugin's agents get a role from the first part of their node's `capability`, so a plugin that changes its capability loses its servers until someone gives them to the new role. Moved the pins of the models that cover `workstream_grant.rs`: only which servers a lease carries changed, not when a lease is made or ends.
 - **2026-12-25:** all six harnesses take the project's MCP servers, each in the per-run place it already took Autopilot's (`RunMcp` in `apps/worker/kit/src/mcp.rs`; the table in `docs/mcp.md`), so the definitions lost `mcpServers`. **When a harness is upgraded**, run `AUTOPILOT_LIVE_HARNESS=<id> cargo test -p autopilot-worker mcp_live -- --ignored --nocapture`: it starts the real harness with a local and a remote server and fails unless both were asked for their tools. `AUTOPILOT_LIVE_MODEL` picks the model, and a home such as `CODEX_HOME` whose configuration names a stand-in model saves the account's quota. What to look at: OpenCode's `local`/`remote` entries, `serverUrl` in Antigravity, `streamable-http` and the 32-character `serverName` in DeepSeek, and the `available_commands` event of Grok, from which the start of a server is reported.
