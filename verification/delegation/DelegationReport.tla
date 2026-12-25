@@ -29,6 +29,8 @@ Mutations == {"none",
               "no_report_key",       \* an ending that is sent again is reported again
               "no_fence",            \* the previous lease of a moved run may still end it
               "any_run_ends",        \* the ending of a run that handed its work on counts
+              "owed_is_ended",       \* a restart reports work as stopped whose next start it repeats
+              "owed_not_settled",    \* the next run starts, and what says that it is owed stays
               "handed_on_is_ended",  \* a run that hands its work on reports, and so does the next
               "no_recovery",         \* a restart forgets the work that waited for its next run
               "no_deadline",         \* a run that gets nowhere is never ended
@@ -46,7 +48,7 @@ Keys == Delegations \X (1..MaxEpisodes)
 VARIABLES
     call,      \* d -> the request: "none" / "sent" / "answered"
     live,      \* d -> how many runs work on it now
-    work,      \* d -> "none" / "waiting" for a run / "working" / "paused" / "stalled" / "done"
+    work,      \* d -> "none" / "waiting" for a run / "owed", so stored that a run must start / "working" / "paused" / "stalled" / "done"
     episode,   \* d -> which stretch of work it is in; a resume starts the next
     stale,     \* d -> an ending that is still on its way: "none" / of an old "lease" / of an old "run"
     linked,    \* delegations whose return address is stored
@@ -117,7 +119,7 @@ Start(d) ==
     /\ d \in starting
     /\ starting' = starting \ {d}
     /\ live' = [live EXCEPT ![d] = @ + 1]
-    /\ work' = [work EXCEPT ![d] = "working"]
+    /\ work' = [work EXCEPT ![d] = IF @ = "owed" /\ Mutation = "owed_not_settled" THEN @ ELSE "working"]
     /\ UNCHANGED <<call, episode, stale, linked, ended, chat, pm, toLink, toReport, poke, up, faults>>
 
 ---------------------------------------------------------------------------
@@ -171,10 +173,12 @@ Move(d) ==
 
 (* The run ends and its work goes on in a next one: another repository, a  *)
 (* fix after an investigation, a steer. That is not the end of the work.   *)
-HandOn(d) ==
+(* `stored`: the ending says that the next start is owed. A steer does not, *)
+(* because the message to go on with is what starts the next run.          *)
+HandOn(d, stored) ==
     /\ up /\ work[d] = "working"
     /\ Fault
-    /\ work' = [work EXCEPT ![d] = "waiting"]
+    /\ work' = [work EXCEPT ![d] = IF stored THEN "owed" ELSE "waiting"]
     /\ live' = [live EXCEPT ![d] = 0]
     /\ starting' = starting \cup {d}
     /\ stale' = [stale EXCEPT ![d] = "run"]
@@ -200,6 +204,14 @@ Continue(d) ==
           /\ Report(d, "stalled")
           /\ UNCHANGED live
     /\ UNCHANGED <<call, episode, stale, linked, pm, starting, toLink, up, faults>>
+
+(* The next run cannot start: a person is asked, and the delegator told.   *)
+CannotStart(d) ==
+    /\ up /\ d \in starting /\ work[d] = "owed"
+    /\ starting' = starting \ {d}
+    /\ work' = [work EXCEPT ![d] = "stalled"]
+    /\ Report(d, "stalled")
+    /\ UNCHANGED <<call, live, episode, stale, linked, pm, toLink, up, faults>>
 
 StaleEnd(d) ==
     /\ up /\ stale[d] # "none"
@@ -286,24 +298,27 @@ Crash ==
     /\ UNCHANGED db
 
 (* Before it serves anything, a server that starts ends the work that      *)
-(* waited for a run nobody will start now, and the turn that was cut off.  *)
+(* waited for a run nobody will start now, and the turn that was cut off,  *)
+(* and starts what is still owed.                                          *)
 Boot ==
-    LET lost == IF Mutation = "no_recovery" THEN {} ELSE {d \in Delegations : work[d] = "waiting"}
+    LET ends == IF Mutation = "owed_is_ended" THEN {"waiting", "owed"} ELSE {"waiting"}
+        lost == IF Mutation = "no_recovery" THEN {} ELSE {d \in Delegations : work[d] \in ends}
     IN  /\ ~up
         /\ up' = TRUE
+        /\ starting' = {d \in Delegations : work[d] = "owed"}
         /\ work' = [d \in Delegations |-> IF d \in lost THEN "stalled" ELSE work[d]]
         /\ ended' = ended \cup {<<d, episode[d]>> : d \in lost}
         /\ chat' = [k \in Keys |-> IF k[1] \in lost /\ k[2] = episode[k[1]] /\ k[1] \in linked THEN chat[k] + 1 ELSE chat[k]]
         /\ poke' = (lost # {})
         /\ turn' = IF turn = "running" THEN "idle" ELSE turn
         /\ sees' = {} /\ held' = held \ sees
-        /\ UNCHANGED <<call, live, episode, stale, linked, handled, had, woken, starting, toLink, toReport, faults>>
+        /\ UNCHANGED <<call, live, episode, stale, linked, handled, had, woken, toLink, toReport, faults>>
 
 Next ==
     \/ \E d \in Delegations :
           \/ Ask(d) \/ Create(d, TRUE) \/ Create(d, FALSE) \/ Link(d) \/ Start(d)
           \/ End(d, "done") \/ End(d, "stalled") \/ EndAgain(d)
-          \/ Move(d) \/ HandOn(d) \/ StaleEnd(d) \/ Resume(d)
+          \/ Move(d) \/ HandOn(d, TRUE) \/ HandOn(d, FALSE) \/ CannotStart(d) \/ StaleEnd(d) \/ Resume(d)
           \/ Pause(d) \/ Continue(d)
     \/ \E k \in Keys : ReportLater(k)
     \/ Wake \/ Message \/ StartTurn \/ FinishTurn \/ TurnFails \/ Stop
@@ -328,7 +343,7 @@ SafetySpec == Init /\ [][Next]_vars
 TypeOK ==
     /\ call \in [Delegations -> {"none", "sent", "answered"}]
     /\ live \in [Delegations -> 0..2]
-    /\ work \in [Delegations -> {"none", "waiting", "working", "paused", "stalled", "done"}]
+    /\ work \in [Delegations -> {"none", "waiting", "owed", "working", "paused", "stalled", "done"}]
     /\ stale \in [Delegations -> {"none", "lease", "run"}]
     /\ ended \subseteq Keys /\ toReport \subseteq Keys
     /\ chat \in [Keys -> 0..2]
@@ -355,7 +370,7 @@ EveryDelegationComesBack == \A d \in Delegations : (call[d] = "sent") ~> (\E e \
 
 (* and so does every later stretch of it. *)
 EveryEpisodeIsReported ==
-    \A k \in Keys : (episode[k[1]] = k[2] /\ work[k[1]] \in {"waiting", "working", "paused"}) ~> (chat[k] > 0)
+    \A k \in Keys : (episode[k[1]] = k[2] /\ work[k[1]] \in {"waiting", "owed", "working", "paused"}) ~> (chat[k] > 0)
 
 (* Nothing is ticked off before a completed turn had it, *)
 HandledMeansATurnHadIt == \A k \in handled : had[k] > 0

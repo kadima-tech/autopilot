@@ -1883,3 +1883,8 @@ begin
      where status in ('answered','failed') and delivered_at is null and answered_at < now() - interval '1 day';
   end if;
 end $$
+
+-- migration
+-- A run whose work goes on in another run owes that start from its ending until
+-- the next workstream, or that it could not start, is stored.
+alter table runs add column if not exists start_owed boolean not null default false

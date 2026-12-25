@@ -14,7 +14,7 @@
     "native:plugins": "node scripts/plugins.mjs",
     "native:build": "cargo build -p autopilot-engineering",
     "native:run": "cargo run -p autopilot-engineering --",
-    "native:test": "cargo test -p autopilot-shared",
+    "native:test": "node scripts/native-cargo.mjs test",
     "native:clippy": "cargo clippy --workspace --exclude autopilot-contracts --exclude autopilot-contracts-derive --all-targets",
     "contracts:test": "node scripts/cargo-test.mjs -p autopilot-contracts --features docs",
     "contracts:clippy": "cargo clippy -p autopilot-contracts -p autopilot-contracts-derive --features docs --all-targets",

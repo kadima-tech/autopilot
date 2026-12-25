@@ -1,0 +1,47 @@
+name: Native
+
+# The native app's tests (apps/native). Every pull request runs them, whatever
+# it touches: the app builds from the shared crates and the plugin manifests
+# too, and Images skips a change to the app alone.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Every crate under apps/native. The app ships for macOS only, but GPUI
+  # builds for Linux and the tests open no window, so they run where runners
+  # are plentiful.
+  native-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # What GPUI (X11, Wayland, fonts) and cpal (ALSA) link against.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libfontconfig-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: node scripts/native-cargo.mjs test --no-fail-fast
+
+  # The crates with tests that only build on macOS: installing a signed update,
+  # unpacking a voice model, the system locale and Apple's speech recognition.
+  native-macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --no-fail-fast -p autopilot-shared -p autopilot-ui -p autopilot-voice
