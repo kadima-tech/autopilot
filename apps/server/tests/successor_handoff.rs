@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::git::{commit, git};
-use support::worker::{admit, fence, wait_for, with, Worker};
+use support::worker::{admit, fence, require_cards, wait_for, with, Worker};
 use support::{start, Database, Server};
 
 fn discovering_workflow() -> Value {
@@ -132,20 +132,74 @@ async fn a_run_that_moves_its_ticket_starts_it_in_the_other_repository_at_once_w
     database.close().await;
 }
 
+/// Makes the database refuse a next workstream while the card that starts it still waits, or still owes the start.
+async fn require_answer_before_start(db: &PgPool) {
+    sqlx::raw_sql(
+        "create function start_follows_answer() returns trigger language plpgsql as $$
+         begin
+           if exists (select 1 from approvals where action = 'handoff_start' and scope->>'taskId' = new.project_task_id
+                         and (status = 'pending' or scope->'startOwed' = 'true')) then
+             raise exception 'workstream % was committed apart from the answer that starts it', new.id;
+           end if;
+           return null;
+         end $$;
+         create constraint trigger start_follows_answer after insert on workstreams
+           deferrable initially deferred for each row execute function start_follows_answer();",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// Refuses new workstreams and new cards, so an approved start neither happens nor says why.
+async fn cut_starts_short(db: &PgPool) {
+    sqlx::raw_sql(
+        "create function cut_short() returns trigger language plpgsql as $$ begin raise exception 'cut short'; end $$;
+         create trigger cut_short before insert on workstreams for each row execute function cut_short();
+         create trigger cut_short before insert on approvals for each row execute function cut_short();",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+async fn waiting_card(db: &PgPool) -> Option<String> {
+    sqlx::query_scalar("select id from approvals where workstream_id = 'ws_web' and action = 'handoff_start' and status = 'pending'").fetch_optional(db).await.unwrap()
+}
+
+async fn status_of(db: &PgPool, approval_id: &str) -> String {
+    sqlx::query_scalar("select status from approvals where id = $1").bind(approval_id).fetch_one(db).await.unwrap()
+}
+
+async fn approve(server: &Server, approval_id: &str) -> Value {
+    command(server, "approval.resolve", json!({ "approvalId": approval_id, "decision": "approved" })).await
+}
+
+/// Lets a run move its ticket while discovery holds it, and returns the card that asks to start it.
+async fn card_to_start(server: &Server, db: &PgPool, data_dir: &Path) -> String {
+    let split = json!({ "status": "split_proposed", "summary": "Two packages.", "packages": [{ "title": "a", "risk": "r" }, { "title": "b", "risk": "r" }], "updatedAt": "2026-12-14T09:00:00.000Z" });
+    seed(db, data_dir, split).await;
+    delegated(db).await;
+    require_cards(db).await;
+    require_answer_before_start(db).await;
+    let mut worker = Worker::connect(server).await;
+    admit(server, &mut worker).await;
+    let lease = lease_run(db, &mut worker, Some(moved_to_app())).await;
+    worker.send(with(&fence(&lease), json!({ "type": "complete", "status": "completed", "summary": "Moved to app." }))).await;
+    wait_for(db, "select exists(select 1 from approvals where workstream_id = 'ws_web' and action = 'handoff_start' and status = 'pending')").await;
+    waiting_card(db).await.unwrap()
+}
+
+async fn discovery_lets_it_start(db: &PgPool) {
+    sqlx::query("update project_tasks set discovery = null where id = 'ptask_ho'").execute(db).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_successor_that_cannot_start_leaves_a_card_that_starts_it() {
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
-    let split = json!({ "status": "split_proposed", "summary": "Two packages.", "packages": [{ "title": "a", "risk": "r" }, { "title": "b", "risk": "r" }], "updatedAt": "2026-12-14T09:00:00.000Z" });
-    seed(&db, &database.data_dir(), split).await;
-    delegated(&db).await;
-    let mut worker = Worker::connect(&server).await;
-    admit(&server, &mut worker).await;
-
-    let lease = lease_run(&db, &mut worker, Some(moved_to_app())).await;
-    worker.send(with(&fence(&lease), json!({ "type": "complete", "status": "completed", "summary": "Moved to app." }))).await;
-    wait_for(&db, "select exists(select 1 from approvals where workstream_id = 'ws_web' and action = 'handoff_start' and status = 'pending')").await;
+    let approval_id = card_to_start(&server, &db, &database.data_dir()).await;
 
     assert!(successor(&db).await.is_none());
     assert_eq!(carrier(&db).await, (Some("ws_web".into()), false, 1), "its delegator hears that it stopped");
@@ -156,25 +210,78 @@ async fn a_successor_that_cannot_start_leaves_a_card_that_starts_it() {
     let status: String = sqlx::query_scalar("select status from workstreams where id = 'ws_web'").fetch_one(&db).await.unwrap();
     assert_eq!(status, "needs_action", "it is a pending action wherever the workstream is shown");
 
-    let approval_id: String = sqlx::query_scalar("select id from approvals where workstream_id = 'ws_web' and action = 'handoff_start'").fetch_one(&db).await.unwrap();
-    let refused = command(&server, "approval.resolve", json!({ "approvalId": approval_id, "decision": "approved" })).await;
+    let refused = approve(&server, &approval_id).await;
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(refused["error"].as_str().unwrap().contains("still could not start"), "{refused}");
     assert!(!archived(&db, "ws_web").await);
+    assert_eq!(status_of(&db, &approval_id).await, "approved", "the answer stands");
+    let again = waiting_card(&db).await.expect("a new card asks again");
+    assert_ne!(again, approval_id);
+    assert_eq!(carrier(&db).await, (Some("ws_web".into()), false, 1), "its delegator is not told twice");
 
-    sqlx::query("update project_tasks set discovery = null where id = 'ptask_ho'").execute(&db).await.unwrap();
-    let started = command(&server, "approval.resolve", json!({ "approvalId": approval_id, "decision": "approved" })).await;
+    discovery_lets_it_start(&db).await;
+    let started = approve(&server, &again).await;
     assert_eq!(started["ok"], true, "{started}");
     let (next, repo) = successor(&db).await.expect("the successor started");
     assert_eq!(repo.as_deref(), Some("repo_app"));
     assert_eq!(carrier(&db).await, (Some(next), true, 1), "and it is open again");
     assert!(archived(&db, "ws_web").await);
-    let status: String = sqlx::query_scalar("select status from approvals where id = $1").bind(&approval_id).fetch_one(&db).await.unwrap();
-    assert_eq!(status, "approved");
+    assert_eq!(status_of(&db, &again).await, "approved");
+    assert_eq!(waiting_card(&db).await, None);
 
     drop(server);
     db.close().await;
     database.close().await;
+}
+
+async fn an_approved_start_cut_short(restart: bool) {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    let approval_id = card_to_start(&server, &db, &database.data_dir()).await;
+    discovery_lets_it_start(&db).await;
+
+    cut_starts_short(&db).await;
+    let cut = approve(&server, &approval_id).await;
+    assert_eq!(cut["ok"], false, "{cut}");
+    assert_eq!(status_of(&db, &approval_id).await, "approved", "the answer was stored before the start");
+    assert!(successor(&db).await.is_none());
+
+    let running = if restart {
+        drop(server);
+        None
+    } else {
+        Some(server)
+    };
+    sqlx::raw_sql("drop function cut_short() cascade").execute(&db).await.unwrap();
+    let server = match running {
+        Some(server) => server,
+        None => start(&database.data_dir(), &database.url).await,
+    };
+    wait_for(&db, "select exists(select 1 from workstreams where project_task_id = 'ptask_ho' and id <> 'ws_web')").await;
+    let (next, repo) = successor(&db).await.unwrap();
+    assert_eq!(repo.as_deref(), Some("repo_app"));
+    assert_eq!(carrier(&db).await, (Some(next), true, 1), "the delegation goes on with it");
+    assert!(archived(&db, "ws_web").await);
+    assert_eq!(waiting_card(&db).await, None, "nothing is asked again");
+    let repeated = approve(&server, &approval_id).await;
+    assert_eq!(repeated["error"], "Approval already resolved", "{repeated}");
+    let made: i64 = sqlx::query_scalar("select count(*) from workstreams where project_task_id = 'ptask_ho'").fetch_one(&db).await.unwrap();
+    assert_eq!(made, 2, "it started once");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approved_start_that_was_cut_short_happens_after_a_restart() {
+    an_approved_start_cut_short(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approved_start_that_was_cut_short_happens_without_a_restart() {
+    an_approved_start_cut_short(false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

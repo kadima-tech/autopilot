@@ -4,7 +4,7 @@ use autopilot_contracts::js;
 use autopilot_contracts::stream::{release_workspaces, StreamHintKind};
 use autopilot_contracts::workflow_events::builtin_node_containers;
 use serde_json::{json, Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::db::stored_json;
 use crate::domain::change_request::{advance_project_task_for_delivery, resolve_change_request, with_design_reference, with_ticket, RequestedChange};
@@ -507,8 +507,8 @@ async fn archive_closing(reach: &Reach<'_>, workstream_id: &str, actor_id: &str,
     Ok(Ok(result))
 }
 
-pub async fn restore(db: &PgPool, workstream_id: &str, actor_id: &str) -> anyhow::Result<()> {
-    append(db, workstream_id, &[("workstream.unarchived", json!({ "reason": "restored by user" }))], actor_id).await
+pub async fn restore_in(tx: &mut PgConnection, workstream_id: &str, actor_id: &str) -> anyhow::Result<()> {
+    append_workstream(tx, workstream_id, &[("workstream.unarchived", json!({ "reason": "restored by user" }))], actor_id).await.map(drop)
 }
 
 pub async fn execute(reach: &Reach<'_>, command: &autopilot_contracts::commands::CommandInput, actor_id: &str) -> anyhow::Result<Value> {

@@ -186,6 +186,26 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
     panic!("timed out waiting for {sql}");
 }
 
+/// From here on the database refuses to commit an approval that waits without its card, or is answered and still has one.
+pub async fn require_cards(db: &PgPool) {
+    sqlx::raw_sql(
+        "create function approval_matches_card() returns trigger language plpgsql as $$
+         declare
+           waits boolean := (select status = 'pending' from approvals where id = new.id);
+         begin
+           if waits <> exists (select 1 from attention_items where approval_id = new.id) then
+             raise exception 'approval % was committed apart from its card (waits: %)', new.id, waits;
+           end if;
+           return null;
+         end $$;
+         create constraint trigger approval_matches_card after insert or update on approvals
+           deferrable initially deferred for each row execute function approval_matches_card();",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
 pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(

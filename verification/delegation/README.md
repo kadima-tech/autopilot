@@ -25,11 +25,12 @@ Everything is in `apps/server/src/domain/`.
 | `Create` | `planning_actions.rs` claims an action and opens its delegation in one transaction; `tasks.rs` `create_task_from` opens it with the start for `ap delegate` and the MCP tool. The request key makes a repeat the same delegation (`delegations.rs` `open`) |
 | `Start` | `tasks.rs` `create_task_from` binds the delegation to the new workstream; its `run.queued` takes it up (`delegations.rs` `follow`) |
 | `End`, `Report` | `store.rs` `append_workstream_at` calls `follow` for every event, so the ending, the row in `agent_reports` and the line in the chat are one transaction |
+| `End` of work that was handed on and did not start | `delegations.rs` `not_handed_on`; for a ticket's next step in one transaction with the approval that starts it later (`run_completion.rs` `hand_off`) |
 | `EndAgain` | the key of `agent_reports` is the delegation and the episode, and only an open delegation is reported |
 | `Move`, `StaleEnd` of a lease | `lease_fence.rs`; in detail in [`../leases`](../leases/README.md) and [`../switch`](../switch/README.md) |
 | `HandOn` | `run_completion.rs`: another repository, an investigation that hands over to engineering, a steer (`delegations.rs` `hand_on`) |
 | `StaleEnd` of a run | `follow` reports only the run that carries the delegation now |
-| `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode |
+| `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode. For a ticket's next step that a card started, a start that a crash cut short is repeated (`run_completion.rs` `start_owed_handoffs`) |
 | `Deadline` | `lease_fence.rs` `park_stuck`, called by `worker_hub.rs` `run_upkeep` |
 | `Pause`, `Continue` | `run_completion.rs` stores when the limit resets (`usage_limit.rs` `decide_run_pause`); `continue_paused_runs` starts the next run then, or reports that the pause waits for the user |
 | `News`, `Wake` | `wakes.rs` `due` reads what is unhandled from the database every 2 seconds; the request key of a woken turn is new each time |

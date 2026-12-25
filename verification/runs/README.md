@@ -78,10 +78,24 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `502a4963`. Since `1dfd5444`, the
+The pin in `verification/models.json` is `502a4963`. Since `de099777`, the
 transaction that records a run's ending also records that its change goes to
 review (`run_completion.rs`). A requested change starts a new run, so no step
 here changed; [`../delegation`](../delegation/README.md) has the reviews.
+
+At `de099777`, a grant on a made device that is
+draining or gone now gives no lease. The run stays `queued`, as after any
+grant that did not happen, so no step changed.
+
+At `1b15ee26`, the answer to an approval and the
+end of its card are now one transaction, and a hand-off's next step starts after
+it, again if it was cut short. That happens after the run has completed, and the
+next step is a run of its own, so no step changed.
+
+At `20509074`, when a ticket's next step could
+not start, the approval for it, its card and the delegator's report are now
+written together, after the run has completed. This model has no such approval,
+so no step changed.
 
 At `1dfd5444`, since `cd9b3c51`, a run
 without progress for an hour is parked and its lease ended in one transaction
