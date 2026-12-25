@@ -26,6 +26,7 @@ pub mod conductor;
 pub mod configuration;
 pub mod credential_broker;
 pub mod credential_files;
+pub mod delegations;
 pub mod design_agent;
 pub mod design_artifact_contract;
 pub mod design_artifact_errors;

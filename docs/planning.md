@@ -178,6 +178,11 @@ approved investigation targets. It follows worker-start rules (only
 logs show in the engineering panel marked "Investigation · no PR", its final
 message is the findings report and returns to the PM as an `agent.reply` that
 starts a turn, and a finished one is archived like any workstream.
+Work the PM delegated comes back the same way whatever happens to it: when it
+is done, fails, stalls or is cancelled, or never starts, one `pm.report` line
+lands in the conversation that delegated it, also when the server restarted in
+between. If that conversation is gone, the project's PM conversation gets it.
+The line does not start a turn; the PM reads it in its next one.
 `create_task`, `update_task` and refinement proposals also carry a
 `designDecision` (`required` or `not_required`) and a `designReason`; the decision
 is recorded on the ticket objective and shown before approval. A required decision

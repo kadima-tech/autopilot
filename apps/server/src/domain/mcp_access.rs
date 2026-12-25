@@ -14,6 +14,8 @@ use crate::domain::ids::new_id;
 const TOKEN_PREFIX: &str = "apmcp_";
 const TOKEN_BYTES: usize = 32;
 pub const ACTOR: &str = "local-user";
+/// The id of the client a run's own token stands for starts with this; the run's id follows.
+pub const RUN_CLIENT_PREFIX: &str = "run:";
 
 #[derive(Debug)]
 pub struct McpRefusal(pub String);
@@ -26,8 +28,12 @@ impl std::fmt::Display for McpRefusal {
 
 impl std::error::Error for McpRefusal {}
 
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub fn hash_mcp_token(token: &str) -> String {
-    Sha256::digest(token.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+    sha256_hex(token.as_bytes())
 }
 
 fn random_token(prefix: &str) -> String {
@@ -321,7 +327,7 @@ pub async fn authenticate_mcp_token(db: &PgPool, token: &str) -> Result<Option<M
 async fn authenticate_run(db: &PgPool, token: &str) -> Result<Option<McpClient>> {
     let Ok(run) = crate::domain::agent_tools::active_run_for_token(db, token, "The run has already finished").await? else { return Ok(None) };
     let holder = Holder::Run { project_id: run.project_id, run_id: run.run_id.clone(), token: token.to_string() };
-    Ok(Some(McpClient { id: format!("run:{}", run.run_id), name: format!("Run {}", run.run_id), holder }))
+    Ok(Some(McpClient { id: format!("{RUN_CLIENT_PREFIX}{}", run.run_id), name: format!("Run {}", run.run_id), holder }))
 }
 
 async fn authenticate_device(db: &PgPool, token: &str) -> Result<Option<McpClient>> {

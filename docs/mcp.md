@@ -44,6 +44,7 @@ field, so discovery returns the permission before a call is made.
 | [`open_pull_request`](portal/reference/mcp-tools.md#open_pull_request) | `work:propose` | `run`, `device` | yes | Ask the platform to open or update the pull request for a run's branch, with this title and body. |
 | [`add_image`](portal/reference/mcp-tools.md#add_image) | `work:propose` | `run`, `device` | yes | Publish a screenshot or other image on a run's workstream, where the user sees it. |
 | [`delegate`](portal/reference/mcp-tools.md#delegate) | `work:propose` | `client`, `run`, `device` | yes | Start a new workstream in the project for another agent to carry out, with its own branch and run. |
+| [`list_reports`](portal/reference/mcp-tools.md#list_reports) | `project:read` | `client`, `run`, `device` | no | The work you delegated, newest first, each with its workstream, branch and change request and one report per ending: done, failed, stalled or cancelled, with a summary. |
 | [`read_playbook`](portal/reference/mcp-tools.md#read_playbook) | `project:read` | `client`, `run`, `device` | no | The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs. |
 | [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
 | [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
@@ -141,7 +142,8 @@ The same endpoint answers three kinds of token:
 - **Run token**: the token a run already holds. It reaches its own project,
   with every scope, and can act on its own run (`workstream_status`,
   `open_pull_request`, `add_image`), move it to another computer
-  (`switch_computer`) and start other agents (`delegate`).
+  (`switch_computer`), start other agents (`delegate`) and read how that work
+  ended (`list_reports`).
 - **Device token** (`apdev_…`): every connected worker gets one in its
   `hello.ok` and writes it next to an `ap` command in `bin/` under its data
   folder. The token reaches the projects of the runs that worker process holds,
@@ -168,6 +170,7 @@ made device has it there from its first connection.
 ```sh
 ap tickets                       # the project's tickets
 ap delegate --title "Document ap" --objective "…"
+ap reports                       # how the work you delegated ended, and what is still open
 ap delegate --title "Sign the app" --needs "macos,xcode>=16"   # it waits for such a computer
 ap playbook show                 # the commands earlier runs verified
 ap test                          # runs the playbook's test command here
@@ -321,6 +324,21 @@ application path as a PM proposal:
   decision or GitHub credential. `delegate`, open to every token with the
   `work:propose` scope, starts new work directly and may name its repository,
   harness and model.
+
+## Hearing how delegated work ended
+
+Every `delegate` and every applied `propose_work` is a stored delegation. It
+ends in one report: `done`, `failed`, `stalled` (it stopped and nothing
+continues it by itself) or `cancelled`, with a summary. `list_reports`
+(`ap reports`) gives a run what its workstream delegated and a client what it
+delegated, also after a restart of the server or of the agent that asked. When
+someone takes the work up again, it is open again and its next ending is a new
+report.
+
+`delegate` takes a `requestKey`: the same key is the same delegation, however
+often it is sent, and the answer to a repeat has `duplicate` set. Without a key,
+a run that sends the same request again while the first is still open gets the
+first one back.
 
 ## Attribution and audit
 
