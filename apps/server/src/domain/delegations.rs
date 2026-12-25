@@ -1,7 +1,7 @@
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::delegations::{AgentReport, Delegation, DelegationKind, DelegationOutcome, Delegator, DelegatorKind};
 use autopilot_contracts::planning::PlanningAutonomy;
-use autopilot_contracts::pm_reports::{pm_report_for_event, PmReport, PmReportSource, PmReportSubject, PM_REPORT_EVENT, WORK_NOT_STARTED};
+use autopilot_contracts::pm_reports::{pm_report_for_event, PmReport, PmReportSource, PmReportSubject, PM_REPORT_EVENT, REVIEW_APPROVED, REVIEW_NEEDS_PERSON, REVIEW_OUT_OF_ROUNDS, WORK_NOT_STARTED};
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgExecutor, PgPool, Row};
@@ -10,6 +10,8 @@ use crate::db::iso;
 use crate::domain::agent_threads::{self, QUESTION_RUN_MODE};
 use crate::domain::chat::planning_surface;
 use crate::domain::ids::new_id;
+use crate::domain::review_handoffs::{self, IN_REVIEW, OPEN, UNSTARTED};
+use crate::domain::run_completion::HANDOFF_ACTION;
 use crate::domain::store;
 use crate::domain::task_worker::planning_settings_from;
 
@@ -62,7 +64,7 @@ pub async fn open(tx: &mut PgConnection, new: &NewDelegation) -> anyhow::Result<
     .fetch_optional(&mut *tx)
     .await?;
     if let (Some(opened), Some(ticket)) = (&opened, &new.ticket_id) {
-        let older = sqlx::query("select * from delegations where ticket_id = $1 and id <> $2 and run_id is null and ended_at is null for update")
+        let older = sqlx::query(&format!("select * from delegations d where ticket_id = $1 and id <> $2 and {UNSTARTED} for update"))
             .bind(ticket)
             .bind(opened)
             .fetch_all(&mut *tx)
@@ -76,11 +78,11 @@ pub async fn open(tx: &mut PgConnection, new: &NewDelegation) -> anyhow::Result<
 
 /// Puts delegated work on the workstream just made for it. Its run takes it up when that is queued.
 pub async fn bind(tx: &mut PgConnection, workstream_id: &str, delegation: Option<&str>, ticket: Option<&str>, predecessor: Option<&str>) -> sqlx::Result<()> {
-    sqlx::query(
+    sqlx::query(&format!(
         "update delegations set workstream_id = $1, run_id = null
           where id = $2 or workstream_id = $4
-             or id = (select id from delegations where ticket_id = $3 and run_id is null order by created_at desc, id desc limit 1)",
-    )
+             or id = (select id from delegations d where ticket_id = $3 and run_id is null and not {IN_REVIEW} order by created_at desc, id desc limit 1)"
+    ))
     .bind(workstream_id)
     .bind(delegation)
     .bind(ticket)
@@ -96,21 +98,59 @@ pub async fn hand_on(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// A review of work whose delegation ended is a new episode of it.
+pub async fn taken_up_for_review(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<()> {
+    sqlx::query("update delegations set episode = episode + 1, ended_at = null, run_id = null where workstream_id = $1 and ended_at is not null").bind(workstream_id).execute(tx).await?;
+    Ok(())
+}
+
+/// Ends the delegations whose finished run was handed to review, in the transaction that records how that went.
+pub async fn reviewed(tx: &mut PgConnection, workstream_id: &str, run_id: &str, outcome: DelegationOutcome, said: &str, round: i32) -> anyhow::Result<()> {
+    let rows = sqlx::query("select * from delegations where workstream_id = $1 and run_id is null and ended_at is null for update").bind(workstream_id).fetch_all(&mut *tx).await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let (completed, seq) = review_handoffs::completion_of(tx, run_id).await?;
+    let mut payload = completed.as_object().cloned().unwrap_or_default();
+    let done = payload.get("summary").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let kind = match outcome {
+        DelegationOutcome::Approved => REVIEW_APPROVED,
+        DelegationOutcome::OutOfRounds => REVIEW_OUT_OF_ROUNDS,
+        DelegationOutcome::NeedsPerson => REVIEW_NEEDS_PERSON,
+        DelegationOutcome::Cancelled => "run.cancelled",
+        _ => "run.completed",
+    };
+    payload.insert("runId".into(), json!(run_id));
+    payload.insert("review".into(), json!(said));
+    payload.insert("reason".into(), json!(said));
+    payload.insert("round".into(), json!(round));
+    let summary = match (said.trim(), done.as_str()) {
+        ("", done) => done.to_string(),
+        (said, "") => said.to_string(),
+        (said, done) => format!("{said}\n\nWhat the engineer said about the work: {done}"),
+    };
+    let ending = Ending { outcome, run_id: Some(run_id.to_string()), summary };
+    for row in &rows {
+        report(tx, row, &ending, Some(&Source { kind, payload: &payload, seq }), true).await?;
+    }
+    Ok(())
+}
+
 /// Ends what was handed on from this workstream when the next run did not start.
 pub async fn not_handed_on(tx: &mut PgConnection, workstream_id: &str, outcome: DelegationOutcome, reason: &str) -> anyhow::Result<()> {
-    let rows = sqlx::query("select * from delegations where workstream_id = $1 and run_id is null and ended_at is null for update").bind(workstream_id).fetch_all(&mut *tx).await?;
+    let rows = sqlx::query(&format!("select * from delegations d where workstream_id = $1 and {UNSTARTED} for update")).bind(workstream_id).fetch_all(&mut *tx).await?;
     end_unstarted(tx, &rows, outcome, reason).await
 }
 
 /// Ends the delegation of a ticket that waits for a person instead of starting.
 pub async fn ticket_parked(tx: &mut PgConnection, ticket_id: &str, reason: &str) -> anyhow::Result<()> {
-    let rows = sqlx::query("select * from delegations where ticket_id = $1 and run_id is null and ended_at is null for update").bind(ticket_id).fetch_all(&mut *tx).await?;
+    let rows = sqlx::query(&format!("select * from delegations d where ticket_id = $1 and {UNSTARTED} for update")).bind(ticket_id).fetch_all(&mut *tx).await?;
     end_unstarted(tx, &rows, DelegationOutcome::Stalled, reason).await
 }
 
 /// Ends the delegation of a planning action that was refused. Its chat already hears that from the action itself.
 pub async fn refused(tx: &mut PgConnection, action_id: &str, error: &str) -> anyhow::Result<()> {
-    let row = sqlx::query("select * from delegations where request_key = $1 and run_id is null and ended_at is null for update").bind(action_key(action_id)).fetch_optional(&mut *tx).await?;
+    let row = sqlx::query(&format!("select * from delegations d where request_key = $1 and {UNSTARTED} for update")).bind(action_key(action_id)).fetch_optional(&mut *tx).await?;
     if let Some(row) = row {
         report(tx, &row, &Ending::unstarted(DelegationOutcome::Failed, error), None, false).await?;
     }
@@ -127,11 +167,11 @@ async fn end_unstarted(tx: &mut PgConnection, rows: &[PgRow], outcome: Delegatio
 /// Ends the delegations a restart left without a run or anything that would start one.
 pub async fn recover(db: &PgPool) -> anyhow::Result<usize> {
     let mut tx = db.begin().await?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "select d.* from delegations d left join project_tasks t on t.id = d.ticket_id
-          where d.run_id is null and d.ended_at is null and coalesce(t.discovery->>'status', '') <> 'discovering'
-            and not exists (select 1 from runs r where r.workstream_id = d.workstream_id and r.start_owed) for update of d",
-    )
+          where {UNSTARTED} and coalesce(t.discovery->>'status', '') <> 'discovering'
+            and not exists (select 1 from runs r where r.workstream_id = d.workstream_id and r.start_owed) for update of d"
+    ))
     .fetch_all(&mut *tx)
     .await?;
     end_unstarted(&mut tx, &rows, DelegationOutcome::Stalled, RESTARTED).await?;
@@ -180,6 +220,7 @@ struct Source<'a> {
 pub async fn follow(tx: &mut PgConnection, workstream_id: &str, events: &[(&str, &Map<String, Value>)], seqs: &[i64]) -> anyhow::Result<()> {
     for run_id in events.iter().filter_map(|(kind, payload)| started_run(kind, payload)) {
         agent_threads::run_resumed(tx, run_id).await?;
+        review_handoffs::run_started(tx, workstream_id, run_id).await?;
         sqlx::query(
             "update delegations set run_id = $2, episode = episode + (ended_at is not null)::int, ended_at = null
               where workstream_id = $1 and (run_id is distinct from $2 or ended_at is not null)
@@ -192,6 +233,8 @@ pub async fn follow(tx: &mut PgConnection, workstream_id: &str, events: &[(&str,
         .await?;
     }
     for ((kind, payload), seq) in events.iter().zip(seqs) {
+        let source = Source { kind, payload, seq: *seq };
+        notice(tx, workstream_id, &source).await?;
         let Some(mut ending) = ending_of(kind, payload) else { continue };
         let run_id = ending.run_id.clone().unwrap_or_default();
         let answered = agent_threads::run_over(tx, workstream_id, &run_id, &ending).await?;
@@ -204,7 +247,7 @@ pub async fn follow(tx: &mut PgConnection, workstream_id: &str, events: &[(&str,
         }
         for row in &rows {
             let told = answered && row.try_get::<String, _>("kind")? == DelegationKind::Investigation.as_str();
-            report(tx, row, &ending, Some(&Source { kind, payload, seq: *seq }), !told).await?;
+            report(tx, row, &ending, Some(&source), !told).await?;
         }
     }
     Ok(())
@@ -233,17 +276,7 @@ async fn report(tx: &mut PgConnection, delegation: &PgRow, ending: &Ending, sour
     }
     let Some(chat) = delegation.try_get::<Option<String>, _>("asker_chat_id")? else { return Ok(()) };
     let project_id: String = delegation.try_get("project_id")?;
-    let configuration: Value = sqlx::query_scalar("select configuration from projects where id = $1").bind(&project_id).fetch_one(&mut *tx).await?;
-    let mut subject = PmReportSubject {
-        workstream_id: workstream_id.clone().unwrap_or_default(),
-        workstream_title: delegation.try_get("title")?,
-        project_task_id: delegation.try_get("ticket_id")?,
-        changed_files: None,
-        pm_acts: planning_settings_from(&configuration).autonomy == PlanningAutonomy::Delegate,
-    };
-    if let Some(workstream) = &workstream_id {
-        subject.workstream_title = sqlx::query_scalar("select title from workstreams where id = $1").bind(workstream).fetch_one(&mut *tx).await?;
-    }
+    let subject = subject_of(tx, delegation, workstream_id.as_deref()).await?;
     let unstarted = json!({ "delegationId": id, "reason": ending.summary });
     let unstarted = unstarted.as_object().expect("an object");
     let (kind, payload, seq) = match source {
@@ -263,6 +296,74 @@ async fn report(tx: &mut PgConnection, delegation: &PgRow, ending: &Ending, sour
             .bind(&chat)
             .execute(&mut *tx)
             .await?;
+    }
+    post(tx, &project_id, &chat, surface, &said).await
+}
+
+async fn subject_of(tx: &mut PgConnection, delegation: &PgRow, workstream_id: Option<&str>) -> anyhow::Result<PmReportSubject> {
+    let configuration: Value =
+        sqlx::query_scalar("select configuration from projects where id = $1").bind(delegation.try_get::<String, _>("project_id")?).fetch_one(&mut *tx).await?;
+    let mut subject = PmReportSubject {
+        workstream_id: workstream_id.unwrap_or_default().to_string(),
+        workstream_title: delegation.try_get("title")?,
+        project_task_id: delegation.try_get("ticket_id")?,
+        changed_files: None,
+        pm_acts: planning_settings_from(&configuration).autonomy == PlanningAutonomy::Delegate,
+    };
+    if let Some(workstream) = workstream_id {
+        subject.workstream_title = sqlx::query_scalar("select title from workstreams where id = $1").bind(workstream).fetch_one(tx).await?;
+    }
+    Ok(subject)
+}
+
+/// What the chat behind delegated work should know although the work has not ended with it, or ended before it. A change
+/// that review waits for is not among them: the review's own report says that it could not be opened.
+async fn notice(tx: &mut PgConnection, workstream_id: &str, source: &Source<'_>) -> anyhow::Result<()> {
+    let text = |key: &str| source.payload.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
+    let (kind, summary) = match source.kind {
+        "change.failed" => ("change_failed", text("error")),
+        // The handoff's own report already says what waits, and starting a ticket's first run is what the chat asked for.
+        "approval.requested" if text("action") != Some(HANDOFF_ACTION) => ("approval_requested", text("detail").or(text("title"))),
+        _ => return Ok(()),
+    };
+    let Some(delegation) = sqlx::query(&format!(
+        "select d.* from delegations d where d.workstream_id = $1 and d.asker_chat_id is not null
+            and not exists (select 1 from review_handoffs h where h.workstream_id = $1 and h.stage in {OPEN} and $2 = 'change_failed')
+            and ($3::text is distinct from 'execute' or (select count(*) from runs r where r.workstream_id = $1) > 1)
+          order by d.created_at desc, d.id desc limit 1"
+    ))
+    .bind(workstream_id)
+    .bind(kind)
+    .bind(text("action"))
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(());
+    };
+    let event = PmReportSource { seq: source.seq as f64, kind: source.kind.into(), payload: source.payload.clone(), created_at: iso(chrono::Utc::now()) };
+    let Some(said) = pm_report_for_event(&event, &subject_of(tx, &delegation, Some(workstream_id)).await?) else { return Ok(()) };
+    let project_id: String = delegation.try_get("project_id")?;
+    let (chat, chat_kind) = listening_chat(tx, &project_id, delegation.try_get("asker_chat_id")?).await?;
+    let surface = planning_surface(chat_kind.as_deref());
+    if chat_kind.as_deref() != Some("mcp") {
+        let kept = sqlx::query(
+            "insert into agent_notices (id, delegation_id, kind, summary, workstream_id, run_id, approval_id, chat_surface, chat_id)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (id) do nothing",
+        )
+        .bind(&said.dedupe_key)
+        .bind(delegation.try_get::<String, _>("id")?)
+        .bind(kind)
+        .bind(summary.unwrap_or_default())
+        .bind(workstream_id)
+        .bind(text("runId"))
+        .bind(text("approvalId"))
+        .bind(surface.as_str())
+        .bind(&chat)
+        .execute(&mut *tx)
+        .await?;
+        if kept.rows_affected() == 0 {
+            return Ok(());
+        }
     }
     post(tx, &project_id, &chat, surface, &said).await
 }
@@ -305,7 +406,8 @@ async fn listening_chat(tx: &mut PgConnection, project_id: &str, chat: String) -
 /// Hands a chat's unhandled reports to whoever hears them now. True when that is another chat, or nobody is left there.
 pub async fn pass_on(tx: &mut PgConnection, chat: &str) -> sqlx::Result<bool> {
     let projects: Vec<String> = sqlx::query_scalar(
-        "select distinct d.project_id from agent_reports r join delegations d on d.id = r.delegation_id where r.chat_id = $1 and r.handled_at is null",
+        "select d.project_id from agent_reports r join delegations d on d.id = r.delegation_id where r.chat_id = $1 and r.handled_at is null
+         union select d.project_id from agent_notices n join delegations d on d.id = n.delegation_id where n.chat_id = $1 and n.handled_at is null",
     )
     .bind(chat)
     .fetch_all(&mut *tx)
@@ -317,16 +419,18 @@ pub async fn pass_on(tx: &mut PgConnection, chat: &str) -> sqlx::Result<bool> {
             continue;
         }
         moved = true;
-        sqlx::query(
-            "update agent_reports r set chat_surface = $3, chat_id = $4, turn_id = null from delegations d
-              where d.id = r.delegation_id and d.project_id = $2 and r.chat_id = $1 and r.handled_at is null",
-        )
-        .bind(chat)
-        .bind(&project)
-        .bind(planning_surface(kind.as_deref()).as_str())
-        .bind(&heard_by)
-        .execute(&mut *tx)
-        .await?;
+        for news in ["agent_reports", "agent_notices"] {
+            sqlx::query(&format!(
+                "update {news} r set chat_surface = $3, chat_id = $4, turn_id = null from delegations d
+                  where d.id = r.delegation_id and d.project_id = $2 and r.chat_id = $1 and r.handled_at is null"
+            ))
+            .bind(chat)
+            .bind(&project)
+            .bind(planning_surface(kind.as_deref()).as_str())
+            .bind(&heard_by)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
     let gone = sqlx::query(
         "update agent_exchanges e set delivered_at = now() from agent_threads t
@@ -378,10 +482,10 @@ pub async fn made_for(db: impl PgExecutor<'_>, request_key: &str) -> sqlx::Resul
 /// What the start behind a planning action made, or `None` when it made nothing. Work its ticket's discovery holds counts as taken up.
 pub async fn taken_up(db: &PgPool, action_id: &str) -> sqlx::Result<Option<Value>> {
     let key = action_key(action_id);
-    let taken: Option<bool> = sqlx::query_scalar(
-        "select d.run_id is not null or d.ended_at is not null or coalesce(t.discovery->>'status', '') = 'discovering'
-           from delegations d left join project_tasks t on t.id = d.ticket_id where d.request_key = $1",
-    )
+    let taken: Option<bool> = sqlx::query_scalar(&format!(
+        "select not ({UNSTARTED}) or coalesce(t.discovery->>'status', '') = 'discovering'
+           from delegations d left join project_tasks t on t.id = d.ticket_id where d.request_key = $1"
+    ))
     .bind(&key)
     .fetch_optional(db)
     .await?;
@@ -417,9 +521,12 @@ pub async fn list(db: &PgPool, whose: Whose<'_>) -> anyhow::Result<Vec<Delegatio
     .await?;
     let ids: Vec<String> = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<_>>()?;
     let reported = sqlx::query("select * from agent_reports where delegation_id = any($1) order by episode desc").bind(&ids).fetch_all(db).await?;
+    let workstreams: Vec<String> = rows.iter().filter_map(|row| row.try_get::<Option<String>, _>("workstream_id").transpose()).collect::<sqlx::Result<_>>()?;
+    let mut reviews = review_handoffs::latest(&mut *db.acquire().await?, &workstreams).await?;
     rows.iter()
         .map(|row| {
             let id: String = row.try_get("id")?;
+            let workstream_id: Option<String> = row.try_get("workstream_id")?;
             let episode: i32 = row.try_get("episode")?;
             let mut reports = Vec::new();
             for report in &reported {
@@ -433,7 +540,8 @@ pub async fn list(db: &PgPool, whose: Whose<'_>) -> anyhow::Result<Vec<Delegatio
                 title: row.try_get("title")?,
                 delegator: Delegator { kind: known(DelegatorKind::from_wire(&row.try_get::<String, _>("asker_kind")?))?, id: row.try_get("asker_id")? },
                 ticket_id: row.try_get("ticket_id")?,
-                workstream_id: row.try_get("workstream_id")?,
+                review: workstream_id.as_ref().and_then(|id| reviews.remove(id)),
+                workstream_id,
                 run_id: row.try_get("run_id")?,
                 branch: row.try_get::<Option<String>, _>("branch")?.filter(|branch| !branch.is_empty()),
                 change_url: row.try_get("pr_url")?,

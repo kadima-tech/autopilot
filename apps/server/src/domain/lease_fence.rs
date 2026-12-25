@@ -383,26 +383,38 @@ pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
     Ok(ended)
 }
 
-const PROGRESS_MINUTES: i32 = 60;
+pub const PROGRESS_MINUTES: i32 = 60;
 
-/// When the run last did something it had not done before under this lease. Repeating the same step is not progress, and
-/// neither is thinking. Null while it waits for a person or for another computer.
-const LAST_PROGRESS: &str = "select max(first) from (
-    select min(e.created_at) as first from events e
-     where e.run_id = l.run_id and e.created_at >= l.created_at and e.type not in ('agent.thinking','run.interrupted','run.resumed')
-     group by e.type, e.payload - '{runId,callId,durationMs}'::text[]
-     union all select l.created_at
-     union all select max(a.resolved_at) from approvals a where a.run_id = l.run_id) steps
+/// When each different thing in a turn's events (`e`) first happened, `at`, and `since`. Repeating the same step is not
+/// progress, and neither is thinking.
+pub fn last_progress(events: &str, since: &str) -> String {
+    format!(
+        "select min(e.created_at) as at from events e
+          where {events} and e.created_at >= {since} and e.type not in ('agent.thinking','run.interrupted','run.resumed')
+          group by e.type, e.payload - '{{runId,callId,durationMs}}'::text[]
+         union all select {since}"
+    )
+}
+
+/// When the run last did something it had not done before under this lease. Null while it waits for a person or for
+/// another computer.
+fn run_progress() -> String {
+    let steps = last_progress("e.run_id = l.run_id", "l.created_at");
+    format!(
+        "select max(at) from ({steps} union all select max(a.resolved_at) from approvals a where a.run_id = l.run_id) steps
    where not exists (select 1 from approvals a where a.run_id = l.run_id and a.status = 'pending')
-     and not exists (select 1 from env_switches s where s.run_id = l.run_id and s.status in ('preparing','ready'))";
+     and not exists (select 1 from env_switches s where s.run_id = l.run_id and s.status in ('preparing','ready'))"
+    )
+}
 
 /// Parks the runs that kept a computer busy for an hour without getting any further.
 pub async fn park_stuck(db: &PgPool) -> Result<Vec<(String, Ended)>> {
+    let last_progress = run_progress();
     let stuck = |lease: Option<&str>| {
         format!(
             "select {RUN_COLUMNS}, l.id as lease_id, l.runtime_id from leases l join runs r on r.id = l.run_id
               where l.status = 'active' and r.status in ('leased','running') and l.created_at < now() - make_interval(mins => {PROGRESS_MINUTES})
-                and ({LAST_PROGRESS}) < now() - make_interval(mins => {PROGRESS_MINUTES}){}",
+                and ({last_progress}) < now() - make_interval(mins => {PROGRESS_MINUTES}){}",
             if lease.is_some() { " and l.id = $1 for update of l" } else { "" }
         )
     };

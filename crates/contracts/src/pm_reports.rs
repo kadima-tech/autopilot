@@ -155,11 +155,29 @@ pub const PM_REPORT_EVENT: &str = "pm.report";
 /// Delegated work that ended before a run was made for it. No event of that name is stored; its report is the record.
 pub const WORK_NOT_STARTED: &str = "work.not_started";
 
+/// How the review of delegated work ended. The payload is that of the reviewed run's `run.completed`, with the review's
+/// words as `review` and its number as `round`. No events of these names are stored either.
+pub const REVIEW_APPROVED: &str = "review.approved";
+pub const REVIEW_OUT_OF_ROUNDS: &str = "review.out_of_rounds";
+pub const REVIEW_NEEDS_PERSON: &str = "review.needs_person";
+
 /// A project manager whose turns for reports keep failing. No event of that name is stored either.
 pub const PM_NOT_WOKEN: &str = "pm.not_woken";
 
-pub const PM_REPORTABLE_EVENT_TYPES: &[&str] =
-    &["run.completed", "run.failed", "run.stalled", "run.paused", "run.cancelled", WORK_NOT_STARTED, PM_NOT_WOKEN, "change.failed", "approval.requested"];
+pub const PM_REPORTABLE_EVENT_TYPES: &[&str] = &[
+    "run.completed",
+    "run.failed",
+    "run.stalled",
+    "run.paused",
+    "run.cancelled",
+    REVIEW_APPROVED,
+    REVIEW_OUT_OF_ROUNDS,
+    REVIEW_NEEDS_PERSON,
+    WORK_NOT_STARTED,
+    PM_NOT_WOKEN,
+    "change.failed",
+    "approval.requested",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PmReportSource {
@@ -207,6 +225,7 @@ pub fn pm_report_dedupe_key(kind: &str, payload: &Map<String, Value>) -> Option<
     let keyed = |prefix: &str, id: String| (!id.is_empty()).then(|| format!("{prefix}{id}"));
     match kind {
         "run.completed" | "run.failed" | "run.stalled" | "run.paused" | "run.cancelled" => keyed("run:", run_id),
+        REVIEW_APPROVED | REVIEW_OUT_OF_ROUNDS | REVIEW_NEEDS_PERSON => keyed("review:", run_id),
         WORK_NOT_STARTED => keyed("delegation:", text(payload, "delegationId")),
         PM_NOT_WOKEN => keyed("wake:", text(payload, "wakeId")),
         "change.failed" => keyed("change-failed:", run_id),
@@ -243,6 +262,24 @@ impl Draft {
     }
 }
 
+/// "3 files changed (+40 −2), 1 screenshot", or nothing when the run changed nothing.
+fn changed(p: &Map<String, Value>, files: f64, images: f64) -> String {
+    let number = |key: &str| p.get("diffstat").and_then(|stat| stat.get(key)).and_then(Value::as_f64);
+    let lines = match (number("additions"), number("deletions")) {
+        (Some(additions), Some(deletions)) => format!(" (+{} −{})", crate::js::number(additions), crate::js::number(deletions)),
+        _ => String::new(),
+    };
+    [if files > 0.0 { format!("{} changed{lines}", count(files, "file")) } else { String::new() }, if images > 0.0 { count(images, "screenshot") } else { String::new() }]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn changed_files(p: &Map<String, Value>, subject: &PmReportSubject) -> f64 {
+    p.get("diffstat").and_then(|stat| stat.get("files")).and_then(Value::as_f64).unwrap_or(subject.changed_files.unwrap_or(0.0))
+}
+
 fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft> {
     use PmOperation as Op;
     let p = &source.payload;
@@ -251,9 +288,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
     let run_attention = (!run_id.is_empty()).then(|| format!("run-failed:{run_id}"));
     match source.kind.as_str() {
         "run.completed" => {
-            let diffstat = p.get("diffstat").and_then(Value::as_object);
-            let number = |key: &str| diffstat.and_then(|d| d.get(key)).and_then(Value::as_f64);
-            let files = number("files").unwrap_or(subject.changed_files.unwrap_or(0.0));
+            let files = changed_files(p, subject);
             let shots = parse_image_outputs(p.get("images").unwrap_or(&Value::Null));
             let images = shots.len() as f64;
             let visual_evidence = parse_visual_evidence(p.get("visualEvidence").unwrap_or(&Value::Null));
@@ -269,20 +304,7 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
                 draft.terse = true;
                 return Some(draft);
             }
-            let lines = match (number("additions"), number("deletions")) {
-                (Some(additions), Some(deletions)) => {
-                    format!(" (+{} −{})", crate::js::number(additions), crate::js::number(deletions))
-                }
-                _ => String::new(),
-            };
-            let changed = [
-                if files > 0.0 { format!("{} changed{lines}", count(files, "file")) } else { String::new() },
-                if images > 0.0 { count(images, "screenshot") } else { String::new() },
-            ]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
+            let changed = changed(p, files, images);
             let summary = first_line(p, "summary");
             let mut draft = Draft::new(
                 PmReportKind::Completed,
@@ -340,6 +362,41 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
                 None,
                 &[Op::Report, Op::UpdatePlan, Op::StartWork],
             ))
+        }
+        REVIEW_APPROVED | REVIEW_OUT_OF_ROUNDS | REVIEW_NEEDS_PERSON => {
+            let shots = parse_image_outputs(p.get("images").unwrap_or(&Value::Null));
+            let changed = changed(p, changed_files(p, subject), shots.len() as f64);
+            let changed = if changed.is_empty() { String::new() } else { format!(": {changed}") };
+            let review = first_line(p, "review");
+            let review = if review.is_empty() { String::new() } else { format!(" {review}") };
+            let rounds = count(p.get("round").and_then(Value::as_f64).unwrap_or(1.0), "round");
+            let after = if p.get("round").and_then(Value::as_f64).unwrap_or(1.0) > 1.0 { format!(" after {rounds} of review") } else { String::new() };
+            let mut draft = match source.kind.as_str() {
+                REVIEW_APPROVED => Draft::new(
+                    PmReportKind::Completed,
+                    format!("{name} is approved after {rounds} of review{changed}.{review}"),
+                    "The review agent approved the change. Nothing is merged until you do it.",
+                    None,
+                    &[Op::Report, Op::UpdatePlan, Op::Merge],
+                ),
+                REVIEW_OUT_OF_ROUNDS => Draft::new(
+                    PmReportKind::Blocked,
+                    format!("{name} is not approved after {rounds} of review{changed}.{review}"),
+                    "The review agent still asks for changes, and the engineer is not sent back again.",
+                    Some("Read the last review, then merge the change, send the worker a message or drop the work."),
+                    &[Op::Report, Op::UpdatePlan, Op::ReviewChange, Op::Merge],
+                ),
+                _ => Draft::new(
+                    PmReportKind::NeedsDecision,
+                    format!("{name} needs your review{after}{changed}.{review}"),
+                    "The decision on this change is yours, not the review agent's. Nothing is merged until you do it.",
+                    Some("Review the change, then merge it or send the worker a message."),
+                    &[Op::Report, Op::UpdatePlan, Op::ReviewChange, Op::Merge],
+                ),
+            };
+            draft.images = shots;
+            draft.visual_evidence = parse_visual_evidence(p.get("visualEvidence").unwrap_or(&Value::Null));
+            Some(draft)
         }
         WORK_NOT_STARTED => {
             let reason = first_line(p, "reason");
@@ -605,6 +662,9 @@ mod tests {
             ("run.stalled", json!({ "runId": "r" })),
             ("run.paused", json!({ "runId": "r" })),
             ("run.cancelled", json!({ "runId": "r" })),
+            (REVIEW_APPROVED, json!({ "runId": "r", "round": 1 })),
+            (REVIEW_OUT_OF_ROUNDS, json!({ "runId": "r", "round": 3 })),
+            (REVIEW_NEEDS_PERSON, json!({ "runId": "r" })),
             (WORK_NOT_STARTED, json!({ "delegationId": "d" })),
             (PM_NOT_WOKEN, json!({ "wakeId": "w" })),
             ("change.failed", json!({ "runId": "r", "error": "x" })),
@@ -629,6 +689,23 @@ mod tests {
         let done = json!({ "runId": "r", "diffstat": { "files": 1, "additions": 1, "deletions": 0 } });
         let done = pm_report_for_event(&source("run.completed", done), &subject).unwrap();
         assert!(ops(&done.escalated).contains(&PmOperation::Merge));
+    }
+
+    #[test]
+    fn a_review_says_how_it_ended_and_leaves_merging_with_the_user() {
+        let of = |kind: &str| {
+            let payload = json!({ "runId": "r", "round": 2, "review": "The totals add up.\nMore.", "diffstat": { "files": 1, "additions": 4, "deletions": 1 } });
+            pm_report_for_event(&source(kind, payload), &PmReportSubject { pm_acts: true, ..subject() }).unwrap()
+        };
+        let approved = of(REVIEW_APPROVED);
+        assert_eq!(approved.happened, "“Fix login” is approved after 2 rounds of review: 1 file changed (+4 −1). The totals add up.");
+        assert_eq!((approved.disposition, ops(&approved.escalated)), (PmReportDisposition::Informational, vec![PmOperation::Merge]));
+        for (kind, reported) in [(REVIEW_OUT_OF_ROUNDS, PmReportKind::Blocked), (REVIEW_NEEDS_PERSON, PmReportKind::NeedsDecision)] {
+            let report = of(kind);
+            assert_eq!((report.kind, report.disposition), (reported, PmReportDisposition::DecisionRequired), "{kind}");
+            assert!(ops(&report.escalated).contains(&PmOperation::Merge), "{kind}");
+            assert!(report.happened.contains("after 2 rounds of review"), "{}", report.happened);
+        }
     }
 
     #[test]

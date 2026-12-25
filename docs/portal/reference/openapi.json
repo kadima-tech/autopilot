@@ -6182,6 +6182,16 @@
           "createdAt": {
             "type": "string"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DelegationReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reports": {
             "type": "array",
             "items": {
@@ -6203,6 +6213,7 @@
           "changeUrl",
           "open",
           "createdAt",
+          "review",
           "reports"
         ],
         "x-generated": "rust"
@@ -6222,9 +6233,66 @@
           "done",
           "failed",
           "stalled",
-          "cancelled"
+          "cancelled",
+          "approved",
+          "out_of_rounds",
+          "needs_person"
         ],
-        "description": "`stalled`: it stopped and nothing continues it by itself; the summary says why.",
+        "description": "`stalled`: it stopped and nothing continues it by itself; the summary says why. Work that goes to a review agent ends with the review: `approved` (merging is the user's), `out_of_rounds` (the last round still asked for changes) or `needs_person` (the last word is a person's: the review agent approved a high-risk change or did not run the app, or it could not decide).",
+        "x-generated": "rust"
+      },
+      "DelegationReview": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/ReviewStage"
+          },
+          "round": {
+            "type": "integer",
+            "description": "Counts from 1; a review that asks for changes ends its round."
+          },
+          "maxRounds": {
+            "type": "integer"
+          },
+          "reviewedHead": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The commit the review read."
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the review said, or why it did not decide."
+          },
+          "earlierRounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EarlierRound"
+            },
+            "description": "The rounds that sent this work back before, oldest first."
+          }
+        },
+        "required": [
+          "stage",
+          "round",
+          "maxRounds",
+          "reviewedHead",
+          "summary",
+          "earlierRounds"
+        ],
+        "description": "The latest review of delegated work.",
         "x-generated": "rust"
       },
       "Delegator": {
@@ -9192,6 +9260,42 @@
           "risk"
         ],
         "description": "One work package in a split, with the risk it removes.",
+        "x-generated": "rust"
+      },
+      "EarlierRound": {
+        "type": "object",
+        "properties": {
+          "round": {
+            "type": "integer"
+          },
+          "reviewedHead": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The changes it asked for."
+          }
+        },
+        "required": [
+          "round",
+          "reviewedHead",
+          "summary"
+        ],
+        "description": "A round of review that asked for changes.",
         "x-generated": "rust"
       },
       "EdgeStyle": {
@@ -20280,6 +20384,23 @@
           "private",
           "public"
         ],
+        "x-generated": "rust"
+      },
+      "ReviewStage": {
+        "type": "string",
+        "enum": [
+          "opening",
+          "reviewing",
+          "returning",
+          "returned",
+          "approved",
+          "out_of_rounds",
+          "needs_person",
+          "unreviewed",
+          "settled",
+          "superseded"
+        ],
+        "description": "Where a finished run's change is on its way through review.",
         "x-generated": "rust"
       },
       "Risk": {
@@ -42708,7 +42829,7 @@
     "/api/projects/{id}/workflow": {
       "get": {
         "summary": "Get a project's workflow",
-        "description": "The project's workflow: the nodes work moves through (Planning,\nEngineering, Design, Canvas) and the links between them. `source` is\n`saved` once the project saved one, `default` until then.\n",
+        "description": "The project's workflow: the nodes work moves through (Planning,\nEngineering, Design, Canvas, Review) and the links between them. A new\nproject starts with a saved one that has the Review node. `source` is\n`saved` when the project has its own, `default` when it never saved\none; the default has no Review node.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectsProjectId"
@@ -43082,7 +43203,7 @@
     "/api/projects/{projectId}/delegations": {
       "get": {
         "summary": "Read the work a project delegated",
-        "description": "The 50 newest delegations of the project: work the project manager, a\nrun or an MCP client handed to an agent, with who hears how it ends.\nEach has one report per ending (`done`, `failed`, `stalled` or\n`cancelled`), newest first. A run started after an ending opens the\nnext episode and marks the earlier report `superseded`.\n",
+        "description": "The 50 newest delegations of the project: work the project manager, a\nrun or an MCP client handed to an agent, with who hears how it ends.\nEach has one report per ending, newest first: `done`, `failed`,\n`stalled` or `cancelled`, or, for work that went to the review agent,\n`approved`, `out_of_rounds` or `needs_person`. A run started after an\nending opens the next episode and marks the earlier report\n`superseded`. `review` is the latest review of the work: its stage,\nits round, the commit it was about and the earlier rounds that asked\nfor changes, or null when it had none. `needs_person` leaves the last\nword to a person, also when the review agent approved a high-risk\nchange or did not run the app.\n`approved` does not merge the change.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/PlanningProjectId"
@@ -43125,11 +43246,25 @@
                       "changeUrl": null,
                       "open": false,
                       "createdAt": "2026-12-25T09:12:00.000Z",
+                      "review": {
+                        "stage": "approved",
+                        "round": 2,
+                        "maxRounds": 3,
+                        "reviewedHead": "4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10",
+                        "summary": "The search covers titles and handles an empty query.",
+                        "earlierRounds": [
+                          {
+                            "round": 1,
+                            "reviewedHead": "9b7d2e60c4f8a1350e6d9c2b7a4f1e8d3c5b0a96",
+                            "summary": "An empty query fails."
+                          }
+                        ]
+                      },
                       "reports": [
                         {
                           "episode": 1,
-                          "outcome": "done",
-                          "summary": "Notes can be searched by title.",
+                          "outcome": "approved",
+                          "summary": "The search covers titles and handles an empty query.",
                           "runId": "run_c02d9e4f17",
                           "reportedAt": "2026-12-25T09:41:10.000Z",
                           "superseded": false

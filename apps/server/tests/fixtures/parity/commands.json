@@ -2139,12 +2139,12 @@
                       },
                       {
                         "default": 3.0,
-                        "help": "The most times a review sends changes back to engineering for one workstream, along the link or by re-running it. At the limit it stops and waits for you.",
+                        "help": "The most reviews one piece of work gets. Requested changes go back to engineering after each but the last, which stops and waits for you.",
                         "id": "max-rounds",
                         "kind": "number",
                         "max": 10.0,
                         "min": 1.0,
-                        "title": "Automatic rounds before asking you"
+                        "title": "Review rounds before asking you"
                       },
                       {
                         "default": false,
@@ -2171,7 +2171,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. A project opts in by adding the node. A link from Review to Engineering on work.state_changed sends requested changes back to the workstream that opened the pull request, up to the round limit. Approvals are posted and move the ticket. Re-running engineering without the link, and merging, are off until turned on.",
+                "description": "Reviews what Engineering made. New projects have the node; others can add it. After its review, a person decides a high-risk change and one approved without an app run. The link from Review to Engineering on work.state_changed sends requested changes back, up to the limit. An approval is posted and moves the ticket. Merging, and re-running engineering without the link, are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -3815,12 +3815,12 @@
                       },
                       {
                         "default": 3.0,
-                        "help": "The most times a review sends changes back to engineering for one workstream, along the link or by re-running it. At the limit it stops and waits for you.",
+                        "help": "The most reviews one piece of work gets. Requested changes go back to engineering after each but the last, which stops and waits for you.",
                         "id": "max-rounds",
                         "kind": "number",
                         "max": 10.0,
                         "min": 1.0,
-                        "title": "Automatic rounds before asking you"
+                        "title": "Review rounds before asking you"
                       },
                       {
                         "default": false,
@@ -3847,7 +3847,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. A project opts in by adding the node. A link from Review to Engineering on work.state_changed sends requested changes back to the workstream that opened the pull request, up to the round limit. Approvals are posted and move the ticket. Re-running engineering without the link, and merging, are off until turned on.",
+                "description": "Reviews what Engineering made. New projects have the node; others can add it. After its review, a person decides a high-risk change and one approved without an app run. The link from Review to Engineering on work.state_changed sends requested changes back, up to the limit. An approval is posted and moves the ticket. Merging, and re-running engineering without the link, are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",

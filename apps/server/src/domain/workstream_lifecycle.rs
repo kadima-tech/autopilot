@@ -13,7 +13,7 @@ use crate::domain::commands::cancel_run;
 use crate::domain::forge_workspace::{unpushed_work_of, UnpushedWork};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::providers::parse_repo_slug;
-use crate::domain::repo_manager::{check_merge, commits_ahead, release_workstream, DiffStat, Mirrors, GIT_NETWORK_TIMEOUT_MS};
+use crate::domain::repo_manager::{check_merge, commits_ahead, release_workstream, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::store::append_workstream;
 use crate::domain::views::parse_stored_change;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
@@ -365,7 +365,7 @@ pub async fn record_change_failure(db: &PgPool, run_id: &str, workstream_id: &st
     append(db, workstream_id, &[("change.failed", json!({ "runId": run_id, "error": error, "automatic": automatic }))], "worker").await
 }
 
-pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, diffstat: Option<DiffStat>) -> anyhow::Result<()> {
+pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, changed: bool) -> anyhow::Result<()> {
     let db = reach.db;
     let Some(repo_id) = present(ws, "repo_id") else { return Ok(()) };
     let Some(repo) = row(db, "repos", repo_id).await? else { return Ok(()) };
@@ -374,7 +374,7 @@ pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, diffstat: 
     let workstream_id = text(ws, "id");
     let requested = requested_change(db, &run_id).await?.map(|(requested, _)| requested);
     let pr_url = ws.get("pr_url").filter(|url| js::truthy(Some(url))).and_then(|url| js::to_string(Some(url)));
-    if diffstat.is_none_or(|stat| stat.files == 0) && pr_url.is_none() {
+    if !changed && pr_url.is_none() {
         return Ok(());
     }
     let provider = provider_of(reach.host, ws, &repo, None);

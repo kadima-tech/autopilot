@@ -117,6 +117,11 @@ fn detect_usage_limit(error: Option<&str>, now: DateTime<Utc>) -> Option<UsageLi
     Some(UsageLimitHit { limit: limit.map(str::to_string), exhaustion: Exhaustion::Window, resets_at: parse_reset(text, now) })
 }
 
+/// Whether the error says that the account has nothing left to spend for now.
+pub fn is_usage_limit(error: &str) -> bool {
+    detect_usage_limit(Some(error), Utc::now()).is_some()
+}
+
 fn exhausted_window(windows: &[Value], now: DateTime<Utc>) -> Option<(Option<String>, DateTime<Utc>)> {
     let mut found: Option<(Option<String>, DateTime<Utc>)> = None;
     for window in windows {

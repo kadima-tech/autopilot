@@ -6,14 +6,19 @@ use autopilot_contracts::js;
 use regex::Regex;
 use autopilot_contracts::chat::{ChatSurface, AGENT_TURN_TYPES};
 use serde_json::{json, Map, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::domain::ids::new_id;
-use crate::domain::lease_fence::Fence;
+use crate::domain::lease_fence::{last_progress, Fence, PROGRESS_MINUTES};
 use crate::domain::owed_starts;
+use crate::domain::review_handoffs::Moving;
 use crate::domain::runtimes::public_key;
 use crate::domain::store::append_chat;
 use crate::plugin_host::PluginHost;
+
+pub const TURN_ID: &str = "nturn";
+/// The error of a turn that a restart of the server cut off.
+pub const RESTARTED: &str = "The platform restarted while this turn was in flight.";
 
 fn text(input: &Value, name: &str) -> String {
     input.get(name).and_then(Value::as_str).unwrap_or_default().trim().to_string()
@@ -23,7 +28,8 @@ fn optional(input: &Value, name: &str) -> Option<String> {
     Some(text(input, name)).filter(|value| !value.is_empty())
 }
 
-pub async fn enqueue_on_harness(db: &PgPool, mut turn: Value, harness: crate::domain::task_worker::NodeTurnHarness) -> Result<String, String> {
+/// The turn as the harness chosen for its node takes it.
+pub fn on_harness(mut turn: Value, harness: crate::domain::task_worker::NodeTurnHarness) -> Value {
     turn["adapter"] = Value::String(harness.adapter);
     if let Some(note) = harness.fell_back {
         let objective = turn["objective"]
@@ -43,11 +49,24 @@ pub async fn enqueue_on_harness(db: &PgPool, mut turn: Value, harness: crate::do
     if let Some(profile_id) = harness.profile_id {
         turn["profileId"] = Value::String(profile_id);
     }
-    let queued = enqueue_node_turn(db, &turn).await?;
+    turn
+}
+
+pub async fn enqueue_on_harness(db: &PgPool, turn: Value, harness: crate::domain::task_worker::NodeTurnHarness) -> Result<String, String> {
+    let queued = enqueue_node_turn(db, &on_harness(turn, harness)).await?;
     Ok(queued["id"].as_str().unwrap_or_default().to_string())
 }
 
 pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, String> {
+    let mut tx = db.begin().await.map_err(|err| err.to_string())?;
+    let id = insert_turn(&mut tx, input).await?;
+    tx.commit().await.map_err(|err| err.to_string())?;
+    crate::domain::workstream_steps::open_step(db, &id).await;
+    Ok(json!({ "id": id }))
+}
+
+/// Queues a turn under the id it names, or a new one. The caller lists it with `open_step` once that is committed.
+pub async fn insert_turn(tx: &mut PgConnection, input: &Value) -> Result<String, String> {
     static AGENT: OnceLock<Regex> = OnceLock::new();
     let agent_pattern = AGENT.get_or_init(|| Regex::new(r"^[a-z0-9.-]+/[a-z0-9.-]+$").expect("valid pattern"));
     let (agent, project_id, title, objective, adapter) =
@@ -65,27 +84,24 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
         return Err("A node turn's objective is at most 16000 characters.".into());
     }
     let fail = |err: sqlx::Error| err.to_string();
-    let exists = |sql: &'static str, id: String, project: String| async move {
-        sqlx::query_scalar::<_, String>(sql).bind(id).bind(project).fetch_optional(db).await
-    };
     let project: Option<String> =
-        sqlx::query_scalar("select id from projects where id = $1").bind(&project_id).fetch_optional(db).await.map_err(fail)?;
+        sqlx::query_scalar("select id from projects where id = $1").bind(&project_id).fetch_optional(&mut *tx).await.map_err(fail)?;
     if project.is_none() {
         return Err("That project does not exist.".into());
     }
     let workstream_id = optional(input, "workstreamId");
     if let Some(id) = &workstream_id {
-        if exists("select id from workstreams where id = $1 and project_id = $2", id.clone(), project_id.clone()).await.map_err(fail)?.is_none() {
+        if !in_project(tx, "workstreams", id, &project_id).await.map_err(fail)? {
             return Err("That workstream is not in this project.".into());
         }
     }
     let project_task_id = optional(input, "projectTaskId");
     if let Some(id) = &project_task_id {
-        if exists("select id from project_tasks where id = $1 and project_id = $2", id.clone(), project_id.clone()).await.map_err(fail)?.is_none() {
+        if !in_project(tx, "project_tasks", id, &project_id).await.map_err(fail)? {
             return Err("That ticket is not in this project.".into());
         }
     }
-    let id = new_id("nturn");
+    let id = optional(input, "id").unwrap_or_else(|| new_id(TURN_ID));
     let instructions: Vec<String> = input
         .get("instructions")
         .and_then(Value::as_array)
@@ -97,7 +113,6 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
         .take(20)
         .collect();
     let model = js::truncate(input.get("model").and_then(Value::as_str).unwrap_or_default(), 120);
-    let mut tx = db.begin().await.map_err(fail)?;
     sqlx::query(
         "insert into node_turns (id, project_id, agent, workstream_id, project_task_id, adapter, model, profile_id, title, objective, instructions)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)",
@@ -117,11 +132,26 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
     .await
     .map_err(fail)?;
     if workstream_id.is_none() {
-        owed_starts::settle_with(&mut tx, project_task_id.as_deref(), None).await.map_err(fail)?;
+        owed_starts::settle_with(tx, project_task_id.as_deref(), None).await.map_err(fail)?;
     }
-    tx.commit().await.map_err(fail)?;
-    crate::domain::workstream_steps::open_step(db, &id).await;
-    Ok(json!({ "id": id }))
+    Ok(id)
+}
+
+async fn in_project(tx: &mut PgConnection, table: &str, id: &str, project_id: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(&format!("select exists (select 1 from {table} where id = $1 and project_id = $2)")).bind(id).bind(project_id).fetch_one(tx).await
+}
+
+/// Queues what an ended turn was asked once more, as a new turn.
+pub async fn repeat_turn(tx: &mut PgConnection, turn_id: &str, next_id: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "insert into node_turns (id, project_id, agent, workstream_id, project_task_id, adapter, model, profile_id, title, objective, instructions)
+         select $2, project_id, agent, workstream_id, project_task_id, adapter, model, profile_id, title, objective, instructions from node_turns where id = $1",
+    )
+    .bind(turn_id)
+    .bind(next_id)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 pub async fn running_on(db: &PgPool, runtime_ids: &[&str]) -> sqlx::Result<HashMap<String, i64>> {
@@ -246,8 +276,6 @@ pub async fn record_checkout(db: &PgPool, turn: &NodeTurn, message: &Value) -> s
     Ok(own == Some(true))
 }
 
-type KeptRow = (Value, Option<String>, Option<String>, Option<String>);
-
 pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &str, error: Option<&str>, summary: Option<&str>, output: &Value) -> sqlx::Result<bool> {
     let stored = (!output.is_null()).then(|| output.clone());
     let ended: Option<String> = sqlx::query_scalar(
@@ -267,28 +295,63 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
         return Ok(false);
     }
     crate::domain::workstream_steps::step_moved(db, &turn.id, status, if status == "completed" { summary } else { error }).await;
-    let kept: Option<KeptRow> =
-        sqlx::query_as("select access_denied, branch, base_sha, head_sha from node_turns where id = $1").bind(&turn.id).fetch_optional(db).await?;
-    let (denied, branch, base_sha, head_sha) = kept.unwrap_or((json!([]), None, None, None));
-    let checkout = branch.map_or(Value::Null, |branch| json!({ "branch": branch, "baseSha": base_sha, "headSha": head_sha }));
-    let result = json!({
-        "turnId": turn.id,
-        "accessDenied": denied,
-        "checkout": checkout,
-        "projectId": turn.project_id,
-        "agent": turn.agent,
-        "workstreamId": turn.workstream_id,
-        "status": status,
-        "summary": summary,
-        "error": error,
-        "output": output,
-    });
-    if host.handles_turns(&turn.agent) {
-        if let Err(err) = host.turns_result(&turn.agent, result).await {
-            eprintln!("[server] the {} turn handler failed: {}", turn.agent, err.message);
-        }
+    if let Err(err) = tell_handler(db, host, &turn.id).await {
+        eprintln!("[server] the {} turn handler failed: {err:#}", turn.agent);
     }
     Ok(true)
+}
+
+/// Gives the plugin that asked for a turn what became of it, as it is stored.
+pub async fn tell_handler(db: &PgPool, host: &PluginHost, turn_id: &str) -> anyhow::Result<()> {
+    let Some(row) = sqlx::query("select * from node_turns where id = $1").bind(turn_id).fetch_optional(db).await? else { return Ok(()) };
+    let agent: String = row.try_get("agent")?;
+    if !host.handles_turns(&agent) {
+        return Ok(());
+    }
+    let workstream_id: Option<String> = row.try_get("workstream_id")?;
+    let optional = |name: &str| row.try_get::<Option<String>, _>(name);
+    let checkout = match optional("branch")? {
+        Some(branch) => json!({ "branch": branch, "baseSha": optional("base_sha")?, "headSha": optional("head_sha")? }),
+        None => Value::Null,
+    };
+    let result = json!({
+        "turnId": turn_id,
+        "accessDenied": row.try_get::<Value, _>("access_denied")?,
+        "checkout": checkout,
+        "projectId": optional("project_id")?,
+        "agent": agent,
+        "workstreamId": workstream_id,
+        "status": optional("status")?,
+        "summary": optional("summary")?,
+        "error": optional("error")?,
+        "output": row.try_get::<Option<Value>, _>("output")?,
+    });
+    let _moving = workstream_id.as_deref().map(Moving::hold);
+    host.turns_result(&agent, result).await.map(drop).map_err(|err| anyhow::anyhow!(err.message))
+}
+
+/// Ends the running reviews that did nothing new for as long as a run may.
+pub async fn end_stuck(db: &PgPool, host: &PluginHost, hub: &crate::domain::worker_hub::WorkerHub) -> sqlx::Result<()> {
+    let progress = last_progress("e.chat_surface = 'workstream' and e.chat_id = n.step_workstream_id and e.turn_id = n.id", "n.started_at");
+    let turns: Vec<NodeTurn> = sqlx::query(&format!(
+        "select {TURN_COLUMNS} from node_turns n where status = 'running' and agent = $1
+            and started_at < now() - make_interval(mins => {PROGRESS_MINUTES}) and (select max(at) from ({progress}) steps) < now() - make_interval(mins => {PROGRESS_MINUTES})"
+    ))
+    .bind(crate::plugins::review::REVIEW_AGENT)
+    .fetch_all(db)
+    .await?
+    .iter()
+    .map(node_turn)
+    .collect::<sqlx::Result<_>>()?;
+    for turn in turns {
+        let error = format!("No progress for {PROGRESS_MINUTES} minutes: the reviewer was busy but did nothing new.");
+        if finish(db, host, &turn, "failed", Some(&error), None, &Value::Null).await? {
+            if let Some(runtime_id) = &turn.runtime_id {
+                hub.cancel_turn(runtime_id, &turn.id);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn decides_each_call(agent: &str) -> bool {
@@ -344,7 +407,7 @@ pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::do
 pub async fn recover(db: &PgPool, host: &PluginHost) -> sqlx::Result<usize> {
     let turns = turns_where(db, "status in ('leased','running')").await?;
     for turn in &turns {
-        finish(db, host, turn, "failed", Some("The platform restarted while this turn was in flight."), None, &Value::Null).await?;
+        finish(db, host, turn, "failed", Some(RESTARTED), None, &Value::Null).await?;
     }
     Ok(turns.len())
 }

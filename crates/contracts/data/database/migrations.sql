@@ -1888,3 +1888,9 @@ end $$
 -- A run whose work goes on in another run owes that start from its ending until
 -- the next workstream, or that it could not start, is stored.
 alter table runs add column if not exists start_owed boolean not null default false
+
+-- migration
+-- Work that goes to a review agent ends with the review.
+alter table agent_reports drop constraint if exists agent_reports_outcome_check;
+alter table agent_reports add constraint agent_reports_outcome_check
+  check (outcome in ('done','failed','stalled','cancelled','approved','out_of_rounds','needs_person'))

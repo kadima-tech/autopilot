@@ -271,7 +271,7 @@ pub fn lease_token(lease: &Value) -> &str {
 }
 
 pub fn fence(lease: &Value) -> Value {
-    json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": "workstream" })
+    json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": lease["chat"]["surface"].as_str().unwrap_or("workstream") })
 }
 
 pub fn with(base: &Value, extra: Value) -> Value {

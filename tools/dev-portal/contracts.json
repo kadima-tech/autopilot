@@ -7128,6 +7128,16 @@
         "createdAt": {
           "type": "string"
         },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/DelegationReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reports": {
           "type": "array",
           "items": {
@@ -7149,6 +7159,7 @@
         "changeUrl",
         "open",
         "createdAt",
+        "review",
         "reports"
       ]
     },
@@ -7166,9 +7177,65 @@
         "done",
         "failed",
         "stalled",
-        "cancelled"
+        "cancelled",
+        "approved",
+        "out_of_rounds",
+        "needs_person"
       ],
-      "description": "`stalled`: it stopped and nothing continues it by itself; the summary says why."
+      "description": "`stalled`: it stopped and nothing continues it by itself; the summary says why. Work that goes to a review agent ends with the review: `approved` (merging is the user's), `out_of_rounds` (the last round still asked for changes) or `needs_person` (the last word is a person's: the review agent approved a high-risk change or did not run the app, or it could not decide)."
+    },
+    "DelegationReview": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "$ref": "#/components/schemas/ReviewStage"
+        },
+        "round": {
+          "type": "integer",
+          "description": "Counts from 1; a review that asks for changes ends its round."
+        },
+        "maxRounds": {
+          "type": "integer"
+        },
+        "reviewedHead": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the review read."
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the review said, or why it did not decide."
+        },
+        "earlierRounds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EarlierRound"
+          },
+          "description": "The rounds that sent this work back before, oldest first."
+        }
+      },
+      "required": [
+        "stage",
+        "round",
+        "maxRounds",
+        "reviewedHead",
+        "summary",
+        "earlierRounds"
+      ],
+      "description": "The latest review of delegated work."
     },
     "Delegator": {
       "type": "object",
@@ -11196,6 +11263,41 @@
         "checkedAt"
       ],
       "description": "What a worker found when it checked Docker on its computer (`capabilities.docker`)."
+    },
+    "EarlierRound": {
+      "type": "object",
+      "properties": {
+        "round": {
+          "type": "integer"
+        },
+        "reviewedHead": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The changes it asked for."
+        }
+      },
+      "required": [
+        "round",
+        "reviewedHead",
+        "summary"
+      ],
+      "description": "A round of review that asked for changes."
     },
     "EdgeStyle": {
       "type": "string",
@@ -27117,9 +27219,28 @@
         "merge",
         "merge_blocked",
         "returned",
-        "return_failed"
+        "return_failed",
+        "suggestion",
+        "blocked_on_access",
+        "needs_person"
       ],
       "description": "What the workflow did on its own after a review, shown in the timeline."
+    },
+    "ReviewStage": {
+      "type": "string",
+      "enum": [
+        "opening",
+        "reviewing",
+        "returning",
+        "returned",
+        "approved",
+        "out_of_rounds",
+        "needs_person",
+        "unreviewed",
+        "settled",
+        "superseded"
+      ],
+      "description": "Where a finished run's change is on its way through review."
     },
     "Risk": {
       "type": "string",

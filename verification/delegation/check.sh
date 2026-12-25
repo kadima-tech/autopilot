@@ -1,13 +1,58 @@
 #!/bin/sh
-# Check the delegation model with TLC (../tlc.sh runs and reports each check;
+# Check the delegation models with TLC (../tlc.sh runs and reports each check;
 # README.md says what each one is).
-#
-# check | Mutation | rules (safety, live, or only: just the rule it must break) | delegations | faults | expected
 set -eu
 . "$(dirname "$0")/../tlc.sh"
 tlc_start DelegationReport "$@"
+selected=$*
 TLC_FLAGS="-deadlock ${TLC_FLAGS:-}"
 
+# run_checks <checks> writes each line's configuration and checks it against $module.
+# check | Mutation | rules (safety, live, or only: just the rule it must break) | size | faults | expected
+run_checks() {
+  OLDIFS=$IFS
+  IFS='
+'
+  for check in $1; do
+    IFS='|' read -r name mutation rules size faults expected <<CHECK
+$check
+CHECK
+    IFS=$OLDIFS
+    if tlc_wanted "$name" "$expected" $selected; then
+      {
+        echo "CONSTANTS"
+        constants "$size"
+        echo "    MaxFaults = $faults"
+        echo "    Mutation = \"$mutation\""
+        case $rules in
+          live)
+            echo "SPECIFICATION Spec"
+            echo "PROPERTIES"
+            [ "$expected" = pass ] && checked=$liveness || checked=$expected
+            for rule in $checked; do echo "    $rule"; done ;;
+          only)
+            echo "SPECIFICATION SafetySpec"
+            echo "INVARIANTS $expected" ;;
+          *)
+            echo "SPECIFICATION SafetySpec"
+            echo "INVARIANTS"
+            for rule in $safety; do echo "    $rule"; done ;;
+        esac
+      } >"$work/$name.cfg"
+      tlc_check "$name" "$expected"
+    fi
+    IFS='
+'
+  done
+  IFS=$OLDIFS
+}
+
+# The report and the turn it gives. The size is the delegations.
+module=DelegationReport
+constants() {
+  echo "    Delegations = {$1}"
+  echo "    MaxEpisodes = 2"
+}
 safety='TypeOK OneRunAtATime EveryRunHasAReturnAddress EveryEndIsReported AtMostOneReport ReportMeansStopped HandledMeansATurnHadIt HandledOnce'
 liveness='EveryDelegationComesBack EveryEpisodeIsReported EveryEndIsHandled'
 
@@ -40,40 +85,46 @@ handled_at_start|handled_at_start|only|d1|0|HandledMeansATurnHadIt
 stop_ticks_off|stop_ticks_off|only|d1|1|HandledMeansATurnHadIt
 reused_wake_key|reused_wake_key|live|d1|0|EveryEndIsHandled
 "
-OLDIFS=$IFS
-IFS='
-'
-for check in $checks; do
-  IFS='|' read -r name mutation rules delegations faults expected <<CHECK
-$check
-CHECK
-  IFS=$OLDIFS
-  if tlc_wanted "$name" "$expected" "$@"; then
-    {
-      echo "CONSTANTS"
-      echo "    Delegations = {$delegations}"
-      echo "    MaxEpisodes = 2"
-      echo "    MaxFaults = $faults"
-      echo "    Mutation = \"$mutation\""
-      case $rules in
-        live)
-          echo "SPECIFICATION Spec"
-          echo "PROPERTIES"
-          [ "$expected" = pass ] || liveness=$expected
-          for rule in $liveness; do echo "    $rule"; done ;;
-        only)
-          echo "SPECIFICATION SafetySpec"
-          echo "INVARIANTS $expected" ;;
-        *)
-          echo "SPECIFICATION SafetySpec"
-          echo "INVARIANTS"
-          for rule in $safety; do echo "    $rule"; done ;;
-      esac
-    } >"$work/$name.cfg"
-    tlc_check "$name" "$expected"
-  fi
-  IFS='
-'
-done
-IFS=$OLDIFS
+run_checks "$checks"
+
+# The review of delegated work. The size is the rounds, the tries of each and the episodes.
+module=ReviewHandoff
+constants() {
+  echo "    MaxRounds = ${1%%,*}"
+  rest=${1#*,}
+  echo "    MaxAttempts = ${rest%%,*}"
+  echo "    MaxEpisodes = ${rest#*,}"
+}
+safety='TypeOK OneReportPerDelegation NoReportBeforeTheVerdict TheVerdictIsReported WorkInReviewIsNotStalled RoundsAreBounded OneReviewAtATime NobodyWorksDuringAReview CommentsReachTheEngineerOnce ApprovalIsOfThisWork HighRiskIsNeverApproved'
+liveness='EveryEpisodeIsReported'
+
+checks="
+review-safety|none|safety|3,3,2|5|pass
+review-liveness|none|live|3,3,2|3|pass
+review-reaches_approval_after_rework|none|only|3,3,1|0|NeverApprovedAfterRework
+review-reaches_out_of_rounds|none|only|3,3,1|0|NeverOutOfRounds
+review-reaches_person_after_rework|none|only|3,3,1|0|NeverLeftToAPersonAfterRework
+review-reaches_out_of_rounds-high_risk|none|only|3,3,1|0|NeverOutOfRoundsAtHighRisk
+approval_is_enough|approval_is_enough|only|3,3,1|0|HighRiskIsNeverApproved
+done_before_review|done_before_review|only|3,3,1|0|NoReportBeforeTheVerdict
+handoff_in_memory|handoff_in_memory|live|3,3,1|1|EveryEpisodeIsReported
+report_after_verdict|report_after_verdict|only|3,3,1|0|TheVerdictIsReported
+report_after_verdict-crash|report_after_verdict|live|3,3,1|1|EveryEpisodeIsReported
+changes_are_reported|changes_are_reported|only|3,3,1|0|NoReportBeforeTheVerdict
+changes_are_reported-twice|changes_are_reported|only|3,3,1|0|OneReportPerDelegation
+recovery_stalls_review|recovery_stalls_review|only|3,3,1|1|WorkInReviewIsNotStalled
+recovery_stalls_review-twice|recovery_stalls_review|only|3,3,1|1|OneReportPerDelegation
+cleanup_stalls_review|cleanup_stalls_review|only|3,3,1|0|WorkInReviewIsNotStalled
+no_sweep|no_sweep|live|3,3,1|1|EveryEpisodeIsReported
+sweep_beside|sweep_beside|only|3,3,1|0|CommentsReachTheEngineerOnce
+review_queued_twice|review_queued_twice|only|3,3,1|0|OneReviewAtATime
+review_beside_engineer|review_beside_engineer|only|3,3,1|1|NobodyWorksDuringAReview
+return_in_steps|return_in_steps|only|3,3,1|1|CommentsReachTheEngineerOnce
+no_review_deadline|no_review_deadline|live|3,3,1|0|EveryEpisodeIsReported
+silent_breakdown|silent_breakdown|only|3,3,1|0|TheVerdictIsReported
+old_verdict_counts|old_verdict_counts|only|3,3,1|1|NoReportBeforeTheVerdict
+rounds_in_memory|rounds_in_memory|only|3,3,1|1|RoundsAreBounded
+no_round_limit|no_round_limit|only|3,3,1|0|RoundsAreBounded
+"
+run_checks "$checks"
 tlc_summary

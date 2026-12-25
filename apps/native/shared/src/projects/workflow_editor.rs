@@ -1262,6 +1262,8 @@ mod tests {
         assert!(canvas.edges().iter().any(|edge| edge.from == "planning" && edge.to == "engineering" && edge.action.as_deref() == Some("ticket.ready")));
         assert!(canvas.nodes().iter().any(|node| node.role == NodeRole::Step));
         assert_eq!(canvas.workflow(), preset(), "showing the default does not change it");
+        let new = autopilot_contracts::project_workflow::new_project_workflow();
+        assert_eq!(WorkflowCanvas::showing(new.clone(), offers()).workflow(), new, "nor does showing a new project's workflow");
     }
 
     #[test]

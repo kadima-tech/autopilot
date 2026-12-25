@@ -8,6 +8,7 @@ use crate::workspace::{contribution_ref_schema, local_id, plugin_id};
 use crate::{contract, view};
 
 const DEFAULTS_JSON: &str = include_str!("../data/project-workflow.defaults.json");
+const NEW_PROJECT_JSON: &str = include_str!("../data/project-workflow.new.json");
 
 pub const PROJECT_WORKFLOW_KEY: &str = "workflow";
 pub const PROJECT_WORKFLOW_MAX_NODES: usize = 32;
@@ -193,6 +194,26 @@ pub fn default_project_workflow() -> &'static ProjectWorkflow {
     })
 }
 
+/// The workflow stored with a new project: the default and a review agent. A project that stored none reads as the default.
+pub fn new_project_workflow() -> &'static ProjectWorkflow {
+    static NEW: OnceLock<ProjectWorkflow> = OnceLock::new();
+    NEW.get_or_init(|| {
+        let added: ProjectWorkflowAddition = serde_json::from_str(NEW_PROJECT_JSON).expect("project-workflow.new.json parses");
+        let mut workflow = default_project_workflow().clone();
+        workflow.description = added.description;
+        workflow.nodes.extend(added.nodes);
+        workflow.links.extend(added.links);
+        workflow
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct ProjectWorkflowAddition {
+    description: String,
+    nodes: Vec<ProjectWorkflowNode>,
+    links: Vec<ProjectWorkflowLink>,
+}
+
 /// Whether a project's workflow is one it saved or the default it falls back to.
 #[contract]
 pub enum ProjectWorkflowSource {
@@ -267,6 +288,16 @@ mod tests {
             views,
             ["autopilot.planning/view", "autopilot.engineering/view", "autopilot.design/view", "autopilot.canvas/view"]
         );
+    }
+
+    #[test]
+    fn a_new_project_adds_a_review_agent_to_the_default() {
+        let (new, default) = (new_project_workflow(), default_project_workflow());
+        let agents = |workflow: &ProjectWorkflow| workflow.nodes.iter().filter_map(|node| node.agent.clone()).collect::<Vec<_>>();
+        assert_eq!(agents(new), [agents(default), vec!["autopilot.review/agent".into()]].concat());
+        assert_eq!(new.links[..default.links.len()], default.links[..]);
+        let stored = json!({ "workflow": new });
+        assert_eq!(&project_workflow(&stored).workflow, new, "it is valid and reads back as it was stored");
     }
 
     #[test]

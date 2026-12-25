@@ -29,6 +29,7 @@ use crate::domain::projector::lock_workstream;
 use crate::domain::repeat_report::investigation_hands_off;
 use crate::domain::repo_manager::{branch_diff_stat, check_merge, commit_all, diff_names, diff_stat, home_path, adopt_run_head, mirror_path, DiffStat, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::repo_switch::{repo_switch_message, repo_switch_objective, repo_switch_of, RepoSwitchRequest};
+use crate::domain::review_handoffs::{self, Moving};
 use crate::domain::run_checkpoint::observe_checkpoint_event;
 use crate::domain::store::append_workstream;
 use crate::domain::tasks::{create_task_from, Origin};
@@ -396,6 +397,11 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     let moves_on = repo_switch.is_some() || hands_off;
     let _starting = if moves_on { Some(HANDING_OFF.read().await) } else { None };
     let steered = was_interrupted && final_status != "completed";
+    let changed = diffstat.is_some_and(|stat| stat.files > 0);
+    let opens = final_status == "completed" && !moves_on && integrated && repo_id.is_some();
+    let current = if opens { row(db, "workstreams", &workstream_id).await?.or_else(|| ws.clone()).unwrap_or_default() } else { Row::new() };
+    let rounds = if opens && (changed || !text(&current, "pr_url").is_empty()) { review_handoffs::rounds_for(reach, &current).await? } else { None };
+    let moving = rounds.map(|_| Moving::hold(&workstream_id));
     let mut tx = db.begin().await?;
     lock_workstream(&mut tx, &workstream_id).await?;
     if moves_on {
@@ -404,8 +410,11 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     if let (Some(_), Some(ticket_id)) = (&repo_switch, ticket_id) {
         end_moved_discovery(&mut tx, ticket_id, &workstream_id).await?;
     }
-    if repo_switch.is_some() || hands_off || steered {
+    if moves_on || steered {
         delegations::hand_on(&mut tx, run_id).await?;
+    }
+    if let Some(rounds) = rounds {
+        review_handoffs::begin(&mut tx, &workstream_id, run_id, rounds).await?;
     }
     append_workstream(&mut tx, &workstream_id, &[event], "worker").await?;
     tx.commit().await?;
@@ -422,16 +431,22 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         return start_next(reach, &run, ws).await;
     }
 
-    if let (true, true, Some(_)) = (final_status == "completed", integrated, &repo_id) {
+    if opens {
         let mut finished_run = run.clone();
         finished_run.insert("status".into(), json!(final_status));
         finished_run.insert("summary".into(), json!(finished.summary));
         finished_run.insert("error".into(), json!(stored_error));
-        let current = row(db, "workstreams", &workstream_id).await?.or_else(|| ws.clone()).unwrap_or_default();
-        if let Err(err) = lifecycle::auto_open_change(reach, &finished_run, &current, diffstat).await {
+        let current = row(db, "workstreams", &workstream_id).await?.unwrap_or(current);
+        if rounds.is_some() {
+            if let Err(err) = review_handoffs::open(reach, &finished_run, &current).await {
+                eprintln!("[server] could not hand run {run_id} to review yet: {err:#}");
+            }
+        } else if let Err(err) = lifecycle::auto_open_change(reach, &finished_run, &current, changed).await {
             let _ = record_change_failure(db, run_id, &workstream_id, &format!("{err:#}"), true).await;
         }
     }
+
+    drop(moving);
 
     apply_queued_messages(db, &run).await?;
     let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;

@@ -348,7 +348,9 @@ struct Run<'a> {
 async fn emit(reach: &Reach<'_>, run: &Run<'_>, kind: &str, node_id: Option<String>, mut body: Value) -> Result<Delivered> {
     body["taskId"] = json!(run.task_id);
     body["fromDiscovery"] = json!(true);
-    let event = WorkflowEvent { project_id: run.project_id.to_string(), kind: kind.to_string(), source_node_id: node_id, payload: body };
+    // Without a sender a verdict would follow any node's link; with one that has no link it goes to the Project Lead.
+    let source_node_id = node_id.or_else(|| (kind == "work.state_changed").then(|| DISCOVERY_AGENT.to_string()));
+    let event = WorkflowEvent { project_id: run.project_id.to_string(), kind: kind.to_string(), source_node_id, payload: body };
     deliver_workflow_event_on(reach, &event, run.step).await
 }
 

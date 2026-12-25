@@ -993,8 +993,10 @@ paths:
       summary: Get a project's workflow
       description: |
         The project's workflow: the nodes work moves through (Planning,
-        Engineering, Design, Canvas) and the links between them. `source` is
-        `saved` once the project saved one, `default` until then.
+        Engineering, Design, Canvas, Review) and the links between them. A new
+        project starts with a saved one that has the Review node. `source` is
+        `saved` when the project has its own, `default` when it never saved
+        one; the default has no Review node.
       parameters:
         - $ref: "#/components/parameters/ProjectsProjectId"
       responses:

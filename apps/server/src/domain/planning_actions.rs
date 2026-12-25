@@ -146,7 +146,7 @@ async fn needs_the_user(db: &PgPool, turn_id: &str, chat_id: &str, action: &Map<
     Ok(sqlx::query_scalar(
         "select exists (select 1 from chat_turns where id = $1 and data->>'continuation' in ($4, $5)) and (
            (select r.status = 'paused' from runs r where r.workstream_id = $3 order by r.created_at desc limit 1) is true
-           or (select count(*) = $6 and bool_and(last.outcome in ('failed','stalled')) from (
+           or (select count(*) = $6 and bool_and(last.outcome in ('failed','stalled','out_of_rounds')) from (
                  select outcome from agent_reports
                   where chat_id = $2 and created_at > coalesce((select max(created_at) from events where chat_id = $2 and type = 'user.message'), '-infinity')
                   order by created_at desc, delegation_id limit $6) last))",

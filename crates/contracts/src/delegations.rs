@@ -15,13 +15,65 @@ pub enum DelegatorKind {
     Client,
 }
 
-/// `stalled`: it stopped and nothing continues it by itself; the summary says why.
+/// `stalled`: it stopped and nothing continues it by itself; the summary says why. Work that goes to a review agent
+/// ends with the review: `approved` (merging is the user's), `out_of_rounds` (the last round still asked for changes) or
+/// `needs_person` (the last word is a person's: the review agent approved a high-risk change or did not run the app, or
+/// it could not decide).
 #[contract]
 pub enum DelegationOutcome {
     Done,
     Failed,
     Stalled,
     Cancelled,
+    Approved,
+    OutOfRounds,
+    NeedsPerson,
+}
+
+/// Where a finished run's change is on its way through review.
+#[contract]
+pub enum ReviewStage {
+    /// Its change request is being opened.
+    Opening,
+    /// A review agent has it, or it waits for a computer.
+    Reviewing,
+    /// The requested changes are on their way to the engineer.
+    Returning,
+    /// The engineer took the requested changes up.
+    Returned,
+    Approved,
+    OutOfRounds,
+    NeedsPerson,
+    /// There was no change to review.
+    Unreviewed,
+    /// Merged, closed or archived before the review decided.
+    Settled,
+    /// Other work on the branch replaced it.
+    Superseded,
+}
+
+/// The latest review of delegated work.
+#[view]
+pub struct DelegationReview {
+    pub stage: ReviewStage,
+    /// Counts from 1; a review that asks for changes ends its round.
+    pub round: i64,
+    pub max_rounds: i64,
+    /// The commit the review read.
+    pub reviewed_head: Option<String>,
+    /// What the review said, or why it did not decide.
+    pub summary: Option<String>,
+    /// The rounds that sent this work back before, oldest first.
+    pub earlier_rounds: Vec<EarlierRound>,
+}
+
+/// A round of review that asked for changes.
+#[view]
+pub struct EarlierRound {
+    pub round: i64,
+    pub reviewed_head: Option<String>,
+    /// The changes it asked for.
+    pub summary: Option<String>,
 }
 
 #[view]
@@ -62,6 +114,7 @@ pub struct Delegation {
     /// Someone is still working on it, or it waits to start.
     pub open: bool,
     pub created_at: String,
+    pub review: Option<DelegationReview>,
     /// Newest first.
     pub reports: Vec<AgentReport>,
 }

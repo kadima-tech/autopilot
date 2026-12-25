@@ -1,0 +1,16 @@
+{
+  "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
+  "nodes": [
+    {
+      "id": "review",
+      "title": "Review",
+      "plugin": "autopilot.review",
+      "agent": "autopilot.review/agent",
+      "order": 4,
+      "lead": false
+    }
+  ],
+  "links": [
+    { "from": "engineering", "to": "review", "label": "Changes to review", "trigger": "pr.opened", "response": "work.state_changed" }
+  ]
+}
