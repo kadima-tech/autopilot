@@ -78,7 +78,7 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `f3325bd6`. A grant on a made device that is
+The pin in `verification/models.json` is `de099777`. A grant on a made device that is
 draining or gone now gives no lease. The run stays `queued`, as after any
 grant that did not happen, so no step changed.
 
