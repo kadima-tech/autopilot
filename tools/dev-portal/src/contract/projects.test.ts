@@ -62,7 +62,8 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/projects/{id}/stategraphs/{run}", { params: { ...project, run: "nturn_missing" } })).status, 404);
 
   const workflow = await api.call("get", "/api/projects/{id}/workflow", { params: project });
-  assert.equal(workflow.body.source, "default");
+  assert.equal(workflow.body.source, "saved");
+  assert.ok(workflow.body.workflow.nodes.some((node: { id: string }) => node.id === "review"), "a new project has a review agent");
   assert.equal((await api.call("get", "/api/projects/{id}/workflow", { params: unknown })).status, 404);
   const saved = await api.call("put", "/api/projects/{id}/workflow", { params: project, body: { workflow: workflow.body.workflow } });
   assert.equal(saved.status, 200);

@@ -42785,7 +42785,7 @@
     "/api/projects/{id}/workflow": {
       "get": {
         "summary": "Get a project's workflow",
-        "description": "The project's workflow: the nodes work moves through (Planning,\nEngineering, Design, Canvas) and the links between them. `source` is\n`saved` once the project saved one, `default` until then.\n",
+        "description": "The project's workflow: the nodes work moves through (Planning,\nEngineering, Design, Canvas, Review) and the links between them. A new\nproject starts with a saved one that has the Review node. `source` is\n`saved` when the project has its own, `default` when it never saved\none; the default has no Review node.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectsProjectId"
