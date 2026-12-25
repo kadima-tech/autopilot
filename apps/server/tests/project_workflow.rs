@@ -12,7 +12,7 @@ fn workflow(name: &str, nodes: Vec<Value>) -> Value {
 }
 
 fn views(answer: &Value) -> Vec<String> {
-    answer["workflow"]["nodes"].as_array().unwrap().iter().map(|n| n["view"].as_str().unwrap().to_string()).collect()
+    answer["workflow"]["nodes"].as_array().unwrap().iter().filter_map(|n| n["view"].as_str()).map(str::to_string).collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -33,6 +33,7 @@ async fn a_project_reads_and_saves_its_own_workflow() {
         views(&answer),
         ["autopilot.planning/view", "autopilot.engineering/view", "autopilot.design/view", "autopilot.canvas/view"]
     );
+    assert_eq!(answer["workflow"]["nodes"][4]["agent"], "autopilot.review/agent", "every project has a review agent");
     assert_eq!(answer["workflow"]["entry"], "planning");
     assert_eq!(answer["workflow"]["nodes"][0]["lead"], true);
 

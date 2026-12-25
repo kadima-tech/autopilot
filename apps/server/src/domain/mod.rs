@@ -125,6 +125,7 @@ pub mod run_task_snapshot;
 pub mod runtime_capabilities;
 pub mod runtime_commands;
 pub mod runtime_identity;
+pub mod review_handoffs;
 pub mod runtime_reports;
 pub mod runtimes;
 pub mod settings_audit;

@@ -197,6 +197,7 @@ pub struct PluginHost {
     reloading: tokio::sync::Mutex<()>,
     detected: std::sync::Mutex<Option<(Instant, Value)>>,
     hub: std::sync::OnceLock<Arc<crate::domain::worker_hub::WorkerHub>>,
+    started: tokio::sync::watch::Sender<bool>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -223,7 +224,20 @@ impl PluginHost {
             reloading: Default::default(),
             detected: Default::default(),
             hub: Default::default(),
+            started: tokio::sync::watch::channel(false).0,
         })
+    }
+
+    /// Loads the plugins when the server starts, and lets the work go on that waits for them.
+    pub async fn start(&self) -> Result<()> {
+        let loaded = self.reload().await;
+        self.started.send_replace(true);
+        loaded
+    }
+
+    /// Waits until the plugins were loaded once.
+    pub async fn started(&self) {
+        let _ = self.started.subscribe().wait_for(|started| *started).await;
     }
 
     pub fn attach_hub(&self, hub: Arc<crate::domain::worker_hub::WorkerHub>) {

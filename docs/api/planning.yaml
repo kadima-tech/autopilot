@@ -205,9 +205,13 @@ paths:
       description: |
         The 50 newest delegations of the project: work the project manager, a
         run or an MCP client handed to an agent, with who hears how it ends.
-        Each has one report per ending (`done`, `failed`, `stalled` or
-        `cancelled`), newest first. A run started after an ending opens the
-        next episode and marks the earlier report `superseded`.
+        Each has one report per ending, newest first: `done`, `failed`,
+        `stalled` or `cancelled`, or, for work that went to the review agent,
+        `approved`, `out_of_rounds` or `needs_person`. A run started after an
+        ending opens the next episode and marks the earlier report
+        `superseded`. `review` is the latest review of the work: its stage,
+        its round and the commit it was about, or null when it had none.
+        `approved` does not merge the change.
       parameters:
         - $ref: "#/components/parameters/PlanningProjectId"
       responses:
@@ -234,10 +238,16 @@ paths:
                     changeUrl: null
                     open: false
                     createdAt: "2026-12-25T09:12:00.000Z"
+                    review:
+                      stage: approved
+                      round: 2
+                      maxRounds: 3
+                      reviewedHead: 4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10
+                      summary: The search covers titles and handles an empty query.
                     reports:
                       - episode: 1
-                        outcome: done
-                        summary: Notes can be searched by title.
+                        outcome: approved
+                        summary: The search covers titles and handles an empty query.
                         runId: run_c02d9e4f17
                         reportedAt: "2026-12-25T09:41:10.000Z"
                         superseded: false

@@ -1,87 +1,9 @@
 mod support;
 
 use serde_json::{json, Value};
-use sqlx::PgPool;
 
-use support::delegation::{act_as, command, delegate, end_turn, finish, free, investigate, kinds, next_turn, park, project, prompt, say, told};
-use support::worker::{
-    admit, answer_probe, complete, execute, fence, gets_no_lease, next_lease, seed_claude_account, share_claude_account, wait_for, with, Worker, KEY, RUNTIME, SETTLE,
-};
-use support::{start, Database, Server};
-
-struct Stage {
-    database: Database,
-    server: Server,
-    db: PgPool,
-    worker: Worker,
-}
-
-/// A worker that runs tickets with the scripted harness and project managers with Claude.
-async fn connect(server: &Server) -> Worker {
-    let capabilities = json!({
-        "protocol": 2, "adapters": ["scripted", "claude"], "maxConcurrent": 4, "workspaces": ["shared"],
-        "harnesses": [{ "id": "claude", "adapter": "claude", "status": "ready" }],
-    });
-    Worker::connect_as(server, RUNTIME, KEY, capabilities).await
-}
-
-async fn stage() -> Option<Stage> {
-    let database = Database::open().await?;
-    let server = start(&database.data_dir(), &database.url).await;
-    let db = database.pool().await;
-    project(&database, &db).await;
-    seed_claude_account(&db).await;
-    let mut worker = connect(&server).await;
-    admit(&server, &mut worker).await;
-    share_claude_account(&db).await;
-    Some(Stage { database, server, db, worker })
-}
-
-impl Stage {
-    async fn restart(self) -> Stage {
-        let Stage { database, server, db, mut worker } = self;
-        drop(server);
-        worker.until(None).await;
-        let server = start(&database.data_dir(), &database.url).await;
-        let mut worker = connect(&server).await;
-        worker.hello_listing("inc_dispatch", Some(&[]), Some(&[])).await;
-        let ok = worker.until(Some("hello.ok")).await;
-        answer_probe(&mut worker, &ok).await;
-        Stage { database, server, db, worker }
-    }
-
-    async fn close(self) {
-        drop(self.server);
-        self.db.close().await;
-        self.database.close().await;
-    }
-
-    /// Delegates the ticket and ends its run.
-    async fn end_ticket(&mut self, ticket: &str, status: &str) -> (String, String) {
-        let ids = delegate(&self.server, &self.db, ticket).await;
-        self.end_run(&ids.1, status).await;
-        ids
-    }
-
-    async fn end_run(&mut self, run: &str, status: &str) {
-        let lease = self.lease_of(run).await;
-        finish(&mut self.worker, &lease, status, (status == "failed").then_some("The tests do not pass")).await;
-        wait_for(&self.db, &format!("select exists (select 1 from events where run_id = '{run}' and type = 'run.{status}')")).await;
-    }
-
-    async fn lease_of(&mut self, run: &str) -> Value {
-        if let Some(lease) = self.worker.received.iter().find(|frame| frame["type"] == "lease" && frame["runId"] == run) {
-            return lease.clone();
-        }
-        let lease = next_lease(&mut self.worker).await;
-        assert_eq!(lease["runId"], run, "{lease}");
-        lease
-    }
-
-    async fn turns(&self) -> i64 {
-        sqlx::query_scalar("select count(*) from chat_turns where id <> 'pturn_del'").fetch_one(&self.db).await.unwrap()
-    }
-}
+use support::delegation::{act_as, command, delegate, end_turn, finish, free, investigate, kinds, next_turn, park, prompt, say, stage, told};
+use support::worker::{complete, execute, fence, gets_no_lease, next_lease, wait_for, with, SETTLE};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reports_that_land_together_start_one_turn_that_reads_them_all() {

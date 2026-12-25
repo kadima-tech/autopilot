@@ -537,10 +537,13 @@ mod tests {
         assert!(record["message"].as_str().unwrap().ends_with(&format!("reached {}", engineering.title)), "{record}");
         let opened = event("pr.opened", Some(&engineering.id));
         let record = delivery_record(&view.workflow, &opened, &route_workflow_event(&view.workflow, "pr.opened", Some(&engineering.id)));
+        assert_eq!(record["message"], json!(format!("Workflow: pr.opened from {} reached Review", engineering.title)));
+        let unlinked = workflow_with(&[]);
+        let record = delivery_record(&unlinked, &opened, &route_workflow_event(&unlinked, "pr.opened", Some(&engineering.id)));
         assert_eq!(record["reached"][0]["capability"], "planning");
         assert_eq!(record["from"]["id"], json!(engineering.id));
         assert!(record["message"].as_str().unwrap().contains("went to the Project Lead"), "{record}");
-        let mut leaderless = view.workflow.clone();
+        let mut leaderless = unlinked;
         leaderless.entry = None;
         leaderless.nodes.iter_mut().for_each(|node| node.lead = false);
         let record = delivery_record(&leaderless, &opened, &route_workflow_event(&leaderless, "pr.opened", Some(&engineering.id)));
@@ -552,6 +555,8 @@ mod tests {
 
     fn workflow_with(links: &[(&str, &str, &str)]) -> ProjectWorkflow {
         let mut workflow = autopilot_contracts::project_workflow::default_project_workflow().clone();
+        workflow.nodes.retain(|node| node.id != "review");
+        workflow.links.retain(|link| link.from != "review" && link.to != "review");
         let node = |id: &str, plugin: &str, order: u32| serde_json::from_value(json!({ "id": id, "title": id, "plugin": plugin, "agent": format!("{plugin}/agent"), "order": order, "lead": false })).expect("a node");
         workflow.nodes.push(node("discovery", "autopilot.discovery", 4));
         workflow.nodes.push(node("review", "autopilot.review", 5));

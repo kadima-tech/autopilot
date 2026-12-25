@@ -1,9 +1,11 @@
+use std::path::Path;
+
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use super::git::{commit, git};
-use super::worker::{execute, fence, wait_for, with, Worker};
-use super::{seed, Database, Server};
+use super::worker::{admit, answer_probe, execute, fence, next_lease, seed_claude_account, share_claude_account, wait_for, with, Worker, KEY, RUNTIME};
+use super::{seed, start_with, Database, Server};
 
 pub const PM_TOKEN: &str = "pm-turn-token-0123456789";
 
@@ -96,7 +98,7 @@ pub async fn free(db: &PgPool) {
 
 pub async fn next_turn(worker: &mut Worker) -> Value {
     loop {
-        let lease = super::worker::next_lease(worker).await;
+        let lease = next_lease(worker).await;
         if lease["purpose"] == "planning" {
             return lease;
         }
@@ -118,4 +120,99 @@ fn turn_fence(turn: &Value) -> Value {
 
 pub fn prompt(turn: &Value) -> String {
     format!("{}\n{}", turn["task"]["objective"].as_str().unwrap_or_default(), turn["task"]["message"].as_str().unwrap_or_default())
+}
+
+/// A project whose manager delegates, with a connected worker.
+pub struct Stage {
+    pub database: Database,
+    pub server: Server,
+    pub db: PgPool,
+    pub worker: Worker,
+    pub envs: Vec<(String, String)>,
+}
+
+async fn start_on(database: &Database, envs: &[(String, String)]) -> Server {
+    let envs: Vec<(&str, &str)> = envs.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    start_with(&database.data_dir(), &database.url, &envs).await
+}
+
+/// A worker that runs tickets with the scripted harness and project managers with Claude.
+async fn connect(server: &Server) -> Worker {
+    let capabilities = json!({
+        "protocol": 2, "adapters": ["scripted", "claude"], "maxConcurrent": 4, "workspaces": ["shared"],
+        "harnesses": [{ "id": "claude", "adapter": "claude", "status": "ready" }],
+    });
+    Worker::connect_as(server, RUNTIME, KEY, capabilities).await
+}
+
+pub async fn stage() -> Option<Stage> {
+    stage_with(|_| Vec::new()).await
+}
+
+/// `envs` gives the server's environment for its data directory.
+pub async fn stage_with(envs: impl FnOnce(&Path) -> Vec<(String, String)>) -> Option<Stage> {
+    let database = Database::open().await?;
+    let envs = envs(&database.data_dir());
+    let server = start_on(&database, &envs).await;
+    let db = database.pool().await;
+    project(&database, &db).await;
+    seed_claude_account(&db).await;
+    let mut worker = connect(&server).await;
+    admit(&server, &mut worker).await;
+    share_claude_account(&db).await;
+    Some(Stage { database, server, db, worker, envs })
+}
+
+impl Stage {
+    /// Kills the server without warning, changes what `while_down` changes and starts it again.
+    pub async fn restart_after(self, while_down: &str) -> Stage {
+        let Stage { database, server, db, mut worker, envs } = self;
+        drop(server);
+        worker.until(None).await;
+        if !while_down.is_empty() {
+            execute(&db, while_down).await;
+        }
+        let server = start_on(&database, &envs).await;
+        let mut worker = connect(&server).await;
+        worker.hello_listing("inc_dispatch", Some(&[]), Some(&[])).await;
+        let ok = worker.until(Some("hello.ok")).await;
+        answer_probe(&mut worker, &ok).await;
+        Stage { database, server, db, worker, envs }
+    }
+
+    pub async fn restart(self) -> Stage {
+        self.restart_after("").await
+    }
+
+    pub async fn close(self) {
+        drop(self.server);
+        self.db.close().await;
+        self.database.close().await;
+    }
+
+    /// Delegates the ticket and ends its run.
+    pub async fn end_ticket(&mut self, ticket: &str, status: &str) -> (String, String) {
+        let ids = delegate(&self.server, &self.db, ticket).await;
+        self.end_run(&ids.1, status).await;
+        ids
+    }
+
+    pub async fn end_run(&mut self, run: &str, status: &str) {
+        let lease = self.lease_of(run).await;
+        finish(&mut self.worker, &lease, status, (status == "failed").then_some("The tests do not pass")).await;
+        wait_for(&self.db, &format!("select exists (select 1 from events where run_id = '{run}' and type = 'run.{status}')")).await;
+    }
+
+    pub async fn lease_of(&mut self, run: &str) -> Value {
+        if let Some(lease) = self.worker.received.iter().find(|frame| frame["type"] == "lease" && frame["runId"] == run) {
+            return lease.clone();
+        }
+        let lease = next_lease(&mut self.worker).await;
+        assert_eq!(lease["runId"], run, "{lease}");
+        lease
+    }
+
+    pub async fn turns(&self) -> i64 {
+        sqlx::query_scalar("select count(*) from chat_turns where id <> 'pturn_del'").fetch_one(&self.db).await.unwrap()
+    }
 }

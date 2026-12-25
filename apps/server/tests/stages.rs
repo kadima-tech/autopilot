@@ -52,7 +52,7 @@ async fn a_workstream_reads_its_discovery_implementation_and_review() {
     let (status, answer) = server.call("GET", path, None).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["workstreamId"], "ws_st");
-    assert_eq!(kinds(&answer), vec![pair("discovery", "complete"), pair("implementation", "pending")]);
+    assert_eq!(kinds(&answer), vec![pair("discovery", "complete"), pair("implementation", "pending"), pair("review", "pending")]);
     let discovery = &answer["stages"][0];
     assert_eq!(discovery["detail"], "2 resulting tickets");
     assert_eq!(discovery["report"]["tickets"][0], json!({ "id": "pt_st_a", "title": "Limit public API bursts" }));

@@ -935,6 +935,7 @@ impl WorkerHub {
             let hub = self.clone();
             tokio::spawn(async move {
                 let lease = &taken.lease;
+                hub.runs.plugin_host.started().await;
                 if let Err(err) = hub.complete_run(&lease.runtime_id, lease, &taken.message, taken.integrated).await {
                     eprintln!("[server] could not finish run {}: {err:#}", lease.run_id);
                 }
@@ -1029,6 +1030,9 @@ impl WorkerHub {
                     }
                 }
                 Err(err) => eprintln!("[server] stopping runs without progress failed: {err:#}"),
+            }
+            if let Err(err) = node_turns::end_stuck(&self.db, &self.runs.plugin_host, &self).await {
+                eprintln!("[server] stopping reviews without progress failed: {err:#}");
             }
             tokio::time::sleep(UPKEEP).await;
         }

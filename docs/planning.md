@@ -179,8 +179,8 @@ logs show in the engineering panel marked "Investigation · no PR", its final
 message is the findings report and returns to the PM as an `agent.reply` that
 starts a turn, and a finished one is archived like any workstream.
 Work the PM delegated comes back the same way whatever happens to it: when it
-is done, fails, stalls or is cancelled, or never starts, one `pm.report` line
-lands in the conversation that delegated it, also when the server restarted in
+is done, approved or given up in review, fails, stalls or is cancelled, or never
+starts, one `pm.report` line lands in the conversation that delegated it, also when the server restarted in
 between. If that conversation is gone, the project's PM conversation gets it,
 and a breakout that was handed back passes it to the conversation it came from.
 The report also starts a turn of that PM as soon as it is free, and reports that
@@ -192,8 +192,28 @@ again; after three failures in a row the conversation says so, and it is still
 tried, up to an hour apart. Stop a woken turn and it stays stopped: the PM reads those
 reports in the next turn you start. In a woken turn, starting a worker becomes a
 card at any autonomy when the last three things this conversation delegated all
-failed or stalled since you last wrote, or when the run it would continue is
-paused on a limit that only you can lift.
+failed, stalled or ran out of review rounds since you last wrote, or when the run
+it would continue is paused on a limit that only you can lift.
+
+Every project has a review agent: the Review node of its workflow. A ticket whose
+change goes there is not reported as done. The PM hears once how the review
+ended:
+
+| Outcome | What happened | What is left |
+| --- | --- | --- |
+| `approved` | The review agent approved the change, or a person merged it first. | Merging. That is your step. |
+| `out_of_rounds` | The last round (3 by default) still asked for changes. | You or the PM decide how to go on. |
+| `needs_person` | The change is high risk, the reviewer could not decide or kept failing, or the change could not be opened. | A person looks at the change. |
+
+Requested changes go back to the engineer on the same workstream, with the
+review's comments, and nobody is woken for that. A review that breaks off or does
+nothing new for 60 minutes starts again, at most three times a round. A message to
+the engineer replaces the review that runs; the new work is reviewed again. A
+project without the Review node, or without a GitHub or GitLab remote, reports
+`done` when the engineer finishes.
+
+Two things wake the PM although the work has not ended: an approval the work waits
+for, and a change request that could not be opened or updated outside a review.
 
 A new project starts with `delegate`, also one imported from Conductor, so work
 an MCP client proposes there starts without a card as well. A project that was

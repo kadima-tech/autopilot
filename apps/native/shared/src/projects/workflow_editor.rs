@@ -1355,7 +1355,7 @@ mod tests {
         let last = workflow.links.len() - 1;
         workflow.links.swap(0, last);
         let canvas = WorkflowCanvas::showing(workflow.clone(), offers());
-        assert_eq!(canvas.workflow().links.len(), 5);
+        assert_eq!(canvas.workflow().links.len(), preset().links.len());
         let kept = &canvas.workflow().links[link_index(&canvas, "planning", "engineering")];
         assert_eq!(kept.response.as_deref(), Some("work.reported"));
         round_trips(&canvas);
@@ -1363,7 +1363,7 @@ mod tests {
         let mut kept_apart = workflow;
         kept_apart.links[0].rest.insert("note".into(), json!("mine"));
         let canvas = WorkflowCanvas::showing(kept_apart, offers());
-        assert_eq!(canvas.workflow().links.len(), 6, "a link back with fields this build does not know stays as it is");
+        assert_eq!(canvas.workflow().links.len(), preset().links.len() + 1, "a link back with fields this build does not know stays as it is");
     }
 
     #[test]

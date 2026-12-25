@@ -1122,10 +1122,32 @@ start nothing to the TypeScript engine's recorded answers.
   investigation that hands over to engineering and a steer do; whoever hands on
   calls `not_handed_on` when the next run does not start. `recover` reports at
   boot what was left without a next run. `GET /api/projects/{id}/delegations`
-  and the tool `list_reports` read them. The model is
+  and the tool `list_reports` read them. The models are in
   [`verification/delegation`](../verification/delegation/README.md).
+- **The review of finished work** (`domain/review_handoffs.rs`): when the
+  workflow sends a finished run's change to the review agent (`rounds_for`),
+  `complete_run` calls `begin` in the ending's transaction: the delegation is
+  handed on instead of reported, and a row in `review_handoffs` holds it. Its
+  stage goes `opening` (the change request is opened, which queues the review),
+  `reviewing`, and `returning` (the comments go to the engineer) or one of the
+  ends. The run that takes the comments up closes the row as `returned` in the
+  transaction that queues it, and its own ending opens the row of the next round.
+  `decide` stores a verdict and writes the one report (`approved`,
+  `out_of_rounds`, `needs_person`) in one transaction. Only the turn on the row
+  can decide, so the verdict of a review that was replaced does nothing. Every 3
+  seconds `run` takes up a step that no task of this process is on (`Moving`), so
+  a restart loses none; a step that keeps failing for 10 minutes goes to a person.
+  A review turn that fails starts again, at most three times a round, not
+  counting restarts, and one that hit a usage limit goes to a person. A delegation in review has no run, so a query for
+  delegated work that never started uses `UNSTARTED`, which leaves it out.
+  A project without the node, a forge or a changed branch reports `done` as
+  before.
+- **What waits while delegated work goes on**: `follow` also keeps an
+  `approval.requested`, and a `change.failed` outside a review, in
+  `agent_notices` for the chat that delegated the work.
 - **Waking a chat** (`domain/wakes.rs`): news is a report in `agent_reports` with
-  a chat and no `handled_at` whose episode is still the current one, or an
+  a chat and no `handled_at` whose episode is still the current one, a notice in
+  `agent_notices` that still holds (an approval nobody gave yet), or an
   answered question without `delivered_at`. Every 2 seconds `run` reads from the
   database which free chats have news and queues a turn for them, so nothing
   depends on a signal that a restart loses. The lease of any turn takes all of
@@ -1139,7 +1161,9 @@ start nothing to the TypeScript engine's recorded answers.
   limit reset, or reports that it waits for the user, and
   `lease_fence::park_stuck` parks a run whose lease is over an hour old and that
   did nothing new for an hour. Repeating an event with the same content is not
-  new, and neither is thinking.
+  new, and neither is thinking. `node_turns::end_stuck` ends a review turn by
+  the same measure; the run's deadline does not apply to work in review, whose
+  run has ended.
 - An invalid tool input answers with zod's issues, but a contract's nested
   issues keep only their code, path and message (`tool_input.rs`).
 

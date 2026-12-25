@@ -1575,9 +1575,51 @@ create table if not exists agent_reports (
  turn_id text,
  handled_at timestamptz,
  primary key (delegation_id, episode),
- check (outcome in ('done','failed','stalled','cancelled'))
+ constraint agent_reports_outcome_check check (outcome in ('done','failed','stalled','cancelled','approved','out_of_rounds','needs_person'))
 );
 create index if not exists agent_reports_unhandled_idx on agent_reports (chat_surface, chat_id) where handled_at is null and chat_id is not null;
+-- The review of what one finished run changed, written with the run's ending.
+-- While its stage is opening, reviewing or returning, the delegation is not
+-- over and nothing is reported. attempts counts the review turns that broke
+-- off in this round; feedback is the message the engineer goes on with.
+create table if not exists review_handoffs (
+ id text primary key,
+ workstream_id text not null references workstreams(id) on delete cascade,
+ run_id text not null,
+ round int not null,
+ max_rounds int not null,
+ stage text not null default 'opening',
+ turn_id text,
+ attempts int not null default 0,
+ feedback text,
+ summary text,
+ reviewed_head text,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ check (stage in ('opening','reviewing','returning','returned','approved','out_of_rounds','needs_person','unreviewed','settled','superseded'))
+);
+create unique index if not exists review_handoffs_open_idx on review_handoffs (workstream_id) where stage in ('opening','reviewing','returning');
+create index if not exists review_handoffs_workstream_idx on review_handoffs (workstream_id, created_at desc);
+create index if not exists review_handoffs_turn_idx on review_handoffs (turn_id);
+-- What happened to delegated work that is not its ending: its change request
+-- could not be opened, or it waits for an approval. The chat is woken for it
+-- like for a report, for an approval only while that is pending.
+create table if not exists agent_notices (
+ id text primary key,
+ delegation_id text not null references delegations(id) on delete cascade,
+ kind text not null,
+ summary text not null default '',
+ workstream_id text,
+ run_id text,
+ approval_id text,
+ created_at timestamptz not null default now(),
+ chat_surface text not null,
+ chat_id text not null,
+ turn_id text,
+ handled_at timestamptz,
+ check (kind in ('change_failed','approval_requested'))
+);
+create index if not exists agent_notices_unhandled_idx on agent_notices (chat_surface, chat_id) where handled_at is null;
 -- Chats whose woken turns fail: how often in a row, why, and when the next is
 -- tried. A turn that completes removes the row.
 create table if not exists chat_wakes (

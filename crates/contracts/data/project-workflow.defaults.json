@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Default",
-  "description": "Planning leads the project and hands work to Engineering, Design and Canvas.",
+  "description": "Planning leads the project and hands work to Engineering, Design and Canvas; Review checks what Engineering made.",
   "entry": "planning",
   "nodes": [
     {
@@ -39,6 +39,14 @@
       "agent": "autopilot.canvas/agent",
       "order": 3,
       "lead": false
+    },
+    {
+      "id": "review",
+      "title": "Review",
+      "plugin": "autopilot.review",
+      "agent": "autopilot.review/agent",
+      "order": 4,
+      "lead": false
     }
   ],
   "links": [
@@ -46,6 +54,7 @@
     { "from": "planning", "to": "design", "label": "Design tickets", "trigger": "design.requested" },
     { "from": "planning", "to": "canvas", "label": "Product directions", "trigger": "direction.proposed" },
     { "from": "design", "to": "engineering", "label": "Approved designs", "trigger": "design.approved" },
-    { "from": "canvas", "to": "engineering", "label": "Approved designs", "trigger": "design.approved" }
+    { "from": "canvas", "to": "engineering", "label": "Approved designs", "trigger": "design.approved" },
+    { "from": "engineering", "to": "review", "label": "Changes to review", "trigger": "pr.opened", "response": "work.state_changed" }
   ]
 }

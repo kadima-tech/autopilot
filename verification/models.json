@@ -145,6 +145,9 @@
       "kind": "tla+",
       "covers": [
         "apps/server/src/domain/delegations.rs",
+        "apps/server/src/domain/review_handoffs.rs",
+        "apps/server/src/domain/node_turns.rs",
+        "apps/server/src/plugins/review.rs",
         "apps/server/src/domain/wakes.rs",
         "apps/server/src/domain/planning_turns.rs",
         "apps/server/src/domain/usage_limit.rs",
