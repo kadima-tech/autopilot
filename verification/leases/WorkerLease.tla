@@ -13,6 +13,8 @@
 (*                               adopt, interrupt_lease, interrupt_run,    *)
 (*                               open_lease (the insert: epoch, and none   *)
 (*                               while the run has an active lease)        *)
+(*   crates/contracts/data/database/migrations.sql                         *)
+(*                               leases_one_active_idx, the unique index   *)
 (*   apps/server/src/domain/workstream_grant.rs  claim_candidate, grant    *)
 (*   apps/server/src/domain/worker_hub.rs    fenced, run_message,          *)
 (*                               complete_run (a task of its own)          *)
@@ -37,7 +39,8 @@ CONSTANTS
     FixKeyByLease,      \* TRUE: the worker keys its turns by lease (today's code, #931); FALSE: by run, as before
     FixRecoverFinished, \* TRUE: recover finishes a run whose completion was taken (today's code, #930)
     FixInterruptOnce,   \* TRUE: only the caller that moved the lease out of active interrupts the run (today's code, #1044)
-    FixGrantNeedsNoLease \* TRUE: no lease is granted while the run has an active one (today's code, #1044)
+    FixInterruptCurrent, \* TRUE: an interruption writes nothing once the run finished or has a later lease (today's code)
+    OneActiveIndex      \* TRUE: the database refuses a second active lease of a run (leases_one_active_idx, today's schema)
 
 Mutations == {"none",
               "M1_disconnect_expires",   \* 64c55b9f: a dropped socket stalled its runs
@@ -48,7 +51,8 @@ Mutations == {"none",
               "S_fence_ignores_epoch"}   \* sanity: the fence does not compare the epoch
 
 ASSUME Mutation \in Mutations
-ASSUME FixKeyByLease \in BOOLEAN /\ FixRecoverFinished \in BOOLEAN /\ FixInterruptOnce \in BOOLEAN /\ FixGrantNeedsNoLease \in BOOLEAN
+ASSUME FixKeyByLease \in BOOLEAN /\ FixRecoverFinished \in BOOLEAN /\ FixInterruptOnce \in BOOLEAN
+ASSUME FixInterruptCurrent \in BOOLEAN /\ OneActiveIndex \in BOOLEAN
 
 Epochs == 1..(MaxRecoveries + 1)
 NoEpoch == 0
@@ -133,12 +137,13 @@ NextEpoch == IF Granted = {} THEN 1 ELSE (CHOOSE m \in Granted : \A e \in Grante
 InterruptedLeases == [e \in Epochs |-> IF lease[e].st = "active" THEN [lease[e] EXCEPT !.st = "expired"] ELSE lease[e]]
 Interrupting == {i \in Interrupters : intr[i] /= Idle}
 
-(* A caller decides to interrupt the run, having seen lease e (NoEpoch: it *)
-(* already expired the lease itself, or saw none). FixInterruptOnce: adopt *)
-(* expires that one lease and stops if it was no longer active; expire and *)
+(* A caller decides to interrupt the run for the loss of lease e (NoEpoch: *)
+(* recover saw none). FixInterruptOnce: adopt expires that one lease and   *)
+(* stops if it was no longer active; expire (which ended it already) and   *)
 (* recover go straight on.                                                 *)
-StartInterrupt(i, e) ==
-    intr' = [intr EXCEPT ![i] = [pc |-> IF FixInterruptOnce /\ e = NoEpoch THEN "checkpoint" ELSE "expire_leases", e |-> e]]
+Interruption(i, e) ==
+    [pc |-> IF FixInterruptOnce /\ i \notin Workers THEN "checkpoint" ELSE "expire_leases", e |-> e]
+StartInterrupt(i, e) == intr' = [intr EXCEPT ![i] = Interruption(i, e)]
 Goto(i, pc) == intr' = [intr EXCEPT ![i] = IF pc = "idle" THEN Idle ELSE [@ EXCEPT !.pc = pc]]
 
 -----------------------------------------------------------------------------
@@ -147,11 +152,12 @@ Goto(i, pc) == intr' = [intr EXCEPT ![i] = IF pc = "idle" THEN Idle ELSE [@ EXCE
 (* dispatch + workstream_grant::claim_candidate / grant: a free slot (one   *)
 (* per computer here; a slot counts the runtime's active leases) gets the   *)
 (* queued or recovering run, with epoch = max(epoch) + 1.                   *)
-(* FixGrantNeedsNoLease: lease_fence::open_lease inserts nothing while the  *)
-(* run has an active lease, and the claim leaves the run as it is.          *)
+(* OneActiveIndex: the insert meets leases_one_active_idx while the run has *)
+(* an active lease, `on conflict do nothing` gives no row, and the claim    *)
+(* leaves the run as it is (GrantError::Held).                              *)
 Grant(w) ==
     /\ run \in {"queued", "recovering"}
-    /\ FixGrantNeedsNoLease => ActiveLeases = {}
+    /\ OneActiveIndex => ActiveLeases = {}
     /\ conn[w] = "up"
     /\ ~stopping[w]
     /\ ~\E e \in ActiveLeases : lease[e].rt = w
@@ -232,28 +238,39 @@ Lapse(e) ==
     /\ lease' = [lease EXCEPT ![e].lapsed = TRUE]
     /\ UNCHANGED <<run, recoveries, finishing, intr, worker, net, bounds, ghosts>>
 
-(* lease_fence::expire: the lapsed row is expired; unless a newer lease of *)
-(* the run is active ("held"), or the run finished, the run is interrupted.*)
-(* The loop awaits each interruption before it expires again.             *)
+(* lease_fence::expire: the lapsed row is expired and the run interrupted, *)
+(* which FixInterruptCurrent stops for a run that finished or has a later  *)
+(* lease. Before, expire itself looked for a newer active lease ("held")   *)
+(* or a finished run first. The loop awaits each interruption before it    *)
+(* expires again.                                                          *)
 Expire(e) ==
     /\ lease[e].st = "active"
     /\ lease[e].lapsed
     /\ intr["expire"] = Idle
     /\ lease' = [lease EXCEPT ![e].st = "expired"]
     /\ LET held == \E f \in Epochs : lease'[f].st = "active"
-       IN IF (Mutation = "M3b_expire_no_held_guard" \/ ~held) /\ run \notin Finished
-          THEN StartInterrupt("expire", NoEpoch)
+       IN IF FixInterruptCurrent \/ ((Mutation = "M3b_expire_no_held_guard" \/ ~held) /\ run \notin Finished)
+          THEN StartInterrupt("expire", e)
           ELSE UNCHANGED intr
     /\ UNCHANGED <<run, recoveries, finishing, worker, net, bounds, ghosts>>
 
-(* interrupt_lease / interrupt_run, one committed statement per step:      *)
+(* An interruption for the loss of lease e still concerns the run: it has  *)
+(* not finished, and no later lease was granted. interrupt_run asks under  *)
+(* the workstream's lock, which every writer of the run's status takes.    *)
+StillCurrent(e) ==
+    FixInterruptCurrent => run \notin Finished /\ (e = NoEpoch \/ \A f \in Granted : f <= e)
+
+(* interrupt_lease / interrupt_run, one statement per step. Today they are *)
+(* one transaction; keeping the steps apart allows every order that does   *)
+(* and more:                                                               *)
 (*   expire_leases  FixInterruptOnce: adopt's interrupt_lease expires the  *)
 (*                  lease it saw by id and stops when no row changed.      *)
 (*                  Before: every active lease of the run was expired and  *)
 (*                  the interruption went on regardless.                   *)
 (*   checkpoint     record_run_interruption; recoverable is read here      *)
 (*   note_*         append run.interrupted: the projector sets the run     *)
-(*                  to recovering, whatever its status                     *)
+(*                  to recovering, whatever its status, so nothing is      *)
+(*                  appended unless StillCurrent                           *)
 (*   park           park_run (one transaction): run.stalled unless the run *)
 (*                  finished. The requeue update only clears runtime_id,   *)
 (*                  which the model does not track.                        *)
@@ -272,6 +289,9 @@ InterruptStep(i) ==
          [] intr[i].pc = "checkpoint" ->
               /\ Goto(i, IF recoveries < MaxRecoveries THEN "note_requeue" ELSE "note_park")
               /\ UNCHANGED lease
+         [] intr[i].pc \in {"note_requeue", "note_park"} /\ ~StillCurrent(e) ->
+              /\ Goto(i, "idle")
+              /\ UNCHANGED lease
          [] intr[i].pc = "note_requeue" ->
               /\ Goto(i, "idle")
               /\ UNCHANGED lease
@@ -281,7 +301,7 @@ InterruptStep(i) ==
          [] intr[i].pc = "park" ->
               /\ Goto(i, "idle")
               /\ UNCHANGED lease
-    /\ run' = CASE intr[i].pc \in {"note_requeue", "note_park"} -> "recovering"
+    /\ run' = CASE intr[i].pc \in {"note_requeue", "note_park"} /\ StillCurrent(intr[i].e) -> "recovering"
                  [] intr[i].pc = "park" /\ run \notin Finished -> "parked"
                  [] OTHER -> run
     /\ UNCHANGED <<recoveries, finishing, worker, net, bounds, ghosts>>
@@ -305,7 +325,7 @@ ServerRestart ==
                       ELSE lease
           /\ run' = IF finishes THEN finishing.res ELSE run  \* a taken completion is finished, not rerun
           /\ intr' = [i \in Interrupters |-> IF i = "recover" /\ recovers /\ ~finishes
-                                              THEN [pc |-> IF FixInterruptOnce THEN "checkpoint" ELSE "expire_leases", e |-> NoEpoch]
+                                              THEN Interruption("recover", NoEpoch)
                                               ELSE Idle]
     /\ UNCHANGED <<recoveries, inc, stopping, tasks, cancelled, active, wRestarts, drops, ghosts>>
 
@@ -493,6 +513,9 @@ TypeOK ==
 
 (* The control plane never holds two active leases for one run.            *)
 OneActiveLease == Cardinality(ActiveLeases) <= 1
+
+(* A run somebody holds is not offered to anybody else.                    *)
+HeldRunNotQueued == ActiveLeases /= {} => run \notin {"queued", "recovering"}
 
 (* A message is only ever applied to the lease it was sent under.          *)
 StaleWritesRejected == ~staleApplied

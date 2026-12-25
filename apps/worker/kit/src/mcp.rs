@@ -3,6 +3,9 @@ use autopilot_contracts::project_mcps::{LeaseMcp, ProjectMcpTransport};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
+use crate::autopilot_mcp::{self, Servers};
+use crate::env::Env;
+
 pub const UNREACHABLE: &str = "Server not reachable";
 
 #[derive(Clone)]
@@ -28,9 +31,11 @@ impl std::fmt::Debug for RunMcpServer {
 pub struct RunMcp {
     pub servers: Vec<RunMcpServer>,
     pub skipped: Vec<String>,
+    /// Autopilot's own server, which is not one of the project's.
+    pub autopilot: Option<RunMcpServer>,
 }
 
-fn key_of(name: &str, taken: &[String]) -> String {
+pub(crate) fn key_of(name: &str, taken: &[String]) -> String {
     let mut base: String = name
         .trim()
         .to_lowercase()
@@ -83,6 +88,23 @@ impl RunMcp {
         run
     }
 
+    /// The project's servers and the run's own `ap mcp`, beside what the user's configuration already has.
+    pub fn of_run(project: Option<&RunMcp>, tool_env: &Env, own: &Servers) -> Self {
+        let mut run = project.cloned().unwrap_or_default();
+        run.autopilot = autopilot_mcp::for_run(tool_env, own).map(|mut server| {
+            let project: Vec<String> = run.servers.iter().map(|server| server.key.clone()).collect();
+            if project.contains(&server.key) {
+                server.key = autopilot_mcp::free_name(project.iter().chain(own.keys()));
+            }
+            server
+        });
+        run
+    }
+
+    fn all(&self) -> impl Iterator<Item = &RunMcpServer> {
+        self.servers.iter().chain(&self.autopilot)
+    }
+
     pub fn secrets(&self) -> impl Iterator<Item = &str> {
         self.servers.iter().flat_map(|server| server.env.iter().map(|(_, value)| value.as_str()))
     }
@@ -102,7 +124,7 @@ impl RunMcp {
 
     pub fn claude_config(&self) -> Value {
         let mut servers = Map::new();
-        for server in &self.servers {
+        for server in self.all() {
             let entry = match server.transport {
                 ProjectMcpTransport::Stdio => {
                     let env: Map<String, Value> = server.env.iter().map(|(name, value)| (name.clone(), Value::String(value.clone()))).collect();
@@ -142,7 +164,7 @@ impl RunMcp {
         let toml = |value: &str| serde_json::to_string(value).unwrap_or_default();
         let list = |values: &[String]| format!("[{}]", values.iter().map(|value| toml(value)).collect::<Vec<_>>().join(","));
         let mut args = Vec::new();
-        for server in &self.servers {
+        for server in self.all() {
             let at = format!("mcp_servers.{}", server.key);
             match server.transport {
                 ProjectMcpTransport::Stdio => {
@@ -151,6 +173,10 @@ impl RunMcp {
                     if !server.env.is_empty() {
                         let names: Vec<String> = server.env.iter().map(|(name, _)| name.clone()).collect();
                         args.extend(["-c".into(), format!("{at}.env_vars={}", list(&names))]);
+                    }
+                    if self.autopilot.as_ref().is_some_and(|own| own.key == server.key) {
+                        // With approvals set to never, Codex refuses a tool that would ask; the platform checks each call itself.
+                        args.extend(["-c".into(), format!("{at}.default_tools_approval_mode={}", toml("approve"))]);
                     }
                 }
                 ProjectMcpTransport::Http => {
@@ -287,6 +313,25 @@ mod tests {
         assert!(args.contains(&"mcp_servers.docs-search.url=\"https://docs.example/mcp\"".to_owned()));
         assert!(!args.iter().any(|arg| arg.contains("ghp_secret")));
         assert_eq!(run.codex_env(), [("GITHUB_TOKEN".to_owned(), "ghp_secret".to_owned())]);
+    }
+
+    #[test]
+    fn a_run_also_gets_autopilots_own_server_and_only_that_one_is_approved_beforehand() {
+        let tool_env = Env::from([(crate::tools::RUN_TOOLS_ENV.to_owned(), "/run/bin".to_owned())]);
+        let mut lease = lease(None);
+        lease.servers.remove(0);
+        let run = RunMcp::of_run(Some(&RunMcp::open(&lease, "")), &tool_env, &Servers::new());
+        assert_eq!(run.claude_config()["mcpServers"]["autopilot"]["args"], json!(["mcp"]));
+        let args = run.codex_args();
+        assert!(args.iter().any(|arg| arg.starts_with("mcp_servers.autopilot.command=")));
+        let approved: Vec<&String> = args.iter().filter(|arg| arg.contains("approval_mode")).collect();
+        assert_eq!(approved, ["mcp_servers.autopilot.default_tools_approval_mode=\"approve\""]);
+        assert!(!run.summary().contains("Autopilot"), "it is not one of the project's");
+
+        lease.servers[0].name = "Autopilot".into();
+        let run = RunMcp::of_run(Some(&RunMcp::open(&lease, "")), &tool_env, &Servers::new());
+        assert_eq!(run.claude_config()["mcpServers"]["autopilot"]["url"], "https://docs.example/mcp");
+        assert_eq!(run.autopilot.unwrap().key, "autopilot-2");
     }
 
     #[test]
