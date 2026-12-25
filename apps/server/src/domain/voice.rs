@@ -368,8 +368,12 @@ fn spoken_item(waits: &Found, report: Option<&Value>) -> Option<PendingItem> {
         }
         Source::Attention => ("attention", attention_description(waits, &title(&waits.workstream_title), report), in_workstream()?),
         Source::Review => {
-            let what = if waits.kind() == PendingKind::ReadyToMerge { "was approved in review and is ready for the user to merge" } else { "went through review and the last word is the user's" };
-            let description = format!("Workstream \"{}\" in {name} {what}.", title(&waits.workstream_title));
+            let what = match (waits.kind(), waits.merge_blocked()) {
+                (PendingKind::ReadyToMerge, None) => "was approved in review and is ready for the user to merge.".into(),
+                (PendingKind::ReadyToMerge, Some(blocked)) => format!("was approved in review but cannot be merged as it is. {blocked}"),
+                _ => "went through review and the last word is the user's.".into(),
+            };
+            let description = format!("Workstream \"{}\" in {name} {what}", title(&waits.workstream_title));
             ("review", description, in_workstream()?)
         }
         Source::Design => {

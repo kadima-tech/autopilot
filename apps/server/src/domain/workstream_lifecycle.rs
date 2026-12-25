@@ -1,6 +1,7 @@
 use autopilot_contracts::change_request::{change_request_number, readiness_of, ChangeRequestReadiness};
 use autopilot_contracts::follow_ups::clean_follow_ups;
 use autopilot_contracts::js;
+use autopilot_contracts::pending::NO_REVIEWED_HEAD;
 use autopilot_contracts::stream::{release_workspaces, StreamHintKind};
 use autopilot_contracts::workflow_events::builtin_node_containers;
 use serde_json::{json, Map, Value};
@@ -8,12 +9,12 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::db::stored_json;
 use crate::domain::change_request::{advance_project_task_for_delivery, resolve_change_request, with_design_reference, with_ticket, RequestedChange};
-use crate::domain::change_sync::{linked_change_request, same_change_request};
+use crate::domain::change_sync::{linked_change_request, observe};
 use crate::domain::commands::cancel_run;
 use crate::domain::forge_workspace::{unpushed_work_of, UnpushedWork};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::providers::parse_repo_slug;
-use crate::domain::repo_manager::{check_merge, commits_ahead, release_workstream, Mirrors, GIT_NETWORK_TIMEOUT_MS};
+use crate::domain::repo_manager::{check_merge, commits_ahead, mirror_path, release_workstream, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::store::append_workstream;
 use crate::domain::views::parse_stored_change;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
@@ -165,7 +166,7 @@ enum Ahead {
 }
 
 async fn commits_ahead_of_fetched_base(reach: &Reach<'_>, repo_id: &str, remote_url: &str, base_branch: &str, branch: &str) -> Result<Ahead, String> {
-    let mirror = crate::domain::repo_manager::mirror_path(reach.data_dir, repo_id);
+    let mirror = mirror_path(reach.data_dir, repo_id);
     let (_, base_ref) = mirrors(reach).fetch_base(&mirror, remote_url, base_branch).await.map_err(|err| err.message())?;
     let ahead = commits_ahead(&mirror, &base_ref, branch).await;
     if ahead == Some(0) {
@@ -264,7 +265,7 @@ pub async fn open_change_for(
         Ok(Ahead::Count(_)) => {}
         Err(detail) => return Ok(Err(format!("Could not verify {branch} against the latest {base_branch}: {detail}"))),
     }
-    let mirror = crate::domain::repo_manager::mirror_path(reach.data_dir, repo_id);
+    let mirror = mirror_path(reach.data_dir, repo_id);
     if !forge_mode {
         if let Err(error) = reach.host.forge_call(&forge.id, "push", json!([mirror.to_string_lossy(), branch, remote_url])).await {
             return Ok(Err(error.message));
@@ -332,7 +333,11 @@ async fn publish_change_event(
         payload.insert("number".into(), json!(number));
         payload.insert("url".into(), json!(url));
         payload.insert("head".into(), ws.get("branch").cloned().unwrap_or(Value::Null));
-        let sha: Option<String> = sqlx::query_scalar("select head_sha from workstreams where id = $1").bind(text(ws, "id")).fetch_optional(reach.db).await?.flatten();
+        let sha: Option<String> = if present(ws, "workspace_mode") == Some("forge") {
+            sqlx::query_scalar("select head_sha from workstreams where id = $1").bind(text(ws, "id")).fetch_optional(reach.db).await?.flatten()
+        } else {
+            rev_parse(&mirror_path(reach.data_dir, &text(repo, "id")), &format!("refs/heads/{branch}")).await.ok()
+        };
         payload.insert("sha".into(), json!(sha));
         payload.insert("base".into(), json!(base.unwrap_or("main")));
         payload.insert("remoteUrl".into(), repo.get("remote_url").cloned().unwrap_or(Value::Null));
@@ -390,7 +395,7 @@ pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, changed: b
     let branch = text(ws, "branch");
     if let Some(pr_url) = pr_url {
         if present(ws, "workspace_mode") != Some("forge") {
-            let mirror = crate::domain::repo_manager::mirror_path(reach.data_dir, repo_id);
+            let mirror = mirror_path(reach.data_dir, repo_id);
             if let Err(error) = reach.host.forge_call(&forge.id, "push", json!([mirror.to_string_lossy(), branch, remote_url, branch])).await {
                 record_change_failure(db, &run_id, &workstream_id, &format!("Could not update {pr_url}: {}", error.message), false).await?;
                 return Ok(());
@@ -424,9 +429,7 @@ async fn close_superseded_change_request(reach: &Reach<'_>, ws: &Row, comment: &
     let live = reach.host.forge_call(&linked.provider, "getChangeRequest", json!([linked.repo, linked.number])).await.map_err(|error| anyhow::anyhow!(error.message))?;
     let workstream_id = text(ws, "id");
     if live.as_object().is_some_and(settled) {
-        if !same_change_request(stored.as_ref(), live.as_object()) {
-            append(reach.db, &workstream_id, &[("change.observed", json!({ "status": live }))], actor_id).await?;
-        }
+        observe(reach.db, ws, &live, actor_id).await?;
         return Ok(None);
     }
     let closed = match reach.host.forge_call(&linked.provider, "closeChangeRequest", json!([{ "repo": linked.repo, "number": linked.number, "comment": comment }])).await {
@@ -523,7 +526,10 @@ pub async fn execute(reach: &Reach<'_>, command: &autopilot_contracts::commands:
             let payload = OpenChange { title: input.title.clone(), body: input.body.clone(), draft: input.draft, provider: input.provider.clone() };
             open_change(reach, &input.workstream_id, payload, actor_id).await?
         }
-        CommandInput::WorkstreamIntegrate(input) => crate::domain::integration::integrate(reach, &input.workstream_id, actor_id, None).await?,
+        CommandInput::WorkstreamIntegrate(input) => match crate::domain::review_handoffs::approved_head(reach.db, &input.workstream_id).await? {
+            Some(None) => Err(format!("{NO_REVIEWED_HEAD} Ask for changes to have it reviewed again, or merge it on the forge.")),
+            approved => crate::domain::integration::integrate(reach, &input.workstream_id, actor_id, approved.flatten().as_deref()).await?,
+        },
         CommandInput::ApprovalResolve(input) => return crate::domain::approval_resolution::execute(reach, input, actor_id).await,
         _ => anyhow::bail!("this command does not run in the workstream lifecycle"),
     };

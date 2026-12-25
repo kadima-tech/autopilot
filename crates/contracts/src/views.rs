@@ -48,6 +48,9 @@ pub struct AttentionItem {
     /// For a tool call, the rule "Always allow" would remember.
     #[contract(optional)]
     pub approval_rule: Option<String>,
+    /// True while the project manager may still resolve this failure, so it does not wait for the user yet.
+    #[contract(optional)]
+    pub with_project_manager: Option<bool>,
     pub created_at: String,
 }
 

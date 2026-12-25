@@ -231,8 +231,27 @@ paths:
         `review` one whose last review ended as `needs_person` or
         `out_of_rounds`. Both wait until the change is merged or closed, in the
         app or on the forge, the workstream is archived, or another run or
-        review starts on it. What the project manager applies by itself, and permissions for devices and
-        computers, which belong to no project, are not listed.
+        review starts on it.
+
+        A `ready_to_merge` offers `merge` only while the forge has the change
+        at the commit that was reviewed, `review.reviewedHead`. Otherwise
+        `mergeBlocked` says why not, and `headMoved` is true when the forge has
+        it at another commit. `workstream.integrate` reads the change again
+        and refuses such a merge itself. A `review` with a moved head keeps
+        its `merge`, since there the decision is the user's anyway.
+
+        A `failure` of work that a project manager delegated is not listed
+        while the project manager may still resolve it: its report is not
+        handled yet. It is listed once the turn that had the report completed
+        and the failure is still there, once three turns in a row could not
+        run, or when the user stopped the turn. A failure is listed at once
+        when no project manager can act on it without the user: the work was
+        not delegated, a run or an MCP client delegated it, or the project's
+        autonomy is not `delegate`. The same rule holds for a workstream's
+        `attentions`, where `withProjectManager` marks such a failure.
+
+        What the project manager applies by itself, and permissions for
+        devices and computers, which belong to no project, are not listed.
 
         The stream sends `{ "kind": "pending", "projectId": … }` when the list
         of a project changes.
@@ -276,6 +295,8 @@ paths:
                       reviewedHead: 4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10
                       summary: The change is high risk, so a person decides. Sessions end after an hour now.
                       earlierRounds: []
+                    headMoved: false
+                    mergeBlocked: null
                 count: 1
 
   /api/pending/handled:

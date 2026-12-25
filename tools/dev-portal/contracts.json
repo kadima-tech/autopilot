@@ -3106,6 +3106,10 @@
           "type": "string",
           "description": "For a tool call, the rule \"Always allow\" would remember."
         },
+        "withProjectManager": {
+          "type": "boolean",
+          "description": "True while the project manager may still resolve this failure, so it does not wait for the user yet."
+        },
         "createdAt": {
           "type": "string"
         }
@@ -19555,6 +19559,21 @@
             }
           ],
           "description": "For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it."
+        },
+        "headMoved": {
+          "type": "boolean",
+          "description": "The forge has the change at another commit than `review.reviewedHead`."
+        },
+        "mergeBlocked": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why a `ready_to_merge` does not offer `merge`; null when it does."
         }
       },
       "required": [
@@ -19569,7 +19588,9 @@
         "ageSeconds",
         "links",
         "actions",
-        "review"
+        "review",
+        "headMoved",
+        "mergeBlocked"
       ],
       "description": "Something that waits on the user."
     },

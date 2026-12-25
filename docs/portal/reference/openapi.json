@@ -1392,6 +1392,10 @@
             "type": "string",
             "description": "For a tool call, the rule \"Always allow\" would remember."
           },
+          "withProjectManager": {
+            "type": "boolean",
+            "description": "True while the project manager may still resolve this failure, so it does not wait for the user yet."
+          },
           "createdAt": {
             "type": "string"
           }
@@ -15586,6 +15590,21 @@
               }
             ],
             "description": "For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it."
+          },
+          "headMoved": {
+            "type": "boolean",
+            "description": "The forge has the change at another commit than `review.reviewedHead`."
+          },
+          "mergeBlocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a `ready_to_merge` does not offer `merge`; null when it does."
           }
         },
         "required": [
@@ -15600,7 +15619,9 @@
           "ageSeconds",
           "links",
           "actions",
-          "review"
+          "review",
+          "headMoved",
+          "mergeBlocked"
         ],
         "description": "Something that waits on the user.",
         "x-generated": "rust"
@@ -40182,7 +40203,7 @@
     "/api/pending": {
       "get": {
         "summary": "List what waits on the user",
-        "description": "Everything that waits on the user, across the projects of the current\nprofile, oldest first. Items that have waited equally long are ordered\nby `id`, so the order is the same on every read and the next item is\nthe one after the current one.\n\nAn `id` stays the same for as long as the item waits. `kind` says what\nit is and `actions` what the user can do, the main answer first. Each\naction is carried out by the command or route that already exists:\n\n| Action | Carried out by |\n| --- | --- |\n| `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |\n| `always_allow` | `approval.resolve` with `remember: true` |\n| `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |\n| `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |\n| `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |\n| `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |\n| `request_changes` on a `review` or a `ready_to_merge` | `workstream.message` |\n| `merge` | `workstream.integrate` |\n| `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |\n| `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |\n| `discard` | `workstream.unpushed.discard` |\n| `view_log`, `answer` | open `links.chat` |\n\nA `ready_to_merge` is a change that the review agent approved, and a\n`review` one whose last review ended as `needs_person` or\n`out_of_rounds`. Both wait until the change is merged or closed, in the\napp or on the forge, the workstream is archived, or another run or\nreview starts on it. What the project manager applies by itself, and permissions for devices and\ncomputers, which belong to no project, are not listed.\n\nThe stream sends `{ \"kind\": \"pending\", \"projectId\": … }` when the list\nof a project changes.\n",
+        "description": "Everything that waits on the user, across the projects of the current\nprofile, oldest first. Items that have waited equally long are ordered\nby `id`, so the order is the same on every read and the next item is\nthe one after the current one.\n\nAn `id` stays the same for as long as the item waits. `kind` says what\nit is and `actions` what the user can do, the main answer first. Each\naction is carried out by the command or route that already exists:\n\n| Action | Carried out by |\n| --- | --- |\n| `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |\n| `always_allow` | `approval.resolve` with `remember: true` |\n| `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |\n| `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |\n| `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |\n| `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |\n| `request_changes` on a `review` or a `ready_to_merge` | `workstream.message` |\n| `merge` | `workstream.integrate` |\n| `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |\n| `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |\n| `discard` | `workstream.unpushed.discard` |\n| `view_log`, `answer` | open `links.chat` |\n\nA `ready_to_merge` is a change that the review agent approved, and a\n`review` one whose last review ended as `needs_person` or\n`out_of_rounds`. Both wait until the change is merged or closed, in the\napp or on the forge, the workstream is archived, or another run or\nreview starts on it.\n\nA `ready_to_merge` offers `merge` only while the forge has the change\nat the commit that was reviewed, `review.reviewedHead`. Otherwise\n`mergeBlocked` says why not, and `headMoved` is true when the forge has\nit at another commit. `workstream.integrate` reads the change again\nand refuses such a merge itself. A `review` with a moved head keeps\nits `merge`, since there the decision is the user's anyway.\n\nA `failure` of work that a project manager delegated is not listed\nwhile the project manager may still resolve it: its report is not\nhandled yet. It is listed once the turn that had the report completed\nand the failure is still there, once three turns in a row could not\nrun, or when the user stopped the turn. A failure is listed at once\nwhen no project manager can act on it without the user: the work was\nnot delegated, a run or an MCP client delegated it, or the project's\nautonomy is not `delegate`. The same rule holds for a workstream's\n`attentions`, where `withProjectManager` marks such a failure.\n\nWhat the project manager applies by itself, and permissions for\ndevices and computers, which belong to no project, are not listed.\n\nThe stream sends `{ \"kind\": \"pending\", \"projectId\": … }` when the list\nof a project changes.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/PendingProjectId"
@@ -40236,7 +40257,9 @@
                         "reviewedHead": "4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10",
                         "summary": "The change is high risk, so a person decides. Sessions end after an hour now.",
                         "earlierRounds": []
-                      }
+                      },
+                      "headMoved": false,
+                      "mergeBlocked": null
                     }
                   ],
                   "count": 1

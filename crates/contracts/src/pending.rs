@@ -70,6 +70,10 @@ pub struct PendingItem {
     pub actions: Vec<Action>,
     /// For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it.
     pub review: Option<DelegationReview>,
+    /// The forge has the change at another commit than `review.reviewedHead`.
+    pub head_moved: bool,
+    /// Why a `ready_to_merge` does not offer `merge`; null when it does.
+    pub merge_blocked: Option<String>,
 }
 
 #[view]
@@ -203,10 +207,22 @@ pub fn review_kind(stage: Option<ReviewStage>) -> PendingKind {
     if stage == Some(ReviewStage::Approved) { PendingKind::ReadyToMerge } else { PendingKind::Review }
 }
 
-/// What the user can do about a reviewed change; one without a change request cannot be merged.
-pub fn review_actions(kind: PendingKind, has_change: bool) -> Vec<Action> {
+pub const NO_REVIEWED_HEAD: &str = "The review does not record which commit it approved.";
+
+/// Why an approved change may not be merged, unless its head is the commit that the review read.
+pub fn merge_blocked(reviewed_head: Option<&str>, head: Option<&str>) -> Option<String> {
+    match (reviewed_head, head) {
+        (None, _) => Some(NO_REVIEWED_HEAD.into()),
+        (_, None) => Some("The forge has not said yet which commit the change is at.".into()),
+        (Some(reviewed), Some(head)) if reviewed != head => Some("The change has commits that the review did not read.".into()),
+        _ => None,
+    }
+}
+
+/// What the user can do about a reviewed change.
+pub fn review_actions(kind: PendingKind, can_merge: bool) -> Vec<Action> {
     let offered = if kind == PendingKind::ReadyToMerge { [Action::Merge, Action::RequestChanges] } else { [Action::RequestChanges, Action::Merge] };
-    offered.into_iter().filter(|action| has_change || *action != Action::Merge).collect()
+    offered.into_iter().filter(|action| can_merge || *action != Action::Merge).collect()
 }
 
 pub fn gate_title(gate: DesignGate) -> &'static str {
@@ -304,6 +320,14 @@ mod tests {
         assert_eq!(review_actions(PendingKind::ReadyToMerge, true), [Action::Merge, Action::RequestChanges]);
         assert_eq!(review_actions(PendingKind::Review, true), [Action::RequestChanges, Action::Merge]);
         assert_eq!(review_actions(PendingKind::Review, false), [Action::RequestChanges]);
+    }
+
+    #[test]
+    fn an_approved_change_merges_only_at_the_commit_that_was_reviewed() {
+        assert_eq!(merge_blocked(Some("a1"), Some("a1")), None);
+        assert!(merge_blocked(Some("a1"), Some("b2")).unwrap().contains("did not read"));
+        assert!(merge_blocked(Some("a1"), None).unwrap().contains("not said yet"));
+        assert_eq!(merge_blocked(None, Some("b2")).as_deref(), Some(NO_REVIEWED_HEAD));
     }
 
     #[test]

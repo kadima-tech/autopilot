@@ -107,12 +107,18 @@ async fn read_linked(db: &PgPool, host: &PluginHost, ws: &Map<String, Value>) ->
         Ok(change) => change,
         Err(error) => return Ok(fail(502, error.message)),
     };
+    observe(db, ws, &change, "system").await?;
+    Ok(Ok(change))
+}
+
+/// Records what the forge says about the workstream's change when that is new.
+pub async fn observe(db: &PgPool, ws: &Map<String, Value>, change: &Value, actor_id: &str) -> Result<()> {
     let stored = parse_stored_change(ws.get("pr_status").cloned());
     if !same_change_request(stored.as_ref(), change.as_object()) {
         let workstream_id = js::to_string(ws.get("id")).unwrap_or_default();
         let mut tx = db.begin().await?;
-        append_workstream(&mut tx, &workstream_id, &[("change.observed", json!({ "status": change }))], "system").await?;
+        append_workstream(&mut tx, &workstream_id, &[("change.observed", json!({ "status": change }))], actor_id).await?;
         tx.commit().await?;
     }
-    Ok(Ok(change))
+    Ok(())
 }

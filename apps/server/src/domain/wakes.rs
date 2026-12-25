@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
+use autopilot_contracts::planning::PlanningAutonomy;
 use autopilot_contracts::pm_reports::{pm_report_for_event, PmReportSource, PmReportSubject, PM_NOT_WOKEN};
 use autopilot_contracts::supervisor::SUPERVISOR_ID;
 use serde_json::{json, Value};
@@ -39,6 +40,20 @@ const NEWS: &str = "with news as (
       from agent_exchanges e join agent_threads t on t.id = e.thread_id
      where e.status in ('answered','failed') and e.delivered_at is null
 )";
+
+/// Whether the failure `a` is still the project manager's to resolve: their report of it is unhandled, a turn for it
+/// comes or runs, and what they decide applies without the user.
+pub fn with_the_project_manager() -> String {
+    format!(
+        "(a.kind = 'failure' and a.action = 'retry' and exists (
+            select 1 from agent_reports r join delegations d on d.id = r.delegation_id and d.episode = r.episode join projects owner on owner.id = d.project_id
+             where r.workstream_id = a.workstream_id and r.run_id = a.run_id and r.handled_at is null and r.chat_id is not null and d.asker_kind = 'chat'
+               and owner.configuration->'planning'->>'autonomy' = '{}'
+               and not exists (select 1 from chat_turns held where held.id = r.turn_id and held.status = 'cancelled')
+               and not exists (select 1 from chat_wakes w where w.surface = r.chat_surface and w.chat_id = r.chat_id and w.failures >= {FAILURES_TOLD})))",
+        PlanningAutonomy::Delegate.as_str()
+    )
+}
 
 static WAKING: Mutex<()> = Mutex::const_new(());
 

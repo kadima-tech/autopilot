@@ -315,6 +315,9 @@ fn attention_item(row: &PgRow) -> sqlx::Result<Value> {
             item[key] = json!(value);
         }
     }
+    if row.try_get("with_project_manager")? {
+        item["withProjectManager"] = json!(true);
+    }
     item["createdAt"] = json!(iso(row.try_get::<Timestamp, _>("created_at")?.unwrap_or_else(chrono::Utc::now)));
     Ok(item)
 }
@@ -324,12 +327,13 @@ async fn load_attentions(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result
     if workstream_ids.is_empty() {
         return Ok(grouped);
     }
-    let rows = sqlx::query(
-        "select a.*, ap.action as approval_action, ap.scope->>'rule' as approval_rule
+    let rows = sqlx::query(&format!(
+        "select a.*, ap.action as approval_action, ap.scope->>'rule' as approval_rule, {} as with_project_manager
            from attention_items a left join approvals ap on ap.id = a.approval_id
           where a.workstream_id = any($1)
           order by case a.severity when 'urgent' then 0 when 'normal' then 1 else 2 end, a.created_at asc",
-    )
+        crate::domain::wakes::with_the_project_manager()
+    ))
     .bind(workstream_ids)
     .fetch_all(db)
     .await?;

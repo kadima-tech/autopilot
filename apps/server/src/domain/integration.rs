@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -8,7 +9,7 @@ use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Map, Value};
 
 use crate::domain::change_request::advance_project_task_for_delivery;
-use crate::domain::change_sync::read_change;
+use crate::domain::change_sync::{observe, read_change};
 use crate::domain::hosted_commands::{Core, Reach};
 use crate::domain::providers::parse_repo_slug;
 use crate::domain::repo_manager::{has_ref, is_ancestor, mirror_path, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
@@ -128,6 +129,22 @@ async fn read_settled_change(reach: &Reach<'_>, forge: &str, repo: &Value, numbe
     Ok(change)
 }
 
+/// Whether pushing the mirror's branch would leave the change at another commit than the reviewed one.
+async fn pushes_unreviewed(mirror: &Path, branch: &str, reviewed: &str, head: Option<&str>) -> Option<String> {
+    let mine = rev_parse(mirror, &format!("refs/heads/{branch}")).await.ok();
+    let moved_on = match head {
+        Some(head) if head != reviewed => !is_ancestor(mirror, head, reviewed).await,
+        _ => false,
+    };
+    if moved_on {
+        return unreviewed(Some(reviewed), head);
+    }
+    match mine.as_deref() {
+        Some(mine) if mine != reviewed && is_ancestor(mirror, reviewed, mine).await => unreviewed(Some(reviewed), Some(mine)),
+        _ => None,
+    }
+}
+
 fn unreviewed(reviewed_head: Option<&str>, head: Option<&str>) -> Option<String> {
     let reviewed = reviewed_head?;
     (head != Some(reviewed)).then(|| format!("The head is {} but the review approved {reviewed}; refusing to merge commits it did not review.", head.unwrap_or("unknown")))
@@ -188,6 +205,12 @@ pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, r
                 reach.host.forge_call(&forge.id, "getChangeRequest", json!([repo_ref, number])).await.map_err(|error| error.message)?
             };
             if !js::truthy(settled.get("merged")) && !forge_mode {
+                if let Some(reviewed) = reviewed_head {
+                    if let Some(refused) = pushes_unreviewed(&mirror, &branch, reviewed, settled.get("headSha").and_then(Value::as_str)).await {
+                        observe(db, &ws, &settled, "system").await.map_err(|error| format!("{error:#}"))?;
+                        return Err(refused);
+                    }
+                }
                 let path = mirror.to_string_lossy().to_string();
                 reach.host.forge_call(&forge.id, "push", json!([path, branch, remote, branch])).await.map_err(|error| error.message)?;
                 settled = read_settled_change(reach, &forge.id, &repo_ref, number).await?;
@@ -262,6 +285,7 @@ pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, r
         }
     }
     if let Some(refused) = unreviewed(reviewed_head, change.get("headSha").and_then(Value::as_str)) {
+        observe(db, &ws, &change, "system").await?;
         return Ok(Err(refused));
     }
     let request = json!({ "repo": repo_ref, "number": number, "sha": change.get("headSha") });
@@ -494,7 +518,7 @@ mod tests {
     #[test]
     fn a_reviewed_merge_refuses_any_head_but_the_one_reviewed() {
         assert_eq!(unreviewed(Some(LOCAL), Some(LOCAL)), None);
-        assert_eq!(unreviewed(None, Some(REMOTE)), None, "a person's own integrate names no reviewed head");
+        assert_eq!(unreviewed(None, Some(REMOTE)), None, "a change that no review approved names no reviewed head");
         let moved = unreviewed(Some(LOCAL), Some(REMOTE)).unwrap();
         assert!(moved.contains(REMOTE) && moved.contains(LOCAL) && moved.contains("refusing to merge"), "{moved}");
         assert!(unreviewed(Some(LOCAL), None).unwrap().contains("The head is unknown"));

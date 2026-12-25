@@ -1956,7 +1956,38 @@ create trigger autopilot_pending after insert on design_versions for each row ex
 drop trigger if exists autopilot_pending on design_gate_decisions;
 create trigger autopilot_pending after insert on design_gate_decisions for each row execute function autopilot_announce_project('pending');
 drop trigger if exists autopilot_pending on workstreams;
-create trigger autopilot_pending after update of archived on workstreams for each row when (old.archived is distinct from new.archived) execute function autopilot_announce_project('pending');
+create trigger autopilot_pending after update of archived, pr_status on workstreams for each row
+  when (old.archived is distinct from new.archived or old.pr_status->>'headSha' is distinct from new.pr_status->>'headSha') execute function autopilot_announce_project('pending');
+-- Whether a failure waits on the user follows from its report, the turns that
+-- take it and the project's autonomy, and a workstream's view says so too.
+create or replace function autopilot_announce_failures() returns trigger language plpgsql as $$
+declare
+  changed jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  workstream text;
+begin
+  for workstream in
+    select distinct a.workstream_id
+      from attention_items a join agent_reports r on r.workstream_id = a.workstream_id and r.run_id = a.run_id join delegations d on d.id = r.delegation_id
+     where a.kind = 'failure' and case tg_table_name
+             when 'agent_reports' then r.delegation_id = changed->>'delegation_id' and r.episode = (changed->>'episode')::int
+             when 'chat_wakes' then r.chat_surface = changed->>'surface' and r.chat_id = changed->>'chat_id' and r.handled_at is null
+             when 'chat_turns' then r.turn_id = changed->>'id' and r.handled_at is null
+             else d.project_id = changed->>'id' and r.handled_at is null end
+  loop
+    perform autopilot_notify_project('pending', jsonb_build_object('workstream_id', workstream));
+    perform pg_notify('autopilot_stream', json_build_object('kind', 'workstream', 'workstreamId', workstream)::text);
+  end loop;
+  return null;
+end $$;
+drop trigger if exists autopilot_failures on agent_reports;
+create trigger autopilot_failures after update on agent_reports for each row execute function autopilot_announce_failures();
+drop trigger if exists autopilot_failures on chat_wakes;
+create trigger autopilot_failures after insert or update of failures or delete on chat_wakes for each row execute function autopilot_announce_failures();
+drop trigger if exists autopilot_failures on chat_turns;
+create trigger autopilot_failures after update of status on chat_turns for each row when (new.status = 'cancelled') execute function autopilot_announce_failures();
+drop trigger if exists autopilot_failures on projects;
+create trigger autopilot_failures after update of configuration on projects for each row
+  when (old.configuration#>>'{planning,autonomy}' is distinct from new.configuration#>>'{planning,autonomy}') execute function autopilot_announce_failures();
 drop trigger if exists autopilot_activity on chat_turns;
 create trigger autopilot_activity after insert or update of status on chat_turns for each row when (new.surface = 'planning') execute function autopilot_announce_project('activity');
 drop trigger if exists autopilot_activity on delegations;

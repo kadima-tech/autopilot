@@ -5,7 +5,7 @@ use autopilot_contracts::delegations::{DelegationReview, ReviewStage};
 use autopilot_contracts::design_review::{awaiting_gate, DesignGate, DesignStage};
 use autopilot_contracts::needs_action::{Action, NeedsAction, Variant, Wait};
 use autopilot_contracts::pending::{
-    approval_actions, attention_kind, decision_outcome, gate_actions, gate_title, proposal_kind, proposal_outcome, review_actions, review_kind, ChatPointer, HandledBy, HandledDecision, HandledFeed,
+    approval_actions, attention_kind, decision_outcome, gate_actions, gate_title, merge_blocked, proposal_kind, proposal_outcome, review_actions, review_kind, ChatPointer, HandledBy, HandledDecision, HandledFeed,
     HandledItem, PendingFeed, PendingItem, PendingKind, PendingLinks,
 };
 use chrono::{DateTime, Utc};
@@ -16,7 +16,7 @@ use sqlx::{PgPool, Row};
 use crate::db::{iso, stored_json};
 use crate::domain::chat::planning_surface;
 use crate::domain::voice::clip;
-use crate::domain::{planning, review_handoffs};
+use crate::domain::{planning, review_handoffs, wakes};
 
 /// The tables a wait is kept in, and the prefix of its id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -72,7 +72,8 @@ impl Source {
                    from attention_items a join workstreams w on w.id = a.workstream_id"
             }
             Source::Review => {
-                "select h.id, w.project_id, h.workstream_id, w.project_task_id as ticket_id, h.run_id, h.updated_at as at, null::text as by, jsonb_build_object('stage', h.stage) as data
+                "select h.id, w.project_id, h.workstream_id, w.project_task_id as ticket_id, h.run_id, h.updated_at as at, null::text as by, 
+                        jsonb_build_object('stage', h.stage, 'reviewed_head', h.reviewed_head, 'head', w.pr_status->>'headSha') as data
                    from review_handoffs h join workstreams w on w.id = h.workstream_id"
             }
             Source::Design => {
@@ -94,7 +95,7 @@ impl Source {
             Source::Approval => format!("{select} where a.status = 'pending' and not coalesce(w.archived, false)"),
             Source::Action => format!("{select} where a.status = 'pending' and a.decided_by is null"),
             Source::Setting => format!("{select} where a.status = 'pending'"),
-            Source::Attention => format!("{select} where a.approval_id is null and not w.archived"),
+            Source::Attention => format!("{select} where a.approval_id is null and not w.archived and not {}", wakes::with_the_project_manager()),
             Source::Review => format!("{select} where {}", review_handoffs::AWAITS_THE_USER),
             Source::Design => format!(
                 "{select} where r.status <> 'handed_off' and v.created_at is not null and coalesce(t.status, '') not in ('done','cancelled')
@@ -259,6 +260,17 @@ impl Found {
         }
     }
 
+    fn head_moved(&self) -> bool {
+        let head = |key: &str| present(&self.data, key);
+        matches!((head("reviewed_head"), head("head")), (Some(reviewed), Some(head)) if reviewed != head)
+    }
+
+    /// Why this approved change is not the user's to merge as it is now.
+    pub fn merge_blocked(&self) -> Option<String> {
+        let head = |key: &str| present(&self.data, key);
+        merge_blocked(head("reviewed_head").as_deref(), head("head").as_deref()).filter(|_| self.kind() == PendingKind::ReadyToMerge)
+    }
+
     fn gate(&self) -> Option<DesignGate> {
         DesignGate::from_wire(&text(&self.data, "gate"))
     }
@@ -382,7 +394,8 @@ fn item(found: &Found, asked: Option<&Asked>, review: Option<DelegationReview>, 
         Source::Setting => (text(&found.data, "purpose"), vec![Action::SetValue]),
         Source::Attention => (text(&found.data, "detail"), NeedsAction::of_wait(&found.wait()).actions),
         Source::Review => {
-            (review.as_ref().and_then(|review| review.summary.clone()).unwrap_or_default(), review_actions(found.kind(), found.change_url.is_some()))
+            let can_merge = found.change_url.is_some() && found.merge_blocked().is_none();
+            (review.as_ref().and_then(|review| review.summary.clone()).unwrap_or_default(), review_actions(found.kind(), can_merge))
         }
         Source::Design => (String::new(), found.gate().map(gate_actions).unwrap_or_default()),
     };
@@ -399,6 +412,8 @@ fn item(found: &Found, asked: Option<&Asked>, review: Option<DelegationReview>, 
         links: found.links(),
         actions,
         review,
+        head_moved: found.head_moved(),
+        merge_blocked: found.merge_blocked(),
     }
 }
 

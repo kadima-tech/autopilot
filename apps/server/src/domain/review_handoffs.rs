@@ -243,6 +243,17 @@ pub async fn round_of(db: &PgPool, workstream_id: &str) -> sqlx::Result<Option<(
         .await
 }
 
+/// The commit the review agent approved, while merging that change is the user's; the inner one is none when it was not recorded.
+pub async fn approved_head(db: &PgPool, workstream_id: &str) -> sqlx::Result<Option<Option<String>>> {
+    sqlx::query_scalar(&format!(
+        "select h.reviewed_head from review_handoffs h join workstreams w on w.id = h.workstream_id
+          where h.workstream_id = $1 and h.stage = 'approved' and {AWAITS_THE_USER} order by h.created_at desc, h.id desc limit 1"
+    ))
+    .bind(workstream_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// Whether the changes of this workstream go through handoffs, so a signal from CI does not start a review of its own.
 pub async fn knows(db: &PgPool, workstream_id: &str) -> sqlx::Result<bool> {
     sqlx::query_scalar("select exists (select 1 from review_handoffs where workstream_id = $1)").bind(workstream_id).fetch_one(db).await
@@ -395,10 +406,14 @@ async fn settled_by_a_person(db: &PgPool, workstream_id: &str) -> sqlx::Result<O
     })
 }
 
+/// The workstream whose open review this turn holds.
+pub async fn reviewed_by(db: &PgPool, turn_id: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("select workstream_id from review_handoffs where turn_id = $1 and stage = 'reviewing'").bind(turn_id).fetch_optional(db).await
+}
+
 /// A review turn was stopped: by what a person did to the change, or by someone who stopped the review itself.
 pub async fn cancelled(db: &PgPool, turn_id: &str, reason: &str) -> Result<()> {
-    let workstream: Option<String> = sqlx::query_scalar("select workstream_id from review_handoffs where turn_id = $1 and stage = 'reviewing'").bind(turn_id).fetch_optional(db).await?;
-    let Some(workstream) = workstream else { return Ok(()) };
+    let Some(workstream) = reviewed_by(db, turn_id).await? else { return Ok(()) };
     let (ending, said) = match settled_by_a_person(db, &workstream).await? {
         Some((outcome, said)) => ((ReviewStage::Settled, outcome), said.to_string()),
         None => ((ReviewStage::NeedsPerson, DelegationOutcome::NeedsPerson), format!("The review was stopped. {reason}")),

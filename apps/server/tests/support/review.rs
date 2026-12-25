@@ -142,6 +142,11 @@ pub async fn judged(stage: &mut Stage, lease: &Value, outcome: &str, summary: &s
     stage.worker.send(with(&fence(lease), json!({ "type": "complete", "status": "completed", "summary": summary, "output": output }))).await;
 }
 
+/// Where this branch is on the forge.
+pub fn pushed_head(stage: &Stage, branch: &str) -> String {
+    git(&stage.database.data_dir().join("source"), &["rev-parse", &format!("refs/heads/{branch}")])
+}
+
 pub async fn crash(stage: &mut Stage, lease: &Value) {
     stage.worker.send(with(&fence(lease), json!({ "type": "complete", "status": "failed", "error": "The harness exited with code 137" }))).await;
 }

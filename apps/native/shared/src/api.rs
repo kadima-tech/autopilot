@@ -358,6 +358,9 @@ pub struct Attention {
     pub approval_action: String,
     #[serde(deserialize_with = "de::string")]
     pub approval_rule: String,
+    /// The project manager may still resolve it, so it does not wait for the user yet.
+    #[serde(deserialize_with = "de::flag")]
+    pub with_project_manager: bool,
     #[serde(deserialize_with = "de::string")]
     pub created_at: String,
 }

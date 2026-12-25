@@ -1,5 +1,6 @@
 mod support;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,8 +9,9 @@ use autopilot_server::domain::store::append_workstream;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::delegation::{act, act_as, command, delegate, free, stage, Stage, PM_TOKEN};
-use support::review::{engineer, reported, review_lease, reviewed, reviewed_on, run_lease, ticket_to_review, to_review, verdict, Forge};
+use support::delegation::{act, act_as, command, delegate, end_turn, free, next_turn, stage, Stage, PM_TOKEN};
+use support::git::git;
+use support::review::{engineer, pushed_head, reported, review_lease, reviewed, reviewed_on, run_lease, ticket_to_review, to_review, verdict, Forge};
 use support::worker::{execute, wait_for};
 use support::{seed, start, Database, Server, TOKEN};
 
@@ -205,10 +207,10 @@ async fn approved() -> Option<Approved> {
     let (mut stage, _) = reviewed_on(forge.clone()).await?;
     let (workstream, review) = to_review(&mut stage).await;
     assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new(), "a change in review waits on nobody");
-    verdict(&mut stage, &review, "approve", "The totals are right.").await;
-    reported(&stage, "approved").await;
     let branch: String = sqlx::query_scalar("select branch from workstreams where id = $1").bind(&workstream).fetch_one(&stage.db).await.unwrap();
     forge.set(&stage, &branch, "opened");
+    verdict(&mut stage, &review, "approve", "The totals are right.").await;
+    reported(&stage, "approved").await;
     let item = ready(&stage).await;
     Some(Approved { stage, forge, workstream, branch, item })
 }
@@ -231,6 +233,7 @@ async fn an_approved_change_waits_until_the_user_merges_it() {
     let Some(Approved { stage, workstream, item, .. }) = approved().await else { return };
     assert_eq!((&item["title"], &item["actions"], &item["review"]["stage"]), (&json!("Merge Fix the cart"), &json!(["merge", "request_changes"]), &json!("approved")), "{item}");
     assert_eq!((&item["links"]["workstreamId"], &item["links"]["changeNumber"]), (&json!(workstream), &json!(12)), "{item}");
+    assert_eq!((&item["headMoved"], &item["mergeBlocked"]), (&json!(false), &Value::Null), "{item}");
 
     let (status, answer) = command(&stage.server, "workstream.integrate", json!({ "workstreamId": workstream })).await;
     assert_eq!((status, &answer["ok"]), (200, &json!(true)), "{answer}");
@@ -275,6 +278,196 @@ async fn a_new_push_takes_an_approved_change_off_the_list_until_it_is_approved_a
     let again = ready(&stage).await;
     assert_ne!(again["id"], item["id"]);
     assert_eq!(again["review"]["summary"], "Review approved: The totals are round.", "{again}");
+    assert_eq!((&again["headMoved"], &again["actions"]), (&json!(false), &json!(["merge", "request_changes"])), "the reading from before this round does not count: {again}");
+    stage.close().await;
+}
+
+/// Adds a commit to the branch in this repository, as someone does outside Autopilot.
+fn push_past(repo: &Path, branch: &str) -> String {
+    let branch = format!("refs/heads/{branch}");
+    let made = git(repo, &["commit-tree", &format!("{branch}^{{tree}}"), "-p", &branch, "-m", "One more thing"]);
+    git(repo, &["update-ref", &branch, &made]);
+    made
+}
+
+/// The refusal of the command that merges the change.
+async fn refused(stage: &Stage, workstream: &str) -> String {
+    let (_, answer) = command(&stage.server, "workstream.integrate", json!({ "workstreamId": workstream })).await;
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+    answer["error"].as_str().unwrap().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approved_change_with_a_newer_commit_is_stale_and_is_not_merged() {
+    let Some(Approved { stage, workstream, branch, item, .. }) = approved().await else { return };
+    let source = stage.database.data_dir().join("source");
+    let main = git(&source, &["rev-parse", "main"]);
+    let mut stream = listen(&stage.server).await;
+    let newer = push_past(&source, &branch);
+    sync(&stage, &workstream).await;
+    hears(&mut stream, &json!({ "kind": "pending", "projectId": "proj_del" })).await;
+
+    let stale = ready(&stage).await;
+    assert_eq!((&stale["id"], &stale["headMoved"], &stale["actions"]), (&item["id"], &json!(true), &json!(["request_changes"])), "{stale}");
+    assert_eq!(stale["mergeBlocked"], "The change has commits that the review did not read.", "{stale}");
+    let why = refused(&stage, &workstream).await;
+    assert!(why.contains(&newer) && why.contains(item["review"]["reviewedHead"].as_str().unwrap()), "{why}");
+    assert_eq!(git(&source, &["rev-parse", "main"]), main, "nothing was merged");
+    assert_eq!(handled(&stage.server, "").await["items"], json!([]));
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn merging_finds_the_commits_nobody_reviewed_itself() {
+    let Some(Approved { stage, workstream, branch, .. }) = approved().await else { return };
+    let data_dir = stage.database.data_dir();
+    let (source, mirror) = (data_dir.join("source"), data_dir.join("repos/repo_del.git"));
+    let pushed = pushed_head(&stage, &branch);
+    let unpushed = push_past(&mirror, &branch);
+    let why = refused(&stage, &workstream).await;
+    assert!(why.contains(&unpushed), "{why}");
+    assert_eq!(pushed_head(&stage, &branch), pushed, "what Autopilot has beyond the review is not pushed either");
+    assert_eq!(ready(&stage).await["headMoved"], false);
+
+    git(&mirror, &["update-ref", &format!("refs/heads/{branch}"), &pushed]);
+    let newer = push_past(&source, &branch);
+    let why = refused(&stage, &workstream).await;
+    assert!(why.contains(&newer), "{why}");
+    assert_eq!(ready(&stage).await["headMoved"], true, "the refused merge told that the head moved");
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_that_names_no_commit_is_not_merged() {
+    let Some(Approved { stage, workstream, .. }) = approved().await else { return };
+    execute(&stage.db, "update review_handoffs set reviewed_head = null").await;
+    let item = ready(&stage).await;
+    assert_eq!((&item["headMoved"], &item["actions"]), (&json!(false), &json!(["request_changes"])), "{item}");
+    let why = refused(&stage, &workstream).await;
+    assert!(why.starts_with(item["mergeBlocked"].as_str().unwrap()), "{why}");
+    stage.close().await;
+}
+
+/// The failure of delegated work: whether it is in the feed, and whether the workstream's view leaves it to the project manager.
+async fn failure(stage: &Stage, workstream: &str) -> (bool, bool) {
+    let items = pending(&stage.server, "").await;
+    let (_, view) = stage.server.call("GET", &format!("/api/workstreams/{workstream}"), None).await;
+    let attentions = view["attentions"].as_array().unwrap();
+    assert_eq!(each(attentions, "kind"), ["failure"], "the workstream itself always says that it failed: {view}");
+    (items.iter().any(|item| item["links"]["workstreamId"] == workstream && item["kind"] == "failure"), attentions[0]["withProjectManager"] == true)
+}
+
+const HELD: (bool, bool) = (false, true);
+const SHOWN: (bool, bool) = (true, false);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_waits_for_the_user_once_the_project_manager_leaves_it() {
+    let Some(mut stage) = stage().await else { return };
+    let (workstream, _) = stage.end_ticket("ptask_a", "failed").await;
+    assert_eq!(failure(&stage, &workstream).await, HELD, "its report is not read yet");
+    free(&stage.db).await;
+    let turn = next_turn(&mut stage.worker).await;
+    assert_eq!(failure(&stage, &workstream).await, HELD, "the project manager is on it");
+
+    let mut stream = listen(&stage.server).await;
+    end_turn(&mut stage.worker, &turn, "completed", "This one is for the user.").await;
+    let mut announced = false;
+    hears_where(&mut stream, "the pending hint and the workstream's new view", |message| {
+        announced |= message["kind"] == "pending" && message["projectId"] == "proj_del";
+        let view = &message["workstream"];
+        announced && view["id"] == workstream.as_str() && view["attentions"][0]["withProjectManager"].is_null()
+    })
+    .await;
+    assert_eq!(failure(&stage, &workstream).await, SHOWN);
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_the_project_manager_resolves_never_waits_for_the_user() {
+    let Some(mut stage) = stage().await else { return };
+    let (retried, _) = stage.end_ticket("ptask_a", "failed").await;
+    let (closed, _) = stage.end_ticket("ptask_b", "failed").await;
+    free(&stage.db).await;
+    let turn = next_turn(&mut stage.worker).await;
+    let token = turn["tools"]["token"].as_str().unwrap();
+    for (key, kind, workstream) in [("retry", "retry_workstream", &retried), ("close", "archive_workstream", &closed)] {
+        let answer = act_as(&stage.server, token, key, json!({ "kind": kind, "workstreamId": workstream })).await;
+        assert_eq!(answer["result"]["status"], "applied", "{answer}");
+        assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new(), "{kind}");
+    }
+    end_turn(&mut stage.worker, &turn, "completed", "Both are settled.").await;
+    wait_for(&stage.db, "select not exists (select 1 from agent_reports where handled_at is null)").await;
+    assert_eq!(pending(&stage.server, "").await, Vec::<Value>::new());
+    assert_eq!(handled(&stage.server, "").await["items"], json!([]), "and it is not in the user's history");
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_waits_for_the_user_when_the_project_manager_cannot_be_woken() {
+    let Some(mut stage) = stage().await else { return };
+    let (workstream, _) = stage.end_ticket("ptask_a", "failed").await;
+    free(&stage.db).await;
+    for failures in 1..=3 {
+        assert_eq!(failure(&stage, &workstream).await, HELD, "before failure {failures}");
+        let turn = next_turn(&mut stage.worker).await;
+        end_turn(&mut stage.worker, &turn, "failed", "").await;
+        wait_for(&stage.db, &format!("select exists (select 1 from chat_wakes where failures = {failures})")).await;
+        if failures < 3 {
+            execute(&stage.db, "update chat_wakes set next_at = now()").await;
+        }
+    }
+    assert_eq!(failure(&stage, &workstream).await, SHOWN);
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_waits_for_the_user_while_a_stopped_turn_holds_its_report() {
+    let Some(mut stage) = stage().await else { return };
+    let (workstream, _) = stage.end_ticket("ptask_a", "failed").await;
+    free(&stage.db).await;
+    next_turn(&mut stage.worker).await;
+    let chat = json!({ "surface": "planning", "id": "pconv_del" });
+    let (status, answer) = command(&stage.server, "chat.stop", json!({ "ref": chat })).await;
+    assert_eq!(status, 200, "{answer}");
+    wait_for(&stage.db, "select exists (select 1 from chat_turns where status = 'cancelled')").await;
+    assert_eq!(failure(&stage, &workstream).await, SHOWN, "nothing wakes the project manager for it again");
+
+    let (status, answer) = command(&stage.server, "chat.send", json!({ "ref": chat, "text": "Look at it again.", "requestKey": "again" })).await;
+    assert_eq!(status, 200, "{answer}");
+    next_turn(&mut stage.worker).await;
+    assert_eq!(failure(&stage, &workstream).await, HELD);
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_without_a_project_manager_waits_for_the_user_at_once() {
+    let Some(mut stage) = stage().await else { return };
+    execute(&stage.db, "insert into planning_conversations (id, project_id, title, kind) values ('pconv_mcp', 'proj_del', 'Client', 'mcp')").await;
+    for (ticket, whose) in [
+        ("ptask_a", "delete from delegations"),
+        ("ptask_b", "update delegations set asker_kind = 'workstream', asker_id = 'ws_asker', asker_surface = null, asker_chat_id = null"),
+        ("ptask_c", "update delegations set asker_kind = 'client', asker_id = 'client_one', asker_chat_id = 'pconv_mcp'"),
+        ("ptask_d", "update delegations set asker_kind = 'client', asker_id = 'client_one', asker_chat_id = 'pconv_del'"),
+    ] {
+        let (workstream, run) = delegate(&stage.server, &stage.db, ticket).await;
+        execute(&stage.db, &format!("{whose} where ticket_id = '{ticket}'")).await;
+        stage.end_run(&run, "failed").await;
+        assert_eq!(failure(&stage, &workstream).await, SHOWN, "{whose}");
+    }
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_waits_for_the_user_at_once_where_the_project_manager_only_proposes() {
+    let Some(mut stage) = stage().await else { return };
+    let (workstream, _) = stage.end_ticket("ptask_a", "failed").await;
+    assert_eq!(failure(&stage, &workstream).await, HELD);
+    let mut stream = listen(&stage.server).await;
+    for (autonomy, expected) in [("review", SHOWN), ("delegate", HELD), ("board", SHOWN)] {
+        execute(&stage.db, &format!("update projects set configuration = jsonb_set(configuration, '{{planning,autonomy}}', '\"{autonomy}\"') where id = 'proj_del'")).await;
+        hears(&mut stream, &json!({ "kind": "pending", "projectId": "proj_del" })).await;
+        assert_eq!(failure(&stage, &workstream).await, expected, "{autonomy}");
+    }
     stage.close().await;
 }
 
@@ -315,13 +508,27 @@ async fn a_project_says_what_its_manager_is_doing_and_work_says_whose_it_is() {
     stage.close().await;
 }
 
-/// Reads the stream until it has carried this message.
+/// The stream of what changes, from now on.
+async fn listen(server: &Server) -> reqwest::Response {
+    let mut stream = server.http.get(format!("{}/api/stream", server.base)).bearer_auth(TOKEN).send().await.unwrap();
+    let mut read = String::new();
+    while !read.contains("\"kind\":\"snapshot\"") {
+        read.push_str(&String::from_utf8_lossy(&stream.chunk().await.unwrap().unwrap()));
+    }
+    stream
+}
+
 async fn hears(stream: &mut reqwest::Response, wanted: &Value) {
+    hears_where(stream, &wanted.to_string(), |message| message == wanted).await;
+}
+
+/// Reads the stream until it has carried this message.
+async fn hears_where(stream: &mut reqwest::Response, wanted: &str, mut is_it: impl FnMut(&Value) -> bool) {
     let mut read = String::new();
     let heard = tokio::time::timeout(Duration::from_secs(20), async {
         while let Ok(Some(chunk)) = stream.chunk().await {
             read.push_str(&String::from_utf8_lossy(&chunk));
-            let found = read.lines().filter_map(|line| line.strip_prefix("data: ")).filter_map(|data| serde_json::from_str::<Value>(data).ok()).any(|message| message == *wanted);
+            let found = read.lines().filter_map(|line| line.strip_prefix("data: ")).filter_map(|data| serde_json::from_str::<Value>(data).ok()).any(|message| is_it(&message));
             if found {
                 return true;
             }
@@ -338,12 +545,7 @@ async fn clients_hear_that_the_list_changed() {
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
     waits(&db).await;
-    let mut stream = server.http.get(format!("{}/api/stream", server.base)).bearer_auth(TOKEN).send().await.unwrap();
-    wait_for(&db, "select true").await;
-    let mut read = String::new();
-    while !read.contains("\"kind\":\"snapshot\"") {
-        read.push_str(&String::from_utf8_lossy(&stream.chunk().await.unwrap().unwrap()));
-    }
+    let mut stream = listen(&server).await;
     command(&server, "approval.resolve", json!({ "approvalId": "apv_tool", "decision": "approved" })).await;
     hears(&mut stream, &json!({ "kind": "pending", "projectId": "proj_one" })).await;
     execute(&db, "insert into configuration_requests (id, project_id, conversation_id, request_key, name) values ('creq_two', 'proj_two', 'pconv_two', 'k2', 'FONT_KEY')").await;
