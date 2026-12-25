@@ -253,6 +253,34 @@ it, and in Antigravity any entry for Autopilot, because it cannot override one.
 On Windows, Grok gets no entry for the run. Codex and Grok start working before
 their servers have connected; Codex tells the model when ours is there.
 
+### The project's servers, by role
+
+A project's own MCP servers (its MCPs tab, or a server the PM proposes) are
+given to agent roles, not to harnesses. A role has its servers on whatever
+harness it runs, and a run gets exactly the servers of its role:
+
+| Role | Who has it |
+| --- | --- |
+| `pm` | the project manager's chat and its breakouts |
+| `engineering` | the runs that work on a workstream or release it |
+| `design` | the design agent |
+| `canvas` | the canvas agent |
+| `discovery` | discovery, and every investigation |
+| `review`, `debt`, … | the agents of an installed plugin's workflow nodes, by the first part of the node's `capability` |
+
+`agent_role` in `crates/contracts/src/agent_roles.rs` is the one place that
+says which role a chat, a run or a workflow step has. The Head of Product has
+none, because it belongs to no project.
+
+A role controls only what Autopilot adds. The servers you set up in a harness
+on your own computer are not Autopilot's to give or take: every role that runs
+on that computer has them.
+
+Access used to name harnesses. When the server starts, it gives each such
+server to the roles that ran on the harness in the project, and to those its
+settings let run on it, and logs what it changed. Design is not among them,
+because it never had a project's servers.
+
 ### `ap setup`
 
 For your own terminal and harnesses, run this once with the `ap` of this

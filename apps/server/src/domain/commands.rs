@@ -167,6 +167,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> any
         CommandInput::ProjectRoutingSave(input) => answer(jev_routing::save_project_routing(db, input).await?),
         CommandInput::ProjectReorder(input) => answer(projects::reorder(db, &input.project_ids).await?),
         CommandInput::ProjectMcpSave(input) => {
+            crate::plugins::refresh_harness_registry(db).await?;
             let mut tx = db.begin().await?;
             let saved = project_mcps::save_project_mcp(&mut tx, &input.project_id, input.mcp_id.as_deref(), &input.fields).await?;
             commit_projects(tx, &saved).await?;

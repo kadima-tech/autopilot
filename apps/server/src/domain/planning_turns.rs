@@ -6,7 +6,7 @@ use autopilot_contracts::js;
 use autopilot_contracts::memory::MemoryAudience;
 use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_LINE_LENGTH};
 use autopilot_contracts::pm_reports::PM_REPORT_EVENT;
-use autopilot_contracts::project_mcps::project_mcp_agent;
+use autopilot_contracts::agent_roles::AgentJob;
 use autopilot_contracts::stream::{chat_hint, StreamHintKind};
 use autopilot_contracts::views::{project_harness_account, project_harness_policy};
 use autopilot_contracts::workflow_events::chat_spec;
@@ -951,10 +951,6 @@ fn scratch(path: String) -> Value {
     json!({ "path": path, "branch": "", "baseBranch": "", "baseRef": "", "repoPath": "" })
 }
 
-async fn public_key(db: &PgPool, runtime_id: &str) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar::<_, Option<String>>("select public_key from runtimes where id=$1").bind(runtime_id).fetch_optional(db).await?.flatten().filter(|key| !key.is_empty()))
-}
-
 async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> Result<Option<Value>> {
     let db = hub.db();
     let context = context_of(hub)?;
@@ -1065,9 +1061,7 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     let through_seq = events.iter().map(|event| event.seq).fold(floor, i64::max);
     let started = started_session(&session, js::length(&objective), through_seq, claimed.profile_id.as_deref());
     sqlx::query("update chat_turns set data=data||jsonb_build_object('session',$2::jsonb) where id=$1").bind(&turn_id).bind(&started).execute(db).await?;
-    let key = public_key(db, slot.runtime_id).await?;
-    let agent = project_mcp_agent(Some(lease_surface.as_str()), &adapter);
-    let mcp = lease_project_mcp(db, Some(&c.project_id), &[agent.as_str(), adapter.as_str()], key.as_deref()).await?;
+    let mcp = lease_project_mcp(db, Some(&c.project_id), AgentJob::Chat(lease_surface), slot.runtime_id).await?;
     let urls = LeaseToolUrls { open_change_url: Some(None), image_url: Some(Some(String::new())), planning_url: Some(Some(planning_url.clone())), memory_url: None };
     let chat = serde_json::to_value(lease_chat(
         lease_surface,
@@ -1237,9 +1231,7 @@ async fn canvas_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> Re
     if checkout.is_some() {
         chat["workspace"] = json!("git-worktree");
     }
-    let key = public_key(db, slot.runtime_id).await?;
-    let agent = project_mcp_agent(Some("workstream"), &adapter);
-    let mcp = lease_project_mcp(db, Some(&c.project_id), &[agent.as_str()], key.as_deref()).await?;
+    let mcp = lease_project_mcp(db, Some(&c.project_id), AgentJob::Chat(ChatSurface::Canvas), slot.runtime_id).await?;
     let mut lines = vec![format!(
         "Project: {}",
         js::stringify(&json!({ "name": project.name, "description": js::truncate(project.description.as_deref().unwrap_or_default(), 4000) }))

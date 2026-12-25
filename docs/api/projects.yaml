@@ -439,17 +439,18 @@ paths:
         The project's own MCP servers for its MCPs tab: each one's state
         (`configured`, `missing_credentials`, `needs_sign_in` or
         `unavailable`), which of its credentials are stored (never a value),
-        an OAuth server's sign-in (never a token) and the agents granted it,
-        plus the agents the project can grant. Writes are the
+        an OAuth server's sign-in (never a token) and the agent roles that
+        may use it (`access`), plus the roles the project has (`agents`: `pm`,
+        `engineering`, `discovery` and so on). Writes are the
         `project.mcp.save`, `project.mcp.remove`, `project.mcp.credential`,
         `project.mcp.oauth.start` and `project.mcp.oauth.disconnect` commands;
-        an agent started in the project is leased only the servers granted to
-        it.
+        `project.mcp.save` sets the roles with `access`. An agent is leased
+        only the servers of its role, whatever harness it runs on.
       parameters:
         - $ref: "#/components/parameters/ProjectsProjectId"
       responses:
         "200":
-          description: The agents that can be granted a server, and the servers.
+          description: The roles that can be given a server, and the servers.
           content:
             application/json:
               schema:

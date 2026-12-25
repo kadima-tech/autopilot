@@ -95,6 +95,7 @@ pub mod plugin_tools;
 pub mod png_evidence;
 pub mod profile_settings;
 pub mod project_integrations;
+pub mod project_mcp_roles;
 pub mod project_mcps;
 pub mod project_services;
 pub mod project_notes;

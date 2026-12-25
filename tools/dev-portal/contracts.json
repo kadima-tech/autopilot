@@ -16390,7 +16390,7 @@
       "required": [
         "servers"
       ],
-      "description": "The servers granted to this run's agent; present only when the project manages MCP servers, and then the harness sees no others."
+      "description": "The project's servers granted to this run's agent role, which the harness gets beside the user's own; present only when the project has MCP servers."
     },
     "LeaseMcpEnv": {
       "type": "object",
@@ -21660,7 +21660,7 @@
         "key",
         "label"
       ],
-      "description": "One agent a server can be granted to."
+      "description": "One agent role a server can be granted to."
     },
     "ProjectMcpAuth": {
       "type": "string",
@@ -21799,7 +21799,7 @@
           },
           "maxItems": 20,
           "default": [],
-          "description": "Harness ids, and `pm` for the project manager."
+          "description": "The agent roles that may use it, by the keys the project's MCP list offers (`pm`, `engineering`, …), on whatever harness each role runs."
         }
       },
       "required": [
@@ -22079,7 +22079,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Keys of the agent roles that may use it."
         },
         "status": {
           "$ref": "#/components/schemas/ProjectMcpStatus"
