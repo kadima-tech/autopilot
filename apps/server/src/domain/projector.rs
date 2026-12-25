@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use sqlx::{PgConnection, Row};
 
+use crate::domain::owed_messages;
 use crate::domain::signals::{reaction, Reaction, Role, SignalKind};
 
 pub const PAUSE_ATTENTION_DETAIL: &str = "Nothing continues this run by itself. Resume it when you are ready.";
@@ -661,7 +662,11 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
         let kind: Option<String> = row.try_get("kind")?;
         let stored_archived: bool = row.try_get("archived")?;
         let linked = link.as_ref().is_some_and(|link| !link.url.is_empty() || (link.number.is_finite() && link.number > 0.0));
-        if let Some(reason) = finish_archive_reason(&projection, kind.as_deref(), stored_archived, linked) {
+        let mut finished = finish_archive_reason(&projection, kind.as_deref(), stored_archived, linked);
+        if finished.is_some() && owed_messages::starts_next(tx, workstream_id, projection.status == "cancelled").await? {
+            finished = None;
+        }
+        if let Some(reason) = finished {
             let seq: i64 = sqlx::query_scalar(
                 "insert into events (workstream_id, run_id, type, payload, actor_id, created_at, chat_surface, chat_id, turn_id)
                  values ($1, null, 'workstream.archived', $2::jsonb, 'system', now(), 'workstream', $1, null)

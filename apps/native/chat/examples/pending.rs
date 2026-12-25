@@ -182,12 +182,12 @@ fn held_model() -> ChatViewModel {
     let mut model = model();
     model.turn = Some(ChatTurnState {
         id: "t3".into(),
-        status: "failed".into(),
+        status: "cancelled".into(),
         adapter: "claude".into(),
         ..Default::default()
     });
     model.status = None;
-    model.held = autopilot_shared::chat::held_line(&pending, false, Some("failed"));
+    model.held = autopilot_shared::chat::held_line(&pending, false, Some("cancelled"));
     model.pending = pending;
     model
 }

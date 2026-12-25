@@ -63,7 +63,7 @@ impl Moving {
         Moving(workstream_id.to_string())
     }
 
-    fn unless_held(workstream_id: &str) -> Option<Moving> {
+    pub fn unless_held(workstream_id: &str) -> Option<Moving> {
         let free = moving().as_ref().is_none_or(|held| !held.contains_key(workstream_id));
         free.then(|| Moving::hold(workstream_id))
     }
@@ -467,7 +467,7 @@ async fn move_on(reach: &Reach<'_>, handoff: &Waiting) -> Result<()> {
 /// Opens or updates the change request of a run in review, which delivers it to the review agent.
 pub async fn open(reach: &Reach<'_>, run: &lifecycle::Row, ws: &lifecycle::Row) -> Result<()> {
     let (run_id, workstream_id) = (text(run, "id"), text(ws, "id"));
-    if let Err(err) = lifecycle::auto_open_change(reach, run, ws, true).await {
+    if let Err(err) = lifecycle::auto_open_change(reach, run, ws, true, true).await {
         lifecycle::record_change_failure(reach.db, &run_id, &workstream_id, &format!("{err:#}"), true).await?;
     }
     opened(reach.db, &workstream_id, &run_id).await

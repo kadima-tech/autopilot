@@ -10,6 +10,7 @@ use crate::db::iso;
 use crate::domain::agent_threads::{self, QUESTION_RUN_MODE};
 use crate::domain::chat::planning_surface;
 use crate::domain::ids::new_id;
+use crate::domain::owed_messages::GOES_ON;
 use crate::domain::review_handoffs::{self, IN_REVIEW, OPEN, UNSTARTED};
 use crate::domain::run_completion::HANDOFF_ACTION;
 use crate::domain::store;
@@ -170,7 +171,7 @@ pub async fn recover(db: &PgPool) -> anyhow::Result<usize> {
     let rows = sqlx::query(&format!(
         "select d.* from delegations d left join project_tasks t on t.id = d.ticket_id
           where {UNSTARTED} and coalesce(t.discovery->>'status', '') <> 'discovering'
-            and not exists (select 1 from runs r where r.workstream_id = d.workstream_id and r.start_owed) for update of d"
+            and not exists (select 1 from runs r where r.workstream_id = d.workstream_id and r.start_owed) and not {GOES_ON} for update of d"
     ))
     .fetch_all(&mut *tx)
     .await?;

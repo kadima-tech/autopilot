@@ -1,13 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use sqlx::PgPool;
 
 use crate::domain::lease_fence::Fence;
+use crate::domain::retry;
 
-const FIRST_RETRY: Duration = Duration::from_secs(5);
-const LONGEST_RETRY: Duration = Duration::from_secs(5 * 60);
 /// About a quarter of an hour. Then the run ends as failed, so its workstream does not wait for good.
 const ATTEMPTS: u32 = 8;
 
@@ -85,8 +84,8 @@ impl Drop for FinishAttempt {
             None => 0,
         };
         if !self.done {
-            let next = Instant::now() + (FIRST_RETRY * 2u32.pow(failed.min(ATTEMPTS))).min(LONGEST_RETRY);
-            attempts.insert(self.lease_id.clone(), Attempt::Failed { failed: failed + 1, next });
+            let failed = failed + 1;
+            attempts.insert(self.lease_id.clone(), Attempt::Failed { failed, next: Instant::now() + retry::after(failed) });
         }
     }
 }

@@ -11,8 +11,8 @@ use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::project_tasks::{self, TicketWrite};
 use crate::domain::{
-    app_settings, app_update, chat, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, mcp_oauth, note_capture, project_mcps,
-    project_vault, projects, workspace,
+    app_settings, app_update, chat, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, mcp_oauth, note_capture, owed_messages,
+    project_mcps, project_vault, projects, signals, workspace,
 };
 use crate::stream;
 
@@ -88,6 +88,7 @@ pub async fn cancel_run(db: &PgPool, run_id: &str, actor_id: &str, reason: &str)
             .fetch_optional(&mut *tx)
             .await?;
     if cancelling.is_some() {
+        owed_messages::hold(&mut tx, &workstream_id).await?;
         append_workstream(&mut tx, &workstream_id, &[("run.cancelled", json!({ "runId": run_id, "reason": reason }))], actor_id).await?;
         crate::domain::device_permission::withdraw(&mut tx, run_id).await?;
     }
@@ -99,8 +100,12 @@ pub async fn cancel_run(db: &PgPool, run_id: &str, actor_id: &str, reason: &str)
 pub async fn message_run(db: &PgPool, run_id: &str, text: &str, actor_id: &str) -> anyhow::Result<Value> {
     let mut tx = db.begin().await?;
     let Some(workstream_id) = run_workstream(&mut tx, run_id).await? else { return Ok(refused("Unknown run")) };
-    append_workstream(&mut tx, &workstream_id, &[("user.message", json!({ "runId": run_id, "text": text, "attachments": [] }))], actor_id).await?;
+    lock_workstream(&mut tx, &workstream_id).await?;
+    for seq in append_workstream(&mut tx, &workstream_id, &[("user.message", json!({ "runId": run_id, "text": text, "attachments": [] }))], actor_id).await? {
+        owed_messages::owe(&mut tx, &workstream_id, seq).await?;
+    }
     tx.commit().await?;
+    signals::look_again();
     Ok(json!({ "ok": true }))
 }
 

@@ -13,6 +13,7 @@ use crate::domain::delegations::{ending_of, Ending};
 use crate::domain::ids::new_id;
 use crate::domain::store;
 use crate::domain::worker_hub::WorkerHub;
+use crate::domain::workstream_messages::{message_workstream, Message};
 
 const OPEN: &str = "('waiting','asked')";
 
@@ -699,9 +700,13 @@ async fn ask_worker(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &
     let text = format!("{WORKER_QUESTION_NOTE}\n\n{question}");
     let actor = format!("planning:{}", thread.try_get::<String, _>("asker_chat_id")?);
     let annotation = annotation.as_object().cloned().unwrap_or_default();
-    let result = match crate::domain::workstream_messages::message_workstream(hub, &workstream, &text, &[], &actor, false, QUESTION_RUN_MODE, &annotation).await? {
+    let message = Message { workstream_id: &workstream, text: &text, attachments: &[], actor_id: &actor, interrupt: false, mode: QUESTION_RUN_MODE, annotation, pending_id: None };
+    let result = match message_workstream(hub, message).await? {
         Ok(result) => result,
         Err(error) => anyhow::bail!(if error.is_empty() { "The question could not be sent to the worker.".to_string() } else { error }),
     };
+    if result["busy"] == Value::Bool(true) {
+        return Ok(None);
+    }
     Ok(Some(result.get("runId").and_then(Value::as_str).map(str::to_string)))
 }

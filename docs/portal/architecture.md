@@ -59,7 +59,7 @@ step:
    The payload is parsed by its contract (`board_start::run_command`), which
    hands it to the chat engine.
 2. **Record.** `workstream_messages::message_workstream` appends a
-   `user.message` event. If no run is active, `tasks::start_continuation`
+   `user.message` event. If no run is active, `tasks::prepare_continuation`
    resolves the harness, model and account (the
    project's routing and the harness accounts in effect) and inserts the next
    task and run, emitting `task.created`, `routing.decided` and `run.queued`.

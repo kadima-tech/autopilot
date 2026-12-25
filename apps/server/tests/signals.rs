@@ -2,10 +2,12 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use autopilot_server::domain::signals::hand_to;
 use autopilot_server::domain::store::append_workstream;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use support::worker::wait_for;
 use support::{start_with, Database};
 
 const ENV: &[(&str, &str)] = &[("AUTOPILOT_SIGNAL_POLL_MS", "100"), ("AUTOPILOT_CHANGE_SYNC_MS", "0")];
@@ -139,6 +141,69 @@ async fn a_merge_archives_its_work_at_once_cancels_its_review_and_keeps_tech_deb
     assert_eq!(status, 200, "{answer}");
     let moved: Vec<(String, Value)> = sqlx::query_as("select kind, payload from signals where task_id = $1").bind(&task).fetch_all(&db).await.unwrap();
     assert_eq!(moved, vec![("signal.ticket.moved".to_string(), json!({ "from": "backlog", "to": "planned" }))]);
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_that_could_not_be_handled_is_handled_later_and_holds_up_no_other() {
+    let Some(database) = Database::open().await else { return };
+    let server = start_with(&database.data_dir(), &database.url, ENV).await;
+    let db = database.pool().await;
+    seed_project(&db, "proj_sig").await;
+    let mut reviews = Vec::new();
+    for id in ["ws_first", "ws_second"] {
+        ready_work(&db, "proj_sig", id).await;
+        reviews.push(step(&db, "proj_sig", id, &format!("{id}_review"), "review", REVIEW_AGENT, "running").await);
+    }
+    sqlx::raw_sql(
+        "create sequence refused;
+         create function refuse_cancel() returns trigger language plpgsql as $$ begin perform nextval('refused'); raise exception 'the review cannot be cancelled'; end $$;
+         create trigger refuse_cancel before update on node_turns for each row when (new.id = 'nturn_ws_first_review' and new.status = 'cancelled') execute function refuse_cancel();",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    append(&db, "ws_first", &[merged()], "user").await;
+    append(&db, "ws_second", &[merged()], "user").await;
+    wait_for(&db, "select is_called from refused").await;
+    eventually("the second change's review is cancelled", || async { turn_status(&db, &reviews[1]).await == "cancelled" }).await;
+    assert_eq!(turn_status(&db, &reviews[0]).await, "running");
+    assert!(!signals(&db, "ws_first").await[0].2, "a signal that was not handled is not delivered");
+
+    sqlx::raw_sql("drop function refuse_cancel() cascade").execute(&db).await.unwrap();
+    eventually("the first change's review is cancelled", || async { turn_status(&db, &reviews[0]).await == "cancelled" }).await;
+    eventually("both signals are delivered", || async { signals(&db, "ws_first").await[0].2 && signals(&db, "ws_second").await[0].2 }).await;
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_is_handed_again_only_to_the_receivers_that_failed() {
+    let Some(database) = Database::open().await else { return };
+    let server = start_with(&database.data_dir(), &database.url, ENV).await;
+    let db = database.pool().await;
+    let seq: i64 = sqlx::query_scalar("insert into signals (kind, delivered_at) values ('signal.pr.merged', now()) returning seq").fetch_one(&db).await.unwrap();
+    let receivers = ["qa/node", "docs/node", "other/node"].map(String::from);
+    let calls = std::sync::Mutex::new(Vec::new());
+    let hand = |failing: &'static str| {
+        let calls = &calls;
+        move |receiver: String| async move {
+            calls.lock().unwrap().push(receiver.clone());
+            anyhow::ensure!(receiver != failing, "{receiver} crashed");
+            Ok(receiver != "other/node")
+        }
+    };
+    let failed = hand_to(&db, seq, &receivers, hand("qa/node")).await.unwrap_err();
+    assert_eq!(failed.to_string(), "qa/node crashed");
+    let mut handled = hand_to(&db, seq, &receivers, hand("")).await.unwrap();
+    handled.sort();
+    assert_eq!(handled, ["docs/node", "qa/node"]);
+    assert_eq!(*calls.lock().unwrap(), ["qa/node", "docs/node", "other/node", "qa/node", "other/node"]);
 
     drop(server);
     db.close().await;

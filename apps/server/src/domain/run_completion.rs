@@ -23,7 +23,7 @@ use crate::domain::ids::new_id;
 use crate::domain::forge_workspace::{unpushed_after_run, FinishedRunReport};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::lease_fence::Lease;
-use crate::domain::owed_starts;
+use crate::domain::{chat_engine, owed_messages, owed_starts, owed_steps};
 use crate::domain::project_playbook::project_playbook;
 use crate::domain::projector::lock_workstream;
 use crate::domain::repeat_report::investigation_hands_off;
@@ -37,7 +37,7 @@ use crate::domain::tool_approvals::Conversation;
 use crate::domain::usage_limit::decide_run_pause;
 use crate::domain::worker_hub::{ExecRequest, WorkerHub};
 use crate::domain::workstream_grant::fail_run;
-use crate::domain::workstream_lifecycle::{self as lifecycle, append, record_change_failure, record_unpushed_work, requested_change, row, text, unpushed_of, Row};
+use crate::domain::workstream_lifecycle::{self as lifecycle, append, record_unpushed_work, requested_change, row, text, unpushed_of, Row};
 use crate::stream;
 
 const AUTO_CAPTURE_TIMEOUT_MS: u64 = 3 * 60 * 1000;
@@ -412,14 +412,14 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     let hands_off = final_status == "completed" && repo_switch.is_none() && investigation_hands_off(db, ticket_id, &workstream_id).await?;
     let moves_on = repo_switch.is_some() || hands_off;
     let _starting = if moves_on { Some(HANDING_OFF.read().await) } else { None };
-    let steered = was_interrupted && final_status != "completed";
     let changed = diffstat.is_some_and(|stat| stat.files > 0);
     let opens = final_status == "completed" && !moves_on && integrated && repo_id.is_some();
     let current = if opens { row(db, "workstreams", &workstream_id).await?.or_else(|| ws.clone()).unwrap_or_default() } else { Row::new() };
     let rounds = if opens && (changed || !text(&current, "pr_url").is_empty()) { review_handoffs::rounds_for(reach, &current).await? } else { None };
-    let moving = rounds.map(|_| Moving::hold(&workstream_id));
+    let _moving = Moving::hold(&workstream_id);
     let mut tx = db.begin().await?;
     lock_workstream(&mut tx, &workstream_id).await?;
+    let steered = was_interrupted && final_status != "completed" && owed_messages::goes_on(&mut *tx, &workstream_id).await?;
     if moves_on {
         owed_starts::owe(&mut tx, run_id).await?;
     }
@@ -431,43 +431,38 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     }
     if let Some(rounds) = rounds {
         review_handoffs::begin(&mut tx, &workstream_id, run_id, rounds).await?;
+    } else if opens {
+        owed_steps::owe_change(&mut tx, run_id, changed, !text(&current, "pr_url").is_empty()).await?;
+    }
+    if pause.is_none() && ws.as_ref().is_some_and(|ws| ws.get("kind").and_then(Value::as_str) == Some("investigation")) {
+        owed_steps::owe_discovery(&mut tx, run_id, &workstream_id).await?;
     }
     sqlx::query("delete from run_steering_interrupts where run_id = $1").bind(run_id).execute(&mut *tx).await?;
     append_workstream(&mut tx, &workstream_id, &[event], "worker").await?;
-    tx.commit().await?;
-    if pause.is_none() && ws.as_ref().is_some_and(|ws| ws.get("kind").and_then(Value::as_str) == Some("investigation")) {
-        if let Err(err) = crate::plugins::discovery::investigation_ended(reach, &workstream_id, run_id, stored_error.as_deref()).await {
-            eprintln!("[server] discovery could not continue after investigation {workstream_id}: {err:#}");
-        }
-    }
     if let (true, Some(error), None) = (final_status == "failed", stored_error.as_deref(), pause.as_ref()) {
-        crate::domain::commit_limit::open_approval(db, &run, &workstream_id, error).await?;
+        crate::domain::commit_limit::open_approval(&mut tx, &run, &workstream_id, error).await?;
     }
+    tx.commit().await?;
 
+    if let Err(err) = owed_steps::take(reach, run_id).await {
+        eprintln!("[server] could not take the steps that run {run_id} owes: {err:#}");
+    }
     if let (true, Some(ws)) = (moves_on, &ws) {
         return start_next(reach, &run, ws).await;
     }
-
-    if opens {
-        let mut finished_run = run.clone();
-        finished_run.insert("status".into(), json!(final_status));
-        finished_run.insert("summary".into(), json!(finished.summary));
-        finished_run.insert("error".into(), json!(stored_error));
-        let current = row(db, "workstreams", &workstream_id).await?.unwrap_or(current);
-        if rounds.is_some() {
-            if let Err(err) = review_handoffs::open(reach, &finished_run, &current).await {
+    if rounds.is_some() {
+        let ended = (row(db, "runs", run_id).await?, row(db, "workstreams", &workstream_id).await?);
+        if let (Some(run), Some(ws)) = ended {
+            if let Err(err) = review_handoffs::open(reach, &run, &ws).await {
                 eprintln!("[server] could not hand run {run_id} to review yet: {err:#}");
             }
-        } else if let Err(err) = lifecycle::auto_open_change(reach, &finished_run, &current, changed).await {
-            let _ = record_change_failure(db, run_id, &workstream_id, &format!("{err:#}"), true).await;
         }
     }
 
-    drop(moving);
-
-    apply_queued_messages(db, &run).await?;
-    let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
-    if steered {
+    owed_messages::deliver(db, &workstream_id).await?;
+    let ended_as = if pause.is_some() { "paused" } else { final_status.as_str() };
+    let _ = chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, ended_as).await;
+    if steered && !owed_messages::goes_on(db, &workstream_id).await? {
         let mut tx = db.begin().await?;
         delegations::not_handed_on(&mut tx, &workstream_id, DelegationOutcome::Cancelled, STEERED_AWAY).await?;
         tx.commit().await?;
@@ -476,45 +471,6 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         if let Err(err) = crate::plugins::discovery::settle_stopped(db, Some(task_id), 0.0).await {
             eprintln!("[server] could not settle the discovery of {task_id} after run {run_id}: {err:#}");
         }
-    }
-    Ok(())
-}
-
-async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
-    let since: Option<i64> = sqlx::query_scalar("select min(seq)::bigint from events where run_id = $1").bind(run.get("id").and_then(Value::as_str)).fetch_one(db).await?;
-    let Some(since) = since.filter(|seq| *seq > 0) else { return Ok(()) };
-    let workstream_id = text(run, "workstream_id");
-    let pending: Vec<Value> =
-        sqlx::query_scalar("select payload from events where workstream_id = $1 and type = 'user.message' and seq >= $2 order by seq asc").bind(&workstream_id).bind(since).fetch_all(db).await?;
-    let mut texts = Vec::new();
-    let mut attachments: Vec<(String, Value)> = Vec::new();
-    for payload in pending.iter().map(stored_json) {
-        let text = js::trim(&js::to_string(payload.get("text").filter(|text| !text.is_null())).unwrap_or_default()).to_string();
-        if !text.is_empty() {
-            texts.push(text);
-        }
-        for attachment in payload.get("attachments").and_then(Value::as_array).into_iter().flatten() {
-            let Some(id) = attachment.get("id").filter(|id| js::truthy(Some(id))).and_then(|id| js::to_string(Some(id))) else { continue };
-            let field = |key: &str, fallback: &str| js::to_string(attachment.get(key).filter(|value| !value.is_null())).unwrap_or_else(|| fallback.into());
-            let reference = json!({
-                "id": id,
-                "name": field("name", "image"),
-                "mimeType": field("mimeType", "image/png"),
-                "size": js::to_number(attachment.get("size").filter(|size| !size.is_null()).or(Some(&json!(0)))),
-            });
-            match attachments.iter_mut().find(|(seen, _)| *seen == id) {
-                Some(entry) => entry.1 = reference,
-                None => attachments.push((id, reference)),
-            }
-        }
-    }
-    let text = texts.join("\n\n");
-    if text.is_empty() && attachments.is_empty() {
-        return Ok(());
-    }
-    let attachments: Vec<Value> = attachments.into_iter().map(|(_, reference)| reference).collect();
-    if let Err(error) = crate::domain::tasks::start_continuation(db, &workstream_id, &text, "user", &attachments, "work").await? {
-        eprintln!("[server] the messages queued during run {} could not start the next turn: {error}", lifecycle::text(run, "id"));
     }
     Ok(())
 }

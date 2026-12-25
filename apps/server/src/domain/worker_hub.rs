@@ -1080,6 +1080,9 @@ impl WorkerHub {
                 eprintln!("[server] stopping reviews without progress failed: {err:#}");
             }
             self.finish_taken().await;
+            if let Err(err) = crate::domain::chat_engine::resume_pending(&self).await {
+                eprintln!("[server] could not deliver the pending messages: {err:#}");
+            }
             tokio::time::sleep(UPKEEP).await;
         }
     }

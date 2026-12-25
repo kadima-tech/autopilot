@@ -127,4 +127,29 @@ rounds_in_memory|rounds_in_memory|only|3,3,1|1|RoundsAreBounded
 no_round_limit|no_round_limit|only|3,3,1|0|RoundsAreBounded
 "
 run_checks "$checks"
+
+# What the end of a run leaves. The size is the messages, with two receivers of the signal.
+module=RunLeftovers
+constants() {
+  echo "    Messages = {$1}"
+  echo "    Receivers = {core, plugin}"
+}
+safety='TypeOK OneRunAtATime NoMessageTwice AStopHolds NoSignalTwice'
+liveness='EveryMessageIsGiven EveryChangeIsOpened EverySignalIsHandled'
+
+checks="
+leftovers-safety|none|safety|m1, m2, m3|4|pass
+leftovers-liveness|none|live|m1, m2, m3|3|pass
+leftovers-reaches_given_after_a_stop|none|only|m1, m2, m3|1|NeverGivenAfterAStop
+decided_before_lock|decided_before_lock|only|m1, m2|0|OneRunAtATime
+interrupted_is_over|interrupted_is_over|only|m1, m2|0|OneRunAtATime
+messages_in_memory|messages_in_memory|live|m1, m2|1|EveryMessageIsGiven
+delivered_in_steps|delivered_in_steps|only|m1, m2|1|NoMessageTwice
+stop_holds_nothing|stop_holds_nothing|only|m1, m2|1|AStopHolds
+opening_in_memory|opening_in_memory|live|m1|1|EveryChangeIsOpened
+marked_first|marked_first|live|m1|1|EverySignalIsHandled
+failure_is_handled|failure_is_handled|live|m1|1|EverySignalIsHandled
+no_signal_key|no_signal_key|only|m1|1|NoSignalTwice
+"
+run_checks "$checks"
 tlc_summary
