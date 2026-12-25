@@ -193,11 +193,16 @@ pub async fn note_integrated(db: &PgPool, lease_id: &str, refused: Option<&str>)
     Ok(())
 }
 
+/// The runs that a message stopped and whose partial work is still being kept: by the worker, or by the ending that was taken.
+/// A computer that is gone counts until its lease runs out.
+pub const STOPPING_RUNS: &str = "select s.run_id from run_steering_interrupts s join leases l on l.run_id = s.run_id
+      and (l.status = 'active' or l.status = 'completed' and l.completion is not null)";
+
 /// The completions that were taken while their run has not ended yet.
 pub async fn taken_completions(db: &PgPool) -> Result<Vec<TakenCompletion>> {
     let rows = sqlx::query(&format!(
         "select {RETURNING}, l.completion from leases l join runs r on r.id = l.run_id
-          where l.status = 'completed' and r.status in ('leased','running') and l.epoch = (select max(epoch) from leases where run_id = r.id)
+          where l.status = 'completed' and (r.status in ('leased','running') or r.id in (select run_id from run_steering_interrupts)) and l.epoch = (select max(epoch) from leases where run_id = r.id)
           order by l.created_at"
     ))
     .fetch_all(db)

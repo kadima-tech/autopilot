@@ -142,6 +142,7 @@ leftovers-safety|none|safety|m1, m2, m3|4|pass
 leftovers-liveness|none|live|m1, m2, m3|3|pass
 leftovers-reaches_given_after_a_stop|none|only|m1, m2, m3|1|NeverGivenAfterAStop
 decided_before_lock|decided_before_lock|only|m1, m2|0|OneRunAtATime
+interrupted_is_over|interrupted_is_over|only|m1, m2|0|OneRunAtATime
 messages_in_memory|messages_in_memory|live|m1, m2|1|EveryMessageIsGiven
 delivered_in_steps|delivered_in_steps|only|m1, m2|1|NoMessageTwice
 stop_holds_nothing|stop_holds_nothing|only|m1, m2|1|AStopHolds

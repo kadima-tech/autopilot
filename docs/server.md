@@ -844,7 +844,10 @@ a cancelled run, a server restart in the middle and the proposal.
     it cannot fall between a run's end and the next one, and two at once start
     one run. The next run takes all that wait, in the transaction that deletes
     the rows. A stop, and closing the work, holds them (`held`) until someone
-    writes again. When the work goes on in a new workstream, the transaction
+    writes again. After a message that stops a run, nothing starts until the
+    ending has kept that run's work (`lease_fence::STOPPING_RUNS`): its
+    completion is taken up again after a restart, and a computer that is gone
+    counts until its lease runs out. When the work goes on in a new workstream, the transaction
     that makes it moves them there, with the chat's queue (`move_to`).
 
 The steering interrupt flag (a run a steering message stopped keeps its
@@ -852,7 +855,8 @@ partial work) is a row, `run_steering_interrupts`, written by
 `workstream_messages::stop_for_steering` and read and removed by the
 completion. The hub reads it for the worker's `keepWork` when it relays the
 `cancel-run` the stop sends (`WorkerHub::cancel_run`). While the row is
-there the stopped run still holds its chat (`turn_store::active_turn`), so
+there, and the worker or the server still keeps that work, the stopped run
+holds its chat (`turn_store::active_turn`), so
 the steer waits as a pending message and the run's end delivers it, on top
 of the work the run kept, once.
 

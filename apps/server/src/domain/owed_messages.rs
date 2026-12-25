@@ -8,6 +8,7 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use crate::db::stored_json;
 use crate::domain::hosted_commands::Reach;
+use crate::domain::lease_fence::STOPPING_RUNS;
 use crate::domain::projector::lock_workstream;
 use crate::domain::review_handoffs::Moving;
 use crate::domain::store::append_workstream;
@@ -31,11 +32,11 @@ impl Ahead {
 }
 
 pub async fn ahead(db: &mut PgConnection, workstream_id: &str) -> sqlx::Result<Ahead> {
-    let (latest, running, waits) = sqlx::query_as(
+    let (latest, running, waits) = sqlx::query_as(&format!(
         "select (select id from runs where workstream_id = $1 order by created_at desc limit 1),
-                (select id from runs where workstream_id = $1 and status = any($2) order by created_at desc limit 1),
+                (select id from runs where workstream_id = $1 and (status = any($2) or id in ({STOPPING_RUNS})) order by created_at desc limit 1),
                 exists (select 1 from owed_messages where workstream_id = $1) or exists (select 1 from runs where workstream_id = $1 and start_owed)",
-    )
+    ))
     .bind(workstream_id)
     .bind(IN_PROGRESS_RUN_STATUSES.map(String::from).to_vec())
     .fetch_one(db)
@@ -70,6 +71,18 @@ pub async fn goes_on(db: impl PgExecutor<'_>, workstream_id: &str) -> sqlx::Resu
 /// [`goes_on`] for the workstream of the row `d`.
 pub const GOES_ON: &str = "(exists (select 1 from owed_messages o where o.workstream_id = d.workstream_id and not o.held)
     or exists (select 1 from chat_pending_messages p where p.surface = 'workstream' and p.chat_id = d.workstream_id and p.mode = 'steer' and p.status in ('pending','delivering')))";
+
+/// Whether a message starts the next run once this one has ended. A stop holds the chat's queue.
+pub async fn starts_next(db: &mut PgConnection, workstream_id: &str, stopped: bool) -> sqlx::Result<bool> {
+    if goes_on(&mut *db, workstream_id).await? {
+        return Ok(true);
+    }
+    sqlx::query_scalar("select not $2 and exists (select 1 from chat_pending_messages where surface = 'workstream' and chat_id = $1 and status in ('pending','delivering'))")
+        .bind(workstream_id)
+        .bind(stopped)
+        .fetch_one(db)
+        .await
+}
 
 struct Said {
     seqs: Vec<i64>,
@@ -145,27 +158,37 @@ pub async fn deliver(db: &PgPool, workstream_id: &str) -> Result<Option<Value>> 
 }
 
 /// The workstreams `w` whose waiting messages can start a run.
-const READY: &str = "exists (select 1 from owed_messages o where o.workstream_id = w.id and not o.held)
-    and not exists (select 1 from runs r where r.workstream_id = w.id and (r.status = any($1) or r.start_owed))";
+fn ready_to_start() -> String {
+    format!(
+        "exists (select 1 from owed_messages o where o.workstream_id = w.id and not o.held)
+         and not exists (select 1 from runs r where r.workstream_id = w.id and (r.status = any($1) or r.start_owed or r.id in ({STOPPING_RUNS})))"
+    )
+}
 
 async fn ready(db: &mut PgConnection, workstream_id: &str) -> sqlx::Result<bool> {
-    sqlx::query_scalar(&format!("select exists (select 1 from workstreams w where w.id = $2 and {READY})"))
+    sqlx::query_scalar(&format!("select exists (select 1 from workstreams w where w.id = $2 and {})", ready_to_start()))
         .bind(IN_PROGRESS_RUN_STATUSES.map(String::from).to_vec())
         .bind(workstream_id)
         .fetch_one(db)
         .await
 }
 
-/// Moves what waits on the work that goes on in the new workstream `to` there: on the one it follows, and on the closed ones of its ticket.
-pub async fn move_to(tx: &mut PgConnection, to: &str, ticket_id: Option<&str>, predecessor: Option<&str>) -> Result<()> {
-    let before: Vec<String> = sqlx::query_scalar("select id from workstreams where id <> $1 and (id = $2 or project_task_id = $3 and archived) order by created_at, id")
-        .bind(to)
+/// Locks the workstreams [`move_to`] takes from. A start does so first, since a run that ends locks its workstream before its delegations.
+pub async fn lock_sources(tx: &mut PgConnection, ticket_id: Option<&str>, predecessor: Option<&str>) -> sqlx::Result<Vec<String>> {
+    let sources: Vec<String> = sqlx::query_scalar("select id from workstreams where id = $1 or project_task_id = $2 and archived order by created_at, id")
         .bind(predecessor)
         .bind(ticket_id)
         .fetch_all(&mut *tx)
         .await?;
-    for from in before {
-        lock_workstream(tx, &from).await?;
+    for source in &sources {
+        lock_workstream(tx, source).await?;
+    }
+    Ok(sources)
+}
+
+/// Moves what waits on the work that goes on in the new workstream `to` there: on the one it follows, and on the closed ones of its ticket.
+pub async fn move_to(tx: &mut PgConnection, to: &str, ticket_id: Option<&str>, predecessor: Option<&str>) -> Result<()> {
+    for from in lock_sources(tx, ticket_id, predecessor).await?.into_iter().filter(|from| from != to) {
         for (seq, payload) in owed(&mut *tx, &from).await? {
             let mut payload = stored_json(&payload);
             if let Some(payload) = payload.as_object_mut() {
@@ -199,7 +222,7 @@ async fn refused(tx: &mut PgConnection, workstream_id: &str, run_id: Option<&str
 
 /// Delivers the messages whose run ended while this server was away, or without anyone looking for them.
 pub async fn sweep(reach: &Reach<'_>) -> Result<()> {
-    let waiting: Vec<String> = sqlx::query_scalar(&format!("select w.id from workstreams w where {READY}"))
+    let waiting: Vec<String> = sqlx::query_scalar(&format!("select w.id from workstreams w where {}", ready_to_start()))
         .bind(IN_PROGRESS_RUN_STATUSES.map(String::from).to_vec())
         .fetch_all(reach.db)
         .await?;

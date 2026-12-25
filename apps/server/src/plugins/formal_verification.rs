@@ -15,6 +15,8 @@ use crate::domain::formal_models::{
     FORMAL_PLUGIN_ID, REGISTRY_PATH,
 };
 use crate::domain::hosted_commands::Reach;
+use crate::domain::ids::new_id;
+use crate::domain::node_turns::TURN_ID;
 use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_CHARS};
 use crate::plugin_host::ToolCaller;
 
@@ -334,6 +336,7 @@ pub async fn queue_change(
         instructions.push(format!("Transcript of the agent that wrote the change (for upkeep time):\n{transcript}"));
     }
     let turn = NodeTurn {
+        id: new_id(TURN_ID),
         agent: AFTER_RUN_AGENT,
         project_id: project_id.to_string(),
         workstream_id: workstream_id.clone(),
@@ -355,6 +358,7 @@ pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node
     let mut objective = node_kit::remotes_objective(&readable);
     objective.push(if scope.is_empty() { "Scope: the whole codebase.".into() } else { format!("Scope: {scope}") });
     let turn = NodeTurn {
+        id: new_id(TURN_ID),
         agent: SCANNER_AGENT,
         project_id: project_id.to_string(),
         workstream_id: None,

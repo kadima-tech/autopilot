@@ -155,7 +155,7 @@ async fn a_message_to_a_run_that_waits_to_be_resumed_starts_no_second_run() {
 async fn a_message_that_interrupts_a_run_survives_the_server_being_killed_before_the_next_run() {
     let Some(mut stage) = stage().await else { return };
     let (workstream, lease) = working(&mut stage).await;
-    send(&stage, "workstream.message", json!({ "workstreamId": workstream, "text": "Round the totals", "interrupt": true })).await;
+    steer(&stage, &workstream, "Round the totals").await;
     let held = HeldBack::events(&stage.db, "run.queued").await;
     finish(&mut stage.worker, &lease, "cancelled", None).await;
     let mut stage = stage.killed_at(held).await;
@@ -170,6 +170,62 @@ async fn a_message_that_interrupts_a_run_survives_the_server_being_killed_before
     wait_for(&stage.db, "select exists (select 1 from agent_reports)").await;
     let reports: Vec<(i32, String)> = sqlx::query_as("select episode, outcome from agent_reports").fetch_all(&stage.db).await.unwrap();
     assert_eq!(reports, [(1, "done".to_string())]);
+    stage.close().await;
+}
+
+async fn steer(stage: &Stage, workstream: &str, text: &str) {
+    send(stage, "workstream.message", json!({ "workstreamId": workstream, "text": text, "interrupt": true })).await;
+}
+
+async fn cancellations(db: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("select payload->>'reason' from events where type = 'run.cancelled' order by seq").fetch_all(db).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_run_waits_until_the_work_of_the_one_it_interrupted_is_kept() {
+    let Some(mut stage) = stage().await else { return };
+    let (workstream, lease) = working(&mut stage).await;
+    message_run(&stage, &lease, "Round the totals").await;
+    steer(&stage, &workstream, "Add the tax").await;
+    gets_no_lease(&mut stage.worker).await;
+    let mut stage = stage.restart().await;
+    gets_no_lease(&mut stage.worker).await;
+    assert_eq!(count(&stage.db, "select count(*) from runs").await, 1, "the stopped run's work is not kept yet");
+
+    finish(&mut stage.worker, &lease, "cancelled", None).await;
+    let next = next_run(&mut stage).await;
+    assert!(objective(&next).contains("Round the totals"), "{next}");
+    assert_eq!(count(&stage.db, "select count(*) from runs").await, 2);
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interrupted_run_is_ended_after_the_server_was_killed_while_it_ended() {
+    let Some(mut stage) = stage().await else { return };
+    let (workstream, lease) = working(&mut stage).await;
+    steer(&stage, &workstream, "Add the tax").await;
+    let held = HeldBack::events(&stage.db, "run.cancelled").await;
+    finish(&mut stage.worker, &lease, "cancelled", None).await;
+    let mut stage = stage.killed_at(held).await;
+
+    let next = next_run(&mut stage).await;
+    assert!(objective(&next).contains("Add the tax"), "{next}");
+    assert_eq!(cancellations(&stage.db).await, ["interrupted for steering"]);
+    assert_eq!(count(&stage.db, "select count(*) from run_steering_interrupts").await, 0);
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_is_not_retried_beside_the_one_a_message_started() {
+    let Some(mut stage) = stage().await else { return };
+    let (workstream, lease) = working(&mut stage).await;
+    finish(&mut stage.worker, &lease, "failed", Some("The harness crashed")).await;
+    ended(&stage.db, &lease, "failed").await;
+    say(&stage, &workstream, "Round the totals").await;
+    next_run(&mut stage).await;
+    let (_, answer) = command(&stage.server, "task.retry", json!({ "runId": lease["runId"] })).await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(count(&stage.db, "select count(*) from runs").await, 2);
     stage.close().await;
 }
 
@@ -399,6 +455,20 @@ async fn a_queued_chat_message_starts_one_run_when_the_server_is_killed_while_it
     gets_no_lease(&mut stage.worker).await;
     assert_eq!(given(&stage.db, "Round the totals").await, (1, 1));
     assert_eq!(waiting(&stage.db).await, [("Round the totals".into(), "delivered".into(), false)]);
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_workstream_is_not_archived_before_its_queued_message_after_the_server_was_killed_in_between() {
+    let Some(mut stage) = stage().await else { return };
+    let (workstream, lease) = working(&mut stage).await;
+    execute(&stage.db, &format!("update workstreams set kind = 'investigation' where id = '{workstream}'")).await;
+    chat(&stage, &workstream, "Round the totals").await;
+    let held = HeldBack::writes(&stage.db, "chat_pending_messages", "new.status = 'delivering'").await;
+    finish(&mut stage.worker, &lease, "completed", None).await;
+    let mut stage = stage.killed_at(held).await;
+    let next = next_run(&mut stage).await;
+    assert!(objective(&next).contains("Round the totals"), "{next}");
     stage.close().await;
 }
 

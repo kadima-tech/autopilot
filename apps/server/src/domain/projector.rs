@@ -663,7 +663,7 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
         let stored_archived: bool = row.try_get("archived")?;
         let linked = link.as_ref().is_some_and(|link| !link.url.is_empty() || (link.number.is_finite() && link.number > 0.0));
         let mut finished = finish_archive_reason(&projection, kind.as_deref(), stored_archived, linked);
-        if finished.is_some() && owed_messages::goes_on(&mut *tx, workstream_id).await? {
+        if finished.is_some() && owed_messages::starts_next(tx, workstream_id, projection.status == "cancelled").await? {
             finished = None;
         }
         if let Some(reason) = finished {

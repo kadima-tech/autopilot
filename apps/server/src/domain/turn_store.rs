@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgExecutor};
 
 use crate::domain::accounts::note_credential_outcome;
-use crate::domain::lease_fence::Fence;
+use crate::domain::lease_fence::{Fence, STOPPING_RUNS};
 
 pub const TURN_LEASE_TTL: &str = "60 seconds";
 
@@ -167,7 +167,7 @@ pub async fn active_turn(db: impl PgExecutor<'_>, surface: &str, chat_id: &str) 
         db,
         &format!(
             "select * from chat_turns_all where surface = $1 and chat_id = $2
-                and (status in {ACTIVE_TURN_STATUSES} or surface = 'workstream' and id in (select s.run_id from run_steering_interrupts s join leases l on l.run_id = s.run_id and l.status = 'active'))
+                and (status in {ACTIVE_TURN_STATUSES} or surface = 'workstream' and id in ({STOPPING_RUNS}))
               order by created_at desc, id desc limit 1"
         ),
         &[Some(surface), Some(chat_id)],

@@ -652,8 +652,10 @@ pub async fn resume_pending(hub: &WorkerHub) -> Result<usize> {
         if turn_store::active_turn(db, surface.as_str(), &id).await?.is_some() {
             continue;
         }
-        deliver_next(hub, surface, &id, keeps_queue(&status)).await?;
-        resumed += 1;
+        match deliver_next(hub, surface, &id, keeps_queue(&status)).await {
+            Ok(()) => resumed += 1,
+            Err(err) => eprintln!("[server] could not deliver what waits in the chat {id}: {err:#}"),
+        }
     }
     Ok(resumed)
 }

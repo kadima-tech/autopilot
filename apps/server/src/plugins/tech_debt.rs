@@ -7,8 +7,10 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use super::native::{param, plugin_log, project_node, NativeBinding, NativePlugin, NativeStorage, NativeTool, WorkflowCall};
-use super::node_kit::{self, bounded, list_field, refused, text, NodeTurn, PendingTurns, UserQuestion, NOT_ASKED};
+use super::node_kit::{self, bounded, digest_id, list_field, refused, text, NodeTurn, PendingTurns, UserQuestion, NOT_ASKED};
 use crate::domain::hosted_commands::Reach;
+use crate::domain::ids::new_id;
+use crate::domain::node_turns::TURN_ID;
 use crate::domain::project_notes::{file_system_note, update_system_note};
 use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_CHARS};
 use crate::plugin_host::ToolCaller;
@@ -159,7 +161,7 @@ pub fn parse_output(value: &Value) -> Option<DebtOutput> {
 }
 
 pub fn item_id(project_id: &str, location: &str, title: &str) -> String {
-    node_kit::digest_id("debt", &format!("{project_id}\n{}\n{}", location.to_lowercase(), title.to_lowercase()))
+    digest_id("debt", &format!("{project_id}\n{}\n{}", location.to_lowercase(), title.to_lowercase()))
 }
 
 pub fn debt_ticket_brief(item: &DebtItem) -> Value {
@@ -227,14 +229,18 @@ impl<'a> DebtStore<'a> {
 }
 
 async fn queue_debt_turn(db: &PgPool, turn: NodeTurn, node: Option<&ProjectWorkflowNode>, mut source: DebtSource) -> Result<std::result::Result<String, String>> {
-    let project_id = turn.project_id.clone();
-    let id = match node_kit::queue_node_turn(db, turn, node, "Technical debt").await? {
-        Ok(id) => id,
-        Err(error) => return Ok(Err(error)),
-    };
+    let (id, project_id) = (turn.id.clone(), turn.project_id.clone());
+    if sqlx::query_scalar("select exists (select 1 from node_turns where id = $1)").bind(&id).fetch_one(db).await? {
+        return Ok(Ok(id));
+    }
+    let store = DebtStore::new(db);
     source.turn_id = id.clone();
-    DebtStore::new(db).remember_turn(&project_id, &source).await?;
-    Ok(Ok(id))
+    store.remember_turn(&project_id, &source).await?;
+    let queued = node_kit::queue_node_turn(db, turn, node, "Technical debt").await?;
+    if queued.is_err() {
+        store.forget_turn(&project_id, &id).await?;
+    }
+    Ok(queued)
 }
 
 pub async fn on_merged(reach: &Reach<'_>, project_id: &str, payload: &Value, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
@@ -286,6 +292,10 @@ pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: 
         format!("Code changes (diff of the merged pull request):\n{diff}")
     });
     let turn = NodeTurn {
+        id: match payload.get("signalSeq").and_then(Value::as_i64) {
+            Some(seq) => digest_id(TURN_ID, &format!("{POST_MERGE_AGENT} {project_id} signal {seq}")),
+            None => new_id(TURN_ID),
+        },
         agent: POST_MERGE_AGENT,
         project_id: project_id.to_string(),
         workstream_id: workstream_id.clone(),
@@ -307,6 +317,7 @@ pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node
     let mut objective = node_kit::remotes_objective(&readable);
     objective.push(if scope.is_empty() { "Scope: the whole codebase.".into() } else { format!("Scope: {scope}") });
     let turn = NodeTurn {
+        id: new_id(TURN_ID),
         agent: SCANNER_AGENT,
         project_id: project_id.to_string(),
         workstream_id: None,
@@ -638,10 +649,9 @@ impl NativePlugin for TechDebtPlugin {
                     }
                 });
             }
-            Ok(match on_merged(reach, call.project_id, call.payload, node.as_ref()).await {
-                Ok(Ok(_)) => json!({ "queued": true }),
-                outcome => {
-                    let reason = outcome.map_or_else(|error| error.to_string(), |refusal| refusal.err().unwrap_or_default());
+            Ok(match on_merged(reach, call.project_id, call.payload, node.as_ref()).await? {
+                Ok(_) => json!({ "queued": true }),
+                Err(reason) => {
                     plugin_log(TECH_DEBT_PLUGIN_ID, &format!("technical debt after merge was not started: {reason}"));
                     json!({ "queued": false, "reason": reason })
                 }

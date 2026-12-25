@@ -18,12 +18,15 @@ use crate::domain::owed_messages;
 use crate::domain::owed_steps::{self, Step};
 use crate::domain::projector::lock_workstream;
 use crate::domain::store::append_workstream;
+use crate::domain::tasks::prepare_continuation;
 use crate::domain::views::parse_stored_change;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
 use crate::plugin_host::{PluginHost, Provider};
 use crate::stream;
 
 pub type Row = Map<String, Value>;
+
+const CONFLICTS_WAIT: &str = "This workstream already has a run in progress. Wait for it to finish before resolving conflicts.";
 
 pub const COMMANDS: &[&str] = &[
     "workstream.archive",
@@ -536,6 +539,7 @@ async fn archive_closing(reach: &Reach<'_>, workstream_id: &str, actor_id: &str,
 }
 
 pub async fn restore_in(tx: &mut PgConnection, workstream_id: &str, actor_id: &str) -> anyhow::Result<()> {
+    lock_workstream(tx, workstream_id).await?;
     owed_messages::release(tx, workstream_id).await?;
     append_workstream(tx, workstream_id, &[("workstream.unarchived", json!({ "reason": "restored by user" }))], actor_id).await.map(drop)
 }
@@ -639,7 +643,7 @@ pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &st
     let latest: Option<(String, Option<String>)> =
         sqlx::query_as("select id, status from runs where workstream_id = $1 order by created_at desc limit 1").bind(workstream_id).fetch_optional(db).await?;
     if latest.as_ref().is_some_and(|(_, status)| matches!(status.as_deref(), Some("pending_approval" | "queued" | "leased" | "running"))) {
-        return Ok(Err("This workstream already has a run in progress. Wait for it to finish before resolving conflicts.".into()));
+        return Ok(Err(CONFLICTS_WAIT.into()));
     }
     let base = present(&ws, "base_branch").unwrap_or("main").to_string();
     let number = linked.number;
@@ -664,11 +668,18 @@ pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &st
     if let Some(previous) = previous {
         message["runId"] = json!(previous);
     }
-    append(db, workstream_id, &[("user.message", message)], actor_id).await?;
-    let mut result = match crate::domain::tasks::start_continuation(db, workstream_id, &prompt, actor_id, &[], "conflict_fix").await? {
-        Ok(started) => started,
+    let next = match prepare_continuation(db, workstream_id, &prompt, 0, "conflict_fix").await? {
+        Ok(next) => next,
         Err(error) => return Ok(Err(error)),
     };
+    let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, workstream_id).await?;
+    if owed_messages::ahead(&mut tx, workstream_id).await?.running.is_some() {
+        return Ok(Err(CONFLICTS_WAIT.into()));
+    }
+    append_workstream(&mut tx, workstream_id, &[("user.message", message)], actor_id).await?;
+    let mut result = next.start(&mut tx, actor_id, &[]).await?;
+    tx.commit().await?;
     if let Some(fields) = result.as_object_mut() {
         fields.insert("attachments".into(), json!([]));
         fields.insert("queued".into(), json!(false));

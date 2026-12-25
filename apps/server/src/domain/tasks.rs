@@ -24,6 +24,7 @@ use crate::domain::model_selection::validate_model_choice;
 use crate::domain::routing::{resolve_policy_route, PolicyRoute};
 use crate::domain::run_checkpoint::read_run_checkpoint;
 use crate::domain::slug::slugify;
+use crate::domain::projector::lock_workstream;
 use crate::domain::store::append_workstream;
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker, task_worker_request, WorkerChoice, WorkerChoiceSource};
 use crate::domain::{accounts, applications, approvals, job_needs, owed_messages, owed_starts};
@@ -527,6 +528,7 @@ async fn create_workstream_task_as_owner(
     record.insert("confidence".into(), json!(confidence));
 
     let mut tx = db.begin().await?;
+    owed_messages::lock_sources(&mut tx, project_task_id.as_deref(), origin.succeeds).await?;
     let mut delegation_id = None;
     if let Some(delegation) = origin.delegation {
         delegation_id = delegations::open(&mut tx, delegation).await?;
@@ -715,17 +717,6 @@ pub struct Continuation {
     notice: Option<String>,
     profile_id: Option<String>,
     needs: Value,
-}
-
-pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
-    let next = match prepare_continuation(db, workstream_id, text, attachments.len(), mode).await? {
-        Ok(next) => next,
-        Err(error) => return Ok(Err(error)),
-    };
-    let mut tx = db.begin().await?;
-    let started = next.start(&mut tx, actor_id, attachments).await?;
-    tx.commit().await?;
-    Ok(Ok(started))
 }
 
 /// Chooses how the workstream's next run works, or says why it cannot start.
@@ -931,7 +922,7 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str, automati
         drop(conn);
         if parked {
             let mut tx = db.begin().await?;
-            crate::domain::projector::lock_workstream(&mut tx, &workstream_id).await?;
+            lock_workstream(&mut tx, &workstream_id).await?;
             let reopened: Option<String> = sqlx::query_scalar(
                 "update runs set runtime_id = null, error = null, waiting = null, finished_at = null where id = $1 and status = 'stalled' returning id",
             )
@@ -1050,6 +1041,10 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str, automati
 
     let needs = job_needs::carried(db, &workstream_id).await?;
     let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, &workstream_id).await?;
+    if owed_messages::ahead(&mut tx, &workstream_id).await?.running.is_some() {
+        return Ok(Err("This workstream already has a run in progress, so nothing was started.".into()));
+    }
     sqlx::query(
         "insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, continues, needs, mode) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )

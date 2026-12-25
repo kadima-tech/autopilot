@@ -65,6 +65,7 @@ Of `RunLeftovers.tla`:
 | Model action | Code |
 |---|---|
 | `Write` | `workstream_messages.rs` `message_workstream` and `commands.rs` `message_run`: under the workstream's lock, a message starts a run or gets its row in `owed_messages` |
+| `Interrupt` | `workstream_messages.rs` `stop_for_steering`. The run counts as working until its ending is stored (`lease_fence.rs` `STOPPING_RUNS`); one cut short is taken up again (`taken_completions`) |
 | `Deliver` | `owed_messages.rs` `deliver`, from the end of the run and from the signal loop (`sweep`): the rows go in the transaction that queues the run |
 | `End` | `run_completion.rs` `complete_run` stores the ending with `owed_steps.rs` `owe_change` and the signal |
 | `Stop` | `commands.rs` `cancel_run`, and closing the work (`workstream_lifecycle.rs`): `owed_messages.rs` `hold` |
@@ -142,10 +143,11 @@ of them together take under two minutes:
 
 | Check | What is broken | Result |
 |---|---|---|
-| `leftovers-safety` | nothing: three messages, four faults | pass: 10,142 states |
-| `leftovers-liveness` | nothing: three messages, three faults | pass: 7,688 states |
+| `leftovers-safety` | nothing: three messages, four faults | pass: 11,168 states |
+| `leftovers-liveness` | nothing: three messages, three faults | pass: 8,486 states |
 | `leftovers-reaches_given_after_a_stop` | nothing: a message that a stop held and a later run got must be reachable | breaks `NeverGivenAfterAStop` in 6 steps |
 | `decided_before_lock` | whether a message starts a run is read first and acted on later | breaks `OneRunAtATime` in 5 steps |
+| `interrupted_is_over` | the next run starts while the work of the one it interrupted is being kept | breaks `OneRunAtATime` in 5 steps |
 | `messages_in_memory` | only the task that follows an ending delivers what waited | breaks `EveryMessageIsGiven` in 12 steps |
 | `delivered_in_steps` | the run starts, and that its messages are given is stored later | breaks `NoMessageTwice` in 7 steps |
 | `stop_holds_nothing` | after a stop, the messages that waited start a run | breaks `AStopHolds` in 5 steps |

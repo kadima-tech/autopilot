@@ -17,6 +17,7 @@ CONSTANTS Messages, Receivers, MaxFaults, Mutation
 
 Mutations == {"none",
               "decided_before_lock",  \* whether a message starts a run is read first and acted on later
+              "interrupted_is_over",  \* the next run starts while the work of the one it interrupted is being kept
               "messages_in_memory",   \* only the task that follows an ending delivers what waited
               "delivered_in_steps",   \* the run starts, and that its messages are given is stored later
               "stop_holds_nothing",   \* after a stop the messages that waited start a run
@@ -28,6 +29,7 @@ ASSUME Mutation \in Mutations
 
 VARIABLES
     live,      \* how many runs work on the workstream
+    interrupted, \* a message stopped the run, whose work is kept until its ending is stored
     msg,       \* m -> "unsent" / "starts" or "waits", as was read / "waiting" / "held" by a stop / "given"
     had,       \* m -> how many runs were given it
     stopped,   \* someone stopped the run, and nobody wrote since
@@ -42,13 +44,13 @@ VARIABLES
     handing,   \* receivers that are being handed the signal
     faults
 
-work == <<live, msg, had, stopped, change>>
+work == <<live, interrupted, msg, had, stopped, change>>
 sig  == <<signal, acted, marked>>
 mem  == <<following, toSettle, handing>>
 vars == <<work, sig, mem, up, faults>>
 
 Init ==
-    /\ live = 0 /\ stopped = FALSE /\ change = "none"
+    /\ live = 0 /\ interrupted = FALSE /\ stopped = FALSE /\ change = "none"
     /\ msg = [m \in Messages |-> "unsent"] /\ had = [m \in Messages |-> 0]
     /\ signal = "none" /\ acted = [r \in Receivers |-> 0] /\ marked = {}
     /\ up = TRUE /\ following = FALSE /\ toSettle = {} /\ handing = {}
@@ -78,37 +80,44 @@ Write(m) ==
     /\ IF Mutation = "decided_before_lock"
        THEN msg' = [msg EXCEPT ![m] = IF Clear THEN "starts" ELSE "waits"] /\ UNCHANGED <<live, had, stopped>>
        ELSE Settled(m, Clear)
-    /\ UNCHANGED <<change, sig, mem, up, faults>>
+    /\ UNCHANGED <<interrupted, change, sig, mem, up, faults>>
 
 ActOnWhatWasRead(m) ==
     /\ up /\ msg[m] \in {"starts", "waits"}
     /\ Settled(m, msg[m] = "starts")
-    /\ UNCHANGED <<change, sig, mem, up, faults>>
+    /\ UNCHANGED <<interrupted, change, sig, mem, up, faults>>
+
+(* A message that waits may stop the run, which then keeps what it did. *)
+Interrupt ==
+    /\ up /\ live > 0 /\ In("waiting") # {} /\ ~interrupted
+    /\ interrupted' = TRUE
+    /\ UNCHANGED <<live, msg, had, stopped, change, sig, mem, up, faults>>
 
 (* The next run takes everything that waits. *)
 Deliver ==
-    /\ up /\ live = 0 /\ In("waiting") # {}
+    /\ up /\ In("waiting") # {}
+    /\ live = 0 \/ (Mutation = "interrupted_is_over" /\ interrupted)
     /\ Mutation = "messages_in_memory" => following
-    /\ live' = 1
+    /\ live' = live + 1
     /\ had' = [m \in Messages |-> IF msg[m] = "waiting" /\ had[m] < 2 THEN had[m] + 1 ELSE had[m]]
     /\ IF Mutation = "delivered_in_steps"
        THEN toSettle' = In("waiting") /\ UNCHANGED msg
        ELSE msg' = [m \in Messages |-> IF msg[m] = "waiting" THEN "given" ELSE msg[m]] /\ UNCHANGED toSettle
     /\ following' = FALSE
-    /\ UNCHANGED <<stopped, change, sig, handing, up, faults>>
+    /\ UNCHANGED <<interrupted, stopped, change, sig, handing, up, faults>>
 
 SettleLater ==
     /\ toSettle # {}
     /\ toSettle' = {}
     /\ msg' = [m \in Messages |-> IF m \in toSettle THEN "given" ELSE msg[m]]
-    /\ UNCHANGED <<live, had, stopped, change, sig, following, handing, up, faults>>
+    /\ UNCHANGED <<live, interrupted, had, stopped, change, sig, following, handing, up, faults>>
 
 ---------------------------------------------------------------------------
 (* Endings *)
 
 End ==
     /\ up /\ live > 0
-    /\ live' = live - 1
+    /\ live' = live - 1 /\ interrupted' = FALSE
     /\ change' = IF Mutation = "opening_in_memory" THEN "due" ELSE "owed"
     /\ signal' = "stored"
     /\ following' = TRUE
@@ -117,7 +126,7 @@ End ==
 Stop ==
     /\ up /\ live > 0
     /\ Fault
-    /\ live' = 0 /\ stopped' = TRUE
+    /\ live' = 0 /\ interrupted' = FALSE /\ stopped' = TRUE
     /\ msg' = [m \in Messages |-> IF msg[m] = "waiting" /\ Mutation # "stop_holds_nothing" THEN "held" ELSE msg[m]]
     /\ UNCHANGED <<had, change, sig, mem, up>>
 
@@ -126,7 +135,7 @@ Open ==
     /\ up
     /\ change = "owed" \/ (change = "due" /\ following)
     /\ change' = "open"
-    /\ UNCHANGED <<live, msg, had, stopped, sig, mem, up, faults>>
+    /\ UNCHANGED <<live, interrupted, msg, had, stopped, sig, mem, up, faults>>
 
 ---------------------------------------------------------------------------
 (* The signal *)
@@ -172,7 +181,7 @@ Boot ==
 
 Next ==
     \/ \E m \in Messages : Write(m) \/ ActOnWhatWasRead(m)
-    \/ Deliver \/ SettleLater \/ End \/ Stop \/ Open
+    \/ Interrupt \/ Deliver \/ SettleLater \/ End \/ Stop \/ Open
     \/ \E r \in Receivers : Hand(r) \/ Handled(r) \/ HandingFails(r)
     \/ Crash \/ Boot
 
@@ -190,6 +199,7 @@ SafetySpec == Init /\ [][Next]_vars
 (* The rules *)
 
 TypeOK ==
+    /\ interrupted \in BOOLEAN
     /\ live \in 0..Cardinality(Messages) + 1
     /\ msg \in [Messages -> {"unsent", "starts", "waits", "waiting", "held", "given"}]
     /\ had \in [Messages -> 0..2]

@@ -41,6 +41,7 @@ pub fn digest_id(prefix: &str, key: &str) -> String {
 }
 
 pub struct NodeTurn {
+    pub id: String,
     pub agent: &'static str,
     pub project_id: String,
     pub workstream_id: Option<String>,
@@ -56,6 +57,7 @@ pub async fn queue_node_turn(db: &PgPool, turn: NodeTurn, node: Option<&ProjectW
         Err(error) => return Ok(Err(error)),
     };
     let request = json!({
+        "id": turn.id,
         "agent": turn.agent,
         "projectId": turn.project_id,
         "workstreamId": turn.workstream_id,
@@ -64,7 +66,7 @@ pub async fn queue_node_turn(db: &PgPool, turn: NodeTurn, node: Option<&ProjectW
         "objective": turn.objective,
         "instructions": turn.instructions,
     });
-    Ok(crate::domain::node_turns::enqueue_on_harness(db, request, harness).await)
+    crate::domain::node_turns::enqueue_on_harness(db, request, harness).await.map(Ok).map_err(anyhow::Error::msg)
 }
 
 pub struct PendingTurns<'a>(pub NativeStorage<'a>);
