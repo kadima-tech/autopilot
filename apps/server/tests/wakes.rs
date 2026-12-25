@@ -186,6 +186,56 @@ async fn a_report_whose_work_goes_on_wakes_nobody() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_ended_before_the_update_wakes_nobody() {
+    let Some(mut stage) = stage().await else { return };
+    stage.end_ticket("ptask_a", "completed").await;
+    for statement in [
+        "alter table agent_reports drop column chat_surface, drop column chat_id, drop column turn_id, drop column handled_at",
+        "alter table agent_exchanges drop column read_turn_id",
+        "drop table chat_wakes",
+    ] {
+        execute(&stage.db, statement).await;
+    }
+
+    let mut stage = stage.restart().await;
+    free(&stage.db).await;
+    stage.worker.listen(std::time::Duration::from_secs(5)).await;
+    assert_eq!(stage.turns().await, 0);
+    let handled: bool = sqlx::query_scalar("select handled_at is not null from agent_reports").fetch_one(&stage.db).await.unwrap();
+    assert!(handled);
+
+    execute(&stage.db, "update chat_turns set status = 'running', finished_at = null, token = 'pm-turn-token-0123456789', expires_at = now() + interval '1 day' where id = 'pturn_del'").await;
+    stage.end_ticket("ptask_b", "completed").await;
+    free(&stage.db).await;
+    let turn = next_turn(&mut stage.worker).await;
+    let said = prompt(&turn);
+    let said = said.rsplit("How work you delegated ended").next().unwrap();
+    assert!(said.contains("Fix the login") && !said.contains("Fix the cart"), "{said}");
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_chat_that_delegated_is_woken() {
+    let Some(mut stage) = stage().await else { return };
+    let (_, for_a_run) = delegate(&stage.server, &stage.db, "ptask_a").await;
+    let (_, for_a_client) = delegate(&stage.server, &stage.db, "ptask_b").await;
+    for statement in [
+        "insert into planning_conversations (id, project_id, title, kind) values ('pconv_mcp', 'proj_del', 'External agents', 'mcp')",
+        "update delegations set asker_kind = 'workstream', asker_id = 'ws_other', asker_surface = null, asker_chat_id = null where ticket_id = 'ptask_a'",
+        "update delegations set asker_kind = 'client', asker_id = 'mcp_other', asker_chat_id = 'pconv_mcp' where ticket_id = 'ptask_b'",
+    ] {
+        execute(&stage.db, statement).await;
+    }
+    stage.end_run(&for_a_run, "completed").await;
+    stage.end_run(&for_a_client, "completed").await;
+    free(&stage.db).await;
+    stage.worker.listen(std::time::Duration::from_secs(6)).await;
+    let reports: i64 = sqlx::query_scalar("select count(*) from agent_reports where chat_id is null").fetch_one(&stage.db).await.unwrap();
+    assert_eq!((reports, stage.turns().await), (2, 0));
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_answer_wakes_its_asker_after_a_restart_and_again_when_it_is_replaced() {
     let Some(mut stage) = stage().await else { return };
     let (_, run) = investigate(&stage.server, &stage.db, "Is the queue backed up?").await;

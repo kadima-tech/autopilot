@@ -1857,13 +1857,17 @@ alter table pm_reports alter column workstream_id drop not null
 
 -- migration
 -- A report is handled by the turn that completes with it, and so is a reply.
--- Replies nobody took for more than a day stay unread rather than start a turn.
+-- What ended before this counts as handled, and so do replies nobody took for
+-- more than a day; otherwise the first start would wake every chat for them.
 alter table agent_reports add column if not exists chat_surface text;
 alter table agent_reports add column if not exists chat_id text;
 alter table agent_reports add column if not exists turn_id text;
-alter table agent_reports add column if not exists handled_at timestamptz;
 do $$
 begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'agent_reports' and column_name = 'handled_at') then
+    alter table agent_reports add column handled_at timestamptz;
+    update agent_reports set handled_at = created_at;
+  end if;
   if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'agent_exchanges' and column_name = 'read_turn_id') then
     alter table agent_exchanges add column read_turn_id text;
     update agent_exchanges set delivered_at = answered_at
