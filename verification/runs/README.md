@@ -78,7 +78,32 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `1738f539`. The database now refuses a
+The pin in `verification/models.json` is `857dba11`. The ending of a run whose work goes
+on in another run now also stores that it owes that start, which is repeated when
+it was cut short. The next run is a run of its own, so no step changed.
+
+At `de099777`, a grant on a made device that is
+draining or gone now gives no lease. The run stays `queued`, as after any
+grant that did not happen, so no step changed.
+
+At `1b15ee26`, the answer to an approval and the
+end of its card are now one transaction, and a hand-off's next step starts after
+it, again if it was cut short. That happens after the run has completed, and the
+next step is a run of its own, so no step changed.
+
+At `20509074`, when a ticket's next step could
+not start, the approval for it, its card and the delegator's report are now
+written together, after the run has completed. This model has no such approval,
+so no step changed.
+
+At `1dfd5444`, since `cd9b3c51`, a run
+without progress for an hour is parked and its lease ended in one transaction
+(`lease_fence.rs` `park_stuck`): `stalled`, from which only `UserRetry` goes
+on, though here with recoveries left. The server itself now takes the
+`UserRetry` step for a run paused on a usage limit when the limit resets
+(`usage_limit.rs` `continue_paused_runs`).
+
+At `cd9b3c51`, since `9aea48f7`, the database refuses a
 second active lease of a run, and an interruption writes nothing for a run
 that finished or was leased again. This model's grant and interruption are
 single steps that already do so (`LeaseMatchesStatus`, `TerminalIsFinal`), so

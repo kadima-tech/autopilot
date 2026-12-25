@@ -15,6 +15,7 @@ pub mod constants;
 pub mod registry;
 
 pub mod accounts;
+pub mod agent_roles;
 pub mod agent_threads;
 pub mod attachments;
 pub mod bug_report;
@@ -29,6 +30,7 @@ pub mod computers;
 pub mod configuration;
 pub mod credential_broker;
 pub mod credential_files;
+pub mod delegations;
 pub mod design_review;
 pub mod devices;
 pub mod needs;

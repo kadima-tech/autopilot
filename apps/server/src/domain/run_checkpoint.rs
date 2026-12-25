@@ -111,7 +111,7 @@ pub fn parked_reason(checkpoint: &RunCheckpoint, last_reason: &str) -> String {
     )
 }
 
-async fn ensure_run_checkpoint(conn: &mut PgConnection, run: &RunIdentity) -> sqlx::Result<()> {
+pub async fn ensure_run_checkpoint(conn: &mut PgConnection, run: &RunIdentity) -> sqlx::Result<()> {
     if read_run_checkpoint(conn, &run.id).await?.is_some() {
         return Ok(());
     }

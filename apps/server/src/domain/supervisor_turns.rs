@@ -24,7 +24,7 @@ use crate::domain::lease_fence::Fence;
 use crate::domain::planning_turns::{self, Handled, Slot};
 use crate::domain::turn_store::{self, id, text, Finish, TurnRow as Row};
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{accounts, agent_stream, agent_threads, store, supervisor, voice, voice_tools};
+use crate::domain::{accounts, agent_stream, agent_threads, store, supervisor, voice, voice_tools, wakes};
 
 pub const SUPERVISOR: &str = "supervisor";
 pub const BUSY: &str = "The supervisor is routing your message.";
@@ -195,7 +195,7 @@ pub async fn delegate(hub: &WorkerHub, project_id: &str, text: &str, request_key
             );
             source["conversationId"].as_str().unwrap_or_default().to_string()
         }
-        (None, None) => agent_threads::ensure_pm_conversation(db, project_id).await?,
+        (None, None) => agent_threads::ensure_pm_conversation(&mut *db.acquire().await?, project_id).await?,
     };
     let outgoing = Outgoing { text: message, request_key: Some(pm_key), ..Outgoing::default() };
     let result = Box::pin(chat_engine::send_message(hub, ChatSurface::Planning, &conversation_id, outgoing)).await.map_err(|err| {
@@ -297,12 +297,10 @@ async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, over
     Ok(Some(json!({ "turnId": turn_id })))
 }
 
-pub async fn continue_with_replies(hub: &WorkerHub, chat_id: &str) -> Result<()> {
-    if chat_id != SUPERVISOR_ID {
-        return Ok(());
-    }
+/// Starts a turn of the Head of Product for what came back to it.
+pub(crate) async fn queue_wake(hub: &WorkerHub, continuation: &str) -> Result<()> {
     let db = hub.db();
-    let Some(reply) = agent_threads::unread(db, SUPERVISOR, chat_id).await? else { return Ok(()) };
+    let chat_id = SUPERVISOR_ID;
     let latest =
         turn_store::row(db, "select adapter,model,profile_id from chat_turns where surface='supervisor' and chat_id=$1 order by created_at desc, id desc limit 1", chat_id).await?;
     let Some(latest) = latest else { return Ok(()) };
@@ -315,11 +313,11 @@ pub async fn continue_with_replies(hub: &WorkerHub, chat_id: &str) -> Result<()>
     )
     .bind(&turn_id)
     .bind(chat_id)
-    .bind(format!("agent-reply:{reply}"))
+    .bind(new_id("wake"))
     .bind(text(&latest, "adapter"))
     .bind(text(&latest, "model").unwrap_or_default())
     .bind(id(&latest, "profile_id"))
-    .bind(json!({ "projectIds": ids, "continuation": "agent_reply" }))
+    .bind(json!({ "projectIds": ids, "continuation": continuation }))
     .fetch_optional(&mut *tx)
     .await?;
     if inserted.is_some() {
@@ -411,7 +409,7 @@ async fn lease(hub: &WorkerHub, granted: &Granted<'_>, profile: Option<Value>, c
     if queued_for.iter().any(|id| !ids.contains(id)) {
         return Err(anyhow!(ACCESS_CHANGED_QUEUED));
     }
-    agent_threads::mark_read(db, ChatSurface::Supervisor, granted.chat_id).await?;
+    wakes::take(db, ChatSurface::Supervisor, granted.chat_id, &turn_id).await?;
     let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(&format!(
         "select type,payload->>'text' as text,payload->>'origin' as origin from events e
           where e.chat_surface='supervisor' and e.chat_id=$1 and e.type in ('user.message','agent.message','{AGENT_REPLY_EVENT}')
@@ -528,7 +526,10 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
 pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str, error: Option<&str>) -> Result<()> {
     let db = hub.db();
     let ending = Finish { status, error, summary: Some(summary).filter(|summary| !summary.is_empty()), progress: None };
-    let Some(turn) = turn_store::finish_turn(&mut *db.acquire().await?, turn_id, &ending).await? else { return Ok(()) };
+    let mut tx = db.begin().await?;
+    let Some(turn) = turn_store::finish_turn(&mut tx, turn_id, &ending).await? else { return Ok(()) };
+    wakes::settle(&mut tx, &turn, &ending, error == Some(RECOVERED)).await?;
+    tx.commit().await?;
     let chat_id = text(&turn, "chat_id").unwrap_or_default();
     let mut via = None;
     if chat_id == VOICE_CHAT_ID && status != "cancelled" {
@@ -565,9 +566,7 @@ pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str,
         event(db, turn_id, "agent.message", payload).await?;
     }
     event(db, turn_id, "turn.status", json!({ "status": status, "error": error })).await?;
-    if let Err(err) = continue_with_replies(hub, &chat_id).await {
-        eprintln!("[server] could not start a turn for a reply in supervisor {chat_id}: {err:#}");
-    }
+    wakes::wake(hub, SUPERVISOR, &chat_id).await;
     Ok(())
 }
 

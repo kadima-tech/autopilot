@@ -1859,3 +1859,32 @@ update leases l set status = 'expired'
    select 1 from leases newer where newer.run_id = l.run_id and newer.status = 'active'
       and (newer.epoch, newer.created_at, newer.id) > (l.epoch, l.created_at, l.id));
 create unique index if not exists leases_one_active_idx on leases (run_id) where status = 'active'
+
+-- migration
+-- Delegated work can end before a workstream is made for it.
+alter table pm_reports alter column workstream_id drop not null
+
+-- migration
+-- A report is handled by the turn that completes with it, and so is a reply.
+-- What ended before this counts as handled, and so do replies nobody took for
+-- more than a day; otherwise the first start would wake every chat for them.
+alter table agent_reports add column if not exists chat_surface text;
+alter table agent_reports add column if not exists chat_id text;
+alter table agent_reports add column if not exists turn_id text;
+do $$
+begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'agent_reports' and column_name = 'handled_at') then
+    alter table agent_reports add column handled_at timestamptz;
+    update agent_reports set handled_at = created_at;
+  end if;
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'agent_exchanges' and column_name = 'read_turn_id') then
+    alter table agent_exchanges add column read_turn_id text;
+    update agent_exchanges set delivered_at = answered_at
+     where status in ('answered','failed') and delivered_at is null and answered_at < now() - interval '1 day';
+  end if;
+end $$
+
+-- migration
+-- A run whose work goes on in another run owes that start from its ending until
+-- the next workstream, or that it could not start, is stored.
+alter table runs add column if not exists start_owed boolean not null default false

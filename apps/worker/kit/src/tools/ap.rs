@@ -123,8 +123,9 @@ async fn rpc(platform: &Platform, body: &str) -> Result<Option<Value>, String> {
 pub(super) const USAGE: &str = "  ap projects
   ap tickets [--project ID] [--status STATUS]
   ap ticket <ticketId>
-  ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--needs \"macos,xcode>=16\"]
+  ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--needs \"macos,xcode>=16\"] [--request-key KEY]
               [--repo ID] [--project ID]
+  ap reports [--json]             how the work you delegated ended
   ap playbook show [--project ID]
   ap test | ap app run | ap app capture   [--project ID]
   ap device list [--needs \"macos,xcode>=16\"] [--json]
@@ -143,7 +144,7 @@ pub(super) const USAGE: &str = "  ap projects
   ap setup   (outside runs: puts ap on your PATH and adds ap mcp to your harnesses)";
 
 pub(super) fn is_platform_verb(words: &[&str]) -> bool {
-    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..])
+    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["reports", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..])
 }
 
 struct Flags {
@@ -289,7 +290,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         ["device", verb] if *verb != "list" => (&words[2..], &["--needs", "--run", "--on", "--out", "--for", "--app"]),
         ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),
         ["env", _] => (&words[2..], &["--needs", "--why"]),
-        _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo", "--needs"]),
+        _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo", "--needs", "--request-key"]),
     };
     let flags = match flags(rest, known) {
         Ok(flags) => flags,
@@ -326,7 +327,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
             };
             let Some(title) = flags.get("--title") else { return ToolOutcome::usage("delegate needs --title") };
             let mut arguments = with_project(json!({ "title": title, "objective": objective }), &flags);
-            for (flag, name) in [("--repo", "repoId"), ("--needs", "needs")] {
+            for (flag, name) in [("--repo", "repoId"), ("--needs", "needs"), ("--request-key", "requestKey")] {
                 if let Some(value) = flags.get(flag) {
                     arguments[name] = json!(value);
                 }
@@ -335,9 +336,11 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
                 if flags.json {
                     return pretty(&value);
                 }
-                ToolOutcome::print(vec![format!("Delegated as workstream {} (run {}).", super::json_text(&value, "workstreamId"), super::json_text(&value, "runId"))])
+                let verb = if value["duplicate"] == true { "Already delegated" } else { "Delegated" };
+                ToolOutcome::print(vec![format!("{verb} as workstream {} (run {}).", super::json_text(&value, "workstreamId"), super::json_text(&value, "runId"))])
             })
         }
+        ["reports", ..] => called("list_reports", json!({})).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(report_lines(&value)) }),
         ["playbook", "show"] => called("read_playbook", with_project(json!({}), &flags)).await.map(|value| pretty(&value["playbook"])),
         ["test", ..] => return run_playbook(&platform, "test", &flags).await,
         ["app", "run"] => return run_playbook(&platform, "run", &flags).await,
@@ -354,6 +357,27 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         _ => return ToolOutcome::usage("unknown command"),
     };
     answer.unwrap_or_else(ToolOutcome::fail)
+}
+
+/// One line per delegated piece of work, and under it how it ended last.
+fn report_lines(value: &Value) -> Vec<String> {
+    let text = super::json_text;
+    let delegations = value["delegations"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if delegations.is_empty() {
+        return vec!["Nothing has been delegated.".to_owned()];
+    }
+    let mut lines = Vec::new();
+    for delegation in delegations {
+        let last = &delegation["reports"][0];
+        let state = if delegation["open"] == true { "open".to_owned() } else { text(last, "outcome") };
+        let links = ["workstreamId", "branch", "changeUrl"].map(|key| text(delegation, key));
+        let links = links.iter().filter(|link| !link.is_empty()).cloned().collect::<Vec<_>>().join("  ");
+        lines.push(format!("{state}  {}  {links}", text(delegation, "title")));
+        if delegation["open"] != true {
+            lines.extend(text(last, "summary").lines().filter(|line| !line.trim().is_empty()).map(|line| format!("  {line}")));
+        }
+    }
+    lines
 }
 
 async fn project_argument(platform: &Platform, mut arguments: Value) -> Result<Value, String> {
@@ -523,6 +547,22 @@ mod tests {
         assert_eq!(outcome.stdout, ["Delegated as workstream ws_1 (run run_1)."]);
         let requests = server.join().unwrap();
         assert!(requests[0].contains(r#""needs":"macos,xcode>=16""#), "{}", requests[0]);
+    }
+
+    #[tokio::test]
+    async fn reports_say_how_delegated_work_ended_and_what_is_still_open() {
+        let content = json!({ "delegations": [
+            { "title": "Write the docs", "open": true, "workstreamId": "ws_2", "branch": "docs", "changeUrl": null, "reports": [{ "outcome": "stalled", "summary": "No computer", "superseded": true }] },
+            { "title": "Fix the cart", "open": false, "workstreamId": "ws_1", "branch": "cart", "changeUrl": "https://example.test/pull/1", "reports": [{ "outcome": "done", "summary": "It adds up.\n\nSee the test." }] },
+        ] });
+        let answer = |content: Value| json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": content, "isError": false } }).to_string();
+        let (url, server) = serving("", vec![answer(content), answer(json!({ "delegations": [] }))]);
+        assert!(is_platform_verb(&["reports"]));
+        let outcome = run(&["reports".to_owned()], Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(outcome.stdout, ["open  Write the docs  ws_2  docs", "done  Fix the cart  ws_1  cart  https://example.test/pull/1", "  It adds up.", "  See the test."]);
+        let outcome = run(&["reports".to_owned()], Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(outcome.stdout, ["Nothing has been delegated."]);
+        assert!(server.join().unwrap()[0].contains(r#""name":"list_reports""#));
     }
 
     #[tokio::test]

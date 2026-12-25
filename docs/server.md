@@ -784,7 +784,12 @@ a cancelled run, a server restart in the middle and the proposal.
   `workspace.exec` on the run's computer, `publish_run_image`); the
   completion event with its images, visual evidence and follow-ups; a
   repository switch or an investigation's hand-off (the workstream is
-  archived, and its ticket started again through the board's start); the
+   archived, and its ticket started again through the board's start; the
+   completion event's transaction marks the run with `start_owed`, and what the
+   start leads to takes the mark away, so the signal loop's `start_owed_runs` repeats
+   one that a stop of the server cut short; when the start fails, a card asks to
+   start it, and its approval is stored before the start, which
+   `start_owed_handoffs` repeats if it was cut short); the
   change request opened, or the open one pushed, on the forge
   (`workstream_lifecycle::auto_open_change`); and the chat's next pending
   message delivered (`chat_engine::turn_ended`). Afterwards the `runtime`
@@ -1085,7 +1090,7 @@ start nothing to the TypeScript engine's recorded answers.
   breakout's settled refinement sessions, delivers the next pending message,
   continues an open breakout after an approval, answers an agent thread's
   question and wakes the asking chat, a PM's or the Head of Product's
-  (`supervisor_turns::continue_with_replies`). Expiry and the recovery at
+  (`wakes::wake`). Expiry and the recovery at
   boot run here too. Steering a planning turn cancels it, which keeps
   nothing.
 - **The PM's tools and the planning routes** (`domain/planning_tools.rs`,
@@ -1103,13 +1108,46 @@ start nothing to the TypeScript engine's recorded answers.
   (`agent_threads::ask`) starts a PM's answering turn; a worker's follow-up
   run is `workstream_messages::message_workstream` with the thread on the
   message.
-- **A worker's answer** (`agent_threads::listen_for_run_ends` and
-  `run_ended`): the server listens on the stream channel for a workstream
-  run's end. The run a question was started for
-  (or the first run started after it was asked) answers it with its last
-  agent message, or fails it with why the run ended; the asking PM's or Head
-  of Product's next turn starts (`wake_asker`), and the worker's next
-  waiting question is handed over as a follow-up run (`answerer_free`).
+- **A worker's answer** (`agent_threads::run_over`): the run a question was
+  started for (or the first run started after it was asked) answers it with its
+  last agent message, or fails it with why the run ended, in the transaction
+  that records the ending. Then `run_ended`, which listens on the stream
+  channel, starts the asking PM's or Head of Product's next turn at once
+  (`wakes::wake`; without that signal `wakes::run` starts it) and hands over the worker's next waiting question as a follow-up run
+  (`answerer_free`). `keep_delivering` answers at boot what an older server left
+  open, and every minute hands over questions whose worker is free.
+- **Delegations and their reports** (`domain/delegations.rs`): work that a PM,
+  a run or an MCP client hands over is a row in `delegations` with who asked,
+  written with the claim of the planning action or with the start itself, under
+  a request key. `store::append_workstream_at`, which every workstream event
+  goes through, calls `follow`: a start takes the workstream's delegation up,
+  and `run.completed`, `run.failed`, `run.stalled`, a `run.paused` that does not
+  continue by itself or
+  `run.cancelled` of that run writes the row in `agent_reports` (one per
+  delegation and episode) and the `pm.report` line in the delegator's chat, in
+  the transaction that records the ending. **An ending that must not be reported
+  calls `hand_on` in that same transaction**, as a switch of repository, an
+  investigation that hands over to engineering and a steer do; whoever hands on
+  calls `not_handed_on` when the next run does not start. `recover` reports at
+  boot what was left without a next run and owes no start (`runs.start_owed`). `GET /api/projects/{id}/delegations`
+  and the tool `list_reports` read them. The model is
+  [`verification/delegation`](../verification/delegation/README.md).
+- **Waking a chat** (`domain/wakes.rs`): news is a report in `agent_reports` with
+  a chat and no `handled_at` whose episode is still the current one, or an
+  answered question without `delivered_at`. Every 2 seconds `run` reads from the
+  database which free chats have news and queues a turn for them, so nothing
+  depends on a signal that a restart loses. The lease of any turn takes all of
+  its chat's news (`take` notes the turn on it, and the prompt lists the
+  reports), and the transaction that ends the turn decides (`settle`): completed
+  handles it, failed leaves it for another try with a growing pause
+  (`chat_wakes`), stopped by the user keeps it for the chat's next turn. A new
+  kind of news has to join the `NEWS` query.
+- **Upkeep of runs** (`WorkerHub::run_upkeep`, every 10 seconds):
+  `usage_limit::continue_paused_runs` starts the next run of a paused one whose
+  limit reset, or reports that it waits for the user, and
+  `lease_fence::park_stuck` parks a run whose lease is over an hour old and that
+  did nothing new for an hour. Repeating an event with the same content is not
+  new, and neither is thinking.
 - An invalid tool input answers with zod's issues, but a contract's nested
   issues keep only their code, path and message (`tool_input.rs`).
 

@@ -27,7 +27,6 @@ pub enum ProjectMcpStatus {
 }
 
 pub const PROJECT_MCP_STATUSES: &[&str] = ProjectMcpStatus::WIRE;
-pub const PROJECT_MCP_PM_AGENT: &str = "pm";
 pub const PROJECT_MCP_NAME_MAX: usize = 80;
 pub const PROJECT_MCP_DESCRIPTION_MAX: usize = 200;
 pub const PROJECT_MCP_COMMAND_MAX: usize = 500;
@@ -68,7 +67,7 @@ pub struct ProjectMcpFields {
     /// The client id an authorization server without dynamic registration issued.
     #[contract(trim, max = PROJECT_MCP_CLIENT_ID_MAX)]
     pub oauth_client_id: Option<String>,
-    /// Harness ids, and `pm` for the project manager.
+    /// The agent roles that may use it, by the keys the project's MCP list offers (`pm`, `engineering`, …), on whatever harness each role runs.
     #[contract(max = PROJECT_MCP_ACCESS_MAX, items(trim, min = 1, max = 80), default)]
     pub access: Vec<String>,
 }
@@ -100,13 +99,6 @@ fn is_http_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
     rest.is_some_and(|rest| !rest.is_empty() && !rest.chars().any(js_is_whitespace))
-}
-
-pub fn project_mcp_agent(purpose: Option<&str>, adapter: &str) -> String {
-    match purpose {
-        Some("planning" | "breakout") => PROJECT_MCP_PM_AGENT.to_string(),
-        _ => adapter.to_string(),
-    }
 }
 
 pub fn project_mcp_credential_key(mcp_id: &str, env_var: &str) -> String {
@@ -158,6 +150,7 @@ pub struct ProjectMcpView {
     pub auth: ProjectMcpAuth,
     pub oauth_client_id: Option<String>,
     pub oauth: Option<ProjectMcpOAuthView>,
+    /// Keys of the agent roles that may use it.
     pub access: Vec<String>,
     pub status: ProjectMcpStatus,
     pub last_error: Option<String>,
@@ -166,7 +159,7 @@ pub struct ProjectMcpView {
     pub updated_at: String,
 }
 
-/// One agent a server can be granted to.
+/// One agent role a server can be granted to.
 #[view]
 pub struct ProjectMcpAgentView {
     pub key: String,
@@ -254,7 +247,7 @@ pub struct LeaseMcpServer {
     pub env: Vec<LeaseMcpEnv>,
 }
 
-/// The servers granted to this run's agent; present only when the project manages MCP servers, and then the harness sees no others.
+/// The project's servers granted to this run's agent role, which the harness gets beside the user's own; present only when the project has MCP servers.
 #[view]
 pub struct LeaseMcp {
     pub servers: Vec<LeaseMcpServer>,

@@ -44,6 +44,7 @@ field, so discovery returns the permission before a call is made.
 | [`open_pull_request`](portal/reference/mcp-tools.md#open_pull_request) | `work:propose` | `run`, `device` | yes | Ask the platform to open or update the pull request for a run's branch, with this title and body. |
 | [`add_image`](portal/reference/mcp-tools.md#add_image) | `work:propose` | `run`, `device` | yes | Publish a screenshot or other image on a run's workstream, where the user sees it. |
 | [`delegate`](portal/reference/mcp-tools.md#delegate) | `work:propose` | `client`, `run`, `device` | yes | Start a new workstream in the project for another agent to carry out, with its own branch and run. |
+| [`list_reports`](portal/reference/mcp-tools.md#list_reports) | `project:read` | `client`, `run`, `device` | no | The work you delegated, newest first, each with its workstream, branch and change request and one report per ending: done, failed, stalled or cancelled, with a summary. |
 | [`read_playbook`](portal/reference/mcp-tools.md#read_playbook) | `project:read` | `client`, `run`, `device` | no | The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs. |
 | [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
 | [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
@@ -141,7 +142,8 @@ The same endpoint answers three kinds of token:
 - **Run token**: the token a run already holds. It reaches its own project,
   with every scope, and can act on its own run (`workstream_status`,
   `open_pull_request`, `add_image`), move it to another computer
-  (`switch_computer`) and start other agents (`delegate`).
+  (`switch_computer`), start other agents (`delegate`) and read how that work
+  ended (`list_reports`).
 - **Device token** (`apdev_…`): every connected worker gets one in its
   `hello.ok` and writes it next to an `ap` command in `bin/` under its data
   folder. The token reaches the projects of the runs that worker process holds,
@@ -168,6 +170,7 @@ made device has it there from its first connection.
 ```sh
 ap tickets                       # the project's tickets
 ap delegate --title "Document ap" --objective "…"
+ap reports                       # how the work you delegated ended, and what is still open
 ap delegate --title "Sign the app" --needs "macos,xcode>=16"   # it waits for such a computer
 ap playbook show                 # the commands earlier runs verified
 ap test                          # runs the playbook's test command here
@@ -232,26 +235,65 @@ again for every request, so it keeps working when the worker reconnects.
 ### In a run
 
 Every run starts its harness with Autopilot's MCP server, `ap mcp` with the
-run's token. It is added to what the user configured, for that run only; the
-user's own files are not changed:
+run's token, and with the project's servers of the agent's role
+([below](#the-projects-servers-by-role)). They are added to what the user
+configured, for that run only; the user's own files are not changed:
 
-| Harness | How the run gets it |
-| --- | --- |
-| Claude Code | `--mcp-config` |
-| Codex | `-c mcp_servers.<name>.…` |
-| OpenCode | `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over the user's files |
-| Grok | a home for the run that links the user's, with its own `config.toml` |
-| Antigravity | a plugin folder given with `--add-dir`; Antigravity shows the server under the plugin's name and its own |
-| DeepSeek | an overlay given with `--patch` |
+| Harness | How the run gets them | What it says of a project's server |
+| --- | --- | --- |
+| Claude Code | `--mcp-config`, a file only you can read | that it started, or did not |
+| Codex | `-c mcp_servers.<name>.…`, with secrets in the environment | nothing |
+| OpenCode | `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over the user's files | nothing |
+| Grok | a home for the run that links the user's, with its own `config.toml` | that it started |
+| Antigravity | a plugin folder given with `--add-dir`; Antigravity shows each server under the plugin's name and its own | nothing |
+| DeepSeek | an overlay given with `--patch` | nothing |
 
-The server is called `autopilot`. When the user already has Autopilot's server
+What a harness says is what the MCPs tab shows as the server's last check. A
+server the harness says nothing about keeps the state it had.
+
+Autopilot's own server is called `autopilot`. When the user already has it
 under another name, the run uses that name, so the tools are not there twice.
 When a server of the user's that has nothing to do with Autopilot is called
 `autopilot`, ours is `autopilot-2`. Two entries are left as they are: in Codex
 one with a `url`, because Codex refuses to start when a command is laid over
 it, and in Antigravity any entry for Autopilot, because it cannot override one.
-On Windows, Grok gets no entry for the run. Codex and Grok start working before
-their servers have connected; Codex tells the model when ours is there.
+
+A project's server is called by its name in lower case, at most 32 characters.
+When the user has a server with that name, both are there and the project's is
+`<name>-2`.
+
+On Windows, Grok gets no servers for the run, neither ours nor the project's,
+and the run says so. Codex and Grok start working before their servers have
+connected; Codex tells the model when ours is there. In Codex, two servers that
+take a secret from the same variable get the same value.
+
+### The project's servers, by role
+
+A project's own MCP servers (its MCPs tab, or a server the PM proposes) are
+given to agent roles, not to harnesses. A role has its servers on whatever
+harness it runs, and a run gets exactly the servers of its role:
+
+| Role | Who has it |
+| --- | --- |
+| `pm` | the project manager's chat and its breakouts |
+| `engineering` | the runs that work on a workstream or release it |
+| `design` | the design agent |
+| `canvas` | the canvas agent |
+| `discovery` | discovery, and every investigation |
+| `review`, `debt`, … | the agents of an installed plugin's workflow nodes, by the first part of the node's `capability` |
+
+`agent_role` in `crates/contracts/src/agent_roles.rs` is the one place that
+says which role a chat, a run or a workflow step has. The Head of Product has
+none, because it belongs to no project.
+
+A role controls only what Autopilot adds. The servers you set up in a harness
+on your own computer are not Autopilot's to give or take: every role that runs
+on that computer has them.
+
+Access used to name harnesses. When the server starts, it gives each such
+server to the roles that ran on the harness in the project, and to those its
+settings let run on it, and logs what it changed. Design is not among them,
+because it never had a project's servers.
 
 ### `ap setup`
 
@@ -293,6 +335,21 @@ application path as a PM proposal:
   decision or GitHub credential. `delegate`, open to every token with the
   `work:propose` scope, starts new work directly and may name its repository,
   harness and model.
+
+## Hearing how delegated work ended
+
+Every `delegate` and every applied `propose_work` is a stored delegation. It
+ends in one report: `done`, `failed`, `stalled` (it stopped and nothing
+continues it by itself) or `cancelled`, with a summary. `list_reports`
+(`ap reports`) gives a run what its workstream delegated and a client what it
+delegated, also after a restart of the server or of the agent that asked. When
+someone takes the work up again, it is open again and its next ending is a new
+report.
+
+`delegate` takes a `requestKey`: the same key is the same delegation, however
+often it is sent, and the answer to a repeat has `duplicate` set. Without a key,
+a run that sends the same request again while the first is still open gets the
+first one back.
 
 ## Attribution and audit
 

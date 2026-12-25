@@ -9,8 +9,10 @@ use autopilot_contracts::views::{project_allows_harness, project_harness_account
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool, Row};
 
+use crate::domain::agent_threads::{self, Investigation};
 use crate::domain::app_settings::{effective_configuration, load_app_settings};
 use crate::domain::attachments::{insert_attachment, prepare_attachments, with_ticket_images, ImageInput, PreparedAttachment};
+use crate::domain::delegations::{self, NewDelegation};
 use crate::domain::harness_resolver::{
     check_harness_access, harness_availability, resolve_harness_account, resolve_workstream_harness, HarnessResolution,
     ModelSource,
@@ -24,7 +26,7 @@ use crate::domain::run_checkpoint::read_run_checkpoint;
 use crate::domain::slug::slugify;
 use crate::domain::store::append_workstream;
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker, task_worker_request, WorkerChoice, WorkerChoiceSource};
-use crate::domain::{accounts, applications, job_needs};
+use crate::domain::{accounts, applications, approvals, job_needs, owed_starts};
 use crate::stream;
 
 const SUPERSEDED_PAUSE_REASON: &str = "Superseded by a later run on this workstream.";
@@ -254,36 +256,40 @@ pub struct Continuing {
     pub change: Option<Value>,
 }
 
+/// What a new workstream comes from, beyond its own description.
+#[derive(Default)]
+pub struct Origin<'a> {
+    pub continuing: Option<&'a Continuing>,
+    pub kind: Option<WorkstreamKind>,
+    /// The workstream whose delegation the new one takes over.
+    pub succeeds: Option<&'a str>,
+    pub delegation: Option<&'a NewDelegation>,
+    /// The question it answers, when it is an investigation an agent asked for.
+    pub answers: Option<&'a Investigation<'a>>,
+}
+
 pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
-    create_task_continuing(reach, payload, actor_id, None).await
+    create_task_from(reach, payload, actor_id, &Origin::default()).await
 }
 
-pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, continuing: Option<&Continuing>) -> anyhow::Result<Result<Value, String>> {
-    create_workstream_task(reach, payload, actor_id, continuing, None).await
-}
-
-pub async fn create_task_of_kind(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, kind: WorkstreamKind) -> anyhow::Result<Result<Value, String>> {
-    create_workstream_task(reach, payload, actor_id, None, Some(kind)).await
-}
-
-async fn create_workstream_task(
-    reach: &Reach<'_>,
-    payload: &TaskCreate,
-    actor_id: &str,
-    continuing: Option<&Continuing>,
-    kind: Option<WorkstreamKind>,
-) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(reach.db, &payload.project_id, Box::pin(create_workstream_task_as_owner(reach, payload, actor_id, continuing, kind))).await?
+/// With a delegation whose request was made before, returns what that request made and creates nothing.
+pub async fn create_task_from(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, origin: &Origin<'_>) -> anyhow::Result<Result<Value, String>> {
+    if let Some(delegation) = origin.delegation {
+        if let Some(made) = delegations::made_for(reach.db, &delegation.request_key).await? {
+            return Ok(Ok(made));
+        }
+    }
+    crate::profile_scope::for_owner(reach.db, &payload.project_id, Box::pin(create_workstream_task_as_owner(reach, payload, actor_id, origin))).await?
 }
 
 async fn create_workstream_task_as_owner(
     reach: &Reach<'_>,
     payload: &TaskCreate,
     actor_id: &str,
-    continuing: Option<&Continuing>,
-    kind: Option<WorkstreamKind>,
+    origin: &Origin<'_>,
 ) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
+    let continuing = origin.continuing;
     let project_id = payload.project_id.clone();
     let mut title = payload.title.clone();
     let mut objective = payload.objective.clone();
@@ -521,6 +527,14 @@ async fn create_workstream_task_as_owner(
     record.insert("confidence".into(), json!(confidence));
 
     let mut tx = db.begin().await?;
+    let mut delegation_id = None;
+    if let Some(delegation) = origin.delegation {
+        delegation_id = delegations::open(&mut tx, delegation).await?;
+        if delegation_id.is_none() {
+            tx.rollback().await?;
+            return Ok(delegations::made_for(db, &delegation.request_key).await?.ok_or_else(|| "This work was already delegated.".into()));
+        }
+    }
     let (provider, external_id) = match &link {
         Some((_, external_id, provider)) => (Some(provider.clone()), external_id.clone()),
         None => (None, None),
@@ -541,7 +555,7 @@ async fn create_workstream_task_as_owner(
     .bind(&provider)
     .bind(&external_id)
     .bind(investigation)
-    .bind(match kind {
+    .bind(match origin.kind {
         Some(kind) => kind.as_str(),
         None if investigation => "investigation",
         None => "work",
@@ -637,13 +651,21 @@ async fn create_workstream_task_as_owner(
     } else {
         events.push(("run.queued", json!({ "runId": run_id, "taskId": task_id, "attempt": 1, "adapter": adapter, "model": model })));
     }
+    delegations::bind(&mut tx, &workstream_id, delegation_id.as_deref(), project_task_id.as_deref(), origin.succeeds).await?;
+    owed_starts::settle_with(&mut tx, project_task_id.as_deref(), origin.succeeds).await?;
+    if let Some(ticket_id) = &project_task_id {
+        approvals::settle_ticket_starts(&mut tx, ticket_id).await?;
+    }
+    if let Some(asked) = origin.answers {
+        agent_threads::open_investigation(&mut tx, &project_id, asked, &workstream_id, &run_id).await?;
+    }
     append_workstream(&mut tx, &workstream_id, &events, actor_id).await?;
     if project_task_id.is_some() {
         stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
     }
     tx.commit().await?;
 
-    Ok(Ok(json!({
+    let mut created = json!({
         "workstreamId": workstream_id,
         "taskId": task_id,
         "runId": run_id,
@@ -654,7 +676,11 @@ async fn create_workstream_task_as_owner(
         "adapter": adapter,
         "model": model,
         "profileId": profile_id,
-    })))
+    });
+    if let Some(delegation) = delegation_id {
+        created["delegationId"] = json!(delegation);
+    }
+    Ok(Ok(created))
 }
 
 async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<Vec<(&'static str, Value)>> {
@@ -835,10 +861,15 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
 }
 
 pub async fn retry_task(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(db, run_id, Box::pin(retry_task_as_owner(db, run_id, actor_id))).await?
+    crate::profile_scope::for_owner(db, run_id, Box::pin(retry_task_as_owner(db, run_id, actor_id, false))).await?
 }
 
-async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
+/// Continues a run whose usage limit reset, which happens a limited number of times in a row.
+pub async fn continue_paused_run(db: &PgPool, run_id: &str) -> anyhow::Result<Result<Value, String>> {
+    crate::profile_scope::for_owner(db, run_id, Box::pin(retry_task_as_owner(db, run_id, "system", true))).await?
+}
+
+async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str, automatic: bool) -> anyhow::Result<Result<Value, String>> {
     let Some(run) = row_json(db, "runs", run_id).await? else { return Ok(Err("Unknown run".into())) };
     let Some(task) = row_json(db, "tasks", &text(&run, "task_id")).await? else { return Ok(Err("Unknown task".into())) };
     let workstream_id = text(&run, "workstream_id");
@@ -960,7 +991,6 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyho
         retry_profile = account.profile_id;
     }
 
-    let automatic = false;
     let continues = if paused && automatic { run.get("continues").and_then(Value::as_i64).unwrap_or(0) + 1 } else { 0 };
     if paused && automatic && continues > MAX_AUTO_CONTINUES {
         return Ok(Err("Automatic continues are used up.".into()));
@@ -973,7 +1003,7 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyho
     let needs = job_needs::carried(db, &workstream_id).await?;
     let mut tx = db.begin().await?;
     sqlx::query(
-        "insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, continues, needs) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        "insert into runs (id, task_id, workstream_id, attempt, status, adapter, model, profile_id, continues, needs, mode) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(&next_run_id)
     .bind(&task_id)
@@ -985,8 +1015,12 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyho
     .bind(&retry_profile)
     .bind(continues as i32)
     .bind(json!(needs))
+    .bind(run.get("mode").and_then(Value::as_str).filter(|_| paused).unwrap_or("work"))
     .execute(&mut *tx)
     .await?;
+    if paused {
+        sqlx::query("update agent_exchanges set answer_turn_id = $2 where answer_turn_id = $1 and status in ('asked','failed')").bind(run_id).bind(&next_run_id).execute(&mut *tx).await?;
+    }
     let mut events: Vec<(&str, Value)> = vec![("attention.resolved", json!({ "dedupeKey": format!("run-failed:{run_id}"), "by": actor_id }))];
     events.extend(superseded_pause_events(&mut tx, &workstream_id).await?);
     if let Some((reason, mode)) = &retry_routing {
@@ -1009,7 +1043,8 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyho
         ));
     }
     if paused {
-        events.push(("run.continued", json!({ "runId": run_id, "nextRunId": next_run_id, "automatic": automatic, "reason": "Resumed by the user." })));
+        let reason = if automatic { format!("The usage limit reset, so the run continued by itself (continue {continues} of {MAX_AUTO_CONTINUES}).") } else { "Resumed by the user.".into() };
+        events.push(("run.continued", json!({ "runId": run_id, "nextRunId": next_run_id, "automatic": automatic, "reason": reason })));
     }
     if requires_approval {
         let approval =

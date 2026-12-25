@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::Context;
 use autopilot_contracts::project_mcps::ProjectMcpTransport;
 use serde_json::{Map, Value};
-use toml_edit::{Array, DocumentMut, Item, Table};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table};
 
 use crate::command::{output, CommandOptions};
 use crate::env::Env;
@@ -108,19 +108,39 @@ pub fn toml_servers(file: &Path) -> anyhow::Result<Servers> {
     Ok(config.get(TOML_SERVERS).and_then(Value::as_object).cloned().unwrap_or_default())
 }
 
-/// The TOML text with this server in it; everything else stays as the user wrote it.
-pub fn with_toml_server(text: &str, server: &RunMcpServer) -> anyhow::Result<String> {
+fn toml_entry(server: &RunMcpServer) -> Table {
+    let mut entry = Table::new();
+    let mut words = |key: &str, words: Map<String, Value>| {
+        if !words.is_empty() {
+            let words = words.iter().filter_map(|(name, value)| Some((name, value.as_str()?)));
+            entry.insert(key, toml_edit::value(words.collect::<InlineTable>()));
+        }
+    };
+    words("env", server.variables());
+    words("headers", server.headers());
+    if let Some(url) = &server.url {
+        entry.insert("url", toml_edit::value(url));
+    }
+    if let Some(command) = &server.command {
+        entry.insert("command", toml_edit::value(command));
+        entry.insert("args", toml_edit::value(server.args.iter().collect::<Array>()));
+    }
+    entry
+}
+
+/// The TOML text with these servers in it; everything else stays as the user wrote it.
+pub fn with_toml_servers<'a>(text: &str, added: impl IntoIterator<Item = &'a RunMcpServer>) -> anyhow::Result<String> {
     let mut config: DocumentMut = text.parse()?;
     let mut all = Table::new();
     all.set_implicit(true);
     let servers = config.entry(TOML_SERVERS).or_insert(Item::Table(all)).as_table_like_mut().with_context(|| format!("{TOML_SERVERS} is not a table"))?;
-    let mut entry = Table::new();
-    entry.insert("command", toml_edit::value(server.command.clone().unwrap_or_default()));
-    entry.insert("args", toml_edit::value(server.args.iter().collect::<Array>()));
-    if let Some(enabled) = servers.get(&server.key).and_then(|own| own.get("enabled")) {
-        entry.insert("enabled", enabled.clone());
+    for server in added {
+        let mut entry = toml_entry(server);
+        if let Some(enabled) = servers.get(&server.key).and_then(|own| own.get("enabled")) {
+            entry.insert("enabled", enabled.clone());
+        }
+        servers.insert(&server.key, Item::Table(entry));
     }
-    servers.insert(&server.key, Item::Table(entry));
     Ok(config.to_string())
 }
 
@@ -151,7 +171,7 @@ mod tests {
 
     #[test]
     fn a_run_takes_the_place_of_the_users_entry_and_never_of_another_server() {
-        let env = Env::from([(RUN_TOOLS_ENV.to_owned(), "/run/bin".to_owned())]);
+        let env = crate::testing::run_tools();
         let name = |own: Value| for_run(&env, &servers(own)).unwrap().key;
         assert_eq!(name(json!({})), "autopilot");
         assert_eq!(name(json!({ "platform": { "command": "ap", "args": ["mcp"] } })), "platform");
@@ -167,17 +187,17 @@ mod tests {
         let file = dir.path().join("config.toml");
         assert!(toml_servers(&file).unwrap().is_empty());
         let mine = "# mine\nmodel = \"x\"\n\n[mcp_servers.docs] # docs\ncommand = \"npx\"\n";
-        let added = with_toml_server(mine, &server(NAME.into(), Path::new("/my dir/ap"))).unwrap();
+        let added = with_toml_servers(mine, &[server(NAME.into(), Path::new("/my dir/ap"))]).unwrap();
         assert!(added.starts_with(mine), "{added}");
         std::fs::write(&file, &added).unwrap();
         let read = toml_servers(&file).unwrap();
         assert_eq!(read[NAME], json!({ "command": "/my dir/ap", "args": ["mcp"] }));
         assert_eq!(read["docs"]["command"], "npx");
 
-        let off = with_toml_server("[mcp_servers.autopilot]\nurl = \"http://x/api/mcp\"\nenabled = false\n", &server(NAME.into(), Path::new("ap"))).unwrap();
+        let off = with_toml_servers("[mcp_servers.autopilot]\nurl = \"http://x/api/mcp\"\nenabled = false\n", &[server(NAME.into(), Path::new("ap"))]).unwrap();
         std::fs::write(&file, off).unwrap();
         assert_eq!(toml_servers(&file).unwrap()[NAME], json!({ "command": "ap", "args": ["mcp"], "enabled": false }));
-        assert!(with_toml_server("not toml", &server(NAME.into(), Path::new("ap"))).is_err());
+        assert!(with_toml_servers("not toml", &[server(NAME.into(), Path::new("ap"))]).is_err());
     }
 
     #[test]

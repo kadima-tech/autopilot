@@ -565,7 +565,8 @@ mod tests {
     fn the_links_a_user_draws_decide_where_tickets_reviews_and_designs_go() {
         let contribution = |manifest: &str| {
             let manifest: Value = serde_json::from_str(manifest).expect("a manifest");
-            (manifest["id"].as_str().unwrap().to_string(), manifest["contributes"][0].clone())
+            let text = |key: &str| manifest[key].as_str().unwrap().to_string();
+            autopilot_contracts::workflow_events::PluginNode { plugin: text("id"), plugin_name: text("name"), node: manifest["contributes"][0].clone() }
         };
         autopilot_contracts::workflow_events::set_node_containers(vec![
             contribution(include_str!("../../../../plugins/discovery/plugin.json")),

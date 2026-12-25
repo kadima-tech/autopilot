@@ -53,7 +53,7 @@ impl Owner {
             return Owner(id);
         }
         let owner = Owner::default();
-        if let Err(error) = crate::private_file::write(&file, owner.0.as_bytes()) {
+        if let Err(error) = autopilot_worker_kit::private_file::write(&file, owner.0.as_bytes()) {
             crate::logfile::line(&format!("could not save this worker's owner id in {}: {error}; after a restart it will not recognise the desktops and services it starts now", file.display()));
         }
         owner

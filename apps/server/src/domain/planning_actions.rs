@@ -3,23 +3,29 @@ use std::sync::{LazyLock, Mutex as StdMutex};
 
 use anyhow::{anyhow, Result};
 use autopilot_contracts::applications::APPLICATION_NAME_MAX;
+use autopilot_contracts::commands::{parse_command, CommandInput};
+use autopilot_contracts::delegations::DelegationKind;
 use autopilot_contracts::discovery::with_user_constraints;
 use autopilot_contracts::js;
 use autopilot_contracts::needs::parse_needs;
 use autopilot_contracts::planning::{with_design_decision, DesignDecision, PlanningActionInput, PlanningAutonomy, PlanningSettings};
 use autopilot_contracts::project_mcps::{project_mcp_problem, ProjectMcpFields, PROJECT_MCP_NAME_MAX};
 use serde_json::{json, Map, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::Mutex;
 
 use crate::db::{node_row, stored_json, stored_object};
+use crate::domain::agent_threads::{Asker, Investigation};
+use crate::domain::commands::{answer, refused};
+use crate::domain::delegations::{DelegatedBy, NewDelegation};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
 use crate::domain::planning::{self, ALREADY_STARTED, SUPERSEDED_BY_NEWER};
 use crate::domain::planning_turns::{self, Conversation};
+use crate::domain::tasks::{create_task_from, Origin};
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker};
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{agent_threads, applications, board_start, discovery, note_refinement, planning_playbook, project_mcps, project_tasks};
+use crate::domain::{agent_threads, applications, board_start, delegations, discovery, mcp_access, note_refinement, planning_playbook, project_mcps, project_tasks, wakes};
 
 pub const PENDING_APPROVAL_MESSAGE: &str = "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.";
 pub const TASK_NOT_IN_PROJECT: &str = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
@@ -127,6 +133,32 @@ fn applies_itself(action: &Map<String, Value>, autonomy: PlanningAutonomy) -> bo
         && !application_needs_approval(action)
         && !playbook_needs_approval(action)
         && (autonomy == PlanningAutonomy::Delegate || (autonomy == PlanningAutonomy::Board && !starts_worker(kind)))
+}
+
+const REPEATED_FAILURES: i64 = 3;
+
+/// Whether work a woken turn would start waits for the user after all: what this chat delegated keeps failing, or the
+/// run stopped at a limit only the user can lift.
+async fn needs_the_user(db: &PgPool, turn_id: &str, chat_id: &str, action: &Map<String, Value>) -> Result<bool> {
+    if !starts_worker(kind_of(action)) && !matches!(kind_of(action), "delegate" | "message_workstream") {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from chat_turns where id = $1 and data->>'continuation' in ($4, $5)) and (
+           (select r.status = 'paused' from runs r where r.workstream_id = $3 order by r.created_at desc limit 1) is true
+           or (select count(*) = $6 and bool_and(last.outcome in ('failed','stalled')) from (
+                 select outcome from agent_reports
+                  where chat_id = $2 and created_at > coalesce((select max(created_at) from events where chat_id = $2 and type = 'user.message'), '-infinity')
+                  order by created_at desc, delegation_id limit $6) last))",
+    )
+    .bind(turn_id)
+    .bind(chat_id)
+    .bind(action.get("workstreamId").and_then(Value::as_str))
+    .bind(wakes::REPORTS)
+    .bind(wakes::REPLIES)
+    .bind(REPEATED_FAILURES)
+    .fetch_one(db)
+    .await?)
 }
 
 async fn task_has_active_work(db: &PgPool, task_id: &str) -> Result<bool> {
@@ -478,10 +510,15 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
         if let Some(problem) = project_mcp_problem(&fields) {
             return Err(thrown(problem));
         }
-        if let Some(mcp_id) = action.get("mcpId").and_then(Value::as_str) {
-            if project_mcps::load_project_mcp(&mut *db.acquire().await?, &t.project_id, mcp_id).await?.is_none() {
-                return Err(thrown("That MCP server is not one of this project's. Use an id from context.project.mcps."));
-            }
+        let stored = match action.get("mcpId").and_then(Value::as_str) {
+            Some(mcp_id) => project_mcps::load_project_mcp(&mut *db.acquire().await?, &t.project_id, mcp_id)
+                .await?
+                .map(|server| server.access)
+                .ok_or_else(|| thrown("That MCP server is not one of this project's. Use an id from context.project.mcps."))?,
+            None => Vec::new(),
+        };
+        if let Some(problem) = project_mcps::access_problem(&fields.access, &stored) {
+            return Err(thrown(problem));
         }
     }
     if kind == "remove_mcp" {
@@ -498,12 +535,13 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
             require_application(db, &t.project_id, application).await?;
         }
     }
-    if c.kind() == "agent" && !applies_itself(&action, settings(db, &t.project_id).await?.autonomy) {
+    let automatic = applies_itself(&action, settings(db, &t.project_id).await?.autonomy) && !needs_the_user(db, &t.id, &c.id, &action).await?;
+    if c.kind() == "agent" && !automatic {
         return Err(thrown(AGENT_THREAD_NEEDS_APPROVAL));
     }
     if kind == "delegate" {
         let task = task.expect("a delegation names its task");
-        return propose_delegation(p, t, c, &request_key, &reason, action, &task).await;
+        return propose_delegation(p, t, c, &request_key, &reason, action, &task, automatic).await;
     }
     let action_id = new_id("paction");
     let task_id = task.as_ref().map(|task| text(task, "id"));
@@ -521,8 +559,6 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
     .execute(db)
     .await?;
     event(db, c, Some(&t.id), "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
-    let autonomy = settings(db, &t.project_id).await?.autonomy;
-    let automatic = applies_itself(&action, autonomy);
     let outcome = if automatic { Some(apply_action(p, &action_id).await?) } else { None };
     if !automatic {
         event(db, c, Some(&t.id), "panel.focus", json!({ "panel": "decision", "actionId": action_id, "reason": reason })).await?;
@@ -550,7 +586,8 @@ fn proposal_answer(action_id: &str, automatic: bool, outcome: Option<Value>) -> 
     })
 }
 
-async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: &str, reason: &str, action: Map<String, Value>, task: &Map<String, Value>) -> Result<Value> {
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct part of the delegation record")]
+async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: &str, reason: &str, action: Map<String, Value>, task: &Map<String, Value>, automatic: bool) -> Result<Value> {
     let _one = PROPOSING.lock().await;
     let db = p.db();
     let existing = sqlx::query("select id,status,result from planning_actions where conversation_id=$1 and request_key=$2")
@@ -582,7 +619,6 @@ async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, reques
     .execute(db)
     .await?;
     event(db, c, Some(&t.id), "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
-    let automatic = settings(db, &t.project_id).await?.autonomy == PlanningAutonomy::Delegate;
     let mut outcome = None;
     if automatic {
         outcome = Some(match apply_action(p, &action_id).await {
@@ -1094,13 +1130,28 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
             return Err(thrown(full));
         }
     }
-    let claimed: Option<String> = sqlx::query_scalar("update planning_actions set status='applying' where id=$1 and status='pending' returning id").bind(id).fetch_optional(db).await?;
-    if claimed.is_none() {
-        return Err(thrown("Action was already processed"));
-    }
     let actor_id = a.get("actor_id").filter(|value| js::truthy(Some(value))).map(|value| js::to_string(Some(value)).unwrap_or_default());
     let actor_kind = js::to_string(a.get("actor_kind"));
     let conversation_id = text(&a, "conversation_id");
+    let c = conversation(db, &conversation_id).await?;
+    let mut tx = db.begin().await?;
+    let claimed: Option<String> =
+        sqlx::query_scalar("update planning_actions set status='applying' where id=$1 and status='pending' returning id").bind(id).fetch_optional(&mut *tx).await?;
+    if claimed.is_none() {
+        return Err(thrown("Action was already processed"));
+    }
+    let delegation = NewDelegation {
+        request_key: delegations::action_key(id),
+        project_id: project_id.clone(),
+        kind: if kind == "start_investigation" { DelegationKind::Investigation } else { DelegationKind::Work },
+        title: task.as_ref().map_or_else(|| text(&action, "title"), |task| text(task, "title")),
+        ticket_id: task.as_ref().map(|task| text(task, "id")),
+        by: delegated_by(db, &c, actor_id.as_deref().filter(|_| actor_kind.as_deref() == Some("mcp"))).await?,
+    };
+    if kind == "delegate" {
+        delegations::open(&mut tx, &delegation).await?;
+    }
+    tx.commit().await?;
     let command_actor = match &actor_id {
         Some(actor) if actor_kind.as_deref() == Some("mcp") => format!("mcp:{actor}"),
         Some(actor) => actor.clone(),
@@ -1111,6 +1162,9 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
             return planning_playbook::save(db, &project_id, &text(&a, "turn_id"), &text(&a, "reason"), &action).await;
         }
         Ok::<Value, anyhow::Error>(match command_for(p, id, &a, &action, task.as_ref(), target.as_ref()).await? {
+            Some((_, payload)) if kind == "start_investigation" => {
+                start_investigation(p, &c, a.get("turn_id").and_then(Value::as_str), &action, &payload, &delegation, &command_actor).await?
+            }
             Some((command, payload)) => board_start::execute_command(&p.reach, command, payload, &command_actor).await?,
             None => create_and_link_repository(p, &project_id, &action, &command_actor).await?,
         })
@@ -1118,22 +1172,13 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
     let result = match ran.await {
         Ok(result) => result,
         Err(err) => {
-            sqlx::query("update planning_actions set status='failed',result=$2::jsonb where id=$1 and status='applying'")
-                .bind(id)
-                .bind(json!({ "ok": false, "error": err.to_string() }))
-                .execute(db)
-                .await?;
+            let mut tx = db.begin().await?;
+            settle(&mut tx, id, &json!({ "ok": false, "error": err.to_string() })).await?;
+            tx.commit().await?;
             return Err(err);
         }
     };
     let ok = result["ok"] == Value::Bool(true);
-    sqlx::query("update planning_actions set status=$2,result=$3::jsonb where id=$1")
-        .bind(id)
-        .bind(if ok { "applied" } else { "failed" })
-        .bind(&result)
-        .execute(db)
-        .await?;
-    let c = conversation(db, &conversation_id).await?;
     let mut payload = Map::new();
     payload.insert("actionId".into(), json!(id));
     payload.insert("action".into(), Value::Object(action.clone()));
@@ -1146,10 +1191,10 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
         payload.insert("actor".into(), json!({ "kind": actor_kind.clone().unwrap_or_else(|| "system".into()), "id": actor, "name": name }));
     }
     let turn_id = a.get("turn_id").and_then(Value::as_str).map(str::to_string);
-    event(db, &c, turn_id.as_deref(), "action.result", Value::Object(payload)).await?;
-    if kind == "start_investigation" && ok {
-        open_investigation(p, &c, turn_id.as_deref(), &project_id, &action, &result).await?;
-    }
+    let mut tx = db.begin().await?;
+    settle(&mut tx, id, &result).await?;
+    planning_turns::event_in(&mut tx, c.surface(), &c.id, turn_id.as_deref(), "action.result", &payload).await?;
+    tx.commit().await?;
     if kind == "delegate" && ok {
         supersede_task_delegates(db, &text(&action, "taskId"), ALREADY_STARTED, None).await?;
     }
@@ -1172,14 +1217,74 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
     Ok(result)
 }
 
-async fn open_investigation(p: &Planning<'_>, c: &Conversation, turn_id: Option<&str>, project_id: &str, action: &Map<String, Value>, result: &Value) -> Result<()> {
-    let created = result.get("result").unwrap_or(result);
-    let (Some(workstream_id), Some(run_id)) = (created.get("workstreamId").and_then(Value::as_str), created.get("runId").and_then(Value::as_str)) else {
-        return Ok(());
+/// Records how applying an action went. A start that was refused also ends the delegation it was for.
+async fn settle(tx: &mut PgConnection, id: &str, result: &Value) -> Result<()> {
+    let ok = result["ok"] == Value::Bool(true);
+    sqlx::query("update planning_actions set status=$2,result=$3::jsonb where id=$1 and status='applying'")
+        .bind(id)
+        .bind(if ok { "applied" } else { "failed" })
+        .bind(result)
+        .execute(&mut *tx)
+        .await?;
+    if !ok {
+        delegations::refused(tx, id, result["error"].as_str().unwrap_or("The work could not be started.")).await?;
+    }
+    Ok(())
+}
+
+async fn delegated_by(db: &PgPool, c: &Conversation, client: Option<&str>) -> Result<DelegatedBy> {
+    let Some(client) = client else { return Ok(DelegatedBy::Chat { surface: c.surface(), id: c.id.clone() }) };
+    Ok(match client.strip_prefix(mcp_access::RUN_CLIENT_PREFIX) {
+        Some(run_id) => match delegations::workstream_of(db, run_id).await? {
+            Some(workstream_id) => DelegatedBy::Workstream(workstream_id),
+            None => DelegatedBy::Client { id: client.to_string(), chat: Some(c.id.clone()) },
+        },
+        None => DelegatedBy::Client { id: client.to_string(), chat: Some(c.id.clone()) },
+    })
+}
+
+async fn start_investigation(p: &Planning<'_>, c: &Conversation, turn_id: Option<&str>, action: &Map<String, Value>, payload: &Value, delegation: &NewDelegation, actor: &str) -> Result<Value> {
+    crate::plugins::refresh_harness_registry(p.db()).await?;
+    let input = match parse_command("task.create", Some(payload)) {
+        Ok(CommandInput::TaskCreate(input)) => input,
+        Ok(_) => return Err(thrown("the investigation could not be described")),
+        Err(error) => return Ok(refused(error.message())),
     };
-    let project_name: Option<String> = sqlx::query_scalar("select name from projects where id=$1").bind(project_id).fetch_optional(p.db()).await?;
-    let asker = agent_threads::Asker { kind: "pm", surface: c.surface(), chat_id: c.id.clone(), name: agent_threads::pm_name(project_name.as_deref().unwrap_or("Project")) };
-    agent_threads::open_investigation(p.hub, project_id, &asker, workstream_id, &text(action, "title"), &text(action, "question"), run_id, turn_id).await
+    let project_name: Option<String> = sqlx::query_scalar("select name from projects where id=$1").bind(&c.project_id).fetch_optional(p.db()).await?;
+    let asker = Asker { kind: "pm", surface: c.surface(), chat_id: c.id.clone(), name: agent_threads::pm_name(project_name.as_deref().unwrap_or("Project")) };
+    let (title, question) = (text(action, "title"), text(action, "question"));
+    let asked = Investigation { asker: &asker, title: &title, question: &question, turn_id };
+    let origin = Origin { delegation: Some(delegation), answers: Some(&asked), ..Origin::default() };
+    Ok(answer(create_task_from(&p.reach, &input, actor, &origin).await?))
+}
+
+const INTERRUPTED_START: &str = "The server restarted before this work could start. Propose it again.";
+const INTERRUPTED_ACTION: &str = "The server restarted while this was being applied. Check whether it took effect before you propose it again.";
+
+/// Settles the actions a restart interrupted: a start that made its run was applied, and everything else says what to check.
+pub async fn recover_applying(db: &PgPool) -> Result<usize> {
+    let ids: Vec<String> = sqlx::query_scalar("select id from planning_actions where status='applying' order by created_at, id").fetch_all(db).await?;
+    for id in &ids {
+        let a = action_row(db, id).await?;
+        let action = stored_object(a.get("action").cloned());
+        let c = conversation(db, &text(&a, "conversation_id")).await?;
+        let result = if matches!(kind_of(&action), "delegate" | "start_investigation") {
+            match delegations::taken_up(db, id).await? {
+                Some(made) => json!({ "ok": true, "result": made }),
+                None => refused(INTERRUPTED_START),
+            }
+        } else {
+            refused(INTERRUPTED_ACTION)
+        };
+        let mut payload = result.as_object().cloned().unwrap_or_default();
+        payload.extend([("actionId".into(), json!(id)), ("action".into(), Value::Object(action)), ("reason".into(), json!(a.get("reason")))]);
+        let mut tx = db.begin().await?;
+        settle(&mut tx, id, &result).await?;
+        planning_turns::event_in(&mut tx, c.surface(), &c.id, a.get("turn_id").and_then(Value::as_str), "action.result", &payload).await?;
+        tx.commit().await?;
+        changed(db, &c.project_id, &c.id).await?;
+    }
+    Ok(ids.len())
 }
 
 async fn ask_for_mcp_credentials(db: &PgPool, c: &Conversation, turn_id: Option<&str>, project_id: &str, mcp: &Value) -> Result<()> {

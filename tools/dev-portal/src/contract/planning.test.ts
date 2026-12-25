@@ -38,6 +38,8 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await canvas({ designTaskId: "ptask_missing" })).status, 404);
   assert.equal((await canvas({}, "nope")).status, 404);
 
+  const settings = (body: unknown, project = projectId) => api.call("put", "/api/projects/{projectId}/planning/settings", { params: { projectId: project }, body });
+  assert.equal((await settings({ autonomy: "review" })).status, 200);
   const task = await api.run("projectTask.create", { projectId, title: "Add search", objective: "Search notes by title" });
   const client = await api.call("post", "/api/mcp/clients", { body: { name: "Contract test", projectId } });
   const propose = async (requestKey: string) => {
@@ -63,6 +65,11 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal(applied.status, 200);
   assert.equal(applied.body.ok, true);
   assert.equal((await decide(external, second, { decision: "apply" })).status, 400, "a worker-start proposal starts one worker");
+  const delegated = await api.call("get", "/api/projects/{projectId}/delegations", { params: { projectId } });
+  assert.equal(delegated.status, 200);
+  assert.equal(delegated.body.delegations[0].ticketId, task.taskId);
+  assert.equal(delegated.body.delegations[0].delegator.kind, "client");
+  assert.equal((await api.call("get", "/api/projects/{projectId}/delegations", { params: { projectId: "nope" } })).status, 404);
   assert.equal((await message(external, { text: "Hello", requestId: "msg-4" })).status, 400, "the external-agents conversation hosts no turn");
 
   const breakout = (id: string, body: unknown) => api.call("post", "/api/planning/conversations/{id}/breakouts", { params: { id }, body });
@@ -105,7 +112,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await decideRefinement(pm, sessionId, { decision: "apply" })).status, 404, "the session is held by its breakout");
   assert.equal((await decideRefinement("pconv_missing", sessionId, { decision: "apply" })).status, 404);
 
-  const settings = (body: unknown, project = projectId) => api.call("put", "/api/projects/{projectId}/planning/settings", { params: { projectId: project }, body });
   assert.equal((await settings({ autonomy: "board", autoContinue: false })).status, 200);
   assert.equal((await settings({ autonomy: "wild" })).status, 400);
   assert.equal((await settings({}, "nope")).status, 404);
