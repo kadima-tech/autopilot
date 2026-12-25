@@ -129,5 +129,5 @@ At `1dfd5444`, `lease_fence.rs` also ends the lease of a run without progress
 for an hour (`park_stuck`). To a phone that is a run that ended, which gives
 up its phones as before, so no step here changed.
 
-At `1ce2ee1f`, the query for a run's last progress in `lease_fence.rs` moved into a
+At `2b72ac05`, the query for a run's last progress in `lease_fence.rs` moved into a
 function that review turns share. It reads the same, so no step here changed.

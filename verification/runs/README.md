@@ -78,7 +78,7 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `1ce2ee1f`. Since `857dba11`, the
+The pin in `verification/models.json` is `2b72ac05`. Since `857dba11`, the
 transaction that records a run's ending also records that its change goes to
 review (`run_completion.rs`). A requested change starts a new run, so no step
 here changed; [`../delegation`](../delegation/README.md) has the reviews.
