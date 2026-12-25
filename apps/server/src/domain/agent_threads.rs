@@ -16,30 +16,6 @@ use crate::domain::worker_hub::WorkerHub;
 
 const OPEN: &str = "('waiting','asked')";
 
-pub async fn mark_read(db: &PgPool, surface: ChatSurface, chat_id: &str) -> sqlx::Result<()> {
-    sqlx::query(
-        "update agent_exchanges e set delivered_at=now() from agent_threads t
-          where t.id=e.thread_id and t.asker_surface=$1 and t.asker_chat_id=$2 and e.status in ('answered','failed') and e.delivered_at is null",
-    )
-    .bind(surface.as_str())
-    .bind(chat_id)
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-pub async fn unread(db: &PgPool, surface: &str, chat_id: &str) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar(
-        "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
-          where t.asker_surface=$1 and t.asker_chat_id=$2 and e.status in ('answered','failed') and e.delivered_at is null
-          order by e.answered_at desc limit 1",
-    )
-    .bind(surface)
-    .bind(chat_id)
-    .fetch_optional(db)
-    .await
-}
-
 fn reply_text(answerer: &str, question: &str, ok: bool, text: &str) -> String {
     let question = if js::length(question) > 300 { format!("{}…", js::truncate(question, 299)) } else { question.to_string() };
     if ok {
@@ -190,7 +166,7 @@ pub async fn run_over(tx: &mut PgConnection, workstream_id: &str, run_id: &str, 
 /// A run that stalled and starts again is still being asked, so its next ending answers.
 pub async fn run_resumed(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<()> {
     sqlx::query(&format!(
-        "update agent_exchanges e set status='asked', error=null, answered_at=null, delivered_at=null
+        "update agent_exchanges e set status='asked', error=null, answered_at=null, delivered_at=null, read_turn_id=null
           where e.answer_turn_id=$1 and e.status='failed'
             and exists(select 1 from agent_threads t where t.id=e.thread_id and t.answerer_kind='workstream')
             and not exists(select 1 from agent_exchanges o where o.thread_id=e.thread_id and o.status in {OPEN})"
@@ -211,7 +187,7 @@ async fn run_ended(hub: &WorkerHub, workstream_id: &str, run_id: &str) -> anyhow
     .fetch_optional(hub.db())
     .await?;
     if let Some((surface, chat)) = asker {
-        crate::domain::planning_turns::wake_asker(hub, &surface, &chat).await;
+        crate::domain::wakes::wake(hub, &surface, &chat).await;
     }
     answerer_free(hub, "workstream", workstream_id).await
 }
@@ -660,7 +636,7 @@ async fn deliver(hub: &WorkerHub, exchange_id: &str) -> anyhow::Result<()> {
         Ok(sent) => sent,
         Err(err) => {
             if let Some((surface, chat)) = answered(db, exchange_id, false, &err.to_string()).await? {
-                crate::domain::planning_turns::wake_asker(hub, &surface, &chat).await;
+                crate::domain::wakes::wake(hub, &surface, &chat).await;
             }
             return Ok(());
         }
@@ -711,7 +687,7 @@ async fn ask_worker(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &
     if archived {
         anyhow::bail!("This workstream is archived; restore it before asking its worker.");
     }
-    let busy: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id=$1 and status in ('queued','leased','running','recovering','pending_approval') limit 1")
+    let busy: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id=$1 and (status in ('queued','leased','running','recovering','pending_approval') or status = 'paused' and paused_until is not null) limit 1")
         .bind(&workstream)
         .fetch_optional(db)
         .await?;

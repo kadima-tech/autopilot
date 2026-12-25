@@ -45,6 +45,12 @@ fn view(row: &PgRow) -> sqlx::Result<RuntimeView> {
 /// Leaves out of `runtimes rt` what Autopilot made for one workstream.
 pub const OWN: &str = "not exists (select 1 from made_devices m where m.device_id = rt.id)";
 
+/// The key a computer opens what is sealed to it with.
+pub async fn public_key(db: &PgPool, runtime_id: &str) -> sqlx::Result<Option<String>> {
+    let key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
+    Ok(key.flatten().filter(|key| !key.is_empty()))
+}
+
 pub async fn list(db: &PgPool) -> anyhow::Result<Vec<RuntimeView>> {
     crate::plugins::refresh_harness_registry(db).await?;
     let rows = sqlx::query(

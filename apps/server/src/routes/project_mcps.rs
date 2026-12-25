@@ -13,6 +13,7 @@ use crate::http::{ok, ApiError, ApiResult};
 use crate::state::AppState;
 
 async fn list(State(state): State<AppState>, Path(project_id): Path<String>) -> ApiResult {
+    crate::plugins::refresh_harness_registry(&state.db).await?;
     let mut conn = state.db.acquire().await?;
     let view = project_mcps::list_project_mcps(&mut conn, &project_id).await?.ok_or_else(|| ApiError::not_found("Unknown project"))?;
     Ok(ok(&view))

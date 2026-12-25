@@ -422,7 +422,7 @@ impl PlanningScreen {
                     ))),
             )
             .child(hint(
-                "MCP servers this project’s agents can call. Credentials are kept in the credential store and are never shown after entry. Agents only see the servers they are granted.",
+                "MCP servers this project’s agents can call. Credentials are kept in the credential store and are never shown after entry. Each role gets the servers you give it, on whatever harness it runs. The servers you set up on your own computer stay available to every role there.",
             ));
 
         if let Some(error) = &tab.list.error {
@@ -685,12 +685,7 @@ impl PlanningScreen {
         let toggles = view.agents.iter().map(|agent| {
             let key = agent.key.clone();
             let all = agents.clone();
-            let label = if agent.key == agent.label {
-                agent.label.clone()
-            } else {
-                format!("{} · {}", agent.label, agent.key)
-            };
-            Checkbox::new(SharedString::from(format!("mcp-agent-{key}")), label)
+            Checkbox::new(SharedString::from(format!("mcp-agent-{key}")), agent.label.clone())
                 .checked(tab.draft.contains(&key))
                 .on_toggle(cx.listener(move |this, on: &bool, _, cx| {
                     this.mcps.draft = toggled(&this.mcps.draft, &key, *on, &all);
@@ -760,7 +755,7 @@ impl PlanningScreen {
             .when_some(server.problem(), |el, problem| el.child(hint(problem)))
             .child(section_head("Agent access", None))
             .child(hint(format!(
-                "Choose which agents started in this project can use {}.",
+                "Choose which roles can use {}. A role has it on whatever harness it runs.",
                 server.name
             )))
             .child(div().flex().flex_col().gap(px(8.)).children(toggles))

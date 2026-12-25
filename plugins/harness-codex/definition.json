@@ -6,7 +6,6 @@
     "codex"
   ],
   "adapter": "codex",
-  "mcpServers": true,
   "homepage": "https://github.com/openai/codex",
   "npmPackage": "@openai/codex",
   "versionArgs": [

@@ -1,12 +1,11 @@
 use std::collections::HashSet;
 
+use autopilot_contracts::agent_roles::{agent_role, agent_roles, AgentJob, PM_LABEL};
 use autopilot_contracts::configuration::{ConfigurationRequestView, ConfigurationScope};
-use autopilot_contracts::harnesses::harness_definitions;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::project_mcps::{
     project_mcp_credential_key, project_mcp_problem, ProjectMcpStatus, project_mcp_status, ProjectMcpAgentView, ProjectMcpAuth, ProjectMcpCredential,
     ProjectMcpCredentialView, ProjectMcpFields, ProjectMcpOAuthView, ProjectMcpTransport, ProjectMcpView, ProjectMcpsView,
-    PROJECT_MCP_PM_AGENT,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -17,8 +16,6 @@ use crate::db::{iso, iso_opt};
 use crate::domain::configuration::{create_configuration_request, delete_project_value, load_project_value, stored_value, NewConfigurationRequest, CONFIG_PROVIDER};
 use crate::domain::ids::new_id;
 use crate::domain::mcp_oauth::{forget_mcp_oauth, mcp_access_token};
-
-const PM_LABEL: &str = "Project manager";
 
 fn list(value: &Value) -> Vec<Value> {
     match value {
@@ -42,18 +39,12 @@ fn credentials_of(value: &Value) -> Vec<ProjectMcpCredential> {
         .collect()
 }
 
-fn strings(value: &Value) -> Vec<String> {
+pub(crate) fn strings(value: &Value) -> Vec<String> {
     list(value).into_iter().filter_map(|item| item.as_str().map(str::to_string)).collect()
 }
 
 pub fn project_mcp_agents() -> Vec<ProjectMcpAgentView> {
-    let mut agents: Vec<ProjectMcpAgentView> = harness_definitions()
-        .iter()
-        .filter(|definition| definition.takes_mcp_servers())
-        .map(|definition| ProjectMcpAgentView { key: definition.id().to_string(), label: definition.spec.name.clone() })
-        .collect();
-    agents.push(ProjectMcpAgentView { key: PROJECT_MCP_PM_AGENT.into(), label: PM_LABEL.into() });
-    agents
+    agent_roles().into_iter().map(|role| ProjectMcpAgentView { key: role.key, label: role.label }).collect()
 }
 
 async fn stored_keys(tx: &mut PgConnection, project_id: &str) -> sqlx::Result<HashSet<String>> {
@@ -186,13 +177,14 @@ pub async fn load_project_mcp(tx: &mut PgConnection, project_id: &str, mcp_id: &
     Ok(Some(server.view(&stored_keys(tx, project_id).await?)))
 }
 
-fn access_problem(access: &[String]) -> Option<String> {
+/// Says which keys are no role; a role the server already has may stay while its plugin is off.
+pub fn access_problem(access: &[String], stored: &[String]) -> Option<String> {
     let known: Vec<String> = project_mcp_agents().into_iter().map(|agent| agent.key).collect();
-    let unknown: Vec<&str> = access.iter().filter(|key| !known.contains(key)).map(String::as_str).collect();
+    let unknown: Vec<&str> = access.iter().filter(|key| !known.contains(key) && !stored.contains(key)).map(String::as_str).collect();
     if unknown.is_empty() {
         return None;
     }
-    Some(format!("{} cannot use MCP servers. Choose from: {}.", unknown.join(", "), known.join(", ")))
+    Some(format!("No agent role is called {}. Choose from: {}.", unknown.join(", "), known.join(", ")))
 }
 
 pub async fn save_project_mcp(
@@ -204,11 +196,19 @@ pub async fn save_project_mcp(
     let mut fields = input.clone();
     let mut seen = HashSet::new();
     fields.access.retain(|key| seen.insert(key.clone()));
-    if let Some(problem) = project_mcp_problem(&fields).or_else(|| access_problem(&fields.access)) {
+    if let Some(problem) = project_mcp_problem(&fields) {
         return Ok(Err(problem));
     }
     if !project_exists(tx, project_id).await? {
         return Ok(Err("Unknown project".into()));
+    }
+    let before = match mcp_id {
+        Some(mcp_id) => server_row(tx, project_id, mcp_id).await?,
+        None => None,
+    };
+    let stored = before.as_ref().map(|server| strings(&server.access)).unwrap_or_default();
+    if let Some(problem) = access_problem(&fields.access, &stored) {
+        return Ok(Err(problem));
     }
     let clash = sqlx::query("select id from project_mcp_servers where project_id = $1 and lower(name) = lower($2) and id <> $3")
         .bind(project_id)
@@ -255,7 +255,7 @@ pub async fn save_project_mcp(
         let saved = load_project_mcp(tx, project_id, &id).await?.expect("the server was just inserted");
         return Ok(Ok((saved, true)));
     };
-    let Some(before) = server_row(tx, project_id, mcp_id).await? else { return Ok(Err("Unknown MCP server".into())) };
+    let Some(before) = before else { return Ok(Err("Unknown MCP server".into())) };
     let reached = before.transport != fields.transport.as_str() || before.command != command || before.url != url;
     let sign_in = reached || before.auth != fields.auth.as_str() || before.oauth_client_id != client_id;
     sqlx::query(
@@ -370,7 +370,8 @@ pub async fn request_project_mcp_credential(
 
 const REPORT_MAX: usize = 300;
 
-pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agents: &[&str], public_key: Option<&str>) -> anyhow::Result<Option<Value>> {
+/// The servers the role doing this job may use. Which harness it runs on plays no part.
+pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, job: AgentJob<'_>, runtime_id: &str) -> anyhow::Result<Option<Value>> {
     let Some(project_id) = project_id.filter(|id| !id.is_empty()) else { return Ok(None) };
     let mut tx = db.acquire().await?;
     let manages: Option<i32> = sqlx::query_scalar("select 1 as one from project_mcp_servers where project_id = $1 limit 1")
@@ -380,11 +381,14 @@ pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agen
     if manages.is_none() {
         return Ok(None);
     }
+    let role = agent_role(job);
+    let public_key = crate::domain::runtimes::public_key(db, runtime_id).await?;
+    let public_key = public_key.as_deref();
     let listed = list_project_mcps(&mut tx, project_id).await?.map(|view| view.servers).unwrap_or_default();
     let mut servers = Vec::new();
     let mut secrets = serde_json::Map::new();
     for (index, mcp) in listed.iter().enumerate() {
-        if !agents.iter().any(|agent| mcp.access.iter().any(|key| key == agent)) || matches!(mcp.status, ProjectMcpStatus::MissingCredentials | ProjectMcpStatus::NeedsSignIn) {
+        if !role.as_ref().is_some_and(|role| mcp.access.contains(role)) || matches!(mcp.status, ProjectMcpStatus::MissingCredentials | ProjectMcpStatus::NeedsSignIn) {
             continue;
         }
         let oauth = mcp.auth == ProjectMcpAuth::Oauth;
