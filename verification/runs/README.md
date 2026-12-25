@@ -78,7 +78,7 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `62fe0fd8`. When a ticket's next step could
+The pin in `verification/models.json` is `20509074`. When a ticket's next step could
 not start, the approval for it, its card and the delegator's report are now
 written together, after the run has completed. This model has no such approval,
 so no step changed.
