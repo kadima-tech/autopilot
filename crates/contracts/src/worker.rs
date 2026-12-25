@@ -539,6 +539,14 @@ pub struct CancelRequest {
     pub keep_work: Option<bool>,
 }
 
+/// The control plane has how this lease's turn ended, so the worker can forget it. Until then the worker repeats its completion.
+#[view]
+pub struct CompleteOk {
+    pub run_id: String,
+    pub lease_id: String,
+    pub epoch: i64,
+}
+
 /// Workstreams that finished (merged or archived): a `git` transport runtime removes its worktrees for them.
 #[view]
 pub struct WorkspacesRelease {
@@ -724,6 +732,8 @@ pub enum ControlToWorker {
     HarnessInstall(HarnessInstallRequest),
     #[serde(rename = "lease")]
     Lease(Box<Lease>),
+    #[serde(rename = "complete.ok")]
+    CompleteOk(CompleteOk),
     #[serde(rename = "cancel")]
     Cancel(CancelRequest),
     #[serde(rename = "run.handoff")]

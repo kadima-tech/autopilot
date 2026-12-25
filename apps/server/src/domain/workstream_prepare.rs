@@ -7,7 +7,7 @@ use sqlx::{PgPool, Row as _};
 use crate::domain::repo_manager::{base_ref_for, has_ref, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::run_completion::forge_refused;
 use crate::domain::worker_hub::{RunContext, WorkerHub};
-use crate::domain::workstream_grant::fail_unleased_run;
+use crate::domain::workstream_grant::fail_run;
 use crate::domain::workstream_lifecycle::{append, detect};
 
 pub fn prepare(hub: Arc<WorkerHub>, workstream_id: String) {
@@ -51,7 +51,7 @@ async fn prepared(hub: &WorkerHub, workstream_id: &str) -> anyhow::Result<()> {
                 .await?;
             for run in &queued {
                 let row = json!({ "id": run.get::<String, _>("id"), "workstream_id": run.get::<String, _>("workstream_id") });
-                fail_unleased_run(db, row.as_object().expect("an object"), &error, &error, None).await?;
+                fail_run(db, row.as_object().expect("an object"), &error, &error, None).await?;
             }
             append(db, workstream_id, &[("workstream.workspace.failed", json!({ "error": error }))], "system").await?;
             if queued.is_empty() {

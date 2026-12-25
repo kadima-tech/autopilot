@@ -1,6 +1,6 @@
 ---
 name: verify-worker-lease
-description: "Check a change to workstream run leasing (the worker's lease.rs and control.rs, the server's lease_fence.rs, workstream_grant.rs, worker_hub.rs lease handling, run_completion.rs) against the TLA+ model in verification/leases. Use when a change touches who holds a run, epochs, heartbeats, expiry, adoption after a reconnect, restart recovery, interruption, or how a run's completion is taken. CI runs the model's checks; this skill is for keeping the model in step with the code."
+description: "Check a change to workstream run leasing (the worker's lease.rs, completions.rs and control.rs, the server's lease_fence.rs, workstream_grant.rs, worker_hub.rs lease handling, run_completion.rs) against the TLA+ model in verification/leases. Use when a change touches who holds a run, epochs, heartbeats, expiry, adoption after a reconnect, restart recovery, interruption, or how a run's completion is taken. CI runs the model's checks; this skill is for keeping the model in step with the code."
 ---
 
 # Verify the worker lease
@@ -19,11 +19,12 @@ describes the code; that is what this skill is for.
 It does if the diff from the sync commit in `verification/leases/README.md`
 changes any code in its coverage table, or adds code that writes `leases`
 rows, `runs.status` for a leased run, `shared.active` on the worker, or the
-lease messages (`heartbeat`, `event`, `complete`, `lease`, the stale-epoch
-`error`):
+lease messages (`heartbeat`, `event`, `complete`, `complete.ok`, `lease`, the
+stale-epoch `error`):
 
 ```sh
-git diff <sync commit> -- apps/worker/src/lease.rs apps/worker/src/control.rs apps/worker/src/main.rs apps/worker/src/state.rs \
+git diff <sync commit> -- apps/worker/src/lease.rs apps/worker/src/completions.rs apps/worker/src/control.rs apps/worker/src/main.rs \
+  apps/worker/src/state.rs apps/server/src/domain/completions.rs \
   apps/server/src/domain/lease_fence.rs apps/server/src/domain/workstream_grant.rs apps/server/src/domain/worker_hub.rs \
   apps/server/src/domain/run_completion.rs apps/server/src/domain/run_checkpoint.rs apps/server/src/domain/dispatch.rs \
   apps/server/src/domain/made_devices.rs

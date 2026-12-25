@@ -23,7 +23,7 @@ pub async fn idle_with_update(shared: Arc<Shared>, file: PathBuf) {
             announced = false;
             continue;
         }
-        let active = shared.active_count() + shared.devices.runs();
+        let active = shared.active_count() + shared.completions.count() + shared.devices.runs();
         if active == 0 {
             shared.log("an update is waiting and no run is in flight; exiting so the supervisor can update this worker");
             return;

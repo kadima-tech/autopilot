@@ -392,8 +392,8 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, computer: &Compu
         Err(err) => {
             sqlx::query("update leases set status = 'expired' where run_id = $1 and status = 'active'").bind(&run_id).execute(db).await?;
             match err {
-                GrantError::DesignMissing { message, code } => fail_unleased_run(db, run, &message, &message, Some(&code)).await?,
-                GrantError::Failed(message) => fail_unleased_run(db, run, &message, &format!("lease failed: {message}"), None).await?,
+                GrantError::DesignMissing { message, code } => fail_run(db, run, &message, &message, Some(&code)).await?,
+                GrantError::Failed(message) => fail_run(db, run, &message, &format!("lease failed: {message}"), None).await?,
                 GrantError::Held => {}
             }
             Ok(None)
@@ -411,7 +411,7 @@ fn identity(run: &Row) -> RunIdentity {
     }
 }
 
-pub async fn fail_unleased_run(db: &PgPool, run: &Row, error: &str, shown: &str, code: Option<&str>) -> Result<()> {
+pub async fn fail_run(db: &PgPool, run: &Row, error: &str, shown: &str, code: Option<&str>) -> Result<()> {
     let workstream_id = text_or(run, "workstream_id", "");
     let run_id = text_or(run, "id", "");
     let mut tx = db.begin().await?;

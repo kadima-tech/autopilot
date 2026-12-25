@@ -48,6 +48,7 @@ pub struct Shared {
     pub protocol: AtomicI64,
     pub vault: Mutex<VaultKey>,
     pub active: Mutex<HashMap<String, ActiveRun>>,
+    pub completions: crate::completions::Completions,
     pub checkouts: Mutex<HashMap<String, RunCheckout>>,
     /// The runs that can be asked to move to another computer now, by lease id.
     pub movable: Mutex<HashMap<String, Arc<crate::handoff::Leaving>>>,
@@ -78,6 +79,7 @@ impl Shared {
             protocol: AtomicI64::new(1),
             vault: Mutex::default(),
             active: Mutex::default(),
+            completions: Default::default(),
             checkouts: Mutex::default(),
             movable: Mutex::default(),
             stopping: Default::default(),

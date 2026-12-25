@@ -559,7 +559,8 @@ client contract is `docs/voice.md`.
 - `apps/worker/src/lease.rs` runs every lease: mkdir for a
   scratch workspace, write `contextFile` and swap in its objective, compose the
   prompt from `promptParts`, run the adapter, read `output` (sent as `output`
-  to a v2 hub, `artifact` to a v1 hub) and send `complete`. Nothing in it or
+  to a v2 hub, `artifact` to a v1 hub) and send `complete`, which the worker
+  repeats until the hub answers `complete.ok` for that lease. Nothing in it or
   in the harness crates branches on the surface: `AdapterContext` carries
   `workspace_kind` and `prompt { system, task, combined }`.
 - **Workspace transport** (additive, any protocol version). The worker sends

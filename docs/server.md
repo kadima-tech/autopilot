@@ -285,6 +285,23 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   `activeRuns` from a worker that sends no lease ids), and at boot they are rebuilt (`recover`, before any worker is
   admitted). Chat, design, node and supervisor turns are fenced on their own
   rows the same way.
+- **How a turn ends.** A worker keeps a turn's `complete` until the server
+  confirms it (`apps/worker/src/completions.rs`): it sends it at once, after
+  each `hello.ok`, and every five seconds, and its hello lists the lease in
+  `activeLeases` meanwhile, so it is adopted and not interrupted. The server
+  answers `complete.ok` with the `runId`, `leaseId` and `epoch` once the
+  ending is stored (a run's on its lease, another turn's on its row), and
+  again for a repeat of one it has (`domain/completions.rs` `has_ended`). A
+  stale error for that lease settles it too, which is what an older server
+  answers to a repeat. The worker keeps completions in memory: when its
+  process ends first, or it stays away for longer than the lease lives, the
+  run is recovered and runs again.
+- **Ending a run.** The hub ends the run of a stored completion in a task of
+  its own. Every ten seconds, and at boot, it looks for a stored completion
+  whose run has not ended (`finish_taken`) and tries again, one attempt at a
+  time, waiting longer after each failure (5 s up to 5 min). When the eighth
+  attempt fails, after about a quarter of an hour, the run ends as failed with
+  the reason.
 - **Dispatch** ("Dispatch", below) decides which connection has a free slot,
   which source's turn it gets and which queued run, and the hub sends the
   grant.
@@ -767,7 +784,7 @@ a cancelled run, a server restart in the middle and the proposal.
   discovery prompts, the memory injection, the context snapshot
   (`run_context_snapshot.rs`), the `leases` row, the checkpoint, and
   `run.leased` (and `run.resumed` for a recovered run). A failure fails the
-  run as `fail_unleased_run` did (a missing design keeps its code).
+  run as `fail_run` did (a missing design keeps its code).
 - **Preparing a `mirror` workstream's repository** (`prepare_workstream`:
   the mirror, a fresh base and the branch with its fork point) runs in the
   background (`domain/workstream_prepare.rs`), once per workstream at a
@@ -1000,8 +1017,8 @@ captures a grounding pack through a scripted worker.
 ### The lease table
 
 A workstream run's lease is its `leases` row and nothing else; the server
-keeps no copy in memory. Each step is one statement, so the row lock decides
-every race:
+keeps no copy in memory. Each step is one statement, or one transaction where
+the table says so, and the row lock decides every race:
 
 | Step | Statement | Where |
 |---|---|---|
@@ -1009,7 +1026,7 @@ every race:
 | Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | `lease_fence.rs` |
 | Complete | the same fence, also setting `completed`, before the pushed ref is read | `fence_lease_ending` |
 | Move | in one transaction, `update … set status = 'moved' where id matches and it is active and unexpired`, then insert the next epoch's row on the other computer; no row updated means the run stays | `lease_fence::move_lease` |
-| Expire | `update … set status = 'expired' where active and expired returning …`; a run that finished or has a newer lease is left alone | `lease_fence.rs` |
+| Expire | per lapsed lease one transaction, holding the workstream's lock: `update … set status = 'expired' where active and expired`, then the run's interruption. When that fails the lease stays `active` for the next round, and the other lapsed leases still end. A run that finished or has a newer lease is left alone | `lease_fence.rs` |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it: `update … set status = 'expired' where id matches and it is active`, and only the caller whose update moved the row interrupts the run | `lease_fence.rs` |
 | Slots | count `active` rows per runtime | dispatch |
 | Holder | read `active` rows | `WorkerHub::cancel_run` |
