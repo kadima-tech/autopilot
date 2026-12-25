@@ -10,6 +10,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::db::stored_json;
 use crate::domain::access_grants::request_approval;
 use crate::domain::agent_tools::run_without_lease;
+use crate::domain::projector::lock_workstream;
 use crate::domain::store::append_workstream;
 
 const ACTION: &str = "device_reach";
@@ -78,6 +79,10 @@ pub async fn ask(db: &PgPool, run_id: &str, computer: &AskFirst, to: &str) -> Re
 
 /// Takes back what a run asked and nobody answered, once it started without it or ended. It may ask again.
 pub async fn withdraw(tx: &mut PgConnection, run_id: &str) -> Result<()> {
+    let workstream_id: Option<String> = sqlx::query_scalar("select workstream_id from runs where id = $1").bind(run_id).fetch_optional(&mut *tx).await?;
+    if let Some(workstream_id) = &workstream_id {
+        lock_workstream(tx, workstream_id).await?;
+    }
     let unanswered: Vec<(String, String)> = sqlx::query_as(
         "update approvals set status = 'withdrawn', resolved_at = now(), resolved_by = 'system'
           where run_id = $1 and action = $2 and status = 'pending' returning id, workstream_id",

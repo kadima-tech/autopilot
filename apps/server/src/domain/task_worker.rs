@@ -1,6 +1,6 @@
 use autopilot_contracts::harnesses::harness_definition;
 use autopilot_contracts::js;
-use autopilot_contracts::planning::PlanningSettings;
+use autopilot_contracts::planning::{PlanningAutonomy, PlanningSettings};
 use autopilot_contracts::schema::{parse, parse_opt};
 use autopilot_contracts::views::{ProjectHarnessPolicy, ProjectTaskWorkerChoice, ProjectTaskWorkerDefault};
 use serde_json::{json, Map, Value};
@@ -17,6 +17,16 @@ pub fn planning_settings_from(configuration: &Value) -> PlanningSettings {
         _ => json!({}),
     };
     parse_opt(&planning).unwrap_or_else(|| parse(&json!({})).expect("empty planning settings parse"))
+}
+
+/// The configuration a project starts with: its project manager acts without asking unless `given` says otherwise.
+/// Settings without an autonomy still read as `review`.
+pub fn new_project_configuration(mut given: Map<String, Value>) -> Value {
+    let planning = given.entry("planning").or_insert_with(|| json!({}));
+    if let Value::Object(planning) = planning {
+        planning.entry("autonomy").or_insert_with(|| json!(PlanningAutonomy::Delegate));
+    }
+    Value::Object(given)
 }
 
 fn trimmed(row: &Map<String, Value>, key: &str) -> Option<String> {
@@ -219,5 +229,25 @@ pub fn task_worker_view(row: &Map<String, Value>, settings: &PlanningSettings, p
         model,
         profile_id,
         project,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn autonomy(configuration: Value) -> PlanningAutonomy {
+        planning_settings_from(&configuration).autonomy
+    }
+
+    #[test]
+    fn a_new_project_delegates_and_one_that_never_chose_asks_first() {
+        let new = |given: Value| new_project_configuration(given.as_object().cloned().unwrap());
+        assert!(autonomy(new(json!({}))) == PlanningAutonomy::Delegate);
+        assert!(autonomy(new(json!({ "planning": { "adapter": "claude" } }))) == PlanningAutonomy::Delegate);
+        assert!(autonomy(new(json!({ "planning": { "autonomy": "board" } }))) == PlanningAutonomy::Board);
+        for stored in [json!({}), json!({ "planning": { "adapter": "claude" } }), json!({ "planning": { "autonomy": "wild" } })] {
+            assert!(autonomy(stored) == PlanningAutonomy::Review);
+        }
     }
 }

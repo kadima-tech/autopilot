@@ -447,7 +447,11 @@
             "active": false,
             "activeWorkstreams": 0.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "global",
               "autoApproveTools": "default",
@@ -466,7 +470,10 @@
                 "claude",
                 "codex"
               ],
-              "defaultHarness": "codex"
+              "defaultHarness": "codex",
+              "planning": {
+                "autonomy": "delegate"
+              }
             },
             "hasRemote": true,
             "id": "proj_notes",
@@ -1250,7 +1257,11 @@
             "active": false,
             "activeWorkstreams": 0.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "global",
               "autoApproveTools": "default",
@@ -1269,7 +1280,10 @@
                 "claude",
                 "codex"
               ],
-              "defaultHarness": "codex"
+              "defaultHarness": "codex",
+              "planning": {
+                "autonomy": "delegate"
+              }
             },
             "hasRemote": true,
             "id": "proj_notes",
@@ -1910,7 +1924,11 @@
             "active": false,
             "activeWorkstreams": 0.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "global",
               "autoApproveTools": "default",
@@ -1929,7 +1947,10 @@
                 "claude",
                 "codex"
               ],
-              "defaultHarness": "codex"
+              "defaultHarness": "codex",
+              "planning": {
+                "autonomy": "delegate"
+              }
             },
             "hasRemote": true,
             "id": "proj_notes",
@@ -2582,7 +2603,11 @@
             "active": false,
             "activeWorkstreams": 0.0,
             "applications": [],
-            "configuration": {},
+            "configuration": {
+              "planning": {
+                "autonomy": "delegate"
+              }
+            },
             "configurationSources": {
               "allowedHarnesses": "global",
               "autoApproveTools": "default",
@@ -2601,7 +2626,10 @@
                 "claude",
                 "codex"
               ],
-              "defaultHarness": "codex"
+              "defaultHarness": "codex",
+              "planning": {
+                "autonomy": "delegate"
+              }
             },
             "hasRemote": true,
             "id": "proj_notes",

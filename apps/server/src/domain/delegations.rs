@@ -1,6 +1,7 @@
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::delegations::{AgentReport, Delegation, DelegationKind, DelegationOutcome, Delegator, DelegatorKind};
-use autopilot_contracts::pm_reports::{pm_report_for_event, PmReportSource, PmReportSubject, PM_REPORT_EVENT, WORK_NOT_STARTED};
+use autopilot_contracts::planning::PlanningAutonomy;
+use autopilot_contracts::pm_reports::{pm_report_for_event, PmReport, PmReportSource, PmReportSubject, PM_REPORT_EVENT, WORK_NOT_STARTED};
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgExecutor, PgPool, Row};
@@ -10,6 +11,7 @@ use crate::domain::agent_threads::{self, QUESTION_RUN_MODE};
 use crate::domain::chat::planning_surface;
 use crate::domain::ids::new_id;
 use crate::domain::store;
+use crate::domain::task_worker::planning_settings_from;
 
 const REPLACED: &str = "A newer delegation of this ticket took over.";
 const RESTARTED: &str = "The server restarted before the next run of this work could start. Start it again.";
@@ -95,11 +97,9 @@ pub async fn hand_on(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<()> {
 }
 
 /// Ends what was handed on from this workstream when the next run did not start.
-pub async fn not_handed_on(db: &PgPool, workstream_id: &str, outcome: DelegationOutcome, reason: &str) -> anyhow::Result<()> {
-    let mut tx = db.begin().await?;
+pub async fn not_handed_on(tx: &mut PgConnection, workstream_id: &str, outcome: DelegationOutcome, reason: &str) -> anyhow::Result<()> {
     let rows = sqlx::query("select * from delegations where workstream_id = $1 and run_id is null and ended_at is null for update").bind(workstream_id).fetch_all(&mut *tx).await?;
-    end_unstarted(&mut tx, &rows, outcome, reason).await?;
-    Ok(tx.commit().await?)
+    end_unstarted(tx, &rows, outcome, reason).await
 }
 
 /// Ends the delegation of a ticket that waits for a person instead of starting.
@@ -129,7 +129,8 @@ pub async fn recover(db: &PgPool) -> anyhow::Result<usize> {
     let mut tx = db.begin().await?;
     let rows = sqlx::query(
         "select d.* from delegations d left join project_tasks t on t.id = d.ticket_id
-          where d.run_id is null and d.ended_at is null and coalesce(t.discovery->>'status', '') <> 'discovering' for update of d",
+          where d.run_id is null and d.ended_at is null and coalesce(t.discovery->>'status', '') <> 'discovering'
+            and not exists (select 1 from runs r where r.workstream_id = d.workstream_id and r.start_owed) for update of d",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -156,6 +157,7 @@ pub fn ending_of(kind: &str, payload: &Map<String, Value>) -> Option<Ending> {
         "run.completed" => (DelegationOutcome::Done, "summary"),
         "run.failed" => (DelegationOutcome::Failed, "error"),
         "run.cancelled" => (DelegationOutcome::Cancelled, "reason"),
+        "run.paused" if payload.get("autoContinue") == Some(&Value::Bool(true)) => return None,
         "run.stalled" | "run.paused" => (DelegationOutcome::Stalled, "reason"),
         _ => return None,
     };
@@ -231,11 +233,13 @@ async fn report(tx: &mut PgConnection, delegation: &PgRow, ending: &Ending, sour
     }
     let Some(chat) = delegation.try_get::<Option<String>, _>("asker_chat_id")? else { return Ok(()) };
     let project_id: String = delegation.try_get("project_id")?;
+    let configuration: Value = sqlx::query_scalar("select configuration from projects where id = $1").bind(&project_id).fetch_one(&mut *tx).await?;
     let mut subject = PmReportSubject {
         workstream_id: workstream_id.clone().unwrap_or_default(),
         workstream_title: delegation.try_get("title")?,
         project_task_id: delegation.try_get("ticket_id")?,
         changed_files: None,
+        pm_acts: planning_settings_from(&configuration).autonomy == PlanningAutonomy::Delegate,
     };
     if let Some(workstream) = &workstream_id {
         subject.workstream_title = sqlx::query_scalar("select title from workstreams where id = $1").bind(workstream).fetch_one(&mut *tx).await?;
@@ -249,31 +253,90 @@ async fn report(tx: &mut PgConnection, delegation: &PgRow, ending: &Ending, sour
     let event = PmReportSource { seq: seq as f64, kind: kind.into(), payload: payload.clone(), created_at: iso(chrono::Utc::now()) };
     let Some(mut said) = pm_report_for_event(&event, &subject) else { return Ok(()) };
     said.dedupe_key = format!("delegation:{id}:{episode}");
-    let (chat, surface) = listening_chat(tx, &project_id, chat).await?;
-    let payload = serde_json::to_value(&said)?.as_object().cloned().unwrap_or_default();
-    store::append_chat(tx, surface, &chat, None, PM_REPORT_EVENT, &payload, "system").await?;
+    let (chat, kind) = listening_chat(tx, &project_id, chat).await?;
+    let surface = planning_surface(kind.as_deref());
+    if kind.as_deref() != Some("mcp") {
+        sqlx::query("update agent_reports set chat_surface = $3, chat_id = $4 where delegation_id = $1 and episode = $2")
+            .bind(&id)
+            .bind(episode)
+            .bind(surface.as_str())
+            .bind(&chat)
+            .execute(&mut *tx)
+            .await?;
+    }
+    post(tx, &project_id, &chat, surface, &said).await
+}
+
+/// Writes a report into a project manager's chat.
+pub async fn post(tx: &mut PgConnection, project_id: &str, chat: &str, surface: ChatSurface, said: &PmReport) -> anyhow::Result<()> {
+    let payload = serde_json::to_value(said)?.as_object().cloned().unwrap_or_default();
+    store::append_chat(tx, surface, chat, None, PM_REPORT_EVENT, &payload, "system").await?;
     sqlx::query("insert into pm_reports (dedupe_key, project_id, conversation_id, workstream_id, source_seq, kind, disposition) values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing")
         .bind(&said.dedupe_key)
-        .bind(&project_id)
-        .bind(&chat)
-        .bind(&workstream_id)
-        .bind(seq)
+        .bind(project_id)
+        .bind(chat)
+        .bind(Some(&said.workstream_id).filter(|id| !id.is_empty()))
+        .bind(said.source_seq as i64)
         .bind(said.kind.as_str())
         .bind(said.disposition.as_str())
         .execute(&mut *tx)
         .await?;
-    sqlx::query("update planning_conversations set updated_at = now() where id = $1").bind(&chat).execute(&mut *tx).await?;
-    crate::stream::publish_planning(tx, &project_id, &chat).await?;
+    sqlx::query("update planning_conversations set updated_at = now() where id = $1").bind(chat).execute(&mut *tx).await?;
+    crate::stream::publish_planning(tx, project_id, chat).await?;
     Ok(())
 }
 
-/// A chat that is gone, or that an agent's question opened, has nobody reading it: the project's manager hears instead.
-async fn listening_chat(tx: &mut PgConnection, project_id: &str, chat: String) -> sqlx::Result<(String, ChatSurface)> {
-    let kind: Option<Option<String>> = sqlx::query_scalar("select kind from planning_conversations where id = $1").bind(&chat).fetch_optional(&mut *tx).await?;
-    Ok(match kind {
-        Some(kind) if kind.as_deref() != Some("agent") => (chat, planning_surface(kind.as_deref())),
-        _ => (agent_threads::ensure_pm_conversation(tx, project_id).await?, ChatSurface::Planning),
+/// Who hears a report meant for a chat, and that conversation's kind: a breakout that was handed back is heard by the
+/// chat it came from, and a chat that is gone or that an agent's question opened by the project's manager.
+async fn listening_chat(tx: &mut PgConnection, project_id: &str, chat: String) -> sqlx::Result<(String, Option<String>)> {
+    let found: Option<(String, Option<String>)> = sqlx::query_as(
+        "select c.id, c.kind from planning_conversations c
+          where c.id = coalesce((select b.parent_conversation_id from planning_breakouts b where b.conversation_id = $1 and b.status = 'returned'), $1)",
+    )
+    .bind(&chat)
+    .fetch_optional(&mut *tx)
+    .await?;
+    Ok(match found {
+        Some((chat, kind)) if kind.as_deref() != Some("agent") => (chat, kind),
+        _ => (agent_threads::ensure_pm_conversation(tx, project_id).await?, Some("pm".into())),
     })
+}
+
+/// Hands a chat's unhandled reports to whoever hears them now. True when that is another chat, or nobody is left there.
+pub async fn pass_on(tx: &mut PgConnection, chat: &str) -> sqlx::Result<bool> {
+    let projects: Vec<String> = sqlx::query_scalar(
+        "select distinct d.project_id from agent_reports r join delegations d on d.id = r.delegation_id where r.chat_id = $1 and r.handled_at is null",
+    )
+    .bind(chat)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut moved = false;
+    for project in projects {
+        let (heard_by, kind) = listening_chat(tx, &project, chat.to_string()).await?;
+        if heard_by == chat {
+            continue;
+        }
+        moved = true;
+        sqlx::query(
+            "update agent_reports r set chat_surface = $3, chat_id = $4, turn_id = null from delegations d
+              where d.id = r.delegation_id and d.project_id = $2 and r.chat_id = $1 and r.handled_at is null",
+        )
+        .bind(chat)
+        .bind(&project)
+        .bind(planning_surface(kind.as_deref()).as_str())
+        .bind(&heard_by)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let gone = sqlx::query(
+        "update agent_exchanges e set delivered_at = now() from agent_threads t
+          where t.id = e.thread_id and t.asker_chat_id = $1 and e.status in ('answered','failed') and e.delivered_at is null
+            and not exists (select 1 from planning_conversations c where c.id = $1)",
+    )
+    .bind(chat)
+    .execute(tx)
+    .await?;
+    Ok(moved || gone.rows_affected() > 0)
 }
 
 /// The key for a request that names none: a repeat is the same delegation until that ended, and a new one after.

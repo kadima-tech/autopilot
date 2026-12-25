@@ -186,6 +186,26 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
     panic!("timed out waiting for {sql}");
 }
 
+/// From here on the database refuses to commit an approval that waits without its card, or is answered and still has one.
+pub async fn require_cards(db: &PgPool) {
+    sqlx::raw_sql(
+        "create function approval_matches_card() returns trigger language plpgsql as $$
+         declare
+           waits boolean := (select status = 'pending' from approvals where id = new.id);
+         begin
+           if waits <> exists (select 1 from attention_items where approval_id = new.id) then
+             raise exception 'approval % was committed apart from its card (waits: %)', new.id, waits;
+           end if;
+           return null;
+         end $$;
+         create constraint trigger approval_matches_card after insert or update on approvals
+           deferrable initially deferred for each row execute function approval_matches_card();",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
 pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(
@@ -260,3 +280,26 @@ pub fn with(base: &Value, extra: Value) -> Value {
     merged
 }
 
+
+/// A signed-in Claude account in a locked vault.
+pub async fn seed_claude_account(db: &PgPool) {
+    for statement in [
+        "insert into credential_vaults (id, recovery_wrap) values ('vault_install', '{\"v\": 1, \"alg\": \"hkdf-sha256+xchacha20poly1305-ietf\", \"salt\": \"c2FsdA\", \"nonce\": \"bm9uY2U\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",
+        "insert into harness_profiles (id, harness_id, name, created_at) values ('prof_claude', 'claude', 'Work', now() - interval '1 day')",
+        "insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
+           ('hcred_claude', 'prof_claude', 'claude', 'claude_code_oauth_token', 'vault_install',
+            '{\"v\": 1, \"alg\": \"xchacha20poly1305-ietf\", \"nonce\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",
+    ] {
+        execute(db, statement).await;
+    }
+}
+
+/// Lets the connected worker open that account.
+pub async fn share_claude_account(db: &PgPool) {
+    sqlx::query("insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, recipient_fingerprint, envelope) values ('vault_install', 'runtime', $1, $2, '{}'::jsonb)")
+        .bind(RUNTIME)
+        .bind(runtime_fingerprint(KEY).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+}

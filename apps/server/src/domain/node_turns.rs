@@ -10,6 +10,7 @@ use sqlx::{PgPool, Row};
 
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::Fence;
+use crate::domain::owed_starts;
 use crate::domain::runtimes::public_key;
 use crate::domain::store::append_chat;
 use crate::plugin_host::PluginHost;
@@ -96,6 +97,7 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
         .take(20)
         .collect();
     let model = js::truncate(input.get("model").and_then(Value::as_str).unwrap_or_default(), 120);
+    let mut tx = db.begin().await.map_err(fail)?;
     sqlx::query(
         "insert into node_turns (id, project_id, agent, workstream_id, project_task_id, adapter, model, profile_id, title, objective, instructions)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)",
@@ -111,9 +113,13 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
     .bind(&title)
     .bind(&objective)
     .bind(json!(instructions))
-    .execute(db)
+    .execute(&mut *tx)
     .await
     .map_err(fail)?;
+    if workstream_id.is_none() {
+        owed_starts::settle_with(&mut tx, project_task_id.as_deref(), None).await.map_err(fail)?;
+    }
+    tx.commit().await.map_err(fail)?;
     crate::domain::workstream_steps::open_step(db, &id).await;
     Ok(json!({ "id": id }))
 }

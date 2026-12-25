@@ -907,7 +907,7 @@ pnpm native                # build, start or attach to the local stack, run the 
 pnpm native --release      # the same with a release build
 pnpm native -- --screen projects --workstream ws_…
 pnpm native:build          # cargo build apps/native (debug)
-pnpm native:test           # autopilot-shared unit tests
+pnpm native:test           # every crate under apps/native
 pnpm native:clippy
 cargo run -p autopilot-ui --example gallery   # in apps/native: every UI component
 # One turn with its activity tree open, no server; --state all|queued|completed|error|…
@@ -918,6 +918,11 @@ pnpm native:run -- --api http://127.0.0.1:3001 [--screen planning|design] [--wor
 # environment (never as an argument).
 AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
 ```
+
+CI (`.github/workflows/native.yml`) runs `pnpm native:test`'s tests on every pull
+request and on `main`: `native-rust` runs every native crate on Linux, and
+`native-macos` runs the crates with tests that only build on macOS (`shared`,
+`ui` and `voice`) on a hosted Mac.
 
 `--capture <png> [--capture-delay-ms N] [--exit-after-capture]
 [--capture-hidden]` writes a screenshot of the window. To drive a session end
