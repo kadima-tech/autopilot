@@ -78,7 +78,11 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `cd9b3c51`. The database now refuses a
+The pin in `verification/models.json` is `PIN`. The ending of a run whose work goes
+on in another run now also stores that it owes that start, which is repeated when
+it was cut short. The next run is a run of its own, so no step changed.
+
+At `cd9b3c51`, the database refuses a
 second active lease of a run, and an interruption writes nothing for a run
 that finished or was leased again. This model's grant and interruption are
 single steps that already do so (`LeaseMatchesStatus`, `TerminalIsFinal`), so

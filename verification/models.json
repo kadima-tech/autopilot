@@ -147,6 +147,7 @@
         "apps/server/src/domain/delegations.rs",
         "apps/server/src/domain/agent_threads.rs",
         "apps/server/src/domain/planning_actions.rs",
+        "apps/server/src/domain/owed_starts.rs",
         "apps/server/src/domain/run_completion.rs",
         "apps/server/src/domain/store.rs",
         "apps/server/src/domain/tasks.rs",

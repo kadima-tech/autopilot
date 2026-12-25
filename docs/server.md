@@ -784,7 +784,10 @@ a cancelled run, a server restart in the middle and the proposal.
   `workspace.exec` on the run's computer, `publish_run_image`); the
   completion event with its images, visual evidence and follow-ups; a
   repository switch or an investigation's hand-off (the workstream is
-  archived, and its ticket started again through the board's start); the
+  archived, and its ticket started again through the board's start; the
+  completion event's transaction marks the run with `start_owed`, and what the
+  start leads to takes the mark away, so the signal loop's `start_owed_runs` repeats
+  one that a stop of the server cut short); the
   change request opened, or the open one pushed, on the forge
   (`workstream_lifecycle::auto_open_change`); and the chat's next pending
   message delivered (`chat_engine::turn_ended`). Afterwards the `runtime`
@@ -1123,7 +1126,7 @@ start nothing to the TypeScript engine's recorded answers.
   calls `hand_on` in that same transaction**, as a switch of repository, an
   investigation that hands over to engineering and a steer do; whoever hands on
   calls `not_handed_on` when the next run does not start. `recover` reports at
-  boot what was left without a next run. `GET /api/projects/{id}/delegations`
+  boot what was left without a next run and owes no start (`runs.start_owed`). `GET /api/projects/{id}/delegations`
   and the tool `list_reports` read them. The model is
   [`verification/delegation`](../verification/delegation/README.md).
 - An invalid tool input answers with zod's issues, but a contract's nested

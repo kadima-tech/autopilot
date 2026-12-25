@@ -1863,3 +1863,8 @@ create unique index if not exists leases_one_active_idx on leases (run_id) where
 -- migration
 -- Delegated work can end before a workstream is made for it.
 alter table pm_reports alter column workstream_id drop not null
+
+-- migration
+-- A run whose work goes on in another run owes that start from its ending until
+-- the next workstream, or that it could not start, is stored.
+alter table runs add column if not exists start_owed boolean not null default false

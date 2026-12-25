@@ -25,6 +25,8 @@ Mutations == {"none",
               "no_report_key",       \* an ending that is sent again is reported again
               "no_fence",            \* the previous lease of a moved run may still end it
               "any_run_ends",        \* the ending of a run that handed its work on counts
+              "owed_is_ended",       \* a restart reports work as stopped whose next start it repeats
+              "owed_not_settled",    \* the next run starts, and what says that it is owed stays
               "handed_on_is_ended",  \* a run that hands its work on reports, and so does the next
               "no_recovery"}         \* a restart forgets the work that waited for its next run
 ASSUME Mutation \in Mutations
@@ -34,7 +36,7 @@ Keys == Delegations \X (1..MaxEpisodes)
 VARIABLES
     call,      \* d -> the request: "none" / "sent" / "answered"
     live,      \* d -> how many runs work on it now
-    work,      \* d -> "none" / "waiting" for a run / "working" / "stalled" / "done"
+    work,      \* d -> "none" / "waiting" for a run / "owed", so stored that a run must start / "working" / "stalled" / "done"
     episode,   \* d -> which stretch of work it is in; a resume starts the next
     stale,     \* d -> an ending that is still on its way: "none" / of an old "lease" / of an old "run"
     linked,    \* delegations whose return address is stored
@@ -96,7 +98,7 @@ Start(d) ==
     /\ d \in starting
     /\ starting' = starting \ {d}
     /\ live' = [live EXCEPT ![d] = @ + 1]
-    /\ work' = [work EXCEPT ![d] = "working"]
+    /\ work' = [work EXCEPT ![d] = IF @ = "owed" /\ Mutation = "owed_not_settled" THEN @ ELSE "working"]
     /\ UNCHANGED <<call, episode, stale, linked, ended, chat, toLink, toReport, up, faults>>
 
 ---------------------------------------------------------------------------
@@ -145,15 +147,25 @@ Move(d) ==
 
 (* The run ends and its work goes on in a next one: another repository, a  *)
 (* fix after an investigation, a steer. That is not the end of the work.   *)
-HandOn(d) ==
+(* `stored`: the ending says that the next start is owed. A steer does not, *)
+(* because the message to go on with is what starts the next run.          *)
+HandOn(d, stored) ==
     /\ up /\ work[d] = "working"
     /\ Fault
-    /\ work' = [work EXCEPT ![d] = "waiting"]
+    /\ work' = [work EXCEPT ![d] = IF stored THEN "owed" ELSE "waiting"]
     /\ live' = [live EXCEPT ![d] = 0]
     /\ starting' = starting \cup {d}
     /\ stale' = [stale EXCEPT ![d] = "run"]
     /\ IF Mutation = "handed_on_is_ended" THEN Report(d, "done") ELSE UNCHANGED <<ended, chat, toReport>>
     /\ UNCHANGED <<call, episode, linked, toLink, up>>
+
+(* The next run cannot start: a person is asked, and the delegator told.   *)
+CannotStart(d) ==
+    /\ up /\ d \in starting /\ work[d] = "owed"
+    /\ starting' = starting \ {d}
+    /\ work' = [work EXCEPT ![d] = "stalled"]
+    /\ Report(d, "stalled")
+    /\ UNCHANGED <<call, live, episode, stale, linked, toLink, up, faults>>
 
 StaleEnd(d) ==
     /\ up /\ stale[d] # "none"
@@ -183,21 +195,23 @@ Crash ==
     /\ UNCHANGED db
 
 (* Before it serves anything, a server that starts ends the work that      *)
-(* waited for a run nobody will start now.                                 *)
+(* waited for a run nobody will start now, and starts what is still owed.  *)
 Boot ==
-    LET lost == IF Mutation = "no_recovery" THEN {} ELSE {d \in Delegations : work[d] = "waiting"}
+    LET ends == IF Mutation = "owed_is_ended" THEN {"waiting", "owed"} ELSE {"waiting"}
+        lost == IF Mutation = "no_recovery" THEN {} ELSE {d \in Delegations : work[d] \in ends}
     IN  /\ ~up
         /\ up' = TRUE
+        /\ starting' = {d \in Delegations : work[d] = "owed"}
         /\ work' = [d \in Delegations |-> IF d \in lost THEN "stalled" ELSE work[d]]
         /\ ended' = ended \cup {<<d, episode[d]>> : d \in lost}
         /\ chat' = [k \in Keys |-> IF k[1] \in lost /\ k[2] = episode[k[1]] /\ k[1] \in linked THEN chat[k] + 1 ELSE chat[k]]
-        /\ UNCHANGED <<call, live, episode, stale, linked, mem, faults>>
+        /\ UNCHANGED <<call, live, episode, stale, linked, toLink, toReport, faults>>
 
 Next ==
     \/ \E d \in Delegations :
           \/ Ask(d) \/ Create(d, TRUE) \/ Create(d, FALSE) \/ Link(d) \/ Start(d)
           \/ End(d, "done") \/ End(d, "stalled") \/ EndAgain(d)
-          \/ Move(d) \/ HandOn(d) \/ StaleEnd(d) \/ Resume(d)
+          \/ Move(d) \/ HandOn(d, TRUE) \/ HandOn(d, FALSE) \/ CannotStart(d) \/ StaleEnd(d) \/ Resume(d)
     \/ \E k \in Keys : ReportLater(k)
     \/ Crash \/ Boot
 
@@ -218,7 +232,7 @@ SafetySpec == Init /\ [][Next]_vars
 TypeOK ==
     /\ call \in [Delegations -> {"none", "sent", "answered"}]
     /\ live \in [Delegations -> 0..2]
-    /\ work \in [Delegations -> {"none", "waiting", "working", "stalled", "done"}]
+    /\ work \in [Delegations -> {"none", "waiting", "owed", "working", "stalled", "done"}]
     /\ stale \in [Delegations -> {"none", "lease", "run"}]
     /\ ended \subseteq Keys /\ toReport \subseteq Keys
     /\ chat \in [Keys -> 0..2]
@@ -243,7 +257,7 @@ EveryDelegationComesBack == \A d \in Delegations : (call[d] = "sent") ~> (\E e \
 
 (* and so does every later stretch of it. *)
 EveryEpisodeIsReported ==
-    \A k \in Keys : (episode[k[1]] = k[2] /\ work[k[1]] \in {"waiting", "working"}) ~> (chat[k] > 0)
+    \A k \in Keys : (episode[k[1]] = k[2] /\ work[k[1]] \in {"waiting", "owed", "working"}) ~> (chat[k] > 0)
 
 (* Must be reachable: stalled, resumed, finished, and reported both times. *)
 NeverReportsBothEpisodes == ~ \E d \in Delegations : work[d] = "done" /\ \A e \in 1..MaxEpisodes : chat[<<d, e>>] > 0
