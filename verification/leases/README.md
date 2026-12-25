@@ -235,4 +235,4 @@ Runs that get nowhere: the pin moved to `1dfd5444`. `lease_fence.rs` `park_stuck
 
 A hand-off's card: the pin moved to `20509074`. When a ticket's next step could not start, `run_completion.rs` opens the workstream again and writes the approval, its card and the delegator's report in one transaction. That happens after the run's own completion is stored, so no lease, epoch or completion step changed.
 
-The answer to that card: the pin moved to `7b091f7b`. `resolve_handoff` in `run_completion.rs` stores the user's decision and takes the card away in one transaction, and starts the next step after that; a start that was cut short is repeated. It runs long after the run has completed, so no lease, epoch or completion step changed.
+The answer to that card: the pin moved to `1b15ee26`. `resolve_handoff` in `run_completion.rs` stores the user's decision and takes the card away in one transaction, and starts the next step after that; a start that was cut short is repeated. It runs long after the run has completed, so no lease, epoch or completion step changed.

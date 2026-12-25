@@ -78,7 +78,7 @@ property relies on either acting.
 
 ## Pin
 
-The pin in `verification/models.json` is `7b091f7b`. The answer to an approval and the
+The pin in `verification/models.json` is `1b15ee26`. The answer to an approval and the
 end of its card are now one transaction, and a hand-off's next step starts after
 it, again if it was cut short. That happens after the run has completed, and the
 next step is a run of its own, so no step changed.
