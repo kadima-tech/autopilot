@@ -146,7 +146,7 @@ impl Services {
     fn with_stored<T>(&self, change: impl FnOnce(&mut Stored) -> T) -> T {
         let mut stored = self.stored.lock().unwrap_or_else(|p| p.into_inner());
         let result = change(&mut stored);
-        if let Err(error) = crate::private_file::write(&self.state_file, &serde_json::to_vec_pretty(&*stored).unwrap_or_default()) {
+        if let Err(error) = autopilot_worker_kit::private_file::write(&self.state_file, &serde_json::to_vec_pretty(&*stored).unwrap_or_default()) {
             eprintln!("[worker] could not save the services' state in {}: {error}", self.state_file.display());
         }
         result

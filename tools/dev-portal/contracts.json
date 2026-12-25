@@ -12779,10 +12779,6 @@
         "fallbackRank": {
           "type": "number",
           "description": "Position in the default chat fallback order; lower first."
-        },
-        "mcpServers": {
-          "type": "boolean",
-          "description": "Its worker half can give a run the project's MCP servers."
         }
       },
       "required": [

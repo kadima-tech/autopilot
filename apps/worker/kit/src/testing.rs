@@ -3,12 +3,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use autopilot_contracts::chat::ChatWorkspace;
+use autopilot_contracts::project_mcps::ProjectMcpTransport;
 use autopilot_contracts::prompt_parts::ComposedPrompt;
 use autopilot_contracts::views::ReportedRunUsage;
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::context::{AdapterContext, RunCredential, RunSink, Task};
+use crate::env::Env;
+use crate::mcp::{RunMcp, RunMcpServer};
 
 #[derive(Default)]
 pub struct Recorded {
@@ -62,6 +65,27 @@ pub fn context_with(worktree: &Path, sink: Arc<dyn RunSink>) -> AdapterContext {
         sink,
         cancel: CancellationToken::new(),
     }
+}
+
+pub fn run_tools() -> Env {
+    Env::from([(crate::tools::RUN_TOOLS_ENV.to_owned(), "/run/bin".to_owned())])
+}
+
+/// A project's servers as a role is given them: Notes is a command with a secret, Tracker is remote with a token.
+pub fn project_servers() -> RunMcp {
+    let server = |id: &str, name: &str, transport, env: (&str, &str)| RunMcpServer {
+        id: id.into(),
+        key: name.to_lowercase(),
+        name: name.into(),
+        transport,
+        command: None,
+        args: Vec::new(),
+        url: None,
+        env: vec![(env.0.into(), env.1.into())],
+    };
+    let notes = RunMcpServer { command: Some("npx".into()), args: vec!["notes".into()], ..server("pmcp_notes", "Notes", ProjectMcpTransport::Stdio, ("NOTES_KEY", "key-1")) };
+    let tracker = RunMcpServer { url: Some("https://tracker.example/mcp".into()), ..server("pmcp_tracker", "Tracker", ProjectMcpTransport::Http, ("TRACKER_TOKEN", "token-1")) };
+    RunMcp { servers: vec![notes, tracker], ..Default::default() }
 }
 
 /// A run with a vault credential keeps its harness's home of its own, so a test never touches the user's.

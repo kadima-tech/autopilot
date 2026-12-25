@@ -138,7 +138,7 @@ impl Holds {
 
     fn write(&self, hold_id: &str) {
         let Some(ledger) = lock(&self.accesses).get(hold_id).map(|access| access.ledger.clone()) else { return };
-        if let Err(err) = crate::private_file::write(&self.file(hold_id), &serde_json::to_vec(&ledger).unwrap_or_default()) {
+        if let Err(err) = autopilot_worker_kit::private_file::write(&self.file(hold_id), &serde_json::to_vec(&ledger).unwrap_or_default()) {
             crate::logfile::line(&format!("could not write down what a run installs on its phone: {err}"));
         }
     }

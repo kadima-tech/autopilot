@@ -103,7 +103,7 @@ impl Made {
 
     fn write(&self, name: &str, record: &Record) -> Result<(), String> {
         let text = serde_json::to_vec(record).map_err(|err| err.to_string())?;
-        crate::private_file::write(&self.file(name), &text).map_err(|err| format!("could not write it down: {err}"))?;
+        autopilot_worker_kit::private_file::write(&self.file(name), &text).map_err(|err| format!("could not write it down: {err}"))?;
         if let Some(device) = lock(&self.devices).get_mut(name) {
             device.record = record.clone();
         }
