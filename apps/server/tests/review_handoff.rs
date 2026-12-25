@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use support::delegation::{command, delegate, end_turn, finish, free, kinds, next_turn, prompt, stage, stage_with, told, Stage};
+use support::delegation::{act, command, delegate, end_turn, finish, free, kinds, next_turn, prompt, stage, stage_with, told, Stage};
 use support::git::commit;
 use support::worker::{execute, fence, wait_for, with, SETTLE};
 
@@ -335,6 +335,29 @@ async fn a_message_to_the_engineer_replaces_the_review_that_runs() {
     verdict(&mut stage, &next, "approve", "Cents it is.").await;
     reported(&stage, "approved").await;
     woken_once(stage, &["Cents it is."]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delegating_a_ticket_again_leaves_its_review_alone() {
+    let Some((mut stage, _stub)) = reviewed().await else { return };
+    delegate(&stage.server, &stage.db, "ptask_a").await;
+    let run = run_lease(&mut stage).await;
+    engineer(&mut stage, &run).await;
+    let review = review_lease(&mut stage).await;
+
+    let again = json!({ "kind": "delegate", "taskId": "ptask_a", "objective": "Do it" });
+    let refused = act(&stage.server, "again", again.clone()).await;
+    assert_ne!(refused["result"]["status"], "applied", "{refused}");
+    execute(&stage.db, "update workstreams set status = 'failed' where project_task_id = 'ptask_a'").await;
+    let applied = act(&stage.server, "once-more", again).await;
+    assert_eq!(applied["result"]["status"], "applied", "{applied}");
+    assert_eq!(reports(&stage).await, [], "the first delegation is in review, so the second does not replace it");
+
+    verdict(&mut stage, &review, "approve", "It adds up.").await;
+    reported(&stage, "approved").await;
+    let open: i64 = sqlx::query_scalar("select count(*) from delegations where ticket_id = 'ptask_a' and ended_at is null").fetch_one(&stage.db).await.unwrap();
+    assert_eq!(open, 1, "the verdict ends only the work it is about");
+    stage.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
