@@ -1,5 +1,6 @@
 #![allow(dead_code, reason = "each test binary uses a different subset of the shared support")]
 
+pub mod cleanup;
 pub mod git;
 pub mod http_stub;
 pub mod parity;
@@ -33,12 +34,22 @@ pub fn failing_clis(dir: &Path) -> String {
 
 pub struct Server {
     child: Child,
+    watchdog: Option<cleanup::Watchdog>,
     pub base: String,
     pub http: reqwest::Client,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
+        self.stop();
+        if let Some(watchdog) = self.watchdog.take() {
+            watchdog.dismiss();
+        }
+    }
+}
+
+impl Server {
+    fn stop(&mut self) {
         // SAFETY: plain signal delivery to the child we started.
         unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -96,7 +107,8 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
         .spawn()
         .expect("starting autopilot-server");
     let listening = listens_on(child.stdout.take().unwrap(), port);
-    (Server { child, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() }, listening)
+    let watchdog = Some(cleanup::Watchdog::over_server(child.id()));
+    (Server { child, watchdog, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() }, listening)
 }
 
 /// Turns true once this server says that it holds the port, so that another one's answer there does not count.
@@ -172,19 +184,21 @@ pub const DATABASE_URL_ENV: &str = "DATABASE_URL";
 const SCHEMA_PREFIX: &str = "aptest_";
 
 pub struct Database {
-    dir: tempfile::TempDir,
     backend: Backend,
+    dir: tempfile::TempDir,
     pub url: String,
 }
 
 enum Backend {
-    Embedded(pglite::PGlite),
+    Embedded { engine: pglite::PGlite, watchdog: cleanup::Watchdog },
     Schema { server: String, schema: String },
 }
 
 impl Database {
     pub async fn open() -> Option<Database> {
-        let dir = tempfile::tempdir().unwrap();
+        let parent = cleanup::database_parent();
+        cleanup::sweep_once(&parent);
+        let dir = tempfile::tempdir_in(parent).unwrap();
         match std::env::var(DATABASE_URL_ENV).ok().filter(|url| !url.is_empty()) {
             Some(server) => Some(Database::in_schema(dir, server).await),
             None => Some(Database::embedded(dir).await),
@@ -195,6 +209,7 @@ impl Database {
         static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = OPENING.lock().await;
         autopilot_server::pglite_runtime::repair();
+        let watchdog = cleanup::Watchdog::over_database(dir.path());
         let engine = pglite::PGlite::open_multi_process(dir.path().join("pg"), pglite::MultiProcessOptions {
             extra_connections: 30,
             ..Default::default()
@@ -202,7 +217,7 @@ impl Database {
         .await
         .unwrap();
         let url = engine.unix_uri().await.unwrap();
-        Database { dir, backend: Backend::Embedded(engine), url }
+        Database { backend: Backend::Embedded { engine, watchdog }, dir, url }
     }
 
     /// A workstream's login may not create databases, so each test gets its own schema and every connection's `search_path` points at it.
@@ -219,7 +234,7 @@ impl Database {
         admin.close().await;
         let mut url = url::Url::parse(&server).unwrap();
         url.query_pairs_mut().append_pair("options", &format!("-c search_path={schema}"));
-        Database { dir, backend: Backend::Schema { server, schema }, url: url.to_string() }
+        Database { backend: Backend::Schema { server, schema }, dir, url: url.to_string() }
     }
 
     pub fn data_dir(&self) -> PathBuf {
@@ -232,7 +247,12 @@ impl Database {
 
     pub async fn close(self) {
         match self.backend {
-            Backend::Embedded(engine) => engine.close().await.unwrap(),
+            Backend::Embedded { engine, watchdog } => {
+                let log = engine.socket_path().and_then(Path::parent).map(|socket| socket.with_extension("log"));
+                engine.close().await.unwrap();
+                let _ = log.map(std::fs::remove_file);
+                watchdog.dismiss();
+            }
             Backend::Schema { server, schema } => {
                 let admin = sqlx::PgPool::connect(&server).await.unwrap();
                 sqlx::query(&format!("drop schema if exists {schema} cascade")).execute(&admin).await.unwrap();

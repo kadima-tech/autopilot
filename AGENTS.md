@@ -209,7 +209,9 @@ generated from and checked against this code.
   run -p autopilot-server --test parity_<area>`) and review the fixture diff
   (`docs/server.md`, "Changing a route").
   Each test starts an embedded Postgres, or, with `DATABASE_URL` set, gets
-  its own schema in that database, dropped when it closes. A workstream gets
+  its own schema in that database, dropped when it closes. The embedded ones
+  are in the system's temporary folder, or in `AUTOPILOT_TEST_DATABASE_DIR`
+  when that disk is too small. A workstream gets
   `DATABASE_URL` from `docker-compose.yml`'s `postgres` (`x-autopilot: true`),
   so the tests also run where a sandbox denies the embedded engine's SysV
   semaphores (`semctl ... Operation not permitted`).
