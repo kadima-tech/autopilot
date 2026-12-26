@@ -1,4 +1,6 @@
 use crate::api::{Attention, ChangeRequest, Project, Provider, Workstream};
+use autopilot_contracts::discovery::DISCOVERY_CHOICE_ACTION;
+use autopilot_contracts::questions::AGENT_QUESTION_ACTION;
 use serde_json::{json, Value};
 
 pub use autopilot_contracts::change_request::ChangeRequestReadiness as Readiness;
@@ -69,6 +71,8 @@ pub fn change_number(pr_number: Option<i64>, pr_url: Option<&str>) -> Option<i64
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
     Approve,
+    /// A question, which takes one of its options or words, and no plain approval.
+    Answer,
     Cancel,
     Retry,
     Merge,
@@ -164,7 +168,7 @@ impl<'a> ActionContext<'a> {
         Self {
             status: &ws.status,
             archived: ws.archived,
-            approval: ws.attentions.iter().find(|a| a.kind == "approval"),
+            approval: open_approval(ws),
             has_failure: ws.attentions.iter().any(|a| a.kind == "failure"),
             has_run: ws.latest_run.is_some(),
             has_change_link,
@@ -181,14 +185,22 @@ impl<'a> ActionContext<'a> {
     }
 }
 
+fn is_question(approval: &Attention) -> bool {
+    matches!(approval.approval_action.as_str(), AGENT_QUESTION_ACTION | DISCOVERY_CHOICE_ACTION)
+}
+
+pub fn open_approval(ws: &Workstream) -> Option<&Attention> {
+    ws.attentions.iter().find(|attention| attention.kind == "approval")
+}
+
 pub fn primary_action(cx: &ActionContext) -> Option<PrimaryAction> {
     use ActionKind::*;
     let no_run = || "There is no failed run to retry.".to_owned();
     if cx.archived {
         return None;
     }
-    if cx.approval.is_some() {
-        return action(Approve, "Approve");
+    if let Some(approval) = cx.approval {
+        return if is_question(approval) { action(Answer, "Answer") } else { action(Approve, "Approve") };
     }
     if cx.status == "needs_action" && cx.has_failure {
         return if cx.has_run {
@@ -296,7 +308,7 @@ pub struct Command {
 }
 
 impl Command {
-    fn new(kind: &'static str, payload: Value, fallback_error: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: &'static str, payload: Value, fallback_error: impl Into<String>) -> Self {
         Self {
             kind,
             payload,
@@ -333,20 +345,36 @@ impl Command {
         Self::new("approval.resolve", payload, "Could not resolve the approval.")
     }
 
-    pub fn choose_option(approval_id: &str, number: u32) -> Self {
+    /// The option of a question, an answer in words, or an option with a remark.
+    pub fn answer(approval_id: &str, option: Option<u32>, words: &str) -> Self {
+        let mut payload = json!({ "approvalId": approval_id, "decision": "approved" });
+        if let Some(number) = option {
+            payload["option"] = json!(number);
+        }
+        if option.is_none() || !words.trim().is_empty() {
+            payload["note"] = json!(words.trim());
+        }
+        Self::new("approval.resolve", payload, "Could not send the answer.")
+    }
+
+    pub fn approve_change(workstream_id: &str, head: &str) -> Self {
         Self::new(
-            "approval.resolve",
-            json!({ "approvalId": approval_id, "decision": "approved", "option": number }),
-            "Could not send your choice.",
+            "workstream.review",
+            json!({ "workstreamId": workstream_id, "decision": "approve", "head": head }),
+            "Could not approve the change.",
         )
     }
 
-    pub fn answer_approval(approval_id: &str, answer: &str) -> Self {
+    pub fn request_changes(workstream_id: &str, comments: &str) -> Self {
         Self::new(
-            "approval.resolve",
-            json!({ "approvalId": approval_id, "decision": "approved", "note": answer.trim() }),
-            "Could not send the answer.",
+            "workstream.review",
+            json!({ "workstreamId": workstream_id, "decision": "request_changes", "comments": comments.trim() }),
+            "Could not send the changes.",
         )
+    }
+
+    pub fn integrate(workstream_id: &str) -> Self {
+        Self::new("workstream.integrate", json!({ "workstreamId": workstream_id }), "Integration failed.")
     }
 
     pub fn always_allow(approval_id: &str) -> Self {
@@ -467,14 +495,11 @@ impl Command {
         let run = ws.latest_run.as_ref().map(|run| run.id.as_str());
         Some(match kind {
             ActionKind::Approve => {
-                let approval = ws.attentions.iter().find(|a| a.kind == "approval")?;
-                Self::resolve_approval(approval.approval_id.as_deref()?, true)
+                Self::resolve_approval(open_approval(ws)?.approval_id.as_deref()?, true)
             }
             ActionKind::Cancel => Self::cancel(run?),
             ActionKind::Retry => Self::retry(run?),
-            ActionKind::Merge | ActionKind::SyncMerged => {
-                Self::new("workstream.integrate", id, "Integration failed.")
-            }
+            ActionKind::Merge | ActionKind::SyncMerged => Self::integrate(&ws.id),
             ActionKind::MarkReady => Self::new(
                 "workstream.markReady",
                 id,
@@ -490,7 +515,7 @@ impl Command {
                 id,
                 format!("Could not open the {noun}."),
             ),
-            ActionKind::ViewCi => return None,
+            ActionKind::Answer | ActionKind::ViewCi => return None,
         })
     }
 }
@@ -593,6 +618,16 @@ mod tests {
                 .map(|c| c.mergeable_state.as_str()),
             Some("dirty")
         );
+    }
+
+    #[test]
+    fn a_question_is_answered_and_not_approved() {
+        for asked in ["agent_question", "discovery_choice"] {
+            let waiting = ws(json!({ "id": "w", "status": "needs_action", "attentions": [{ "id": "a", "kind": "approval", "approvalId": "ap", "approvalAction": asked }] }));
+            let action = primary(&waiting, &[], None).unwrap();
+            assert_eq!((action.kind, action.label.as_str()), (ActionKind::Answer, "Answer"), "{asked}");
+            assert_eq!(Command::for_action(action.kind, &waiting, "pull request"), None, "the server refuses an approval without an answer");
+        }
     }
 
     #[test]

@@ -467,14 +467,21 @@ pub fn approval_receipt(data: &ChatWidgetData) -> String {
         return "No longer needed".to_owned();
     }
     let decision = &data.text("decision");
-    let what = match (choice::chosen_option(decision), approval_answer(decision), decision.as_str()) {
-        (Some(number), _, _) => format!("chose option {number}"),
-        (_, Some(answer), _) => format!("\u{201c}{answer}\u{201d}"),
-        (_, _, "deny") => "declined".to_owned(),
-        (_, _, "approve" | "always" | "auto") => "approved".to_owned(),
+    let quoted = |text: &str| format!("\u{201c}{text}\u{201d}");
+    let option = choice::chosen_option(decision).or_else(|| data.data.get("option")?.as_u64()?.try_into().ok());
+    let answer = approval_answer(decision).map(quoted);
+    let note = Some(data.text("note")).filter(|note| !note.trim().is_empty()).map(|note| quoted(note.trim()));
+    let what = match (option, answer, decision.as_str()) {
+        (Some(number), _, _) => match data.text("answer") {
+            title if title.is_empty() => format!("chose option {number}"),
+            title => format!("chose {}", quoted(&title)),
+        },
+        (_, Some(answer), _) => answer,
+        (_, _, "deny" | "denied") => "declined".to_owned(),
+        (_, _, "approve" | "approved" | "always" | "auto") => "approved".to_owned(),
         _ => decision.to_owned(),
     };
-    format!("Answered \u{b7} {what}")
+    [Some("Answered".to_owned()), Some(what), note].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
 }
 
 pub const APPROVAL_ANSWER_PLACEHOLDER: &str = "Answer the agent: what you gave it, or what it should know or do instead";
@@ -768,6 +775,19 @@ mod tests {
         assert_eq!(answered("deny"), "Answered \u{b7} declined");
         let withdrawn = json!({ "decision": "denied", "withdrawn": true });
         assert_eq!(approval_receipt(&ChatWidgetData { kind: WidgetKind::Approval, data: withdrawn }), "No longer needed");
+    }
+
+    #[test]
+    fn an_answer_given_elsewhere_names_what_was_chosen() {
+        let told = |data: Value| approval_receipt(&ChatWidgetData { kind: WidgetKind::Approval, data });
+        assert_eq!(told(json!({ "decision": "approved", "option": 2, "answer": "Physical device" })), "Answered \u{b7} chose \u{201c}Physical device\u{201d}");
+        assert_eq!(
+            told(json!({ "decision": "approved", "option": 2, "answer": "Physical device", "note": "The Pixel." })),
+            "Answered \u{b7} chose \u{201c}Physical device\u{201d} \u{b7} \u{201c}The Pixel.\u{201d}"
+        );
+        assert_eq!(told(json!({ "decision": "approved", "option": 2 })), "Answered \u{b7} chose option 2", "a server that does not send the title");
+        assert_eq!(told(json!({ "decision": "approved", "note": "Use staging" })), "Answered \u{b7} approved \u{b7} \u{201c}Use staging\u{201d}");
+        assert_eq!(told(json!({ "decision": "denied" })), "Answered \u{b7} declined");
     }
 
     fn report(key: &str, disposition: &str) -> ChatEntry {

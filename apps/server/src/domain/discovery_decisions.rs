@@ -311,20 +311,26 @@ pub(crate) async fn answer_choice(
     };
     let mut recorded = None;
     let mut chosen = None;
+    let mut answered = None;
     if approved {
         let (discovery, message) = match choose_option(reach, &task_id, option, note, actor).await? {
             Ok(chosen) => chosen,
             Err(error) => return Ok(Err(error)),
         };
         chosen = Some(choice_answer(&discovery, note));
+        answered = discovery.choice.filter(|choice| choice.option.is_some()).map(|choice| ("answer", json!(choice.title)));
         recorded = Some(json!({ "projectTaskId": task_id, "status": discovery.status, "message": message }));
     }
     let run_id: Option<String> = approval.try_get("run_id")?;
-    let details = option.filter(|option| *option != 0).map(|option| ("option", json!(option))).into_iter().collect();
+    let chose = answered.is_some();
+    let details = option.filter(|option| *option != 0).map(|option| ("option", json!(option))).into_iter().chain(answered).collect();
     let answer = approvals::Answer { approval_id: &approval_id, run_id: run_id.as_deref(), approved, note, details, actor_id: actor };
     let following = recorded.map(|recorded| ("discovery.recorded", recorded)).into_iter().collect();
     let mut tx = reach.db.begin().await?;
     approvals::answer(&mut tx, Some(&Conversation::Workstream(workstream_id.clone())), answer, following).await?;
+    if chose {
+        sqlx::query("update approvals set scope = scope || jsonb_build_object('option', $2::bigint) where id = $1").bind(&approval_id).bind(option).execute(&mut *tx).await?;
+    }
     stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
     tx.commit().await?;
     let status: Option<String> = match run_id {

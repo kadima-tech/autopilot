@@ -2,7 +2,7 @@
 
 # Components
 
-Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 53 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
+Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 54 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
 
 ## Control plane
 
@@ -46,6 +46,7 @@ The only client: a GPUI app in Rust. The host window knows no view by type; ever
 | [`apps/native/plugins/linear`](../../../apps/native/plugins/linear/Cargo.toml) | `autopilot-plugin-linear` | Rust crate | The Linear connection panel in a project's Integrations tab |
 | [`apps/native/plugins/planning`](../../../apps/native/plugins/planning/Cargo.toml) | `autopilot-plugin-planning` | Rust crate | The Planning view: the PM, the board, notes and memory |
 | [`apps/native/plugins/projects`](../../../apps/native/plugins/projects/Cargo.toml) | `autopilot-plugin-projects` | Rust crate | The Projects view: the Head of Product, the portfolio and each project's setup |
+| [`apps/native/plugins/requests`](../../../apps/native/plugins/requests/Cargo.toml) | `autopilot-plugin-requests` | Rust crate | The page of a request that waits on the user, and the history of the handled ones |
 | [`apps/native/plugins/settings`](../../../apps/native/plugins/settings/Cargo.toml) | `autopilot-plugin-settings` | Rust crate | The Settings view: accounts, computers, harness defaults and security |
 | [`apps/native/plugins/workflow`](../../../apps/native/plugins/workflow/Cargo.toml) | `autopilot-plugin-workflow` | Rust crate | The per-project workflow canvas: triggers, the entry and the nodes work moves through |
 | [`apps/native/plugins/workspace`](../../../apps/native/plugins/workspace/Cargo.toml) | `autopilot-plugin-workspace` | Rust crate | The Layout and Plugins settings: how the app is put together |

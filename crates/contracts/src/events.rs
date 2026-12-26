@@ -290,9 +290,11 @@ pub struct ApprovalResolved {
     pub withdrawn: Option<bool>,
     /// The "always allow" rule stored with this decision.
     pub rule: Option<String>,
-    /// The approach chosen on a discovery choice (1-based).
+    /// The option chosen on a discovery choice or an agent's question (1-based).
     #[contract(min = 1)]
     pub option: Option<i64>,
+    /// The title of that option.
+    pub answer: Option<String>,
 }
 
 #[contract]

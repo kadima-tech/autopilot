@@ -1,12 +1,10 @@
 use autopilot_chat::widgets::{builtins, detail, tone_line};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
-use autopilot_kit::cards::{self, card, decide, hint, row, title};
+use autopilot_kit::cards::{self, card, decide, hint, proposal_details, row, title};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{
-    action_kind, action_title, apply_label, discovery_action_line, discovery_action_packages,
-    playbook_action_lines,
-    draft_parts, outcome_title, pending_proposals, refinement_pill, revision_line, BreakoutState,
+    action_kind, action_title, apply_label, draft_parts, outcome_title, pending_proposals, refinement_pill, revision_line, BreakoutState,
     PlanningTarget, APPLY, DISMISS, OPEN,
 };
 use autopilot_shared::present::Tone;
@@ -94,44 +92,7 @@ impl ChatWidget for Action {
             .when(!text_at(input, "outcome").is_empty(), |el| {
                 el.child(cards::dim(text_at(input, "outcome")))
             })
-            .when(text_at(input, "kind") == "message_workstream", |el| {
-                el.child(div().flex().flex_col().gap(px(6.)).children(markdown::render(
-                    &text_at(input, "text"),
-                    &format!("action-reply-{}", entry.key),
-                    ctx.links,
-                )))
-            })
-            .when(text_at(input, "kind") == "decide_discovery", |el| {
-                el.child(hint(discovery_action_line(input))).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .children(discovery_action_packages(input).into_iter().map(
-                            |package| {
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(title(package.title))
-                                    .child(cards::dim(package.risk))
-                            },
-                        )),
-                )
-            })
-            .when(text_at(input, "kind") == "save_playbook", |el| {
-                el.children(playbook_action_lines(input).into_iter().map(cards::dim))
-            })
-            .when(text_at(input, "kind") == "refine_note", |el| {
-                el.child(hint(
-                    "Pending only: no ticket exists until you approve this proposal.",
-                ))
-            })
-            .when(
-                text_at(input, "kind") == "update_task"
-                    && text_at(input, "status") == "in_progress",
-                |el| el.child(hint("This board update does not start a worker.")),
-            )
+            .children(proposal_details(input, &entry.key, ctx.links))
             .when_some(action["actor"].get("name").map(|_| ()), |el, _| {
                 el.child(hint(format!(
                     "Requested by {} · external MCP client",

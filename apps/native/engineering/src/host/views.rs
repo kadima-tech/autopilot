@@ -18,6 +18,7 @@ pub fn plugins(extra: &[Box<dyn Plugin>]) -> (Registry, Vec<KeyBinding>) {
     registry.install(&autopilot_plugin_planning::PlanningPlugin);
     registry.install(&autopilot_plugin_projects::ProjectsPlugin);
     registry.install(&autopilot_plugin_workflow::WorkflowPlugin);
+    registry.install(&autopilot_plugin_requests::RequestsPlugin);
     registry.install(&autopilot_plugin_settings::SettingsPlugin);
     registry.install(&autopilot_plugin_workspace::WorkspacePlugin);
     registry.install(&autopilot_plugin_linear::LinearPlugin);
@@ -110,7 +111,8 @@ fn menus(config: &WorkspaceConfig, shell: ShellKind) -> Vec<Menu> {
                 })
                 .chain([
                     MenuItem::separator(),
-                    MenuItem::action("Next Request", super::tree::NextRequest),
+                    MenuItem::action("Next Request", super::requests::NextRequest),
+                    MenuItem::action("Handled Requests", super::requests::ShowHandled),
                     MenuItem::action(terminal_drawer::TITLE, super::terminal::ToggleTerminal),
                     MenuItem::action(shell.switch_label(), super::tree::SwitchShell),
                 ])
@@ -226,11 +228,8 @@ impl AppWindow {
         })
     }
 
-    pub(super) fn ensure_view(&mut self, entry: &LayoutView, window: &mut Window, cx: &mut Context<Self>) {
-        if self.views.contains_key(&entry.id) {
-            return;
-        }
-        let context = ViewContext::new(
+    pub(super) fn view_context(&self) -> ViewContext {
+        ViewContext::new(
             self.client.clone(),
             self.links.clone(),
             self.workspace.clone(),
@@ -238,7 +237,13 @@ impl AppWindow {
             self.focus.clone(),
             self.registry.clone(),
         )
-        .with_saved(self.saved.views.get(&entry.id).cloned().unwrap_or(Value::Null));
+    }
+
+    pub(super) fn ensure_view(&mut self, entry: &LayoutView, window: &mut Window, cx: &mut Context<Self>) {
+        if self.views.contains_key(&entry.id) {
+            return;
+        }
+        let context = self.view_context().with_saved(self.saved.views.get(&entry.id).cloned().unwrap_or(Value::Null));
         let view = self
             .registry
             .create_view(&entry.contribution, context, window, cx)
@@ -272,11 +277,13 @@ impl AppWindow {
             self.open_preferences(window, cx);
             return;
         }
+        self.leave_requests();
         self.ensure_view(&entry, window, cx);
         self.ensure_manager(window, cx);
         self.pending_start = None;
         if self.active == entry.id {
             self.remember_view(cx);
+            cx.notify();
             return;
         }
         self.active = entry.id;
@@ -288,7 +295,7 @@ impl AppWindow {
     }
 
     pub(super) fn active_view(&self) -> Option<&dyn View> {
-        self.views.get(&self.active).map(|open| open.view.as_ref())
+        self.request_page().or_else(|| self.views.get(&self.active).map(|open| open.view.as_ref()))
     }
 
     pub fn open_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -315,6 +322,9 @@ impl AppWindow {
     }
 
     pub(super) fn dispatch(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_request_intent(&intent, window, cx) {
+            return;
+        }
         if let Some(scope) = intent.scope.clone() {
             self.set_scope(scope, cx);
         }
@@ -392,6 +402,7 @@ impl AppWindow {
             HostRequest::Changed => self.save_state(cx),
             HostRequest::Refresh => {
                 self.load_snapshot(cx);
+                self.load_pending(cx);
                 self.load_machines(cx);
                 self.load_providers(cx);
             }
