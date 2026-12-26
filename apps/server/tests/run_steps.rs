@@ -115,7 +115,7 @@ async fn a_reviewer_shows_its_steps_and_updates_the_pm_with_a_token_that_does_no
     verdict(&mut stage, &review, "approve", "The totals are right.").await;
     let again = review_lease(&mut stage).await;
     let late = run_tool(&stage.server, token, "update_steps", json!({})).await;
-    assert!(late.is_ok_and(|answer| answer.is_null()), "the token of the first pass is over");
+    assert!(late.unwrap_err().contains("invalid or has been revoked"), "the token of the first pass is over");
     let next = lease_token(&again);
     assert_eq!(steps(&stage, next, json!({})).await, declared, "the next pass goes on with the plan");
     verdict(&mut stage, &again, "approve", "The tax is right too.").await;

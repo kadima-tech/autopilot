@@ -158,6 +158,6 @@ async fn a_breakouts_own_agent_updates_the_pm_and_can_do_nothing_else() {
     stage.worker.send(with(&fence(&turn), json!({ "type": "complete", "status": "completed", "summary": "Compared.", "surface": "breakout" }))).await;
     wait_for(&stage.db, &format!("select exists (select 1 from chat_turns where chat_id = '{conversation}' and status = 'completed')")).await;
     let late = run_tool(&stage.server, token, "report_update", json!({ "text": "Late" })).await;
-    assert!(late.is_ok_and(|answer| answer.is_null()), "the token ends with the turn");
+    assert!(late.unwrap_err().contains("invalid or has been revoked"), "the token ends with the turn");
     stage.close().await;
 }
