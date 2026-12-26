@@ -3792,6 +3792,113 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "design",
+              "scopeKind": "role",
+              "scopeLabel": "Design agent",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "integration",
+              "scopeKind": "role",
+              "scopeLabel": "Integration",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "canvas",
+              "scopeKind": "role",
+              "scopeLabel": "Canvas agent",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_planning_evidence",
+          "key": "planning.evidence",
+          "name": "Show live evidence",
+          "parameters": [
+            {
+              "description": "Up to six tiles: kind (run or ci), workstreamId, and optionally check (the name of one CI run) and label.",
+              "name": "tiles",
+              "required": true,
+              "type": "array"
+            }
+          ],
+          "permission": "planning:interact",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+              "name": "Show live evidence",
+              "parameters": [
+                {
+                  "description": "Up to six tiles: kind (run or ci), workstreamId, and optionally check (the name of one CI run) and label.",
+                  "name": "tiles",
+                  "required": true,
+                  "type": "array"
+                }
+              ],
+              "permission": "planning:interact",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Move the ticket to another repository of the same project when this run's checkout is the wrong one. The run stops, its workstream is closed without a pull request, and the ticket starts again in the chosen repository.",
           "executable": true,
           "grants": [
@@ -7942,6 +8049,113 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "design",
+              "scopeKind": "role",
+              "scopeLabel": "Design agent",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "integration",
+              "scopeKind": "role",
+              "scopeLabel": "Integration",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "canvas",
+              "scopeKind": "role",
+              "scopeLabel": "Canvas agent",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_planning_evidence",
+          "key": "planning.evidence",
+          "name": "Show live evidence",
+          "parameters": [
+            {
+              "description": "Up to six tiles: kind (run or ci), workstreamId, and optionally check (the name of one CI run) and label.",
+              "name": "tiles",
+              "required": true,
+              "type": "array"
+            }
+          ],
+          "permission": "planning:interact",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+              "name": "Show live evidence",
+              "parameters": [
+                {
+                  "description": "Up to six tiles: kind (run or ci), workstreamId, and optionally check (the name of one CI run) and label.",
+                  "name": "tiles",
+                  "required": true,
+                  "type": "array"
+                }
+              ],
+              "permission": "planning:interact",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Move the ticket to another repository of the same project when this run's checkout is the wrong one. The run stops, its workstream is closed without a pull request, and the ticket starts again in the chosen repository.",
           "executable": true,
           "grants": [
@@ -8739,6 +8953,19 @@
           "scopeKind": "role",
           "secretRef": null,
           "toolId": "tool_planning_context",
+          "version": 1.0
+        },
+        {
+          "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+          "grantId": "<generated>",
+          "handler": "planning.evidence",
+          "key": "planning.evidence",
+          "name": "Show live evidence",
+          "permission": "planning:interact",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_planning_evidence",
           "version": 1.0
         },
         {
@@ -9676,6 +9903,19 @@
           "scopeKind": "role",
           "secretRef": null,
           "toolId": "tool_planning_context",
+          "version": 1.0
+        },
+        {
+          "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+          "grantId": "<generated>",
+          "handler": "planning.evidence",
+          "key": "planning.evidence",
+          "name": "Show live evidence",
+          "permission": "planning:interact",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_planning_evidence",
           "version": 1.0
         },
         {
@@ -13742,6 +13982,113 @@
                 }
               ],
               "permission": "memory:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "design",
+              "scopeKind": "role",
+              "scopeLabel": "Design agent",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "integration",
+              "scopeKind": "role",
+              "scopeLabel": "Integration",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "canvas",
+              "scopeKind": "role",
+              "scopeLabel": "Canvas agent",
+              "toolId": "tool_planning_evidence",
+              "toolKey": "planning.evidence",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_planning_evidence",
+          "key": "planning.evidence",
+          "name": "Show live evidence",
+          "parameters": [
+            {
+              "description": "Up to six tiles: kind (run or ci), workstreamId, and optionally check (the name of one CI run) and label.",
+              "name": "tiles",
+              "required": true,
+              "type": "array"
+            }
+          ],
+          "permission": "planning:interact",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+              "name": "Show live evidence",
+              "parameters": [
+                {
+                  "description": "Up to six tiles: kind (run or ci), workstreamId, and optionally check (the name of one CI run) and label.",
+                  "name": "tiles",
+                  "required": true,
+                  "type": "array"
+                }
+              ],
+              "permission": "planning:interact",
               "secretRef": null,
               "version": 1.0
             }

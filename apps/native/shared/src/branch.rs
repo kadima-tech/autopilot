@@ -192,7 +192,7 @@ mod tests {
     fn without_one_the_same_rules_decide_it_here() {
         let mut work = ws("ready_for_review");
         work.change_request = Some(ChangeRequest { provider: "github".into(), number: 4, mergeable: Some(true), mergeable_state: "clean".into(), ..Default::default() });
-        work.ci = Some(CiObservation { state: "ok".into(), status: Some("failed".into()), conclusion: None, verified_at: None });
+        work.ci = Some(CiObservation { state: "ok".into(), status: Some("failed".into()), conclusion: None, verified_at: None, checks: None });
         assert_eq!(branch_state(&work), BranchState::CiFailing);
         assert_eq!(branch_state(&ws("running")), BranchState::Working);
         assert_eq!(branch_state(&ws("backlog")), BranchState::NoBranch);

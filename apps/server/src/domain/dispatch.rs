@@ -6,7 +6,7 @@ use autopilot_contracts::devices::DeviceView;
 use autopilot_contracts::made_devices::{Driver, MadeState, MadeTemplateView};
 use autopilot_contracts::needs::{Condition, ConsideredDevice, Need, PreferredDevice};
 use autopilot_contracts::project_services::docker_readiness;
-use autopilot_contracts::stream::chat_hint;
+use autopilot_contracts::stream::{chat_hint, workstream_pointer};
 use autopilot_contracts::voice::VOICE_CHAT_ID;
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
@@ -671,6 +671,9 @@ async fn note_waiting(db: &PgPool, job: &Job, reason: Option<&str>) -> Result<()
     let changed: Option<String> = sqlx::query_scalar(&sql).bind(&job.id).bind(reason).fetch_optional(&mut *tx).await?;
     if changed.is_some() && job.kind != NODE {
         crate::stream::publish(&mut tx, &chat_hint(&job.surface, &job.chat)).await?;
+    }
+    if changed.is_some() && matches!(job.kind, WORKSTREAM | NODE) && !job.chat.is_empty() {
+        crate::stream::publish(&mut tx, &workstream_pointer(&job.chat)).await?;
     }
     tx.commit().await?;
     Ok(())

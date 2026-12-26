@@ -27,6 +27,7 @@ pub mod initiatives;
 pub mod jev_key;
 pub mod layout;
 pub mod layout_edit;
+pub mod live_work;
 pub mod navigation;
 pub mod open_work;
 pub mod needs_action;

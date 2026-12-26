@@ -80,4 +80,5 @@ pub fn init(cx: &mut gpui::App) {
     cx.bind_keys(text_input::bindings());
     cx.bind_keys(list::bindings(list::CONTEXT));
     cx.bind_keys(image_viewer::bindings());
+    cx.bind_keys(dialog::bindings());
 }

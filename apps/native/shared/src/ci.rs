@@ -481,6 +481,55 @@ pub fn observed_mark(ci: Option<&CiObservation>, now: i64) -> StateMark {
     mark(&ci.state, ci.status.as_deref().map(CheckStatus::parse), ci.conclusion.as_deref(), stale)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CiCounts {
+    pub failed: usize,
+    pub passed: usize,
+    pub pending: usize,
+    /// Cancelled or skipped.
+    pub other: usize,
+}
+
+impl CiCounts {
+    pub fn total(self) -> usize {
+        self.over() + self.pending
+    }
+
+    pub fn over(self) -> usize {
+        self.failed + self.passed + self.other
+    }
+
+    /// `1 failed · 8 passed · 2 pending`
+    pub fn line(self) -> String {
+        let parts = [(self.failed, "failed"), (self.passed, "passed"), (self.pending, "pending"), (self.other, "not run")];
+        parts.iter().filter(|(count, _)| *count > 0).map(|(count, word)| format!("{count} {word}")).collect::<Vec<_>>().join(" · ")
+    }
+}
+
+/// How the newest commit's runs stand. `None` when none are known.
+pub fn counts(ci: Option<&CiObservation>) -> Option<CiCounts> {
+    let checks = ci.filter(|ci| ci.state == "ok")?.checks.as_ref().filter(|checks| !checks.is_empty())?;
+    let mut counts = CiCounts::default();
+    for check in checks {
+        match CheckStatus::parse(&check.status) {
+            CheckStatus::Failed => counts.failed += 1,
+            CheckStatus::Passed => counts.passed += 1,
+            CheckStatus::Running | CheckStatus::Pending => counts.pending += 1,
+            CheckStatus::Cancelled | CheckStatus::Skipped => counts.other += 1,
+        }
+    }
+    Some(counts)
+}
+
+/// The counts when they are known, or else what the last reading says.
+pub fn observed_line(ci: Option<&CiObservation>, now: i64) -> (String, Tone) {
+    let mark = observed_mark(ci, now);
+    match counts(ci) {
+        Some(counts) => (counts.line(), ci.and_then(|ci| ci.status.as_deref()).map_or(mark.tone, |status| CheckStatus::parse(status).tone())),
+        None => (mark.label, mark.tone),
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DefaultBranchCi {
@@ -773,7 +822,7 @@ mod tests {
 
     #[test]
     fn an_old_read_says_its_age_and_is_never_live() {
-        let observed = CiObservation { state: "ok".into(), status: Some("passed".into()), conclusion: None, verified_at: Some(iso(43 * 60)) };
+        let observed = CiObservation { state: "ok".into(), status: Some("passed".into()), conclusion: None, verified_at: Some(iso(43 * 60)), checks: None };
         let mark = observed_mark(Some(&observed), NOW);
         assert_eq!(mark.label, "Passed · 43 minutes old");
         assert_eq!(mark.tone, Tone::Faint);

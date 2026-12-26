@@ -2,7 +2,7 @@ use super::drag::CardDrag;
 use super::{field, icon_button, read, set_text};
 use crate::PlanningScreen;
 use autopilot_kit::cards::hint;
-use autopilot_shared::design::{column_status, ProjectTask, TaskAssignee};
+use autopilot_shared::design::{column_status, waiting_line, ProjectTask, TaskAssignee};
 use autopilot_shared::planning::board::{
     assign_payload, assignee_title, blocked_label, design_skipped_label, ignorable, ignore_payload,
     move_status, move_status_title, step, tracker_label, BoardViewer, DropPosition, TaskMove,
@@ -453,6 +453,9 @@ impl PlanningScreen {
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
                         .child(div().text_color(color(base.dim)).child(detail)),
                 )
+            })
+            .when_some(waiting_line(task).map(str::to_owned), |el, waiting| {
+                el.child(div().text_size(px(10.5)).text_color(color(base.amber)).child(waiting))
             })
             .when_some(cue, |el, cue| {
                 el.child(

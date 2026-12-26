@@ -90,6 +90,19 @@ pub struct CiObservation {
     pub status: Option<String>,
     pub conclusion: Option<String>,
     pub verified_at: Option<String>,
+    /// The newest commit's runs, one each; absent from a reading made before they were kept.
+    #[contract(optional)]
+    pub checks: Option<Vec<CiCheckState>>,
+}
+
+/// One CI run of a commit.
+#[crate::contract]
+pub struct CiCheckState {
+    pub name: String,
+    /// passed, failed, running, pending, cancelled, skipped.
+    pub status: String,
+    #[contract(nullable, default)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]

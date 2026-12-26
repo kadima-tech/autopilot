@@ -3,6 +3,7 @@ mod data;
 mod detail;
 mod fork;
 mod plugin;
+mod workflow;
 
 pub use plugin::EngineeringPlugin;
 
@@ -131,6 +132,7 @@ pub struct EngineeringScreen {
     stages: Entity<StagesPanel>,
     _stages: Subscription,
     inspector: Entity<VerifyInspector>,
+    workflow: workflow::Workflow,
     _workspace: Subscription,
 }
 
@@ -171,6 +173,7 @@ impl EngineeringScreen {
             stages,
             _stages: stage_events,
             inspector,
+            workflow: workflow::Workflow::default(),
             client: context.client,
             links: context.links,
             host: context.host,
@@ -257,6 +260,7 @@ impl Render for EngineeringScreen {
             .flex()
             .children((self.app.shell == ShellKind::Classic).then(|| self.render_sidebar(cx)))
             .child(self.render_detail(cx))
+            .children(self.update_dialog())
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(viewer)
     }

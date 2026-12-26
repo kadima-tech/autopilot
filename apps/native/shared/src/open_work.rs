@@ -1,9 +1,12 @@
 use crate::api::{ApiClient, ApiResult, Harness};
 use crate::de;
-use crate::harness::harness_for;
+use crate::harness::harness_name;
 use crate::present::clock;
 pub use autopilot_contracts::computers::{OpenWorkView, WorkMoveView};
 use serde::Deserialize;
+
+/// What work that is queued says while no reason is known.
+pub const WAITING_FOR_ROOM: &str = "Waiting for a computer with room to run this…";
 
 /// The runs that have no computer, oldest first.
 pub fn waiting(work: &[OpenWorkView]) -> impl Iterator<Item = &OpenWorkView> {
@@ -24,7 +27,7 @@ pub fn moved_line(moved: &WorkMoveView) -> String {
 
 /// What a row says under the title: the harness, then what the run waits for or why it is where it is.
 pub fn line(work: &OpenWorkView, harnesses: &[Harness]) -> String {
-    let harness = harness_for(harnesses, &work.harness_id).map_or(work.harness_id.as_str(), |harness| harness.name.as_str());
+    let harness = harness_name(harnesses, &work.harness_id);
     let placement = work.placement.as_ref().filter(|placement| placement.device_id.is_none() == work.waits);
     let why = match (&work.moved, placement) {
         (Some(moved), _) => moved_line(moved),

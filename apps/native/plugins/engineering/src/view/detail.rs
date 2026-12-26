@@ -7,7 +7,7 @@ use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
 use autopilot_shared::chat::approval_answer_question;
 use autopilot_shared::request_page::question;
-use autopilot_shared::branch::{branch_state, kind_badge, BranchMarks, BranchState, ButtonTone};
+use autopilot_shared::branch::{branch_state, kind_badge, BranchMarks, BranchState};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, UsageTotals, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
@@ -402,6 +402,9 @@ impl EngineeringScreen {
                     let _ = this.update(cx, |this, cx| this.open_listed(id, cx));
                 }
             }))
+            .children(ws.latest_run.as_ref().and_then(|run| run.waiting.clone()).map(|waiting| {
+                div().text_size(px(12.)).text_color(color(base.amber)).child(waiting)
+            }))
             .child(render_usage_line(self.detail.as_ref()))
             .children(self.render_action_status())
             .children(self.render_stopped_banner(ws, cx))
@@ -435,7 +438,7 @@ impl EngineeringScreen {
             }))
     }
 
-    fn render_answer(&self, ws: &Workstream, idle: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_answer(&self, ws: &Workstream, idle: bool, cx: &mut Context<Self>) -> AnyElement {
         let approval = actions::open_approval(ws).and_then(|asked| asked.approval_id.clone()).unwrap_or_default();
         let feed = self.app.pending.as_ref().map(|pending| pending.as_slice());
         let asked = question(feed, &approval).cloned();
@@ -472,30 +475,10 @@ impl EngineeringScreen {
     ) -> impl IntoElement {
         let busy = self.detail.as_ref().and_then(|d| d.busy.clone());
         let idle = busy.is_none();
-        let action = self.primary_action(ws);
-        let destructive = action.as_ref().is_some_and(|a| a.kind == ActionKind::Cancel);
-        let state = self.branch_state(ws);
-        let primary = action.map(|action| {
-            if action.kind == ActionKind::Answer {
-                return self.render_answer(ws, idle, cx);
-            }
-            let pending = busy.as_deref() == Some("primary");
-            let variant = match state.button_tone(action.kind) {
-                ButtonTone::Plain => ButtonVariant::Plain,
-                ButtonTone::Primary => ButtonVariant::Primary,
-                ButtonTone::Success => ButtonVariant::Success,
-                ButtonTone::Warning => ButtonVariant::Warning,
-                ButtonTone::Danger => ButtonVariant::Danger,
-            };
-            Button::new("primary-action", action.label.clone())
-                .variant(variant)
-                .when_some(action.title.clone(), |button, title| button.tooltip_text(title))
-                .pending(pending)
-                .disabled(!idle || action.disabled)
-                .explains_when_disabled()
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.primary(cx)))
-                .into_any_element()
-        });
+        let (primary, destructive) = match self.primary_button(ws, cx) {
+            Some((button, destructive)) => (Some(button), destructive),
+            None => (None, false),
+        };
         let archived = ws.archived;
         let archive_label = if archived { "Restore" } else { "Archive" };
         let id = ws.id.clone();
@@ -2044,7 +2027,7 @@ impl EngineeringScreen {
         );
     }
 
-    fn render_watching(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_watching(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let watch = detail.watches.first()?.clone();
         let base = theme().base;
         let id = watch.id.clone();
@@ -2204,7 +2187,7 @@ impl EngineeringScreen {
         };
         self.ci.update(cx, |ci, cx| ci.show(&ws, cx));
         let beside = verify::shows_steps(&ws.status)
-            && self.current_tab() == Tab::Activity
+            && self.current_tab() == if self.is_tree() { Tab::Changes } else { Tab::Activity }
             && self.others.element().is_none();
         let body = if beside {
             self.inspector
@@ -2219,6 +2202,9 @@ impl EngineeringScreen {
         } else {
             body
         };
+        if self.on_conversation() {
+            return self.render_conversation(&ws, body, cx);
+        }
         div()
             .flex_1()
             .min_w_0()

@@ -3,12 +3,13 @@ use crate::api::{ApiClient, Diff};
 use crate::chat::choice::DiscoveryChoice;
 use crate::chat::config::{save_payload, ConfigurationRequestView, ConfigurationScope};
 use crate::chat::{ChatSurface, ChatWidgetData, WidgetKind};
+use crate::de::text_at;
 use crate::design::{next_step, pick_command, step_command, visual_options, DesignOption, DesignReview, APPROVE};
 use crate::harness::RequestFields;
 use crate::investigate::{dont_ask_again_label, InvestigationApproval, InvestigationReach, DECLINE_PLACEHOLDER};
 use crate::needs_action::Action;
 use crate::pending::{Destination, PendingKind, Request};
-use crate::planning::{apply_label, APPLY, DISMISS};
+use crate::planning::{action_title, apply_label, dismiss_label, APPLY, DISMISS};
 use crate::present::{DiffLine, DiffLineKind, Forge, ParsedDiff, Tone};
 use autopilot_contracts::delegations::PersonDecision;
 use serde_json::{json, Value};
@@ -182,6 +183,13 @@ impl Request {
         json!({ "action": self.proposal })
     }
 
+    /// What a proposal is about, by name: some name a ticket or a workstream only by its id.
+    pub fn proposed(&self) -> String {
+        let own = action_title(&self.planning_action());
+        let is_id = ["taskId", "workstreamId"].iter().any(|key| text_at(&self.proposal, key) == own);
+        self.subject.clone().filter(|_| is_id).unwrap_or(own)
+    }
+
     pub fn setting(&self) -> Option<ConfigurationRequestView> {
         ConfigurationRequestView::from_data(&json!({ "request": self.setting }))
     }
@@ -286,8 +294,9 @@ impl Request {
     fn proposal_offers(&self) -> Vec<Offer> {
         let conversation = self.links.chat.as_ref().map(|chat| chat.id.clone()).unwrap_or_default();
         let action = self.links.action_id.clone().unwrap_or_default();
+        let proposed = self.planning_action();
         let decide = |decision| Press::Write(Write::Proposal { conversation: conversation.clone(), action: action.clone(), decision });
-        vec![Offer::new("apply", apply_label(&self.planning_action()), decide(APPLY)).primary(), Offer::new("dismiss", Action::Dismiss.label(), decide(DISMISS))]
+        vec![Offer::new("apply", apply_label(&proposed), decide(APPLY)).primary(), Offer::new("dismiss", dismiss_label(&proposed), decide(DISMISS))]
     }
 
     fn setting_offers(&self, shown: &Shown) -> Vec<Offer> {
@@ -596,8 +605,12 @@ mod tests {
     #[test]
     fn a_proposal_and_a_setting_are_answered_where_they_were_asked() {
         let proposal = request(json!({ "id": "action:a", "kind": "proposal", "proposal": { "kind": "delegate" }, "links": { "actionId": "a", "chat": { "surface": "planning", "id": "pm" } } }));
+        let about = |proposal: Value| request(json!({ "id": "action:a", "kind": "proposal", "subject": "Fix the login", "proposal": proposal })).proposed();
+        assert_eq!(about(json!({ "kind": "delegate", "taskId": "ptask_b" })), "Fix the login");
+        assert_eq!(about(json!({ "kind": "archive_workstream", "workstreamId": "ws_b" })), "Fix the login");
+        assert_eq!(about(json!({ "kind": "update_task", "taskId": "ptask_b", "title": "Fix the sign-in" })), "Fix the sign-in");
         let offers = proposal.offers(&Shown::default());
-        assert_eq!(offers.iter().map(|offer| offer.label.as_str()).collect::<Vec<_>>(), ["Approve worker start", "Dismiss"]);
+        assert_eq!(offers.iter().map(|offer| offer.label.as_str()).collect::<Vec<_>>(), ["Start agent", "Keep planned"]);
         assert_eq!(offers[1].press, Press::Write(Write::Proposal { conversation: "pm".into(), action: "a".into(), decision: "dismiss" }));
 
         let setting = request(json!({ "id": "setting:s", "kind": "setting", "setting": { "id": "s", "name": "MAPS_KEY", "secret": true, "requestedScope": "account" } }));

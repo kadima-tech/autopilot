@@ -93,6 +93,7 @@ autopilot planning context --input '{"taskId":"ptask_…"}'
 autopilot planning context --input '{"workstreamId":"ws_…","before":1234}'
 autopilot planning focus --input '{"panel":"task","taskId":"ptask_…","reason":"Review the acceptance criteria"}'
 autopilot planning focus --input '{"panel":"workers","workstreamId":"ws_…","reason":"This worker needs your attention"}'
+autopilot planning evidence --input '{"tiles":[{"kind":"run","workstreamId":"ws_…"},{"kind":"ci","workstreamId":"ws_…","check":"Staging tests"}]}'
 autopilot planning action --input-file proposal.json
 autopilot planning note --input '{"operation":"create","requestKey":"…","notes":[{"title":"","body":"A rough note"}]}'
 autopilot planning initiative --input-file change.json
@@ -158,6 +159,13 @@ A focus payload contains `panel` (`plan`, `board`, `workers`, `task`, `decision`
 `reason`, and optional `taskId`, `workstreamId`, or `actionId`. A task panel requires
 a task ID. All targets are checked against the token's project/conversation. It
 cannot carry URLs, scripts, arbitrary routes, or a different project ID.
+
+An evidence payload contains one to six `tiles`. Each names a `workstreamId` of the
+project and what to show of it: `run` (its latest run or workflow turn, with the step
+it is on) or `ci` (the CI of its branch, or the one run named in `check`). `label`
+replaces the title. The event stores only these references. Every read of the
+conversation adds how the work stands then, so a tile never goes stale. The tiles
+appear under the message that ends the turn.
 
 A proposal contains `requestKey`, `reason` and `action`. Supported action kinds:
 `create_task` (title, objective, backlog/planned status), `update_task` (taskId and
@@ -268,6 +276,14 @@ is (the approval card in this conversation, the Board tab, a ticket on the Board
 tab, the Active work panel or the project plan). A focus never moves the view on
 its own. Approvals are rendered inline in the conversation, and the pending
 action's tool result tells the PM to point the user at that card.
+
+A proposal to start work (`delegate`) asks "Start an engineering agent?", with Start
+agent and Keep planned. It appears only while the project's autonomy leaves the
+decision to the user. Once an agent has started, whoever decided it, the conversation
+has an "Agent started on …" card with how the work stands, a link to it and Stop.
+
+While a conversation shows work that is not over, the client reads it again when that
+work changes, and asks the server to read unfinished CI once a minute.
 
 Conversation history is paged (100 events, at most about 1 MB per page), with
 Earlier messages and Back to latest controls. Older content is retained on the

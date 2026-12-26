@@ -1,7 +1,8 @@
 use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
-use autopilot_shared::chat::DeliveryMode;
+use autopilot_shared::actions::Command;
+use autopilot_shared::chat::{ChatSurface, DeliveryMode};
 use autopilot_shared::harness::RequestFields;
 use autopilot_shared::chat::{
     approval_ids, open_approvals, revoke_payload, save_payload, ChatRef, ChatView as ChatPage, ComposerSpec, ConfigurationScope,
@@ -134,6 +135,10 @@ impl ChatBackend for PlanningBackend {
                 decision,
                 action_id.as_deref(),
             ),
+            Some(PlanningTarget::Work { workstream_id }) => {
+                let work = ChatRef { surface: ChatSurface::Workstream, id: workstream_id };
+                return Command::stop(&work).run(client).map(|_| None);
+            }
             _ => return Err("This item can no longer be decided here.".to_owned()),
         };
         result.map(|_| None).map_err(|error| error.message())

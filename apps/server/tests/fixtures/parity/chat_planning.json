@@ -584,13 +584,15 @@
           "planning.config",
           "planning.memory",
           "planning.initiative",
-          "planning.ask"
+          "planning.ask",
+          "planning.evidence"
         ],
         "widgets": [
           "planning.action",
           "planning.refinement",
           "planning.breakout",
           "planning.focus",
+          "evidence",
           "config.request",
           "pm.report",
           "agent.thread",
@@ -1438,13 +1440,15 @@
           "planning.config",
           "planning.memory",
           "planning.initiative",
-          "planning.ask"
+          "planning.ask",
+          "planning.evidence"
         ],
         "widgets": [
           "planning.action",
           "planning.refinement",
           "planning.breakout",
           "planning.focus",
+          "evidence",
           "config.request",
           "pm.report",
           "agent.thread",
@@ -1615,13 +1619,15 @@
           "planning.config",
           "planning.memory",
           "planning.initiative",
-          "planning.ask"
+          "planning.ask",
+          "planning.evidence"
         ],
         "widgets": [
           "planning.action",
           "planning.refinement",
           "planning.breakout",
           "planning.focus",
+          "evidence",
           "config.request",
           "pm.report",
           "agent.thread",
@@ -1702,12 +1708,14 @@
           "planning.config",
           "planning.memory",
           "planning.initiative",
-          "planning.ask"
+          "planning.ask",
+          "planning.evidence"
         ],
         "widgets": [
           "planning.action",
           "planning.breakout",
           "planning.focus",
+          "evidence",
           "config.request",
           "agent.thread",
           "approval",
@@ -1809,12 +1817,14 @@
           "planning.config",
           "planning.memory",
           "planning.initiative",
-          "planning.ask"
+          "planning.ask",
+          "planning.evidence"
         ],
         "widgets": [
           "planning.action",
           "planning.breakout",
           "planning.focus",
+          "evidence",
           "config.request",
           "agent.thread",
           "approval",
@@ -1921,7 +1931,8 @@
           "planning.config",
           "planning.memory",
           "planning.initiative",
-          "planning.ask"
+          "planning.ask",
+          "planning.evidence"
         ],
         "widgets": [
           "config.request",
@@ -1992,13 +2003,15 @@
           "planning.config",
           "planning.memory",
           "planning.initiative",
-          "planning.ask"
+          "planning.ask",
+          "planning.evidence"
         ],
         "widgets": [
           "planning.action",
           "planning.refinement",
           "planning.breakout",
           "planning.focus",
+          "evidence",
           "config.request",
           "pm.report",
           "agent.thread",

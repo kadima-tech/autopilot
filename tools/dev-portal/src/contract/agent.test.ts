@@ -275,6 +275,9 @@ test("agent endpoints answer as documented", async (t) => {
 
   assert.equal((await api.call("post", "/api/planning/tools", { token: pmToken, body: { tool: "context", input: { query: "tags" } } })).status, 200);
   assert.equal((await api.call("post", "/api/planning/tools", { token: pmToken, body: { tool: "context", input: { owner: "me" } } })).status, 400);
+  const evidence = (workstreamId: string) => ({ tool: "evidence", input: { tiles: [{ kind: "run", workstreamId }, { kind: "ci", workstreamId, check: "Unit" }] } });
+  assert.equal((await api.call("post", "/api/planning/tools", { token: pmToken, body: evidence("ws_unknown") })).status, 400);
+  assert.equal((await api.call("post", "/api/planning/tools", { token: pmToken, body: evidence(started.workstreamId) })).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/approval", { token: pmToken, body: { tool: "Bash", input: { command: "gh pr create --fill" } } })).status, 200);
 
   assert.equal((await api.call("post", "/api/voice/tools/{key}", { params: { key: "status" }, token: voiceToken, body: {} })).status, 200);

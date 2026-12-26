@@ -215,6 +215,9 @@ pub struct RunView {
     /// The plan the run declared; absent when it declared none. A run that is over has no running step.
     #[contract(optional)]
     pub steps: Option<Vec<RunStep>>,
+    /// What a queued run waits for before a computer can run it; absent when it waits for none.
+    #[contract(optional)]
+    pub waiting: Option<String>,
 }
 
 #[crate::contract]
@@ -427,6 +430,12 @@ pub struct WorkstreamAgent {
     pub steps: Vec<RunStep>,
     /// Why a message to it is refused; null when it takes one.
     pub refuses_messages: Option<String>,
+    /// What it waits for before a computer can run it; absent when it waits for none.
+    #[contract(optional)]
+    pub waiting: Option<String>,
+    /// How it came to the computer it is on, when it moved there.
+    #[contract(optional)]
+    pub moved: Option<crate::computers::WorkMoveView>,
 }
 
 #[view]

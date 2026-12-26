@@ -5,7 +5,7 @@ use autopilot_shared::chat::choice::DiscoveryChoice;
 use autopilot_shared::chat::config::{ConfigurationRequestView, ConfigurationScope};
 use autopilot_shared::investigate::{reach_at, reach_index, reach_options};
 use autopilot_shared::pending::{PendingKind, Request};
-use autopilot_shared::planning::{action_kind, action_title, draft_parts};
+use autopilot_shared::planning::{action_kind, draft_parts};
 use autopilot_shared::present::initials;
 use autopilot_shared::request_page::{condensed_line, design_choices, design_text, preview_warning};
 use autopilot_ui::theme::{color, text, theme};
@@ -159,13 +159,9 @@ impl RequestsScreen {
             let said = prose(markdown::render(&said, &format!("draft-{label}"), &self.links));
             Field::new(label, div().text_color(color(theme().base.dim)).child(said))
         });
-        let subject = match action_title(&action) {
-            named if named.is_empty() => request.subject.clone().unwrap_or_default(),
-            named => named,
-        };
         card()
             .gap(px(10.))
-            .child(div().flex().items_center().gap(px(8.)).child(title(subject)).child(Tag::new(action_kind(&action))))
+            .child(div().flex().items_center().gap(px(8.)).child(title(request.proposed())).child(Tag::new(action_kind(&action))))
             .children(parts)
             .children(proposal_details(&request.proposal, &request.id, &self.links))
             .into_any_element()

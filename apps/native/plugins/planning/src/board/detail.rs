@@ -24,7 +24,7 @@ use autopilot_ui::markdown::{self, link};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Banner, Button, Dialog, EmptyNote, Field, HarnessPicker, StatusDot};
 use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, KeyDownEvent, SharedString,
+    div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString,
 };
 
 const RUNS_SHOWN: usize = 3;
@@ -640,17 +640,7 @@ impl PlanningScreen {
                     .primary()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.send_follow_up(cx))),
             );
-        Some(
-            div()
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.close_follow_up(cx);
-                    }
-                }))
-                .child(dialog)
-                .into_any_element(),
-        )
+        Some(dialog.into_any_element())
     }
 
     fn open_link(&mut self, target: LinkTarget, cx: &mut Context<Self>) {
@@ -958,6 +948,7 @@ impl PlanningScreen {
             .children(detail.runs.iter().take(shown).map(|run| {
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.))
                     .child(StatusDot::new(run.tone.into()))
@@ -966,6 +957,9 @@ impl PlanningScreen {
                         el.child(div().text_color(color(base.dim)).child(harness))
                     })
                     .child(div().text_color(color(base.dim)).child(run.status.clone()))
+                    .when_some(run.waiting.clone(), |el, waiting| {
+                        el.child(div().w_full().text_size(text::small()).text_color(color(base.amber)).child(waiting))
+                    })
             }))
             .when(hidden > 0, |el| {
                 el.child(

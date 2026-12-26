@@ -893,6 +893,23 @@
       {
         "actor_id": "system",
         "payload": {
+          "checks": [
+            {
+              "name": "Pipeline",
+              "status": "failed",
+              "url": "https://gitlab.example.test/acme/app/-/pipelines/102"
+            },
+            {
+              "name": "Pipeline",
+              "status": "passed",
+              "url": "https://gitlab.example.test/acme/app/-/pipelines/101"
+            },
+            {
+              "name": "Pipeline",
+              "status": "cancelled",
+              "url": "https://gitlab.example.test/acme/app/-/pipelines/103"
+            }
+          ],
           "conclusion": "failed",
           "state": "ok",
           "status": "failed",
@@ -904,6 +921,7 @@
       {
         "actor_id": "system",
         "payload": {
+          "checks": [],
           "conclusion": null,
           "state": "connection_required",
           "status": null,
@@ -915,6 +933,7 @@
       {
         "actor_id": "system",
         "payload": {
+          "checks": [],
           "conclusion": null,
           "state": "unconfigured",
           "status": null,
@@ -926,6 +945,7 @@
       {
         "actor_id": "system",
         "payload": {
+          "checks": [],
           "conclusion": null,
           "state": "denied",
           "status": null,
@@ -937,6 +957,7 @@
       {
         "actor_id": "system",
         "payload": {
+          "checks": [],
           "conclusion": null,
           "state": "ok",
           "status": null,
@@ -948,6 +969,7 @@
       {
         "actor_id": "system",
         "payload": {
+          "checks": [],
           "conclusion": null,
           "state": "denied",
           "status": null,
@@ -959,6 +981,7 @@
       {
         "actor_id": "system",
         "payload": {
+          "checks": [],
           "conclusion": null,
           "state": "unconfigured",
           "status": null,
@@ -1043,6 +1066,7 @@
     "response": [
       {
         "ci_status": {
+          "checks": [],
           "conclusion": null,
           "state": "denied",
           "status": null,
@@ -1052,6 +1076,7 @@
       },
       {
         "ci_status": {
+          "checks": [],
           "conclusion": null,
           "state": "ok",
           "status": null,
@@ -1061,6 +1086,7 @@
       },
       {
         "ci_status": {
+          "checks": [],
           "conclusion": null,
           "state": "connection_required",
           "status": null,
@@ -1070,6 +1096,23 @@
       },
       {
         "ci_status": {
+          "checks": [
+            {
+              "name": "Pipeline",
+              "status": "failed",
+              "url": "https://gitlab.example.test/acme/app/-/pipelines/102"
+            },
+            {
+              "name": "Pipeline",
+              "status": "passed",
+              "url": "https://gitlab.example.test/acme/app/-/pipelines/101"
+            },
+            {
+              "name": "Pipeline",
+              "status": "cancelled",
+              "url": "https://gitlab.example.test/acme/app/-/pipelines/103"
+            }
+          ],
           "conclusion": "failed",
           "state": "ok",
           "status": "failed",
@@ -1079,6 +1122,7 @@
       },
       {
         "ci_status": {
+          "checks": [],
           "conclusion": null,
           "state": "unconfigured",
           "status": null,

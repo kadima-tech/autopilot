@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use autopilot_contracts::chat::{chat_entries_from_events, ChatSurface, CHAT_AGENT_STREAM_TYPES, PlanningProjection, PlanningProjectionContext, INTENT_ACTIVITY_TYPES};
+use autopilot_contracts::chat::{chat_entries_from_events, mentioned_work, ChatSurface, CHAT_AGENT_STREAM_TYPES, PlanningProjection, PlanningProjectionContext, INTENT_ACTIVITY_TYPES};
 use autopilot_contracts::planning::{BreakoutUpdate, NoteRefinementSession, PlanningAction, PlanningActionInput, PlanningActionStatus, PlanningActor, PlanningActorKind, PlanningBreakout,
     PlanningBreakoutStatus, PlanningConversationKind,
 };
@@ -14,7 +14,7 @@ use crate::db::{iso, iso_opt, stored_json, stored_object};
 use crate::domain::chat::planning_surface;
 use crate::domain::note_refinement::list_refinement_sessions;
 use crate::domain::task_worker::planning_settings_from;
-use crate::domain::{agent_threads, store, work_updates};
+use crate::domain::{agent_threads, store, work_updates, workstream_agents};
 
 pub(crate) const SUPERSEDED_BY_NEWER: &str = "Replaced by a newer worker-start proposal for this ticket.";
 pub(crate) const ALREADY_STARTED: &str = "This ticket already has an active worker, so this proposal can no longer start one.";
@@ -383,6 +383,7 @@ pub async fn chat_entries(db: &PgPool, surface: ChatSurface, c: &Conversation, b
     let (rows, has_older) = store::read_chat(db, surface, &c.id, before, limit, INTENT_ACTIVITY_TYPES).await?;
     reconcile_delegations(db, &c.project_id).await?;
     let cards = cards(db, c).await?;
+    let work = workstream_agents::live_work(db, &mentioned_work(&rows)).await?;
     let live = before.is_none() && cards.turn.as_ref().is_some_and(|turn| turn["status"] == "running");
     let projection = PlanningProjection {
         context: PlanningProjectionContext {
@@ -390,6 +391,7 @@ pub async fn chat_entries(db: &PgPool, surface: ChatSurface, c: &Conversation, b
             refinements: cards.refinements,
             breakout: cards.breakout,
             breakouts: cards.breakouts,
+            work,
             latest_page: before.is_none(),
         },
     };

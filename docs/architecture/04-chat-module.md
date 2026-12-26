@@ -74,7 +74,7 @@ interface ChatRef { surface: ChatSurface; id: string }                // zod obj
 interface ChatSpec {
   surface: ChatSurface;
   harness: HarnessPolicySpec;   // allowPerTurnOverride, qualify?, inheritFromPreviousTurn
-  tools: ToolGrantId[];         // pr.open, image.add, planning.{context,focus,action,plan,refine,note}
+  tools: ToolGrantId[];         // pr.open, image.add, planning.{context,focus,evidence,action,plan,refine,note}
   prompt: PromptPartId[];       // see Prompt parts
   widgets: WidgetKind[];
   composer: ComposerSpec;       // attachments, queueWhileRunning, interrupt, stop, harnessPicker, placeholder

@@ -1,6 +1,7 @@
 use anyhow::Result;
 use autopilot_contracts::initiatives::InitiativeOperation;
 use autopilot_contracts::domain::{MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE};
+use autopilot_contracts::evidence::{PlanningEvidence, EVIDENCE_EVENT};
 use autopilot_contracts::js;
 use autopilot_contracts::memory::{MemoryQuery, MemoryTool};
 use autopilot_contracts::planning::{PlanningActionInput, PlanningFocus};
@@ -18,7 +19,7 @@ use crate::domain::pm_notes::{create_pm_notes, PmNoteDraft, PmNotesInput};
 use crate::domain::tool_input::{self, Fields};
 use crate::domain::{memory, planning, planning_refinement, project_notes, project_tasks, ticket_history, tools};
 
-pub(crate) const TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "memory", "config", "initiative", "ask"];
+pub(crate) const TOOLS: [&str; 11] = ["context", "focus", "action", "plan", "refine", "note", "memory", "config", "initiative", "ask", "evidence"];
 const CONTEXT_READ_FAILED: &str = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 
 type TurnFacts = (String, String, String, Option<String>, Option<String>);
@@ -79,6 +80,7 @@ pub async fn tool(p: &Planning<'_>, token: &str, body: &Value) -> Result<Value> 
         "initiative" => initiative_tool(db, &t, &c, input).await,
         "config" => config_tool(db, &t, &c, input).await,
         "focus" => focus_tool(db, &t, &c, input).await,
+        "evidence" => evidence_tool(db, &t, &c, input).await,
         _ => {
             let (request_key, reason, action) = action_request(input)?;
             planning_actions::propose(p, &t, &c, request_key, reason, action).await
@@ -267,6 +269,20 @@ async fn focus_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Valu
     event(db, c, Some(&t.id), "panel.focus", focus.clone()).await?;
     changed(db, &t.project_id, &c.id).await?;
     Ok(json!({ "ok": true, "result": { "message": "Planning context panel focused", "focus": focus } }))
+}
+
+async fn evidence_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {
+    let evidence: PlanningEvidence = tool_input::parse(input)?;
+    let mut wanted: Vec<String> = evidence.tiles.iter().map(|tile| tile.workstream_id.clone()).collect();
+    wanted.sort();
+    wanted.dedup();
+    let known: Vec<String> = sqlx::query_scalar("select id from workstreams where id = any($1) and project_id = $2").bind(&wanted).bind(&t.project_id).fetch_all(db).await?;
+    if let Some(unknown) = wanted.iter().find(|id| !known.contains(id)) {
+        return Err(thrown(format!("{WORKSTREAM_NOT_IN_PROJECT}: {unknown}")));
+    }
+    event(db, c, Some(&t.id), EVIDENCE_EVENT, serde_json::to_value(&evidence)?).await?;
+    changed(db, &t.project_id, &c.id).await?;
+    Ok(json!({ "ok": true, "result": { "message": "The tiles are under your message and stay live", "tiles": evidence.tiles.len() } }))
 }
 
 async fn config_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {

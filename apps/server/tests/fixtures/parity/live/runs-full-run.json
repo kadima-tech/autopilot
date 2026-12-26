@@ -770,6 +770,11 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "planning.evidence",
+                  "name": "Show live evidence",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "planning.focus",
                   "name": "Focus planning panel",
                   "reason": "This run has no endpoint for this tool."
@@ -1810,6 +1815,11 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "planning.evidence",
+                  "name": "Show live evidence",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "planning.focus",
                   "name": "Focus planning panel",
                   "reason": "This run has no endpoint for this tool."
@@ -2461,6 +2471,11 @@
                 {
                   "id": "planning.context",
                   "name": "Read project context",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.evidence",
+                  "name": "Show live evidence",
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
@@ -3400,6 +3415,11 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "planning.evidence",
+                  "name": "Show live evidence",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "planning.focus",
                   "name": "Focus planning panel",
                   "reason": "This run has no endpoint for this tool."
@@ -4051,6 +4071,11 @@
                 {
                   "id": "planning.context",
                   "name": "Read project context",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "planning.evidence",
+                  "name": "Show live evidence",
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
