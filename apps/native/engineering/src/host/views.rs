@@ -1,11 +1,12 @@
 use super::{missing, AppWindow, ImportProjects, OpenView, ShowView, KEY_CONTEXT};
 use crate::capture::ToggleCapture;
 use crate::{bug_report, capture, palette, updates};
-use autopilot_plugin::{Host, HostRequest, Intent, Plugin, Registry, View, ViewContext};
+use autopilot_plugin::{intents, Host, HostRequest, Intent, Plugin, Registry, View, ViewContext};
 use autopilot_shared::layout::{LayoutView, WorkspaceConfig};
 use autopilot_shared::navigation;
 use autopilot_shared::present::ProjectScope;
 use autopilot_shared::shell::ShellKind;
+use autopilot_shared::terminal_drawer;
 use gpui::{App, Context, KeyBinding, Menu, MenuItem, Window};
 use serde_json::Value;
 
@@ -44,6 +45,7 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     cx.bind_keys(plugins.iter().cloned());
     cx.bind_keys(super::overlay_bindings());
     cx.bind_keys(super::tree::bindings());
+    cx.bind_keys(super::terminal::bindings());
     cx.bind_keys(palette::bindings());
     cx.bind_keys(super::switcher::bindings());
     cx.bind_keys(capture::bindings());
@@ -109,6 +111,7 @@ fn menus(config: &WorkspaceConfig, shell: ShellKind) -> Vec<Menu> {
                 .chain([
                     MenuItem::separator(),
                     MenuItem::action("Next Request", super::tree::NextRequest),
+                    MenuItem::action(terminal_drawer::TITLE, super::terminal::ToggleTerminal),
                     MenuItem::action(shell.switch_label(), super::tree::SwitchShell),
                 ])
                 .collect(),
@@ -314,6 +317,10 @@ impl AppWindow {
     pub(super) fn dispatch(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(scope) = intent.scope.clone() {
             self.set_scope(scope, cx);
+        }
+        if intent.name == intents::TERMINAL_OPEN {
+            self.open_terminal(intent.terminal_spot(), cx);
+            return;
         }
         let routed = {
             let config = self.config(cx);

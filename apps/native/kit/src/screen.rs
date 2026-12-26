@@ -3,6 +3,7 @@ use autopilot_shared::api::{ApiClient, ApiResult};
 use autopilot_shared::chat::ChatTurnState;
 use autopilot_shared::present::ProjectScope;
 use autopilot_shared::stream::StreamMessage;
+use autopilot_shared::terminal_drawer::Spot;
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_shared::panel_sizes::{Edge, PanelSpec};
@@ -23,6 +24,7 @@ pub enum ScreenEvent {
     },
     OpenSettings(String),
     OpenWorkstream(String),
+    OpenTerminal(Option<Spot>),
     Changed,
     Open {
         handles: &'static str,
@@ -65,6 +67,10 @@ impl ScreenEvent {
             Self::OpenWorkstream(id) => {
                 HostRequest::Intent(Intent::new(intents::WORKSTREAM_OPEN).with("id", id.clone()))
             }
+            Self::OpenTerminal(spot) => HostRequest::Intent(match spot {
+                Some(spot) => Intent::terminal(spot),
+                None => Intent::new(intents::TERMINAL_OPEN),
+            }),
             Self::Changed => HostRequest::Changed,
             Self::Open {
                 project,

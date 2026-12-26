@@ -1,6 +1,7 @@
 use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::terminal::{Screen, TerminalInfo, TerminalScope};
+use autopilot_shared::terminal_drawer::Spot;
 use autopilot_ui::harness;
 use autopilot_ui::theme::{color, theme, UI_FONT};
 use gpui::{
@@ -70,12 +71,11 @@ fn main() {
             ..Default::default()
         };
         let window = cx.open_window(harness::window_options(&capture, options), |window, cx| {
-            let web = TerminalScope::Repository("repo_web".into());
-            let api = TerminalScope::Repository("repo_api".into());
+            let spot = |id: &str, label: &str| Spot { scope: TerminalScope::Repository(id.into()), label: label.into() };
+            let (web, api) = (spot("repo_web", "web (repository)"), spot("repo_api", "api (repository)"));
             let panel = cx.new(|cx| {
                 let mut panel = TerminalPanel::new(ApiClient::new("http://127.0.0.1:9"), cx);
                 panel.show_fixture(
-                    vec![(web.clone(), "web".into()), (api.clone(), "api".into())],
                     vec![
                         (web.clone(), info("t1", "Terminal 1", "repo_web"), screen()),
                         (web, info("t2", "Terminal 2", "repo_web"), Screen::new(100, 30)),
