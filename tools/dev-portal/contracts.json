@@ -6263,6 +6263,34 @@
         "scratch"
       ]
     },
+    "CiCheckState": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "description": "passed, failed, running, pending, cancelled, skipped."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ],
+      "description": "One CI run of a commit."
+    },
     "CiObservation": {
       "type": "object",
       "properties": {
@@ -6300,6 +6328,13 @@
               "type": "null"
             }
           ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/CiCheckState"
+          },
+          "description": "The newest commit's runs, one each; absent from a reading made before they were kept."
         }
       },
       "required": [
@@ -6348,6 +6383,13 @@
             }
           ],
           "default": null
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/CiCheckState"
+          },
+          "description": "The newest commit's runs, one each; absent from a reading made before they were kept."
         }
       },
       "required": [
@@ -12588,6 +12630,65 @@
         "message"
       ]
     },
+    "EvidenceKind": {
+      "type": "string",
+      "enum": [
+        "run",
+        "ci"
+      ]
+    },
+    "EvidenceTile": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/components/schemas/EvidenceKind"
+        },
+        "workstreamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "check": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "`ci`: the one CI run to show, by its name. Without it the tile counts them all."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "What it shows (\"Staging tests\"). Without it the tile has the workstream's title."
+        }
+      },
+      "required": [
+        "kind",
+        "workstreamId"
+      ]
+    },
+    "EvidenceTileView": {
+      "type": "object",
+      "properties": {
+        "tile": {
+          "$ref": "#/components/schemas/EvidenceTile"
+        },
+        "work": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/LiveWork"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when the workstream is gone."
+        }
+      },
+      "required": [
+        "tile",
+        "work"
+      ]
+    },
     "ExecCheckout": {
       "type": "string",
       "enum": [
@@ -17638,6 +17739,34 @@
       ],
       "description": "1-based, inclusive line numbers."
     },
+    "LiveWork": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/components/schemas/WorkstreamAgent"
+        },
+        "ci": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CiObservation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The branch's CI as last observed; null before any read."
+        },
+        "needsAction": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent",
+        "ci",
+        "needsAction"
+      ],
+      "description": "How a workstream stands now, for a tile and for the card of the agent that was started on it."
+    },
     "LocalCheckoutInput": {
       "type": "object",
       "properties": {
@@ -21555,6 +21684,23 @@
         "payload",
         "createdAt"
       ]
+    },
+    "PlanningEvidence": {
+      "type": "object",
+      "properties": {
+        "tiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EvidenceTile"
+          },
+          "minItems": 1,
+          "maxItems": 6
+        }
+      },
+      "required": [
+        "tiles"
+      ],
+      "description": "The input of `autopilot planning evidence`."
     },
     "PlanningFocus": {
       "type": "object",
@@ -31174,6 +31320,10 @@
             "$ref": "#/components/schemas/RunStep"
           },
           "description": "The plan the run declared; absent when it declared none. A run that is over has no running step."
+        },
+        "waiting": {
+          "type": "string",
+          "description": "What a queued run waits for before a computer can run it; absent when it waits for none."
         }
       },
       "required": [
@@ -33400,6 +33550,7 @@
         "planning.memory",
         "planning.initiative",
         "planning.ask",
+        "planning.evidence",
         "memory.propose"
       ]
     },
@@ -35469,6 +35620,7 @@
         "planning.refinement",
         "planning.breakout",
         "planning.focus",
+        "evidence",
         "config.request",
         "pm.report",
         "agent.thread",
@@ -36535,6 +36687,18 @@
             }
           ],
           "description": "Why a message to it is refused; null when it takes one."
+        },
+        "waiting": {
+          "type": "string",
+          "description": "What it waits for before a computer can run it; absent when it waits for none."
+        },
+        "moved": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/WorkMoveView"
+            }
+          ],
+          "description": "How it came to the computer it is on, when it moved there."
         }
       },
       "required": [

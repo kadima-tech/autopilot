@@ -1,5 +1,5 @@
 {
-  "version": 16,
+  "version": 17,
   "tools": [
     {
       "key": "pr.open",
@@ -296,6 +296,20 @@
           "name": "question",
           "type": "string",
           "description": "One question the worker can answer from its work.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "key": "planning.evidence",
+      "name": "Show live evidence",
+      "description": "Put tiles under the message that each refer to a workstream's run or its CI. A tile always shows how that stands now, and opens it.",
+      "permission": "planning:interact",
+      "parameters": [
+        {
+          "name": "tiles",
+          "type": "array",
+          "description": "Up to six tiles: kind (run or ci), workstreamId, and optionally check (the name of one CI run) and label.",
           "required": true
         }
       ]

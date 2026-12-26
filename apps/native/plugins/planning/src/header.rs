@@ -1,5 +1,6 @@
 use super::PlanningScreen;
 use autopilot_kit::screen::{toolbar, ScreenEvent};
+use autopilot_kit::update_pm::UPDATE_PM;
 use autopilot_shared::planning::{BreakoutState, PlanningBreakout};
 use autopilot_shared::shell::ShellKind;
 use autopilot_ui::prelude::*;
@@ -8,7 +9,7 @@ use autopilot_ui::{Button, EmptyNote, Tabs};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 impl PlanningScreen {
-    fn open_breakout_record(&self) -> Option<PlanningBreakout> {
+    pub(super) fn open_breakout_record(&self) -> Option<PlanningBreakout> {
         let (conversation, _) = self.shown()?;
         self.overview
             .iter()
@@ -22,7 +23,7 @@ impl PlanningScreen {
         let is_pm = conversation.is_none_or(|c| !c.is_breakout() && !c.is_external());
 
         let mut actions = Vec::new();
-        if self.open_breakout_record().is_some() {
+        if let Some(breakout) = self.open_breakout_record() {
             actions.push(
                 Button::new("planning-back", "← All breakouts")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -30,6 +31,14 @@ impl PlanningScreen {
                     }))
                     .into_any_element(),
             );
+            if BreakoutState::parse(&breakout.status) == BreakoutState::Open {
+                actions.push(
+                    Button::new("planning-update-pm", format!("{UPDATE_PM} →"))
+                        .primary()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_update_pm(window, cx)))
+                        .into_any_element(),
+                );
+            }
         } else if conversation.is_some() && is_pm {
             actions.push(
                 Button::new("planning-breakout", "+ Breakout")

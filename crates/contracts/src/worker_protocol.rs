@@ -432,7 +432,7 @@ mod tests {
         let planning = lease_chat(ChatSurface::Planning, &options);
         assert_eq!(
             grant_ids(&planning),
-            vec!["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"]
+            vec!["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask", "planning.evidence"]
         );
         assert_eq!(grant_ids(&lease_chat(ChatSurface::Breakout, &options)), grant_ids(&planning));
         assert_eq!(grant_ids(&lease_chat(ChatSurface::Canvas, &options)), grant_ids(&planning));

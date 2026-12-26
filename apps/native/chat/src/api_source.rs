@@ -57,6 +57,10 @@ pub trait ChatBackend: Send + Sync + 'static {
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome;
 
+    fn sends_elsewhere(&self) -> bool {
+        false
+    }
+
     fn stop(&self, _client: &ApiClient) -> Outcome {
         Err("This chat cannot be stopped.".to_owned())
     }
@@ -509,7 +513,7 @@ impl ApiChatSource {
                 (None, "queued") => turn
                     .waiting
                     .clone()
-                    .unwrap_or_else(|| "Waiting for a computer with room to run this…".to_owned()),
+                    .unwrap_or_else(|| autopilot_shared::open_work::WAITING_FOR_ROOM.to_owned()),
                 (None, _) => self.backend.working().to_owned(),
             }
         });
@@ -585,6 +589,10 @@ fn turn_error(
 }
 
 impl ChatSource for ApiChatSource {
+    fn sends_elsewhere(&self) -> bool {
+        self.backend.sends_elsewhere()
+    }
+
     fn view(&self) -> &ChatViewModel {
         &self.view
     }

@@ -69,6 +69,11 @@ pub trait ChatSource: Sized + 'static {
         None
     }
 
+    /// A message goes to another conversation and never shows in this one.
+    fn sends_elsewhere(&self) -> bool {
+        false
+    }
+
     fn harness(&self, _cx: &App) -> Option<HarnessChoice> {
         None
     }

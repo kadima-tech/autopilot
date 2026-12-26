@@ -226,7 +226,7 @@ fn select_workstreams(which: &str) -> String {
          r.usage_source as latest_run_usage_source, r.usage_detail as latest_run_usage_detail,
          r.usage_recorded_at as latest_run_usage_recorded_at, r.billing_mode as latest_run_billing_mode,
          r.billing_label as latest_run_billing_label, r.billing_source as latest_run_billing_source,
-         r.created_at as latest_run_created_at, r.steps as latest_run_steps,
+         r.created_at as latest_run_created_at, r.steps as latest_run_steps, r.waiting as latest_run_waiting,
          planned.steps as plan_steps, planned.status as plan_status, planned.finished_at as plan_finished_at,
          (select r.remote_url from repos r where r.id = w.repo_id) as repo_remote_url,
          (select r.name from repos r where r.id = w.repo_id) as repo_name,
@@ -315,6 +315,9 @@ fn run_view(row: &PgRow, prefix: &str, workstream_id: &str) -> sqlx::Result<Valu
     if !steps.is_empty() {
         view["steps"] = to_value(&steps);
     }
+    if let Some(waiting) = text("waiting")?.filter(|waiting| matches!(view["status"].as_str(), Some("queued" | "recovering")) && !waiting.is_empty()) {
+        view["waiting"] = json!(waiting);
+    }
     Ok(view)
 }
 
@@ -401,10 +404,10 @@ pub fn parse_imported_session(value: Option<Value>) -> Value {
     json!({ "id": text("id"), "harness": text("harness"), "adapter": text("adapter"), "model": text("model"), "sessionId": text("sessionId") })
 }
 
-fn parse_ci_observation(value: Option<Value>) -> Option<CiObservation> {
+pub fn parse_ci_observation(value: Option<Value>) -> Option<CiObservation> {
     let record = parse_json(value);
     let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
-    Some(CiObservation { state: text("state")?, status: text("status"), conclusion: text("conclusion"), verified_at: text("verifiedAt") })
+    Some(CiObservation { state: text("state")?, status: text("status"), conclusion: text("conclusion"), verified_at: text("verifiedAt"), checks: record.get("checks").and_then(|checks| serde_json::from_value(checks.clone()).ok()) })
 }
 
 pub fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {

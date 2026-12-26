@@ -370,11 +370,7 @@ impl AppWindow {
         let own = pages.len();
         pages.extend(shell::untabbed(self.workflows.get(project), &self.app(cx).config, &tabs));
         let targets = pages.clone();
-        let on_manager = self.active == manager;
-        let actions = match self.views.get(&self.active) {
-            Some(open) if on_manager => open.view.actions(cx),
-            _ => Vec::new(),
-        };
+        let actions = self.views.get(&self.active).map(|open| open.view.actions(cx)).unwrap_or_default();
         let (back, view) = (cx.entity().downgrade(), cx.entity().downgrade());
         let row = CrumbRow {
             crumb,

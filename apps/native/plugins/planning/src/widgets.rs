@@ -3,8 +3,9 @@ use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_kit::cards::{self, card, decide, hint, row, title};
 use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
+use autopilot_shared::live_work;
 use autopilot_shared::planning::{
-    action_kind, action_title, apply_label, discovery_action_line, discovery_action_packages,
+    action_kind, action_title, apply_label, dismiss_label, discovery_action_line, discovery_action_packages,
     playbook_action_lines,
     draft_parts, outcome_title, pending_proposals, refinement_pill, revision_line, BreakoutState,
     PlanningTarget, APPLY, DISMISS, OPEN,
@@ -12,7 +13,7 @@ use autopilot_shared::planning::{
 use autopilot_shared::present::Tone;
 use autopilot_ui::markdown;
 use autopilot_ui::theme::{color, theme};
-use autopilot_ui::{Pill, Tag};
+use autopilot_ui::{Pill, StatusDot, Tag};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use serde_json::Value;
 
@@ -23,6 +24,7 @@ pub fn set() -> WidgetRegistry {
         .with(Breakout)
         .with(Focus)
         .with(Memory)
+        .with(autopilot_kit::evidence::Evidence)
         .with(autopilot_kit::pm_report::Report)
 }
 
@@ -35,6 +37,10 @@ impl ChatWidget for Action {
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         let data = entry.widget_data();
+        if let Some(work) = autopilot_kit::evidence::started_work(entry) {
+            let task = ctx.links.task(&text_at(&data.data["payload"]["action"], "taskId"));
+            return started_card(entry, live_work::started(&work, task.as_ref().map(|task| task.identifier.as_deref().unwrap_or(task.label()))), ctx);
+        }
         if data.text("kind") != "proposal" {
             let event = entry.event_type.as_deref().unwrap_or("");
             let outcome = ctx
@@ -68,7 +74,9 @@ impl ChatWidget for Action {
             action_title(action)
         };
         let error = Some(text_at(&action["result"], "error")).filter(|e| !e.is_empty());
+        let asks_to_start = status == "pending" && text_at(input, "kind") == "delegate";
         card()
+            .when(asks_to_start, |el| el.child(title(live_work::START_AGENT)))
             .child(
                 row()
                     .child(Tag::new(action_kind(action)))
@@ -143,7 +151,7 @@ impl ChatWidget for Action {
                     decide(ctx, &target, APPLY, apply_label(action))
                         .primary()
                         .into_any_element(),
-                    decide(ctx, &target, DISMISS, "Dismiss").into_any_element(),
+                    decide(ctx, &target, DISMISS, dismiss_label(action)).into_any_element(),
                 ]))
             })
             .when_some(error, |el, error| {
@@ -151,6 +159,27 @@ impl ChatWidget for Action {
             })
             .into_any_element()
     }
+}
+
+fn started_card(entry: &ChatEntry, started: live_work::Started, ctx: &WidgetCx) -> AnyElement {
+    let stop = PlanningTarget::Work { workstream_id: started.workstream_id.clone() }.key();
+    let link = if ctx.links.can_open_workstream() {
+        let (links, id) = (ctx.links.clone(), started.workstream_id.clone());
+        markdown::link(SharedString::from(format!("started-{}", entry.key)), format!("{} →", started.link), move |_, cx| links.open_workstream(&id, cx))
+    } else {
+        cards::dim(started.link).into_any_element()
+    };
+    card()
+        .child(
+            row()
+                .child(StatusDot::new(started.tone.into()))
+                .child(title(started.heading))
+                .child(div().flex_1())
+                .when(started.can_stop, |el| el.child(decide(ctx, &stop, live_work::STOP, "Stop"))),
+        )
+        .child(div().text_color(color(theme().tone(started.tone))).child(started.line))
+        .child(link)
+        .into_any_element()
 }
 
 struct Refinement;

@@ -84,6 +84,9 @@ impl View for PlanningView {
     }
 
     fn on_stream(&self, message: &StreamMessage, cx: &mut App) {
+        if let StreamMessage::Workstream(workstream) = message {
+            self.screen.update(cx, |screen, cx| screen.work_changed(&workstream.id, cx));
+        }
         if screen::is_hint(message) {
             self.screen
                 .update(cx, |screen, cx| screen.on_stream(message, cx));

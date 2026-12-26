@@ -1,6 +1,7 @@
 use super::{Busy, PlanningScreen};
 use autopilot_kit::cards::{self, hint};
-use autopilot_kit::screen::{filter_row, section_head, tab_body};
+use autopilot_kit::update_pm::{UpdatePm, UpdatePmEvent};
+use autopilot_kit::screen::{self, filter_row, section_head, tab_body};
 use autopilot_shared::planning::{
     breakout_filter_count, filter_breakouts, BreakoutFilter, BreakoutState,
 };
@@ -8,11 +9,14 @@ use autopilot_ui::{
     hint_text, Banner, Button, ChoiceBuilder, Count, Dialog, Field, Segmented, Tag,
 };
 use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, Focusable, KeyDownEvent, SharedString,
+    div, prelude::*, px, AnyElement, ClickEvent, Context, Focusable, SharedString,
     Window,
 };
 
 const NEW_BREAKOUT_HINT: &str = "A breakout is a second conversation inside this project, with its own agent and narrower tools. Findings return to this PM thread as notes, a summary or pending ticket proposals; nothing is created or started automatically.";
+
+const UPDATE_HINT: &str = "The project manager gets this in its conversation and acts on it. The breakout stays open unless you close it.";
+const UPDATE_AND_CLOSE: &str = "Update and close";
 
 impl PlanningScreen {
     pub(super) fn can_open_breakout(&self) -> bool {
@@ -74,17 +78,40 @@ impl PlanningScreen {
                     .disabled(self.busy.is_some() && !pending)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_breakout(cx))),
             );
-        Some(
-            div()
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.close_breakout_dialog(cx);
+        Some(dialog.into_any_element())
+    }
+
+    pub(super) fn show_update_pm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| UpdatePm::new(UPDATE_HINT, Some(UPDATE_AND_CLOSE), window, cx));
+        let events = cx.subscribe(&dialog, |this, _, event: &UpdatePmEvent, cx| match event {
+            UpdatePmEvent::Send { text, request_key, close } => this.send_breakout_update(text.clone(), request_key.clone(), *close, cx),
+            UpdatePmEvent::Cancel => {
+                this.update_pm = None;
+                cx.notify();
+            }
+        });
+        self.update_pm = Some((dialog, events));
+        cx.notify();
+    }
+
+    fn send_breakout_update(&mut self, summary: String, request_key: String, close: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.open_breakout_record().map(|breakout| breakout.id) else { return };
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.planning_breakout_update(&id, &summary, close, &request_key),
+            |this, result, cx| match result {
+                Ok(_) => {
+                    this.update_pm = None;
+                    this.load(cx);
+                }
+                Err(error) => {
+                    if let Some((dialog, _)) = &this.update_pm {
+                        dialog.update(cx, |dialog, cx| dialog.failed(error.message(), cx));
                     }
-                }))
-                .child(dialog)
-                .into_any_element(),
-        )
+                }
+            },
+        );
     }
 
     pub(super) fn render_breakouts(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -1,6 +1,7 @@
 pub mod cards;
 pub mod chart_view;
 pub mod ci_panel;
+pub mod evidence;
 pub mod graph_paint;
 pub mod harness_editor;
 pub mod kept_desktop_panel;
@@ -21,6 +22,7 @@ pub mod sidebar;
 pub mod stages_panel;
 pub mod terminal_panel;
 pub mod tracker_panel;
+pub mod update_pm;
 pub mod verify_inspector;
 pub mod verify_panel;
 pub mod widgets;

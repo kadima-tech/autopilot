@@ -22,6 +22,7 @@ use autopilot_chat::{
 };
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_kit::verify_panel::VerifyPanel;
+use autopilot_kit::update_pm::UpdatePm;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
 use autopilot_shared::api::{ApiClient, Project, Workstream};
@@ -42,6 +43,9 @@ use autopilot_ui::{Banner, InputEvent, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::time::Duration;
+
+const SHOWN_CI_REFRESH: Duration = Duration::from_secs(60);
 
 type Chat = Entity<ChatView<ApiChatSource>>;
 
@@ -88,6 +92,7 @@ pub struct PlanningScreen {
     thread: Option<(PlanningConversation, Chat)>,
     _thread_subs: Vec<Subscription>,
     creating: bool,
+    work_due: bool,
     shell: ShellKind,
     tab: PlanningTab,
     tabs: Vec<PlanningTab>,
@@ -129,6 +134,7 @@ pub struct PlanningScreen {
     breakout_title: Entity<TextInput>,
     breakout_problem: Entity<TextInput>,
     breakout_dialog: bool,
+    update_pm: Option<(Entity<UpdatePm>, Subscription)>,
     breakout_search: Entity<TextInput>,
     breakout_filter: BreakoutFilter,
     board: board::BoardState,
@@ -228,6 +234,13 @@ impl PlanningScreen {
             }
         })
         .detach();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(SHOWN_CI_REFRESH).await;
+            if this.update(cx, |this, cx| this.read_shown_ci(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         Self {
             in_flight,
             deployments: deployments::Deployments::default(),
@@ -248,6 +261,7 @@ impl PlanningScreen {
             thread: None,
             _thread_subs: Vec::new(),
             creating: false,
+            work_due: false,
             shell: ShellKind::default(),
             tab,
             tabs,
@@ -289,6 +303,7 @@ impl PlanningScreen {
             breakout_title,
             breakout_problem,
             breakout_dialog: false,
+            update_pm: None,
             breakout_search,
             breakout_filter: BreakoutFilter::default(),
             board,
@@ -845,6 +860,7 @@ impl PlanningScreen {
                 },
             )
             .children(self.render_breakout_dialog(cx))
+            .children(self.update_pm.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(self.render_follow_up_sheet(cx))
             .into_any_element()
     }

@@ -869,6 +869,8 @@ pub enum PlanningTarget {
     Breakout { conversation_id: String },
     WorkingSession { session_id: String },
     Memory { memory_id: String },
+    /// An agent that was started, which can be stopped.
+    Work { workstream_id: String },
 }
 
 impl PlanningTarget {
@@ -889,6 +891,7 @@ impl PlanningTarget {
             Self::Breakout { conversation_id } => format!("breakout:{conversation_id}"),
             Self::WorkingSession { session_id } => format!("refinement-working:{session_id}"),
             Self::Memory { memory_id } => format!("memory:{memory_id}"),
+            Self::Work { workstream_id } => format!("work:{workstream_id}"),
         }
     }
 
@@ -914,6 +917,7 @@ impl PlanningTarget {
             },
             "refinement-working" if second.is_none() => Self::WorkingSession { session_id: first },
             "memory" if second.is_none() => Self::Memory { memory_id: first },
+            "work" if second.is_none() => Self::Work { workstream_id: first },
             _ => return None,
         })
     }
@@ -1095,7 +1099,7 @@ pub fn action_kind(action: &Value) -> String {
 pub fn apply_label(action: &Value) -> &'static str {
     let input = &action["action"];
     match text_at(input, "kind").as_str() {
-        "delegate" => "Approve worker start",
+        "delegate" => "Start agent",
         "start_investigation" => "Approve investigation",
         "archive_workstream" => "Archive workstream",
         "unarchive_workstream" => "Unarchive workstream",
@@ -1111,6 +1115,13 @@ pub fn apply_label(action: &Value) -> &'static str {
         "save_playbook" if !array(input, "replaced").is_empty() => "Replace my entries",
         "save_playbook" => "Save playbook",
         _ => "Apply change",
+    }
+}
+
+pub fn dismiss_label(action: &Value) -> &'static str {
+    match text_at(&action["action"], "kind").as_str() {
+        "delegate" => "Keep planned",
+        _ => "Dismiss",
     }
 }
 
@@ -1313,6 +1324,27 @@ impl ApiClient {
             "POST",
             &format!("{}/breakouts", conversation_path(conversation_id)),
             json!({ "title": title, "problem": problem }),
+        )?;
+        decode_breakout(value)
+    }
+
+    /// Findings for the PM from a breakout, which stays open unless `close`.
+    pub fn planning_breakout_update(
+        &self,
+        breakout_id: &str,
+        summary: &str,
+        close: bool,
+        request_key: &str,
+    ) -> ApiResult<PlanningBreakout> {
+        let (step, body) = if close {
+            ("return", json!({ "summary": summary }))
+        } else {
+            ("updates", json!({ "summary": summary, "requestKey": request_key }))
+        };
+        let value = self.send_json(
+            "POST",
+            &format!("/api/planning/breakouts/{}/{step}", encode(breakout_id)),
+            body,
         )?;
         decode_breakout(value)
     }
@@ -1678,6 +1710,9 @@ mod tests {
             PlanningTarget::WorkingSession {
                 session_id: "s3".into(),
             },
+            PlanningTarget::Work {
+                workstream_id: "ws_1".into(),
+            },
         ] {
             assert_eq!(PlanningTarget::parse(&target.key()), Some(target));
         }
@@ -1757,7 +1792,8 @@ mod tests {
     fn card_wording_follows_the_web() {
         let delegate = json!({ "action": { "kind": "delegate", "taskId": "t1" } });
         assert_eq!(action_title(&delegate), "t1");
-        assert_eq!(apply_label(&delegate), "Approve worker start");
+        assert_eq!(apply_label(&delegate), "Start agent");
+        assert_eq!(dismiss_label(&delegate), "Keep planned");
         let investigate = json!({ "action": { "kind": "start_investigation", "title": "Render errors" } });
         assert_eq!(apply_label(&investigate), "Approve investigation");
         assert_eq!(action_title(&investigate), "Render errors");

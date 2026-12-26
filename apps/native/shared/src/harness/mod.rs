@@ -68,6 +68,11 @@ pub fn harness_for<'a>(harnesses: &'a [Harness], adapter: &str) -> Option<&'a Ha
         .or_else(|| harnesses.iter().find(|h| h.id == adapter))
 }
 
+/// What a harness is called, or its id while it is not known.
+pub fn harness_name<'a>(harnesses: &'a [Harness], adapter: &'a str) -> &'a str {
+    harness_for(harnesses, adapter).map_or(adapter, |harness| harness.name.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

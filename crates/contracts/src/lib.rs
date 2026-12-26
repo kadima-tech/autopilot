@@ -39,6 +39,7 @@ pub mod discovery;
 pub mod domain;
 pub mod environments;
 pub mod events;
+pub mod evidence;
 pub mod follow_ups;
 pub mod git_access;
 pub mod github_access;

@@ -385,6 +385,11 @@
               "version": 1.0
             },
             {
+              "id": "planning.evidence",
+              "url": "<server>/api/planning/tools",
+              "version": 1.0
+            },
+            {
               "id": "planning.focus",
               "url": "<server>/api/planning/tools",
               "version": 1.0
@@ -3444,6 +3449,11 @@
             },
             {
               "id": "planning.context",
+              "url": "<server>/api/planning/tools",
+              "version": 1.0
+            },
+            {
+              "id": "planning.evidence",
               "url": "<server>/api/planning/tools",
               "version": 1.0
             },

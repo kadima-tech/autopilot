@@ -3,12 +3,15 @@
 use std::collections::HashMap;
 
 use autopilot_contracts::domain::WorkstreamStatus;
+use autopilot_contracts::evidence::LiveWork;
 use autopilot_contracts::views::{WorkstreamAgent, WorkstreamAgents, WorkstreamKind, WorkstreamLink};
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
 use crate::db::iso_opt;
+use crate::domain::open_work::{moved_to, LAST_MOVE, MOVE_COLUMNS};
+use crate::domain::views::parse_ci_observation;
 use crate::domain::workstream_steps::links_of;
 use crate::domain::run_steps::{self, PLANNED};
 use crate::domain::step_messages;
@@ -24,30 +27,46 @@ const GROUP: &str = "with recursive grouped(id) as (
 
 /// The group of a workstream, oldest first. `None` when there is no such workstream.
 pub async fn load(db: &PgPool, workstream_id: &str) -> anyhow::Result<Option<WorkstreamAgents>> {
+    let grouped: Vec<String> = sqlx::query_scalar(&format!("{GROUP} select w.id from grouped g join workstreams w on w.id = g.id")).bind(workstream_id).fetch_all(db).await?;
+    if grouped.is_empty() {
+        return Ok(None);
+    }
+    let agents = agents(db, &grouped).await?.into_iter().map(|work| work.agent).collect();
+    Ok(Some(WorkstreamAgents { workstream_id: workstream_id.to_string(), agents }))
+}
+
+/// How each of these workstreams stands now, by its id. One that is gone is left out.
+pub async fn live_work(db: &PgPool, ids: &[String]) -> anyhow::Result<HashMap<String, LiveWork>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(agents(db, ids).await?.into_iter().map(|work| (work.agent.workstream_id.clone(), work)).collect())
+}
+
+/// The agent of each of these workstreams, oldest first.
+async fn agents(db: &PgPool, ids: &[String]) -> anyhow::Result<Vec<LiveWork>> {
     let rows = sqlx::query(&format!(
-        "{GROUP}
-         select w.id, w.kind, w.title, w.status, r.id as run_id, n.id as turn_id, coalesce(n.status, r.status) as state,
+        "select w.id, w.kind, w.title, w.status, w.ci_status, r.id as run_id, n.id as turn_id, coalesce(n.status, r.status) as state,
                 coalesce(n.adapter, r.adapter) as adapter, coalesce(nullif(n.model, ''), r.model) as model,
                 coalesce(n.runtime_id, r.runtime_id) as runtime_id, rt.name as computer,
                 coalesce(n.started_at, r.started_at) as started_at, coalesce(n.finished_at, r.finished_at) as finished_at,
+                case when n.id is null then r.waiting else n.waiting end as waiting, {MOVE_COLUMNS},
+                exists (select 1 from attention_items a where a.workstream_id = w.id) as needs_action,
                 planned.steps as plan_steps, planned.status as plan_status, planned.finished_at as plan_finished_at
-           from grouped g join workstreams w on w.id = g.id
+           from workstreams w
            left join lateral (select * from runs where workstream_id = w.id order by created_at desc limit 1) r on true
            left join lateral (select * from node_turns where step_workstream_id = w.id order by created_at desc, id desc limit 1) n on true
            {PLANNED}
            left join runtimes rt on rt.id = coalesce(n.runtime_id, r.runtime_id)
+           {LAST_MOVE}
+          where w.id = any($1)
           order by w.created_at, w.id"
     ))
-    .bind(workstream_id)
+    .bind(ids)
     .fetch_all(db)
     .await?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
-    let mut links = links_of(db, &ids).await?;
-    let agents = rows.iter().map(|row| agent(row, &mut links)).collect::<anyhow::Result<_>>()?;
-    Ok(Some(WorkstreamAgents { workstream_id: workstream_id.to_string(), agents }))
+    let mut links = links_of(db, ids).await?;
+    rows.iter().map(|row| Ok(LiveWork { agent: agent(row, &mut links)?, ci: parse_ci_observation(row.try_get("ci_status")?), needs_action: row.try_get("needs_action")? })).collect()
 }
 
 fn agent(row: &PgRow, links: &mut HashMap<String, (Vec<Value>, Vec<Value>)>) -> anyhow::Result<WorkstreamAgent> {
@@ -60,6 +79,9 @@ fn agent(row: &PgRow, links: &mut HashMap<String, (Vec<Value>, Vec<Value>)>) -> 
     let over = turn_id.is_some() && matches!(state.as_deref(), Some("completed" | "failed" | "cancelled"));
     let status: String = row.try_get("status")?;
     let plan_ended = iso_opt(row.try_get("plan_finished_at")?);
+    let waits = matches!(state.as_deref(), Some("queued" | "recovering"));
+    let runtime_id = text("runtime_id")?;
+    let moved = if waits { None } else { moved_to(row, runtime_id.as_deref())? };
     Ok(WorkstreamAgent {
         kind,
         role: kind.label().to_string(),
@@ -69,7 +91,7 @@ fn agent(row: &PgRow, links: &mut HashMap<String, (Vec<Value>, Vec<Value>)>) -> 
         state,
         adapter: text("adapter")?,
         model: text("model")?,
-        runtime_id: text("runtime_id")?,
+        runtime_id,
         computer: text("computer")?,
         started_at: iso_opt(row.try_get("started_at")?),
         finished_at: iso_opt(row.try_get("finished_at")?),
@@ -77,6 +99,8 @@ fn agent(row: &PgRow, links: &mut HashMap<String, (Vec<Value>, Vec<Value>)>) -> 
         next: ends(next)?,
         steps: run_steps::plan(row.try_get::<Option<Value>, _>("plan_steps")?.as_ref(), text("plan_status")?.as_deref(), plan_ended.as_deref()),
         refuses_messages: over.then(|| step_messages::OVER.to_string()),
+        waiting: text("waiting")?.filter(|waiting| waits && !waiting.is_empty()),
+        moved,
         turn_id,
         workstream_id,
     })

@@ -8,6 +8,7 @@ use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_shared::panel_sizes::{Edge, PanelSpec};
 use autopilot_ui::{Panel, Resizable};
+use std::time::Duration;
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Div, Entity, EventEmitter, FontWeight,
     SharedString, Window,
@@ -174,6 +175,26 @@ impl Coalesced {
         self.busy = false;
         std::mem::take(&mut self.again)
     }
+}
+
+/// Runs `act` in a second, once for everything that asks for it meanwhile.
+pub fn within_a_second<V: 'static>(
+    view: &mut V,
+    due: fn(&mut V) -> &mut bool,
+    cx: &mut Context<V>,
+    act: impl FnOnce(&mut V, &mut Context<V>) + 'static,
+) {
+    if std::mem::replace(due(view), true) {
+        return;
+    }
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        let _ = this.update(cx, |this, cx| {
+            *due(this) = false;
+            act(this, cx);
+        });
+    })
+    .detach();
 }
 
 pub fn fetch<V: 'static, T: Send + 'static>(

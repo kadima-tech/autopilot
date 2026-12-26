@@ -19,6 +19,7 @@ impl EngineeringScreen {
     }
 
     pub(super) fn sync(&mut self, app: Workspace, cx: &mut Context<Self>) {
+        let shell_changed = app.shell != self.app.shell;
         let providers_changed = app.providers.len() != self.app.providers.len();
         if app.scope != self.app.scope {
             self.row_cursor = None;
@@ -27,6 +28,9 @@ impl EngineeringScreen {
         self.others.sync(&self.app.config);
         if providers_changed {
             self.load_change(cx);
+        }
+        if shell_changed {
+            self.load_workflow(cx);
         }
         cx.notify();
     }
@@ -37,7 +41,10 @@ impl EngineeringScreen {
             StreamMessage::Snapshot(snapshot) => {
                 self.set_workstreams(snapshot.workstreams.clone(), cx)
             }
-            StreamMessage::Workstream(workstream) => self.upsert((**workstream).clone(), cx),
+            StreamMessage::Workstream(workstream) => {
+                self.work_changed(&workstream.id, cx);
+                self.upsert((**workstream).clone(), cx)
+            }
             StreamMessage::Event(event) => self.on_event(event, cx),
             StreamMessage::Chat { .. } => {}
             _ => return,
@@ -184,6 +191,7 @@ impl EngineeringScreen {
         let source = cx.new(|cx| ApiChatSource::new(client, backend.clone(), cx));
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
         self.detail = Some(Detail::new(id.clone(), chat, backend));
+        self.load_workflow(cx);
         self.load_usage(cx);
         self.load_watches(cx);
         match self.current_tab() {

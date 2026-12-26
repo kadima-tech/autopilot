@@ -1,12 +1,13 @@
 use super::{Busy, PlanningScreen};
-use autopilot_chat::{chat_view, ApiChatSource, ChatEvent, ChatIntent};
+use autopilot_chat::{chat_view, ApiChatSource, ChatEvent, ChatIntent, ChatSource};
+use autopilot_kit::evidence;
 use autopilot_kit::planning_chat::PlanningBackend;
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::ApiResult;
 use autopilot_shared::planning::{
     autonomy_settings, PlanningBreakout, PlanningConversation, PlanningTab, PlanningTarget,
 };
-use gpui::{prelude::*, Context, Subscription};
+use gpui::{prelude::*, Context, Entity, Subscription};
 use std::sync::Arc;
 
 impl PlanningScreen {
@@ -43,6 +44,35 @@ impl PlanningScreen {
             .cloned()
     }
 
+    /// The evidence tiles and started cards of the open conversations show work that changes on its own.
+    pub(super) fn work_changed(&mut self, workstream: &str, cx: &mut Context<Self>) {
+        if self.sources_with_work(Some(workstream), cx).is_empty() {
+            return;
+        }
+        screen::within_a_second(self, |this| &mut this.work_due, cx, |this, cx| {
+            for source in this.sources_with_work(None, cx) {
+                source.update(cx, |source, cx| source.refresh(cx));
+            }
+        });
+    }
+
+    fn sources_with_work(&self, workstream: Option<&str>, cx: &Context<Self>) -> Vec<Entity<ApiChatSource>> {
+        let shows = |source: &Entity<ApiChatSource>| {
+            let shown = evidence::shown_work(&source.read(cx).view().entries);
+            workstream.map_or(!shown.is_empty(), |id| shown.iter().any(|other| other == id))
+        };
+        self.chat.iter().chain(&self.thread).map(|(_, chat)| chat.read(cx).source().clone()).filter(shows).collect()
+    }
+
+    pub(super) fn read_shown_ci(&self, cx: &mut Context<Self>) {
+        let Some((_, chat)) = self.shown().filter(|_| self.tab.keeps_composer()) else {
+            return;
+        };
+        for id in evidence::unsettled_ci(&chat.read(cx).source().read(cx).view().entries) {
+            screen::fetch(&self.client, cx, move |client| client.branch_ci(&id), |_, _, _| {});
+        }
+    }
+
     pub(super) fn select(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(conversation) = self.conversation(&id).cloned() else {
             return;
@@ -72,6 +102,7 @@ impl PlanningScreen {
 
     pub(super) fn close_thread(&mut self) -> bool {
         self._thread_subs.clear();
+        self.update_pm = None;
         self.thread.take().is_some()
     }
 
