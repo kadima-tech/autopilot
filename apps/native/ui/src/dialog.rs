@@ -1,10 +1,20 @@
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme, translucent};
 use gpui::{
-    anchored, div, point, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight,
-    SharedString, Window,
+    actions, anchored, div, point, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight,
+    KeyBinding, SharedString, Window,
 };
 use std::rc::Rc;
+
+actions!(dialog, [CloseDialog]);
+
+const CONTEXT: &str = "Dialog";
+/// The title and crumb bars of a screen, which it must not start under.
+const BELOW_BARS: f32 = 108.;
+
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![KeyBinding::new("escape", CloseDialog, Some(CONTEXT))]
+}
 
 #[derive(IntoElement)]
 pub struct Dialog {
@@ -63,9 +73,11 @@ impl RenderOnce for Dialog {
         let theme = theme();
         let base = theme.base;
         let viewport = window.viewport_size();
+        let top = (viewport.height * 0.1).max(px(BELOW_BARS));
         let width = px(self.width).min(viewport.width * 0.92);
         let child_id =
             |name: &'static str| ElementId::NamedChild(Box::new(self.id.clone()), name.into());
+        let on_escape = self.on_close.clone();
         let close = div()
             .id(child_id("close"))
             .px(px(6.))
@@ -79,7 +91,7 @@ impl RenderOnce for Dialog {
             });
         let modal = div()
             .w(width)
-            .max_h(viewport.height * 0.8)
+            .max_h((viewport.height - top) * 0.95)
             .flex()
             .flex_col()
             .rounded(px(10.))
@@ -133,6 +145,8 @@ impl RenderOnce for Dialog {
         anchored().position(point(px(0.), px(0.))).child(
             div()
                 .id(self.id)
+                .key_context(CONTEXT)
+                .when_some(on_escape, |el, handler| el.on_action(move |_: &CloseDialog, window, cx| handler(&ClickEvent::default(), window, cx)))
                 .occlude()
                 .w(viewport.width)
                 .h(viewport.height)
@@ -140,7 +154,7 @@ impl RenderOnce for Dialog {
                 .flex()
                 .justify_center()
                 .items_start()
-                .pt(viewport.height * 0.1)
+                .pt(top)
                 .child(crate::web_preview::cover())
                 .child(crate::motion::fade_in(modal, enter)),
         )

@@ -5,7 +5,7 @@ use autopilot_shared::present::ProjectScope;
 use autopilot_shared::shell::{AgentRef, Place, ShellKind};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::usage::ActiveHarness;
-use gpui::{AnyView, App, AppContext, Entity, Window};
+use gpui::{AnyElement, AnyView, App, AppContext, Entity, Window};
 use serde_json::Value;
 
 pub struct EngineeringPlugin;
@@ -74,6 +74,10 @@ impl View for EngineeringView {
             }
             _ => false,
         })
+    }
+
+    fn actions(&self, cx: &mut App) -> Vec<AnyElement> {
+        self.0.update(cx, |screen, cx| screen.crumb_actions(cx))
     }
 
     fn active_harness(&self, cx: &App) -> Option<ActiveHarness> {

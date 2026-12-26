@@ -275,6 +275,9 @@ pub struct Run {
     pub summary: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub error: Option<String>,
+    /// What it waits for before a computer can run it.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub waiting: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub started_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]

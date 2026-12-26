@@ -3,10 +3,17 @@ use crate::popover;
 use crate::theme::{color, text, theme, translucent};
 use crate::tooltip;
 use gpui::{
-    div, prelude::*, px, App, ClickEvent, ElementId, FocusHandle, KeyDownEvent, SharedString,
-    Window,
+    div, prelude::*, px, App, ClickEvent, ElementId, FocusHandle, KeyBinding, KeyDownEvent, NoAction,
+    SharedString, Window,
 };
 use std::rc::Rc;
+
+const OPEN_CONTEXT: &str = "SelectOpen";
+
+/// Escape closes an open menu before anything around it.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![KeyBinding::new("escape", NoAction {}, Some(OPEN_CONTEXT))]
+}
 
 #[derive(IntoElement)]
 pub struct Select {
@@ -127,6 +134,7 @@ impl RenderOnce for Select {
         let disabled = self.disabled;
         let trigger = div()
             .id(self.id.clone())
+            .when(is_open, |el| el.key_context(OPEN_CONTEXT))
             .flex()
             .items_center()
             .gap(px(if quiet { 5. } else { 8. }))

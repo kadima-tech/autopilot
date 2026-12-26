@@ -43,6 +43,7 @@ pub mod panels {
     pub const SHELL_TERMINAL: PanelSpec = shared(panel("shell.terminal", 280., 140., 900.));
     pub const ENGINEERING_SIDEBAR: PanelSpec = panel("engineering.sidebar", 320., 220., 560.);
     pub const ENGINEERING_FILES: PanelSpec = panel("engineering.files", 260., 160., 520.);
+    pub const ENGINEERING_WORKFLOW: PanelSpec = panel("engineering.workflow", 340., 260., 560.);
     pub const DESIGN_LIST: PanelSpec = panel("design.list", 320., 220., 560.);
     pub const DESIGN_ANNOTATIONS: PanelSpec = panel("design.annotations", 300., 220., 560.);
     pub const PROJECTS_LIST: PanelSpec = panel("projects.list", 320., 220., 560.);
@@ -54,11 +55,12 @@ pub mod panels {
     pub const CANVAS_AGENT: PanelSpec = panel("canvas.agent", 258., 220., 520.);
     pub const SETTINGS_NAV: PanelSpec = panel("settings.nav", 190., 150., 360.);
 
-    pub const ALL: [PanelSpec; 14] = [
+    pub const ALL: [PanelSpec; 15] = [
         SHELL_SIDEBAR,
         SHELL_TERMINAL,
         ENGINEERING_SIDEBAR,
         ENGINEERING_FILES,
+        ENGINEERING_WORKFLOW,
         DESIGN_LIST,
         DESIGN_ANNOTATIONS,
         PROJECTS_LIST,

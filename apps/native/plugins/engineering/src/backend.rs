@@ -19,6 +19,8 @@ const FIXED_REASON: &str =
 pub struct WorkstreamBackend {
     id: String,
     workstream: Mutex<Workstream>,
+    /// The other agent of the group that messages go to.
+    recipient: Mutex<Option<String>>,
 }
 
 impl WorkstreamBackend {
@@ -26,6 +28,7 @@ impl WorkstreamBackend {
         Self {
             id: workstream.id.clone(),
             workstream: Mutex::new(workstream),
+            recipient: Mutex::default(),
         }
     }
 
@@ -33,6 +36,10 @@ impl WorkstreamBackend {
         if workstream.id == self.id {
             *self.workstream.lock().unwrap_or_else(PoisonError::into_inner) = workstream;
         }
+    }
+
+    pub fn set_recipient(&self, recipient: Option<String>) {
+        *self.recipient.lock().unwrap_or_else(PoisonError::into_inner) = recipient;
     }
 
     fn workstream(&self) -> Workstream {
@@ -73,8 +80,10 @@ impl ChatBackend for WorkstreamBackend {
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome {
         let ws = self.workstream();
+        let recipient = self.recipient.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let result = Command::message(
             &self.id,
+            recipient.as_deref(),
             &request.text,
             request.mode.interrupts(),
             &request.attachments,

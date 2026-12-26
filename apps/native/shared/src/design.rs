@@ -318,6 +318,14 @@ pub struct TaskRun {
     pub adapter: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub model: Option<String>,
+    /// What it waits for before a computer can run it.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub waiting: Option<String>,
+}
+
+/// What the ticket's work waits for before a computer can run it.
+pub fn waiting_line(task: &ProjectTask) -> Option<&str> {
+    task.workstreams.iter().find_map(|ws| ws.latest_run.as_ref()?.waiting.as_deref())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

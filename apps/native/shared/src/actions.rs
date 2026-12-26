@@ -365,8 +365,10 @@ impl Command {
         )
     }
 
+    /// `to` is another agent of the workstream's group; `None` is its own.
     pub fn message(
         workstream_id: &str,
+        to: Option<&str>,
         text: &str,
         interrupt: bool,
         attachments: &[crate::attachments::Attachment],
@@ -379,7 +381,18 @@ impl Command {
         if interrupt {
             payload["interrupt"] = Value::Bool(true);
         }
+        if let Some(to) = to {
+            payload["to"] = json!(to);
+        }
         Self::new("workstream.message", payload, "Could not send")
+    }
+
+    pub fn report(workstream_id: &str, text: &str, request_key: &str) -> Self {
+        Self::new(
+            "workstream.report",
+            json!({ "workstreamId": workstream_id, "text": text, "requestKey": request_key }),
+            "Could not update the PM.",
+        )
     }
 
     pub fn retry(run_id: &str) -> Self {
@@ -752,11 +765,15 @@ mod tests {
     #[test]
     fn message_payload_matches_the_web_composer() {
         assert_eq!(
-            Command::message("ws_1", "hi", false, &[]).payload,
+            Command::message("ws_1", None, "hi", false, &[]).payload,
             json!({ "workstreamId": "ws_1", "text": "hi", "attachments": [] })
         );
         assert_eq!(
-            Command::message("ws_1", "hi", true, &[]).payload["interrupt"],
+            Command::message("ws_1", Some("ws_2"), "hi", false, &[]).payload["to"],
+            json!("ws_2")
+        );
+        assert_eq!(
+            Command::message("ws_1", None, "hi", true, &[]).payload["interrupt"],
             json!(true)
         );
         let shot = crate::attachments::Attachment {
@@ -765,7 +782,7 @@ mod tests {
             bytes: b"foo".to_vec(),
         };
         assert_eq!(
-            Command::message("ws_1", "", false, &[shot]).payload,
+            Command::message("ws_1", None, "", false, &[shot]).payload,
             json!({
                 "workstreamId": "ws_1", "text": "",
                 "attachments": [{ "name": "shot.png", "mimeType": "image/png", "data": "Zm9v" }],

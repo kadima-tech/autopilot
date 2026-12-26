@@ -509,7 +509,7 @@ impl ApiChatSource {
                 (None, "queued") => turn
                     .waiting
                     .clone()
-                    .unwrap_or_else(|| "Waiting for a computer with room to run this…".to_owned()),
+                    .unwrap_or_else(|| autopilot_shared::open_work::WAITING_FOR_ROOM.to_owned()),
                 (None, _) => self.backend.working().to_owned(),
             }
         });

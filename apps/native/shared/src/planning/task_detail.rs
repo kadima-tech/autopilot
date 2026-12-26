@@ -68,6 +68,7 @@ pub struct RunLine {
     pub status: String,
     pub tone: Tone,
     pub harness: Option<String>,
+    pub waiting: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -619,6 +620,7 @@ pub fn task_detail_at(task: &ProjectTask, now: i64) -> TaskDetail {
                     .map(|run| {
                         crate::usage::harness_model_label(&run.adapter, run.model.as_deref())
                     }),
+                waiting: ws.latest_run.as_ref().and_then(|run| run.waiting.clone()),
             })
             .collect(),
         follow_ups,
@@ -656,6 +658,7 @@ mod tests {
             status: Some(status.into()),
             conclusion: None,
             verified_at: None,
+            checks: None,
         }
     }
 
@@ -839,9 +842,12 @@ mod tests {
         run.latest_run = Some(crate::design::TaskRun {
             adapter: "claude".into(),
             model: Some("opus".into()),
+            waiting: Some("Waiting for Studio.".into()),
         });
         t.workstreams = vec![run];
+        assert_eq!(crate::design::waiting_line(&t), Some("Waiting for Studio."));
         let d = task_detail(&t);
+        assert_eq!(d.runs[0].waiting.as_deref(), Some("Waiting for Studio."));
         assert_eq!(d.runs[0].harness.as_deref(), Some("claude · opus"));
     }
 
