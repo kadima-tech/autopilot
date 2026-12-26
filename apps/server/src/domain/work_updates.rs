@@ -15,10 +15,11 @@ use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::{iso, stored_json};
 use crate::domain::agent_threads::ensure_pm_conversation;
-use crate::domain::agent_tools::{tool_run, ToolAnswer};
+use crate::domain::agent_tools::{tool_run, Refusal, ToolAnswer};
 use crate::domain::chat::planning_surface;
 use crate::domain::delegations::{listening_chat, post, HANDED_OVER_BY};
 use crate::domain::ids::new_id;
+use crate::domain::node_turns::{NodeTurn, NO_WORKSTREAM};
 use crate::domain::projector::lock_workstream;
 
 /// Everything of one sender: a run, a workstream's user or a breakout. Keys and repeats count within it.
@@ -177,6 +178,14 @@ pub async fn from_run(db: &PgPool, token: &str, text: &str, request_key: Option<
     Ok(Ok(serde_json::to_value(sent)?))
 }
 
+/// An update from a review or discovery turn, about the work it judges.
+pub async fn from_turn(db: &PgPool, turn: &NodeTurn, text: &str, request_key: Option<&str>) -> Result<ToolAnswer> {
+    let Some(step) = &turn.step_workstream_id else { return Ok(Err(Refusal::new(NO_WORKSTREAM))) };
+    let sender = Sender { scope: &turn.id, author: UpdateAuthor::Agent };
+    let sent = send(db, step, Some(&turn.id), sender, text, request_key).await?;
+    Ok(Ok(serde_json::to_value(sent)?))
+}
+
 /// An update the user sends about a workstream.
 pub async fn from_user(db: &PgPool, workstream_id: &str, text: &str, request_key: Option<&str>) -> Result<Result<Value, String>> {
     let sender = Sender { scope: workstream_id, author: UpdateAuthor::User };
@@ -190,6 +199,10 @@ fn strings(row: &PgRow, column: &str) -> sqlx::Result<Vec<String>> {
     Ok(serde_json::from_value(stored_json(&row.try_get::<Value, _>(column)?)).unwrap_or_default())
 }
 
+fn author(row: &PgRow) -> sqlx::Result<UpdateAuthor> {
+    Ok(UpdateAuthor::from_wire(&row.try_get::<String, _>("author")?).unwrap_or(UpdateAuthor::Agent))
+}
+
 /// The updates about each of these delegations, newest first.
 pub async fn of_delegations(db: &PgPool, ids: &[String]) -> Result<HashMap<String, Vec<WorkUpdate>>> {
     let rows = sqlx::query("select * from agent_updates where delegation_id = any($1) order by seq desc").bind(ids).fetch_all(db).await?;
@@ -197,7 +210,7 @@ pub async fn of_delegations(db: &PgPool, ids: &[String]) -> Result<HashMap<Strin
     for row in &rows {
         updates.entry(row.try_get("delegation_id")?).or_default().push(WorkUpdate {
             id: row.try_get("id")?,
-            author: UpdateAuthor::from_wire(&row.try_get::<String, _>("author")?).unwrap_or(UpdateAuthor::Agent),
+            author: author(row)?,
             text: row.try_get("summary")?,
             run_id: row.try_get("run_id")?,
             sent_at: iso(row.try_get("created_at")?),
@@ -213,6 +226,7 @@ pub async fn of_breakouts(db: &PgPool, ids: &[String]) -> Result<HashMap<String,
     for row in &rows {
         updates.entry(row.try_get("breakout_id")?).or_default().push(BreakoutUpdate {
             id: row.try_get("id")?,
+            author: author(row)?,
             summary: row.try_get("summary")?,
             note_ids: strings(row, "note_ids")?,
             action_ids: strings(row, "action_ids")?,

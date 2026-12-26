@@ -28,6 +28,9 @@ pub struct AgentToolAccess {
     /// Where the harness asks before a tool call; present only when the project opted into guardrails, and without it the harness runs with full access.
     #[contract(optional)]
     pub approval_url: Option<String>,
+    /// Where `ap` calls the platform's MCP tools in a turn that has no `image_url`.
+    #[contract(optional)]
+    pub mcp_url: Option<String>,
     /// Bearer token scoped to the current run.
     pub token: String,
 }

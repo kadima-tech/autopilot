@@ -195,7 +195,7 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
         approval_url: tools.approval_url.clone().unwrap_or_default(),
         approval_timeout_ms: Some(APPROVAL_WAIT_MS),
         token: tools.token.clone(),
-        api_url: ap::api_base(&tools.image_url).to_owned(),
+        api_url: ap::api_base(tools.mcp_url.as_deref().unwrap_or(&tools.image_url)).to_owned(),
         post_timeout_ms: None,
         workspace: ctx.worktree.display().to_string(),
         writable: writable_folders(toolchain.as_ref().map(|(home, _)| home.as_path())),
@@ -1012,6 +1012,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = agent_tool_env(&crate::testing::context(dir.path())).await.unwrap();
         assert_eq!(env.get(crate::env::INSIDE_RUN_ENV).map(String::as_str), Some("1"));
+    }
+
+    #[tokio::test]
+    async fn a_turn_without_an_image_url_reaches_the_platform_at_its_mcp_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = crate::testing::context(dir.path());
+        ctx.workspace_kind = autopilot_contracts::chat::ChatWorkspace::Scratch;
+        ctx.tools = serde_json::from_value(json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": null, "mcpUrl": "http://control:3001/api/mcp", "token": "turn-token" })).unwrap();
+        let env = agent_tool_env(&ctx).await.unwrap();
+        let config = load_config(Some(Path::new(&env[RUN_TOOLS_ENV])));
+        assert_eq!((config.api_url.as_str(), config.token.as_str()), ("http://control:3001", "turn-token"));
     }
 
     #[tokio::test]

@@ -1369,7 +1369,8 @@
         ],
         "holders": [
           "run",
-          "device"
+          "device",
+          "turn"
         ]
       },
       {
@@ -1410,7 +1411,9 @@
         ],
         "holders": [
           "run",
-          "device"
+          "device",
+          "turn",
+          "breakout"
         ]
       },
       {
@@ -2934,6 +2937,10 @@
           "type": "string",
           "description": "Where the harness asks before a tool call; present only when the project opted into guardrails, and without it the harness runs with full access."
         },
+        "mcpUrl": {
+          "type": "string",
+          "description": "Where `ap` calls the platform's MCP tools in a turn that has no `image_url`."
+        },
         "token": {
           "type": "string",
           "description": "Bearer token scoped to the current run."
@@ -3531,6 +3538,9 @@
         "id": {
           "type": "string"
         },
+        "author": {
+          "$ref": "#/components/schemas/UpdateAuthor"
+        },
         "summary": {
           "type": "string"
         },
@@ -3552,6 +3562,7 @@
       },
       "required": [
         "id",
+        "author",
         "summary",
         "noteIds",
         "actionIds",

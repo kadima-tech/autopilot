@@ -821,16 +821,18 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str, caus
     }
     if !projection.run_steps.is_empty() {
         let (ids, plans): (Vec<&String>, Vec<&Value>) = projection.run_steps.iter().unzip();
-        sqlx::query(
-            "update runs r set steps = v.steps
-               from (select unnest($2::text[]) as id, unnest($3::jsonb[]) as steps) v
-              where r.id = v.id and r.workstream_id = $1 and r.steps is distinct from v.steps",
-        )
-        .bind(workstream_id)
-        .bind(ids)
-        .bind(plans)
-        .execute(&mut *tx)
-        .await?;
+        for (table, of) in [("runs", "workstream_id"), ("node_turns", "step_workstream_id")] {
+            sqlx::query(&format!(
+                "update {table} r set steps = v.steps
+                   from (select unnest($2::text[]) as id, unnest($3::jsonb[]) as steps) v
+                  where r.id = v.id and r.{of} = $1 and r.steps is distinct from v.steps"
+            ))
+            .bind(workstream_id)
+            .bind(&ids)
+            .bind(&plans)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
     let is_archived = if archived_changed { archived } else { was_archived };
     store_attention(tx, workstream_id, &projection.attentions, (was_archived, is_archived), cause).await?;

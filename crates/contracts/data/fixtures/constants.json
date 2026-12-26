@@ -3050,7 +3050,8 @@
       ],
       "holders": [
         "run",
-        "device"
+        "device",
+        "turn"
       ]
     },
     {
@@ -3091,7 +3092,9 @@
       ],
       "holders": [
         "run",
-        "device"
+        "device",
+        "turn",
+        "breakout"
       ]
     },
     {

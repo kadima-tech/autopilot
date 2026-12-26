@@ -28,7 +28,8 @@ access to another computer. That is access control on platform resources, not
 a filter on what the agent runs.
 
 No role is held back from the platform's own tools either. Every built-in tool
-is granted to every role (an operator can still revoke a grant), the PM, its
+is granted to every role (an operator can still revoke a grant; the token of a
+review, discovery or breakout turn has [its own short list](mcp.md#run-and-device-tokens-and-the-ap-command)), the PM, its
 breakouts and the canvas share every planning tool, and release and canvas
 runs commit and push like any other run. A review node turn has the same
 full access on its own branch (`review/<turn>`, started from the pull

@@ -2012,4 +2012,5 @@ drop trigger if exists autopilot_activity on delegations;
 create trigger autopilot_activity after insert or update on delegations for each row execute function autopilot_announce_project('activity');
 drop trigger if exists autopilot_activity on project_initiatives;
 create trigger autopilot_activity after insert or update or delete on project_initiatives for each row execute function autopilot_announce_project('activity');
-alter table runs add column if not exists steps jsonb
+alter table runs add column if not exists steps jsonb;
+alter table node_turns add column if not exists steps jsonb

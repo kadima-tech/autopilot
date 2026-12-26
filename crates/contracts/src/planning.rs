@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::delegations::MAX_UPDATE_TEXT;
+use crate::delegations::{UpdateAuthor, MAX_UPDATE_TEXT};
 use crate::discovery::DiscoveryPackageInput;
 use crate::domain::{InitialTaskStatus, ProjectNoteStatus, ProjectTaskStatus, Risk};
 use crate::events::DiscoveryDecisionKind;
@@ -570,6 +570,7 @@ pub struct BreakoutUpdateInput {
 #[view]
 pub struct BreakoutUpdate {
     pub id: String,
+    pub author: UpdateAuthor,
     pub summary: String,
     pub note_ids: Vec<String>,
     pub action_ids: Vec<String>,
