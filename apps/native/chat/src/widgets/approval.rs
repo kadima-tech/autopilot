@@ -189,7 +189,7 @@ impl Approval {
                     .items_center()
                     .gap(px(8.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(choice.title.clone()))
-                    .child(Pill::new("needs_action", Variant::Options.label())),
+                    .child(Pill::new("needs_action", if choice.options.is_empty() { Variant::OpenQuestion } else { Variant::Options }.label())),
             )
             .when(!choice.detail.is_empty(), |el| el.child(div().text_color(color(base.dim)).child(choice.detail.clone())))
             .when_some(choice.constraints_line(), |el, line| {
@@ -197,7 +197,7 @@ impl Approval {
             })
             .children(choice.options.iter().map(|option| Self::option(ctx, approval, option)))
             .child(div().flex().items_center().gap(px(8.)).pt(px(2.)).child(own).child(
-                div().text_size(text::small()).text_color(color(base.dim)).child("Describe another approach; the agent continues with it."),
+                div().text_size(text::small()).text_color(color(base.dim)).child(choice.own_hint),
             ));
         div()
             .id(SharedString::from(format!("choice-{approval}")))
@@ -244,7 +244,7 @@ pub fn choice_option(option: &ChoiceOption, choose: Button) -> AnyElement {
                         .items_center()
                         .gap(px(6.))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}. {}", option.number, option.title)))
-                        .child(Pill::new("backlog", option.size.clone()))
+                        .when(!option.size.is_empty(), |el| el.child(Pill::new("backlog", option.size.clone())))
                         .children(option.tags().into_iter().map(|(status, label)| Pill::new(status, label))),
                 )
                 .children(option.facts().into_iter().map(|fact| {

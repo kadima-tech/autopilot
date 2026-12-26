@@ -240,7 +240,9 @@ things; the chat owns everything else:
   entries by `prompt` / `answer` / `line` / `thinking` / `activity`. Anything
   without a widget gets the fallback (its event type, faint mono), so a new
   kind never vanishes. `widgets::builtins()` covers prompt, answer, line,
-  thinking, the activity tree, approval (Approve / Deny through `decide`),
+  thinking, the activity tree, approval (Approve / Deny through `decide`; a
+  choice card with the options for a discovery's approaches and an agent's
+  question, `shared/src/chat/choice.rs`),
   run status (with a completed run's screenshots), image, diff summary and
   the rest of the agent's stream (`widgets/agent_stream.rs`: progress,
   commit, test; plus the file-changed row), so an activity group expands the

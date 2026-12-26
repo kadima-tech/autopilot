@@ -997,7 +997,7 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "attention.resolved" => format!("Attention resolved · {}", s(get("dedupeKey"))),
         "investigate.watch.started" => crate::investigate::investigation_watch_label(&s(get("stream")), &s(get("computer"))),
         "investigate.watch.stopped" => crate::investigate::investigation_watch_stopped_label(&s(get("stream")), &s(get("reason"))),
-        "discovery.recorded" | "discovery.decided" | "review.automated" | "step.status" | "workflow.delivered" => {
+        "discovery.recorded" | "discovery.decided" | "review.automated" | "review.decided" | "step.status" | "workflow.delivered" => {
             let message = s(get("message"));
             if message.is_empty() { row.kind.clone() } else { message }
         }

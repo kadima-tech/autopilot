@@ -493,7 +493,7 @@ async fn discovery_stopped(db: &PgPool, task_id: &str, workstream_id: Option<&st
     }
     let waiting: Vec<String> = WAITING_RUN_STATUSES.iter().map(|status| status.to_string()).collect();
     let live: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id = $1 and status = any($2) limit 1").bind(workstream_id).bind(&waiting).fetch_optional(db).await?;
-    if live.is_some() {
+    if live.is_some() || crate::domain::questions::is_open(db, workstream_id).await? {
         return Ok(None);
     }
     let last: Option<(String, Option<String>)> =

@@ -114,7 +114,7 @@ async fn a_link_carries_a_command_to_another_computer_and_ends_with_the_runs_tur
     assert_eq!(near.end.why(), "the run's turn ended");
     assert!(streams.recv().await.is_none(), "the other computer hears it too");
     let late = run_tool(&bench.server, &token, "link_device", json!({ "device": MAC })).await;
-    assert!(late.is_ok_and(|answer| answer.is_null()), "the token is refused altogether");
+    assert!(late.is_err(), "the token is refused altogether");
     bench.close().await;
 }
 

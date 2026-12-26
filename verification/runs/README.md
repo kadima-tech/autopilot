@@ -84,6 +84,11 @@ finished without a restart, or ends as failed after eight attempts
 (`run_completion.rs` `give_up`). Both are steps this design already has: an
 interruption, and an ending of a run whose lease is over.
 
+At `3285a5b2`, since the pin before it, a run that completes while the user
+still has to answer its question goes to no review and opens no change. Its
+ending is still the one transaction it was, and the answer starts another run
+([`../delegation`](../delegation/README.md)), so the model is unchanged.
+
 At `2b72ac05`, since `857dba11`, the
 transaction that records a run's ending also records that its change goes to
 review (`run_completion.rs`). A requested change starts a new run, so no step

@@ -2,6 +2,7 @@ use serde_json::{Map, Value};
 
 use crate::agent_threads::{AgentAuthorInput, AgentThreadRef};
 use crate::attachments::{AttachmentRef, ImageOutput};
+use crate::delegations::PersonDecision;
 use crate::domain::{PushRefusalKind, Risk, Severity, WorkspaceMode, WorkstreamStatus};
 use crate::visual_evidence::VisualEvidence;
 use crate::{contract, payloads, view};
@@ -818,6 +819,16 @@ pub struct InvestigateWatchStopped {
     pub reason: String,
 }
 
+/// A person approved a reviewed change, or asked for changes.
+#[contract]
+pub struct ReviewDecided {
+    pub decision: PersonDecision,
+    #[contract(default)]
+    pub message: String,
+    pub head: Option<String>,
+    pub comments: Option<String>,
+}
+
 payloads! {
     EventPayload, schema: event_payload_schema, parse: parse_event_payload, unknown: "Unknown event type: {}",
     {
@@ -828,6 +839,7 @@ payloads! {
         "discovery.recorded" => DiscoveryRecorded(DiscoveryRecorded),
         "discovery.decided" => DiscoveryDecided(DiscoveryDecided),
         "review.automated" => ReviewAutomated(ReviewAutomated),
+        "review.decided" => ReviewDecided(ReviewDecided),
         "step.status" => StepStatus(StepStatus),
         "workflow.delivered" => WorkflowDelivered(WorkflowDelivered),
         "routing.decided" => RoutingDecided(RoutingDecided),
@@ -926,6 +938,7 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("discovery.recorded", &[("message", 16_000)]),
     ("discovery.decided", &[("message", 8_000)]),
     ("review.automated", &[("message", 8_000)]),
+    ("review.decided", &[("message", 8_000), ("comments", 20_000)]),
     ("step.status", &[("message", 16_000)]),
     ("workflow.delivered", &[("message", 4_000)]),
     ("workstream.created", &[("goal", 1_000_000)]),

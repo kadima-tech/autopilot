@@ -83,6 +83,25 @@ pub(crate) async fn answer(tx: &mut PgConnection, conversation: Option<&Conversa
     append_approval_events(tx, conversation, answer.run_id, &events, answer.actor_id).await
 }
 
+/// Takes back what nobody answered: the requests of one run, or of all the workstream's runs.
+pub(crate) async fn withdraw(tx: &mut PgConnection, workstream_id: &str, run_id: Option<&str>, action: &str) -> anyhow::Result<()> {
+    lock_workstream(tx, workstream_id).await?;
+    let unanswered: Vec<String> = sqlx::query_scalar(
+        "update approvals set status = 'withdrawn', resolved_at = now(), resolved_by = 'system'
+          where workstream_id = $1 and ($2::text is null or run_id = $2) and action = $3 and status = 'pending' returning id",
+    )
+    .bind(workstream_id)
+    .bind(run_id)
+    .bind(action)
+    .fetch_all(&mut *tx)
+    .await?;
+    for approval_id in unanswered {
+        let withdrawn = json!({ "approvalId": approval_id, "decision": "denied", "withdrawn": true });
+        append_workstream(&mut *tx, workstream_id, &[("approval.resolved", withdrawn)], "system").await?;
+    }
+    Ok(())
+}
+
 /// Set on an approved card until what it starts has started, or has become a new card.
 const START_OWED: &str = "startOwed";
 

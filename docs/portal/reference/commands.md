@@ -4,13 +4,13 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's contract in [`crates/contracts/src/commands.rs`](../../../crates/contracts/src/commands.rs); a field with a default may be left out. An unknown type is refused with `400`.
 
-104 command types.
+105 command types.
 
 | Group | Commands |
 | --- | --- |
 | [task](#task) | `task.create`, `task.retry` |
 | [run](#run) | `run.cancel`, `run.message` |
-| [workstream](#workstream) | `workstream.forkTranscript`, `workstream.message`, `workstream.integrate`, `workstream.verify`, `workstream.markReady`, `workstream.fixConflicts`, `workstream.archive`, `workstream.unarchive`, `workstream.unpushed.discard`, `workstream.unpushed.retry`, `workstream.openChange` |
+| [workstream](#workstream) | `workstream.forkTranscript`, `workstream.message`, `workstream.integrate`, `workstream.review`, `workstream.verify`, `workstream.markReady`, `workstream.fixConflicts`, `workstream.archive`, `workstream.unarchive`, `workstream.unpushed.discard`, `workstream.unpushed.retry`, `workstream.openChange` |
 | [approval](#approval) | `approval.resolve` |
 | [harness](#harness) | `harness.profile.import`, `harness.profile.delete`, `harness.models.refresh`, `harness.install`, `harness.profile.create`, `harness.profile.update`, `harness.vault.save`, `harness.vault.rewrap`, `harness.credential.save`, `harness.vault.rotate` |
 | [project](#project) | `project.vault.file.save`, `project.vault.file.remove`, `project.repository.linkCheckout`, `project.create`, `project.update`, `project.addRepository`, `project.assignRepository`, `project.removeRepository`, `project.reorder`, `project.integration.save`, `project.integration.delete`, `project.application.save`, `project.routing.save`, `project.mcp.save`, `project.mcp.remove`, `project.mcp.credential`, `project.mcp.oauth.start`, `project.mcp.oauth.disconnect`, `project.integration.sync`, `project.importConductor`, `project.syncConductor` |
@@ -105,6 +105,17 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | --- | --- | --- | --- | --- |
 | `workstreamId` | string | yes |  | Not empty. |
 
+### workstream.review
+
+Approve a change that review leaves to a person, or send it back to its engineer with comments. Both are also posted as a review on the forge. An approval does not merge: that is `workstream.integrate`.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `workstreamId` | string | yes |  | Not empty. |
+| `decision` | "approve" \| "request_changes" | yes |  | A person's word on a change that went through review. |
+| `head` | string |  |  | The commit the person read, which is the item's `head`. An approval needs it and is refused when the change has moved on. At most 64 characters. |
+| `comments` | string |  |  | What the engineer goes on with. A request for changes needs it. At most 20000 characters. |
+
 ### workstream.verify
 
 Run one of the project's playbook operations in a workstream's checkout, so a reviewer can run the tests, start the app (`fake` or `real` data) or take a screenshot before approving. `route` names the screen for `capture`.
@@ -181,7 +192,7 @@ Push commits the forge refused once more, after the cause was fixed (e.g. the cr
 | `remember` | boolean |  |  | Also allow matching tool calls in this project from now on. |
 | `autoApprove` | boolean |  |  | Approve this call and switch the project to auto-approve. |
 | `reach` | "computer" \| "project" |  |  | An investigation approval's reach: the computer it was asked for, or every computer the project uses. |
-| `option` | integer |  |  | A discovery choice (1-based); left out with a `note`, the user chose their own approach. 1–6. |
+| `option` | integer |  |  | The number of the option chosen, for a discovery choice or an agent's question; left out with a `note`, the answer is the user's own. 1–6. |
 
 ## harness
 

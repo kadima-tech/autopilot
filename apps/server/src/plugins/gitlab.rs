@@ -16,6 +16,7 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::providers::{exec_tool, file_paths, parse_repo_slug, push_branch, ref_path, remote_host, unified_patch, ComparedFile};
 use crate::plugin_host::process::CallError;
 use crate::plugin_host::Forge;
+use crate::plugins::forge_review::{As, PostedReview};
 use crate::plugins::native::{no_such_method, NativeForge, NativePlugin, WorkflowCall};
 
 pub const GITLAB_PLUGIN_ID: &str = "autopilot.gitlab";
@@ -255,6 +256,7 @@ impl GitLab<'_> {
             "getChangeRequest" => plain(self.get_change_request(arg(args, 0), js::to_number(args.get(1))).await),
             "markChangeRequestReady" => plain(self.mark_ready(arg(args, 0)).await),
             "commentOnChangeRequest" => plain(self.comment(arg(args, 0)).await),
+            "reviewChangeRequest" => plain(self.review(arg(args, 0)).await),
             "mergeChangeRequest" => plain(self.merge(arg(args, 0)).await),
             "closeChangeRequest" => plain(self.close(arg(args, 0)).await),
             "compare" => self.compare(&arg_text(args, 0), &arg_text(args, 1), &arg_text(args, 2)).await,
@@ -407,6 +409,44 @@ impl GitLab<'_> {
             return Err(format!("GitLab refused to comment on merge request !{}: {}", js::number(number), refusal(&reply.json(), reply.status)));
         }
         Ok(Value::Null)
+    }
+
+    /// GitLab has no request for changes that every edition knows, so that is a note and the account's approval taken back.
+    async fn review(&self, input: &Value) -> Result<Value, String> {
+        let review = PostedReview::read(input);
+        let url = self.merge_request_url(&repo_slug(&input["repo"]), review.number);
+        let refused = |reply: &Reply| format!("GitLab refused the review of merge request !{}: {}", js::number(review.number), refusal(&reply.json(), reply.status));
+        let read = self.send("GET", format!("{url}/approvals"), None).await?;
+        if !read.ok() {
+            return Err(refused(&read));
+        }
+        let mut approved = flag(&read.json(), "user_has_approved");
+        let mut existed = approved;
+        if approved != review.approves {
+            let body = review.sha.as_ref().filter(|_| review.approves).map(|sha| json!({ "sha": sha }));
+            let reply = self.send("POST", format!("{url}/{}", if review.approves { "approve" } else { "unapprove" }), body).await?;
+            // An author who may not approve their own merge request is answered 401.
+            let not_allowed = review.approves && matches!(reply.status, 401 | 403);
+            if !reply.ok() && !not_allowed {
+                return Err(refused(&reply));
+            }
+            approved = review.approves && reply.ok();
+        }
+        let posted = if approved { As::Review } else { As::Comment };
+        if !approved || review.has_comments() {
+            let notes = self.send("GET", format!("{url}/notes?sort=desc&order_by=created_at&per_page=100"), None).await?;
+            if !notes.ok() {
+                return Err(refused(&notes));
+            }
+            existed = review.among(notes.json().as_array().map(Vec::as_slice).unwrap_or_default()).is_some();
+            if !existed {
+                let reply = self.send("POST", format!("{url}/notes"), Some(json!({ "body": review.as_comment() }))).await?;
+                if !reply.ok() {
+                    return Err(refused(&reply));
+                }
+            }
+        }
+        Ok(review.answer(posted, existed))
     }
 
     async fn merge(&self, input: &Value) -> Result<Value, String> {

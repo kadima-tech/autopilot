@@ -16,7 +16,7 @@ use crate::domain::mcp_access::{self, sha256_hex, Holder, McpClient, McpRefusal}
 use crate::domain::planning_actions::Planning;
 use crate::domain::tasks::{create_task_from, Origin};
 use crate::domain::workstream_lifecycle::{request_change, ChangeRequestInput};
-use crate::domain::{device_holds, devices, env_switch, project_playbook, project_vault, reach, routing};
+use crate::domain::{device_holds, devices, env_switch, project_playbook, project_vault, questions, reach, routing};
 
 fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
@@ -74,6 +74,15 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
         "switch_computer" => {
             let Some(needs) = text(input, "needs") else { bail!(McpRefusal("Say what the computer must have with needs, such as macos,xcode>=16.".into())) };
             changed(env_switch::request(p, &run_token().await?, needs, text(input, "why").unwrap_or_default()).await?)
+        }
+        "ask_user" => {
+            let mut question = input.clone();
+            question.as_object_mut().map(|question| question.remove("runId"));
+            changed(questions::ask(db, &run_token().await?, &question).await?)
+        }
+        "read_answer" => {
+            let Some(id) = text(input, "questionId") else { bail!(McpRefusal("Name the question with questionId.".into())) };
+            changed(questions::read_answer(db, &run_token().await?, id).await?)
         }
         "attach_device" => changed(device_holds::attach(p, &run_token().await?, text(input, "needs")).await?),
         "detach_device" => changed(device_holds::detach(p, &run_token().await?).await?),

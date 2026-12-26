@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::attachments::{parse_image_outputs, ImageOutput};
+use crate::questions::AGENT_QUESTION_ACTION;
 use crate::visual_evidence::{parse_visual_evidence, VisualEvidence};
 use crate::{constants, contract};
 
@@ -50,6 +51,7 @@ pub enum PmOperation {
     Merge,
     Deploy,
     ApproveRequest,
+    AnswerQuestion,
     ApproveDesign,
     RetryRun,
     StartWork,
@@ -74,6 +76,7 @@ impl PmOperation {
             PmOperation::Merge => "Merge the change",
             PmOperation::Deploy => "Deploy",
             PmOperation::ApproveRequest => "Approve or deny the request",
+            PmOperation::AnswerQuestion => "Answer the question",
             PmOperation::ApproveDesign => "Approve the design",
             PmOperation::RetryRun => "Retry the run",
             PmOperation::StartWork => "Start new work",
@@ -371,7 +374,15 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             let review = if review.is_empty() { String::new() } else { format!(" {review}") };
             let rounds = count(p.get("round").and_then(Value::as_f64).unwrap_or(1.0), "round");
             let after = if p.get("round").and_then(Value::as_f64).unwrap_or(1.0) > 1.0 { format!(" after {rounds} of review") } else { String::new() };
+            let by_person = p.get("byPerson").and_then(Value::as_bool) == Some(true);
             let mut draft = match source.kind.as_str() {
+                REVIEW_APPROVED if by_person => Draft::new(
+                    PmReportKind::Completed,
+                    format!("{name} is approved by a person{changed}.{review}"),
+                    "A person read the change and approved it. Nothing is merged until they do it.",
+                    None,
+                    &[Op::Report, Op::UpdatePlan, Op::Merge],
+                ),
                 REVIEW_APPROVED => Draft::new(
                     PmReportKind::Completed,
                     format!("{name} is approved after {rounds} of review{changed}.{review}"),
@@ -435,18 +446,14 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
             let approval_id = text(p, "approvalId");
             let detail = first_line(p, "detail");
             let title = first_line(p, "title");
-            let means = if detail.is_empty() {
-                "The worker is paused until you decide.".to_string()
+            let (happened, waits, action, operation) = if text(p, "action") == AGENT_QUESTION_ACTION {
+                (format!("{name} asks: {title}"), "The work waits for your answer.", "Answer the question.", Op::AnswerQuestion)
             } else {
-                format!("{detail} The worker is paused until you decide.")
+                let asked = if title.is_empty() { "a gated action" } else { &title };
+                (format!("{name} is waiting for approval: {asked}."), "The worker is paused until you decide.", "Approve or deny the request.", Op::ApproveRequest)
             };
-            let mut draft = Draft::new(
-                PmReportKind::NeedsDecision,
-                format!("{name} is waiting for approval: {}.", if title.is_empty() { "a gated action" } else { &title }),
-                &means,
-                Some("Approve or deny the request."),
-                &[Op::Report, Op::ApproveRequest],
-            );
+            let means = [detail.as_str(), waits].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+            let mut draft = Draft::new(PmReportKind::NeedsDecision, happened, &means, Some(action), &[Op::Report, operation]);
             draft.attention_key = (!approval_id.is_empty()).then(|| format!("approval:{approval_id}"));
             Some(draft)
         }
@@ -623,6 +630,11 @@ mod tests {
         assert_eq!(approval.kind, PmReportKind::NeedsDecision);
         assert_eq!(approval.attention_key.as_deref(), Some("approval:a1"));
         assert_eq!(ops(&approval.escalated), vec![PmOperation::ApproveRequest]);
+        let asked = json!({ "approvalId": "a2", "runId": "r1", "action": AGENT_QUESTION_ACTION, "title": "Test on what?", "detail": "It has no camera." });
+        let question = pm_report_for_event(&source("approval.requested", asked), &subject()).unwrap();
+        assert_eq!(question.happened, "“Fix login” asks: Test on what?");
+        assert!(question.text.contains("It has no camera. The work waits for your answer.") && !question.text.contains("Approve"), "{}", question.text);
+        assert_eq!(ops(&question.escalated), vec![PmOperation::AnswerQuestion]);
     }
 
     #[test]
@@ -649,7 +661,7 @@ mod tests {
         let mut handled = PM_HANDLED_OPERATIONS.iter().map(|op| op.label()).collect::<Vec<_>>();
         handled.sort_unstable();
         assert_eq!(handled.len(), 4);
-        for op in [PmOperation::Merge, PmOperation::Deploy, PmOperation::ApproveDesign, PmOperation::ApproveRequest, PmOperation::RetryRun, PmOperation::StartWork, PmOperation::ChangeProjectState] {
+        for op in [PmOperation::Merge, PmOperation::Deploy, PmOperation::ApproveDesign, PmOperation::ApproveRequest, PmOperation::AnswerQuestion, PmOperation::RetryRun, PmOperation::StartWork, PmOperation::ChangeProjectState] {
             assert!(!pm_may_handle(op, false), "{op:?}");
             assert_eq!(pm_may_handle(op, true), matches!(op, PmOperation::RetryRun | PmOperation::StartWork), "{op:?}");
         }
@@ -700,6 +712,10 @@ mod tests {
         let approved = of(REVIEW_APPROVED);
         assert_eq!(approved.happened, "“Fix login” is approved after 2 rounds of review: 1 file changed (+4 −1). The totals add up.");
         assert_eq!((approved.disposition, ops(&approved.escalated)), (PmReportDisposition::Informational, vec![PmOperation::Merge]));
+        let by_person = json!({ "runId": "r", "round": 2, "review": "Reads well.", "byPerson": true });
+        let by_person = pm_report_for_event(&source(REVIEW_APPROVED, by_person), &subject()).unwrap();
+        assert!(by_person.happened.starts_with("“Fix login” is approved by a person"), "{}", by_person.happened);
+        assert!(!by_person.text.contains("review agent"), "{}", by_person.text);
         for (kind, reported) in [(REVIEW_OUT_OF_ROUNDS, PmReportKind::Blocked), (REVIEW_NEEDS_PERSON, PmReportKind::NeedsDecision)] {
             let report = of(kind);
             assert_eq!((report.kind, report.disposition), (reported, PmReportDisposition::DecisionRequired), "{kind}");

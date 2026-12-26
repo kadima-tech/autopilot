@@ -10,8 +10,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::db::stored_json;
 use crate::domain::access_grants::request_approval;
 use crate::domain::agent_tools::run_without_lease;
-use crate::domain::projector::lock_workstream;
-use crate::domain::store::append_workstream;
+use crate::domain::approvals;
 
 const ACTION: &str = "device_reach";
 
@@ -81,19 +80,7 @@ pub async fn ask(db: &PgPool, run_id: &str, computer: &AskFirst, to: &str) -> Re
 pub async fn withdraw(tx: &mut PgConnection, run_id: &str) -> Result<()> {
     let workstream_id: Option<String> = sqlx::query_scalar("select workstream_id from runs where id = $1").bind(run_id).fetch_optional(&mut *tx).await?;
     if let Some(workstream_id) = &workstream_id {
-        lock_workstream(tx, workstream_id).await?;
-    }
-    let unanswered: Vec<(String, String)> = sqlx::query_as(
-        "update approvals set status = 'withdrawn', resolved_at = now(), resolved_by = 'system'
-          where run_id = $1 and action = $2 and status = 'pending' returning id, workstream_id",
-    )
-    .bind(run_id)
-    .bind(ACTION)
-    .fetch_all(&mut *tx)
-    .await?;
-    for (approval_id, workstream_id) in unanswered {
-        let withdrawn = json!({ "approvalId": approval_id, "decision": "denied", "withdrawn": true });
-        append_workstream(&mut *tx, &workstream_id, &[("approval.resolved", withdrawn)], "system").await?;
+        approvals::withdraw(tx, workstream_id, Some(run_id), ACTION).await?;
     }
     Ok(())
 }

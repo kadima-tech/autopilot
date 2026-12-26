@@ -133,6 +133,7 @@ test("workstream routes answer as documented", async (t) => {
     if (route !== "/desktop/resume") assert.equal((await ws(route, { ...unknown, ...options }, method)).status, 404, route);
   }
 
+  assert.equal((await api.command("workstream.review", { workstreamId: id, decision: "approve", head: "a1b2c3d" })).status, 400, "it did not go through review");
   assert.equal((await ws("/archive", {}, "post")).body.result.archived, true);
   const released = await worker.waitFor(() => worker.messages.find((message) => message.type === "desktops.release"), "the kept desktop's release");
   assert.deepEqual(released.workstreamIds, [id], "archiving deletes the workstream's kept desktop");

@@ -217,15 +217,16 @@ paths:
         | `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |
         | `always_allow` | `approval.resolve` with `remember: true` |
         | `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |
+        | `answer` on a `question` with an `approvalId` | `approval.resolve` with the answer as its `note` |
         | `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |
         | `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |
         | `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |
-        | `request_changes` on a `review` or a `ready_to_merge` | `workstream.message` |
+        | `approve`, `request_changes` on a `review` or a `ready_to_merge` | `workstream.review` |
         | `merge` | `workstream.integrate` |
         | `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |
         | `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |
         | `discard` | `workstream.unpushed.discard` |
-        | `view_log`, `answer` | open `links.chat` |
+        | `view_log`, and any other `answer` | open `links.chat` |
 
         A `ready_to_merge` is a change that the review agent approved, and a
         `review` one whose last review ended as `needs_person` or
@@ -237,8 +238,38 @@ paths:
         at the commit that was reviewed, `review.reviewedHead`. Otherwise
         `mergeBlocked` says why not, and `headMoved` is true when the forge has
         it at another commit. `workstream.integrate` reads the change again
-        and refuses such a merge itself. A `review` with a moved head keeps
-        its `merge`, since there the decision is the user's anyway.
+        and refuses such a merge itself.
+
+        Approving and merging are two steps. `workstream.review` takes a
+        `decision`:
+
+        - `approve` with `head`, the commit that was read (the item's `head`).
+          The forge gets an approving review, or a comment when the connected
+          account opened the change itself. The item becomes a
+          `ready_to_merge`, and nothing is merged. When the forge has the
+          change at another commit, the approval is refused.
+        - `request_changes` with `comments`. The forge gets them as a review,
+          the engineer goes on with them, and the review agent looks at the
+          result again, counting its rounds from one.
+
+        Sending the same decision again changes nothing and answers
+        `existed: true`. Neither works while the review agent has the change.
+        `approve` is not offered while it is not known at which commit the
+        forge has the change.
+
+        ```json
+        { "type": "workstream.review", "payload": { "workstreamId": "ws_7e61b0c2aa", "decision": "approve", "head": "4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10" } }
+        ```
+
+        An agent's own question is a `question` whose `options` are the
+        answers it offers; without any it wants an answer in words. The answer
+        goes to the run that asked, or starts the next one when that is over:
+
+        ```json
+        { "type": "approval.resolve", "payload": { "approvalId": "apv_52b1", "decision": "approved", "option": 2, "note": "The Pixel on my desk." } }
+        ```
+
+        `decision: denied` leaves the question to the agent.
 
         A `failure` of work that a project manager delegated is not listed
         while the project manager may still resolve it: its report is not
@@ -287,7 +318,8 @@ paths:
                       designReviewId: null
                       changeUrl: https://github.com/acme/notes/pull/12
                       changeNumber: 12
-                    actions: [request_changes, merge]
+                    actions: [approve, request_changes]
+                    options: []
                     review:
                       stage: needs_person
                       round: 1
@@ -295,6 +327,8 @@ paths:
                       reviewedHead: 4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10
                       summary: The change is high risk, so a person decides. Sessions end after an hour now.
                       earlierRounds: []
+                      person: null
+                    head: 4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10
                     headMoved: false
                     mergeBlocked: null
                 count: 1
@@ -414,6 +448,7 @@ paths:
                         - round: 1
                           reviewedHead: 9b7d2e60c4f8a1350e6d9c2b7a4f1e8d3c5b0a96
                           summary: An empty query fails.
+                      person: null
                     reports:
                       - episode: 1
                         outcome: approved

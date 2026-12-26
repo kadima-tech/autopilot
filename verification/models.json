@@ -28,7 +28,7 @@
       "check": "verification/leases/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). The exhaustive check takes several minutes on 16 cores; CI runs it in its own job.",
       "assumptions": "verification/leases/README.md",
-      "pin": "35e5e26459579b96b1dd8bc79e972ffeeacea54c"
+      "pin": "3285a5b20273496b36c3cf56dde161d5d83179bf"
     },
     {
       "id": "run-lifecycle",
@@ -48,7 +48,7 @@
       "check": "verification/runs/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes a few minutes.",
       "assumptions": "verification/runs/README.md",
-      "pin": "35e5e26459579b96b1dd8bc79e972ffeeacea54c"
+      "pin": "3285a5b20273496b36c3cf56dde161d5d83179bf"
     },
     {
       "id": "job-routing",
@@ -166,7 +166,9 @@
         "apps/server/src/domain/owed_messages.rs",
         "apps/server/src/domain/owed_steps.rs",
         "apps/server/src/domain/workstream_messages.rs",
-        "apps/server/src/domain/signals.rs"
+        "apps/server/src/domain/signals.rs",
+        "apps/server/src/domain/person_review.rs",
+        "apps/server/src/domain/questions.rs"
       ],
       "files": [
         "verification/delegation/**",
@@ -175,7 +177,7 @@
       "check": "verification/delegation/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under two minutes.",
       "assumptions": "verification/delegation/README.md",
-      "pin": "50d2c2d7581202a30ca9c4efc09d3ad709dd3a77"
+      "pin": "3285a5b20273496b36c3cf56dde161d5d83179bf"
     }
   ]
 }
