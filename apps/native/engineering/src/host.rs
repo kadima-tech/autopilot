@@ -291,6 +291,9 @@ impl AppWindow {
             let project = workspace.read(cx).scope.project_id().map(str::to_owned);
             resizable::set_project(project.as_deref(), cx);
         });
+        let refocus = cx.on_focus_lost(window, |_, window, cx| {
+            cx.defer_in(window, |this, window, _| window.focus(&this.focus));
+        });
         let panel_saves = cx.observe_global::<resizable::PanelLayout>(|this: &mut Self, cx| {
             this.panel_save = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PANEL_SAVE_DELAY).await;
@@ -340,6 +343,7 @@ impl AppWindow {
             _subscriptions: vec![
                 panel_scope,
                 panel_saves,
+                refocus,
                 updates_redraw,
                 voice_events,
                 voice_redraw,
