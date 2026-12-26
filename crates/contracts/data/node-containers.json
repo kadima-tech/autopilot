@@ -10,8 +10,8 @@
       "subscribes": ["work.reported", "work.state_changed"],
       "emits": ["design.requested", "ticket.ready", "direction.proposed"],
       "prompt": ["role.pm", "tool.planning.pm", "ui.a2ui"],
-      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"],
-      "widgets": ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "agent.thread", "approval", "run.progress", "tool.call", "error"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask", "planning.evidence"],
+      "widgets": ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "evidence", "config.request", "pm.report", "agent.thread", "approval", "run.progress", "tool.call", "error"],
       "composer": {
         "attachments": true,
         "queueWhileRunning": true,
@@ -43,8 +43,8 @@
       "subscribes": [],
       "emits": [],
       "prompt": ["role.breakout", "tool.planning.breakout", "ui.a2ui"],
-      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"],
-      "widgets": ["planning.action", "planning.breakout", "planning.focus", "config.request", "agent.thread", "approval", "run.progress", "tool.call", "error"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask", "planning.evidence"],
+      "widgets": ["planning.action", "planning.breakout", "planning.focus", "evidence", "config.request", "agent.thread", "approval", "run.progress", "tool.call", "error"],
       "composer": {
         "attachments": true,
         "queueWhileRunning": true,
@@ -164,7 +164,7 @@
       "subscribes": ["direction.proposed", "design.requested"],
       "emits": ["design.approved"],
       "prompt": ["role.canvas", "ui.a2ui"],
-      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask", "planning.evidence"],
       "widgets": ["config.request", "agent.thread", "approval", "run.progress", "tool.call", "image", "error"],
       "composer": {
         "attachments": true,

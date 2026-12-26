@@ -355,15 +355,19 @@ impl<'a> RepositoryCi<'a> {
             other => other,
         };
         let status_value = status.map_or(Value::Null, |status| json!(status));
+        let mut checks: Vec<Value> = latest.iter().map(|run| json!({ "name": run.get("name").and_then(Value::as_str).unwrap_or_default(), "status": status_of(run), "url": run.get("url").and_then(Value::as_str) })).collect();
+        checks.sort_by_key(|check| check["name"].as_str().unwrap_or_default().to_string());
+        let checks = Value::Array(checks);
         let same = before.as_ref().filter(|before| !before.is_null() && js::truthy(Some(before))).is_some_and(|before| {
             before.get("state").and_then(Value::as_str) == Some(state)
                 && before.get("status").cloned().unwrap_or(Value::Null) == status_value
                 && before.get("conclusion").cloned().unwrap_or(Value::Null) == conclusion
+                && before.get("checks") == Some(&checks)
         });
         if same {
             return Ok(());
         }
-        let reading = json!({ "state": state, "status": status_value, "conclusion": conclusion, "verifiedAt": view.get("verifiedAt").cloned().unwrap_or(Value::Null) });
+        let reading = json!({ "state": state, "status": status_value, "conclusion": conclusion, "checks": checks, "verifiedAt": view.get("verifiedAt").cloned().unwrap_or(Value::Null) });
         let mut tx = self.db.begin().await?;
         append_workstream(&mut tx, workstream_id, &[("ci.observed", reading)], "system").await?;
         tx.commit().await?;

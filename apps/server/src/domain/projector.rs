@@ -380,12 +380,16 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
                 }
             }
             "ci.observed" => {
-                workspace.ci = Some(json!({
+                let mut reading = json!({
                     "state": string_or(p.get("state"), ""),
                     "status": text(p.get("status")),
                     "conclusion": text(p.get("conclusion")),
                     "verifiedAt": text(p.get("verifiedAt")),
-                }));
+                });
+                if let Some(checks) = p.get("checks").filter(|checks| checks.is_array()) {
+                    reading["checks"] = checks.clone();
+                }
+                workspace.ci = Some(reading);
             }
             "workstream.state.baselined" => {
                 workspace.head_sha = text(p.get("headSha"));

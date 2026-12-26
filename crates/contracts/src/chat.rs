@@ -9,6 +9,7 @@ use crate::agent_threads::{agent_author, AGENT_THREAD_EVENT};
 use crate::attachments::parse_image_output;
 use crate::design_review::{design_gates, DesignConversationEntry, DesignConversationKind, DesignConversationRole, DesignReviewView, DesignStage, DesignVersionView, DesignVisualOption};
 use crate::domain::ChatDeliveryMode;
+use crate::evidence::{EvidenceTile, EvidenceTileView, LiveWork, EVIDENCE_EVENT};
 use crate::planning::{NoteRefinementSession, PlanningAction, PlanningActionInput, PlanningActionStatus, PlanningBreakout, PlanningBreakoutStatus, PlanningEvent};
 use crate::pm_reports::PM_REPORT_EVENT;
 use crate::prompt_parts::PromptPartId;
@@ -66,6 +67,8 @@ pub enum ToolGrantId {
     PlanningInitiative,
     #[contract(rename = "planning.ask")]
     PlanningAsk,
+    #[contract(rename = "planning.evidence")]
+    PlanningEvidence,
     #[contract(rename = "memory.propose")]
     MemoryPropose,
 }
@@ -102,6 +105,9 @@ pub enum WidgetKind {
     PlanningBreakout,
     #[contract(rename = "planning.focus")]
     PlanningFocus,
+    /// Tiles that each refer to a run or a CI check, with how it stands at this read.
+    #[contract(rename = "evidence")]
+    Evidence,
     #[contract(rename = "config.request")]
     ConfigRequest,
     #[contract(rename = "pm.report")]
@@ -963,7 +969,11 @@ fn workstream_line(row: &ChatEventRow) -> String {
     let p = &row.payload;
     let get = |key: &str| p.get(key);
     match row.kind.as_str() {
-        "workstream.created" => format!("Workstream created on {}", s(get("branch"))),
+        "workstream.created" => match s(get("branch")) {
+            branch if branch.is_empty() => "Workstream created".to_string(),
+            branch => format!("Workstream created on {branch}"),
+        },
+        "project_task.started" => str_default(p, "message", "Ticket started"),
         "workstream.imported" => {
             let workspace = if crate::js::truthy(get("workspaceName")) { get("workspaceName") } else { get("workspaceId") };
             format!(
@@ -1050,6 +1060,7 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
             | "workstream.state.baselined"
             | "run.stop.requested"
             | "run.status.baselined"
+            | "run.steps"
     ) {
         return Vec::new();
     }
@@ -1166,6 +1177,7 @@ pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     "breakout.returned",
     "approval.requested",
     "approval.resolved",
+    EVIDENCE_EVENT,
     PM_REPORT_EVENT,
     AGENT_THREAD_EVENT,
 ];
@@ -1185,7 +1197,33 @@ pub struct PlanningProjectionContext {
     pub refinements: Vec<NoteRefinementSession>,
     pub breakout: Option<PlanningBreakout>,
     pub breakouts: Vec<PlanningBreakout>,
+    /// How each workstream that `mentioned_work` names stands now.
+    pub work: HashMap<String, LiveWork>,
     pub latest_page: bool,
+}
+
+fn evidence_tiles(row: &ChatEventRow) -> Vec<EvidenceTile> {
+    row.payload.get("tiles").and_then(|tiles| serde_json::from_value(tiles.clone()).ok()).unwrap_or_default()
+}
+
+/// The workstream an applied action started an agent on.
+fn started_work(row: &ChatEventRow) -> Option<&str> {
+    let p = &row.payload;
+    let applied = row.kind == "action.result" && p.get("ok") == Some(&Value::Bool(true));
+    let starts = matches!(p.get("action")?.get("kind")?.as_str()?, "delegate" | "start_investigation");
+    p.get("result")?.get("workstreamId")?.as_str().filter(|_| applied && starts)
+}
+
+/// The workstreams whose state now these rows show.
+pub fn mentioned_work(rows: &[ChatEventRow]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for row in rows {
+        let tiles = if row.kind == EVIDENCE_EVENT { evidence_tiles(row) } else { Vec::new() };
+        ids.extend(tiles.into_iter().map(|tile| tile.workstream_id).chain(started_work(row).map(str::to_string)));
+    }
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
 pub struct PlanningState {
@@ -1193,6 +1231,21 @@ pub struct PlanningState {
     proposed: HashSet<String>,
     superseded: HashSet<i64>,
     configurations: HashMap<String, Map<String, Value>>,
+    /// The tiles that go under a message, by the message's seq.
+    evidence: HashMap<i64, Vec<ChatEventRow>>,
+    placed: HashSet<i64>,
+}
+
+/// Tiles are shown while the turn works, and its message comes last: they belong under it.
+fn evidence_under_messages(rows: &[ChatEventRow], superseded: &HashSet<i64>) -> HashMap<i64, Vec<ChatEventRow>> {
+    let mut under: HashMap<i64, Vec<ChatEventRow>> = HashMap::new();
+    for shown in rows.iter().filter(|row| row.kind == EVIDENCE_EVENT && row.turn_id.is_some()) {
+        let message = rows.iter().find(|row| row.kind == "agent.message" && row.turn_id == shown.turn_id && row.seq > shown.seq && !superseded.contains(&row.seq));
+        if let Some(message) = message {
+            under.entry(message.seq).or_default().push(shown.clone());
+        }
+    }
+    under
 }
 
 fn configuration_states(rows: &[ChatEventRow]) -> HashMap<String, Map<String, Value>> {
@@ -1257,6 +1310,14 @@ pub struct PlanningProjection {
     pub context: PlanningProjectionContext,
 }
 
+impl PlanningProjection {
+    fn evidence(&self, row: &ChatEventRow) -> ChatEntry {
+        let tiles: Vec<EvidenceTileView> =
+            evidence_tiles(row).into_iter().map(|tile| EvidenceTileView { work: self.context.work.get(&tile.workstream_id).cloned(), tile }).collect();
+        widget_entry(row, ChatRole::Agent, WidgetKind::Evidence, json!({ "tiles": tiles }), None)
+    }
+}
+
 impl ChatProjection for PlanningProjection {
     type State = PlanningState;
 
@@ -1269,10 +1330,14 @@ impl ChatProjection for PlanningProjection {
     }
 
     fn prepare(&self, rows: &[ChatEventRow]) -> PlanningState {
+        let superseded = superseded_agent_messages(rows);
+        let evidence = evidence_under_messages(rows, &superseded);
         PlanningState {
+            placed: evidence.values().flatten().map(|row| row.seq).collect(),
+            evidence,
             started: rows.iter().filter(|row| row.kind == "refinement.started").map(|row| s(row.payload.get("sessionId"))).collect(),
             proposed: rows.iter().filter(|row| row.kind == "action.proposed").map(|row| s(row.payload.get("actionId"))).collect(),
-            superseded: superseded_agent_messages(rows),
+            superseded,
             configurations: configuration_states(rows),
         }
     }
@@ -1290,9 +1355,12 @@ impl ChatProjection for PlanningProjection {
                 if state.superseded.contains(&row.seq) {
                     vec![]
                 } else {
-                    vec![text_entry(row, ChatRole::Agent, s(p.get("text")), None)]
+                    let tiles = state.evidence.get(&row.seq).into_iter().flatten().map(|shown| ChatEntry { seq: Some(row.seq), ..self.evidence(shown) });
+                    std::iter::once(text_entry(row, ChatRole::Agent, s(p.get("text")), None)).chain(tiles).collect()
                 }
             }
+            EVIDENCE_EVENT if state.placed.contains(&row.seq) => vec![],
+            EVIDENCE_EVENT => vec![self.evidence(row)],
             "agent.progress" | "tool.call" => intent_activity_entries(row),
             "panel.focus" => vec![widget_entry(row, ChatRole::Agent, WidgetKind::PlanningFocus, json!({ "focus": p }), None)],
             "approval.requested" | "approval.resolved" => vec![approval_entry(row)],
@@ -1363,13 +1431,11 @@ impl ChatProjection for PlanningProjection {
                 .collect(),
             _ => {
                 let action = context.actions.iter().find(|item| p.get("actionId") == Some(&Value::String(item.id.clone())));
-                vec![widget_entry(
-                    row,
-                    ChatRole::System,
-                    WidgetKind::PlanningAction,
-                    json!({ "kind": "outcome", "actionId": s(p.get("actionId")), "payload": p, "action": action }),
-                    None,
-                )]
+                let mut data = json!({ "kind": "outcome", "actionId": s(p.get("actionId")), "payload": p, "action": action });
+                if let Some(work) = started_work(row).and_then(|id| context.work.get(id)) {
+                    data["work"] = json!(work);
+                }
+                vec![widget_entry(row, ChatRole::System, WidgetKind::PlanningAction, data, None)]
             }
         }
     }
@@ -1433,6 +1499,7 @@ pub fn chat_entries_from_planning(
         refinements: refinements.to_vec(),
         breakout: breakout.cloned(),
         breakouts: option_breakouts.iter().chain(detail_breakouts).cloned().collect(),
+        work: HashMap::new(),
         latest_page: latest_page.unwrap_or(true),
     };
     let rows: Vec<ChatEventRow> = events.iter().map(chat_row_from_planning_event).collect();
@@ -1741,6 +1808,36 @@ mod tests {
     }
 
     #[test]
+    fn evidence_shows_under_the_message_that_ends_its_turn_with_the_work_as_it_is_now() {
+        let tile = json!({ "kind": "run", "workstreamId": "ws_1" });
+        let start = |id: &str, kind: &str, ok: bool| json!({ "actionId": id, "ok": ok, "action": { "kind": kind }, "result": { "workstreamId": id } });
+        let rows = vec![
+            row(1, "user.message", json!({ "text": "How is it going?" }), "2026-12-26T10:00:00Z", None),
+            row(2, EVIDENCE_EVENT, json!({ "tiles": [tile] }), "2026-12-26T10:00:01Z", Some("t1")),
+            row(3, "agent.message", json!({ "text": "Nearly there" }), "2026-12-26T10:00:02Z", Some("t1")),
+            row(4, EVIDENCE_EVENT, json!({ "tiles": [tile] }), "2026-12-26T10:00:03Z", Some("t2")),
+            row(5, "action.result", start("ws_2", "delegate", true), "2026-12-26T10:00:04Z", None),
+            row(6, "action.result", start("ws_3", "delegate", false), "2026-12-26T10:00:05Z", None),
+            row(7, "action.result", start("ws_4", "create_task", true), "2026-12-26T10:00:06Z", None),
+        ];
+        assert_eq!(mentioned_work(&rows), ["ws_1", "ws_2"]);
+        let agent: crate::views::WorkstreamAgent = serde_json::from_value(json!({
+            "workstreamId": "ws_2", "kind": "work", "role": "Engineering", "title": "Cart", "status": "running", "runId": "run_2", "turnId": null,
+            "state": "running", "adapter": null, "model": null, "runtimeId": null, "computer": null, "startedAt": null, "finishedAt": null,
+            "previous": [], "next": [], "steps": [], "refusesMessages": null
+        }))
+        .unwrap();
+        let work = HashMap::from([("ws_2".to_string(), LiveWork { agent, ci: None, needs_action: false })]);
+        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], work, latest_page: true };
+        let entries = chat_entries_from_events(&PlanningProjection { context }, &rows, false);
+        assert_eq!(entries.iter().map(|entry| entry.key.as_str()).collect::<Vec<_>>(), ["event-1", "event-3", "event-2", "event-4", "event-5", "event-6", "event-7"]);
+        let data = |ix: usize| &entries[ix].widget.as_ref().unwrap().data;
+        assert_eq!((&data(2)["tiles"][0]["tile"], &data(2)["tiles"][0]["work"]), (&tile, &Value::Null), "work that is gone has no state");
+        assert_eq!(data(4)["work"]["agent"]["title"], "Cart");
+        assert!(data(5).get("work").is_none() && data(6).get("work").is_none());
+    }
+
+    #[test]
     fn a_harness_fallback_is_stated_in_the_routing_line() {
         let routed = json!({ "adapter": "claude", "model": "claude/opus", "modelReason": "requested model", "harnessFallback": "Fell back to \"claude\": \"dsh\" is not assigned to this project.", "fallback": true });
         let rows = vec![row(1, "routing.decided", routed, "2026-11-18T10:00:00Z", None)];
@@ -1749,6 +1846,16 @@ mod tests {
             entries[0].text.as_deref(),
             Some("Routed to claude / claude/opus — Fell back to \"claude\": \"dsh\" is not assigned to this project. · requested model · fallback")
         );
+    }
+
+    #[test]
+    fn a_ticket_says_it_started_and_steps_stay_out_of_the_conversation() {
+        let rows = vec![
+            row(1, "project_task.started", json!({ "message": "Ticket claimed and an agent was started for this card." }), "2026-12-26T10:00:00Z", None),
+            row(2, "run.steps", json!({ "runId": "run_1", "steps": [] }), "2026-12-26T10:00:01Z", Some("run_1")),
+        ];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+        assert_eq!(entries.iter().map(|entry| entry.text.as_deref()).collect::<Vec<_>>(), [Some("Ticket claimed and an agent was started for this card.")]);
     }
 
     #[test]
@@ -1875,7 +1982,7 @@ mod tests {
             row(2, "agent.message", json!({ "text": "Final" }), "2026-11-16T10:00:01Z", Some("t1")),
             row(3, "run.progress", json!({}), "2026-11-16T10:00:02Z", Some("t1")),
         ];
-        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], latest_page: true };
+        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], work: HashMap::new(), latest_page: true };
         let entries = chat_entries_from_events(&PlanningProjection { context }, &rows, false);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].text.as_deref(), Some("Final"));
@@ -1908,7 +2015,7 @@ mod tests {
             texts(chat_entries_from_events(&DesignStreamProjection, &rows, true)),
             expected(&[("The shared rule.", 1), ("Next step", 6), ("Done", 8), ("Done again", 9)])
         );
-        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], latest_page: true };
+        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], work: HashMap::new(), latest_page: true };
         assert_eq!(texts(chat_entries_from_events(&PlanningProjection { context }, &rows, true)), expected(&[("Next step", 6), ("Done again", 9)]));
 
         assert!(continues_streamed_message(json!({ "text": "Hello ", "partial": true }).as_object().unwrap(), "Hello world"));
@@ -1960,7 +2067,7 @@ mod tests {
             row(6, "agent.thinking", json!({ "text": "private" }), "2026-11-16T10:00:05Z", Some("t1")),
             row(7, "agent.message", json!({ "text": "Final" }), "2026-11-16T10:00:06Z", Some("t1")),
         ];
-        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], latest_page: true };
+        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], work: HashMap::new(), latest_page: true };
         let entries = chat_entries_from_events(&PlanningProjection { context }, &rows, false);
         assert_eq!(entries.iter().map(|entry| entry.key.as_str()).collect::<Vec<_>>(), ["event-1", "activity:t1:2", "event-7"]);
         let activity = entries[1].activity.as_ref().unwrap();

@@ -5,6 +5,7 @@ use crate::attachments::{AttachmentRef, ImageOutput};
 use crate::run_steps::{RunStep, MAX_RUN_STEPS};
 use crate::domain::{PushRefusalKind, Risk, Severity, WorkspaceMode, WorkstreamStatus};
 use crate::visual_evidence::VisualEvidence;
+use crate::workstream_presentation::CiCheckState;
 use crate::{contract, payloads, view};
 
 #[contract]
@@ -726,6 +727,9 @@ pub struct CiObserved {
     pub conclusion: Option<String>,
     #[contract(nullable, default)]
     pub verified_at: Option<String>,
+    /// The newest commit's runs, one each; absent from a reading made before they were kept.
+    #[contract(optional)]
+    pub checks: Option<Vec<CiCheckState>>,
 }
 
 /// Unpushed commits as a baseline records them.

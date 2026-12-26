@@ -1656,9 +1656,10 @@ paths:
         that turn's bearer token: `context` (read the project, one ticket or
         workstream, or search tickets), `focus` (the context panel), `action`
         (propose a board change or a worker start), `plan`, `refine`, `note`,
-        `memory`, `config` (ask the user for a setting), `initiative` and
+        `memory`, `config` (ask the user for a setting), `initiative`,
         `ask` (ask one of the project's workers a question in an agent-to-agent
-        thread). A breakout gets a narrower set: it cannot rewrite the plan,
+        thread) and `evidence` (tiles under the message that each show how a
+        workstream's run or its CI stands now). A breakout gets a narrower set: it cannot rewrite the plan,
         start workers or ask them, and only a PM conversation assesses memory
         or asks for configuration. A PM answering another agent's question in
         a thread may only read context and ask. A tool whose
@@ -1673,7 +1674,7 @@ paths:
             schema:
               type: object
               properties:
-                tool: { type: string, enum: [context, focus, action, plan, refine, note, memory, config, initiative, ask] }
+                tool: { type: string, enum: [context, focus, action, plan, refine, note, memory, config, initiative, ask, evidence] }
                 input: { description: "The tool's input. For `context`: one of `taskId`, `workstreamId` (with `before`, the `earlierBefore` a read returned, to page back through older messages), `query`, or `turn: full`." }
               required: [tool]
             example: { tool: context, input: { query: tags } }

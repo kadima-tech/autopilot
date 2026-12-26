@@ -5,7 +5,7 @@ use autopilot_contracts::js;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-static PLANNING_COMMAND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"autopilot\s+planning\s+(context|focus|action|plan)\b").expect("static pattern"));
+static PLANNING_COMMAND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"autopilot\s+planning\s+(context|focus|action|plan|evidence)\b").expect("static pattern"));
 static NOISE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(bash|shell|working|agent progress)$").expect("static pattern"));
 
 fn planning_operation(operation: &str) -> &'static str {
@@ -13,6 +13,7 @@ fn planning_operation(operation: &str) -> &'static str {
         "context" => "Reviewing project context",
         "focus" => "Highlighting an item for you",
         "action" => "Preparing a project change",
+        "evidence" => "Showing how the work stands",
         _ => "Updating the project plan",
     }
 }

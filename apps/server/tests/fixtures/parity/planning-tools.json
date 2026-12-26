@@ -6,7 +6,7 @@
     },
     "status": 400,
     "response": {
-      "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"context\",\n      \"focus\",\n      \"action\",\n      \"plan\",\n      \"refine\",\n      \"note\",\n      \"memory\",\n      \"config\",\n      \"initiative\",\n      \"ask\"\n    ],\n    \"path\": [\n      \"tool\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"context\\\"|\\\"focus\\\"|\\\"action\\\"|\\\"plan\\\"|\\\"refine\\\"|\\\"note\\\"|\\\"memory\\\"|\\\"config\\\"|\\\"initiative\\\"|\\\"ask\\\"\"\n  }\n]",
+      "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"context\",\n      \"focus\",\n      \"action\",\n      \"plan\",\n      \"refine\",\n      \"note\",\n      \"memory\",\n      \"config\",\n      \"initiative\",\n      \"ask\",\n      \"evidence\"\n    ],\n    \"path\": [\n      \"tool\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"context\\\"|\\\"focus\\\"|\\\"action\\\"|\\\"plan\\\"|\\\"refine\\\"|\\\"note\\\"|\\\"memory\\\"|\\\"config\\\"|\\\"initiative\\\"|\\\"ask\\\"|\\\"evidence\\\"\"\n  }\n]",
       "ok": false
     }
   },

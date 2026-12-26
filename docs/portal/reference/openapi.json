@@ -4897,6 +4897,35 @@
           "url"
         ]
       },
+      "CiCheckState": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "passed, failed, running, pending, cancelled, skipped."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "description": "One CI run of a commit.",
+        "x-generated": "rust"
+      },
       "CiCheckStatus": {
         "type": "string",
         "enum": [
@@ -5022,6 +5051,13 @@
                 "type": "null"
               }
             ]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CiCheckState"
+            },
+            "description": "The newest commit's runs, one each; absent from a reading made before they were kept."
           }
         },
         "required": [
@@ -23539,6 +23575,10 @@
               "$ref": "#/components/schemas/RunStep"
             },
             "description": "The plan the run declared; absent when it declared none. A run that is over has no running step."
+          },
+          "waiting": {
+            "type": "string",
+            "description": "What a queued run waits for before a computer can run it; absent when it waits for none."
           }
         },
         "required": [
@@ -25348,6 +25388,7 @@
           "planning.memory",
           "planning.initiative",
           "planning.ask",
+          "planning.evidence",
           "memory.propose"
         ],
         "x-generated": "rust"
@@ -27152,6 +27193,7 @@
           "planning.refinement",
           "planning.breakout",
           "planning.focus",
+          "evidence",
           "config.request",
           "pm.report",
           "agent.thread",
@@ -27602,6 +27644,18 @@
               }
             ],
             "description": "Why a message to it is refused; null when it takes one."
+          },
+          "waiting": {
+            "type": "string",
+            "description": "What it waits for before a computer can run it; absent when it waits for none."
+          },
+          "moved": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkMoveView"
+              }
+            ],
+            "description": "How it came to the computer it is on, when it moved there."
           }
         },
         "required": [
@@ -42110,7 +42164,7 @@
     "/api/planning/tools": {
       "post": {
         "summary": "Run a PM tool",
-        "description": "One tool call from a running PM, breakout or canvas turn, authorised by\nthat turn's bearer token: `context` (read the project, one ticket or\nworkstream, or search tickets), `focus` (the context panel), `action`\n(propose a board change or a worker start), `plan`, `refine`, `note`,\n`memory`, `config` (ask the user for a setting), `initiative` and\n`ask` (ask one of the project's workers a question in an agent-to-agent\nthread). A breakout gets a narrower set: it cannot rewrite the plan,\nstart workers or ask them, and only a PM conversation assesses memory\nor asks for configuration. A PM answering another agent's question in\na thread may only read context and ask. A tool whose\ngrant was revoked is refused on the next call. The body is checked\nbefore the token.\n",
+        "description": "One tool call from a running PM, breakout or canvas turn, authorised by\nthat turn's bearer token: `context` (read the project, one ticket or\nworkstream, or search tickets), `focus` (the context panel), `action`\n(propose a board change or a worker start), `plan`, `refine`, `note`,\n`memory`, `config` (ask the user for a setting), `initiative`,\n`ask` (ask one of the project's workers a question in an agent-to-agent\nthread) and `evidence` (tiles under the message that each show how a\nworkstream's run or its CI stands now). A breakout gets a narrower set: it cannot rewrite the plan,\nstart workers or ask them, and only a PM conversation assesses memory\nor asks for configuration. A PM answering another agent's question in\na thread may only read context and ask. A tool whose\ngrant was revoked is refused on the next call. The body is checked\nbefore the token.\n",
         "security": [
           {
             "leaseToken": []
@@ -42135,7 +42189,8 @@
                       "memory",
                       "config",
                       "initiative",
-                      "ask"
+                      "ask",
+                      "evidence"
                     ]
                   },
                   "input": {

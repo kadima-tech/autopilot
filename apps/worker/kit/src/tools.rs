@@ -227,7 +227,7 @@ async fn set_mode(path: &Path, mode: u32) {
 }
 
 
-const PLANNING_TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory", "initiative", "ask"];
+const PLANNING_TOOLS: [&str; 11] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory", "initiative", "ask", "evidence"];
 
 const USAGE: &str = "usage (autopilot and ap are the same command):
   autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--reproduced \"...\" | --reproduced-file FILE] [--follow-up \"...\"]... [--draft]
@@ -239,7 +239,7 @@ const USAGE: &str = "usage (autopilot and ap are the same command):
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
   autopilot repo switch <repository> [--reason \"...\"]
   autopilot status [--json]
-  autopilot planning context|focus|action|plan|refine|note|config|memory|initiative|ask [--input JSON | --input-file FILE]
+  autopilot planning context|focus|action|plan|refine|note|config|memory|initiative|ask|evidence [--input JSON | --input-file FILE]
   autopilot investigate targets
   autopilot investigate request --target \"<name>\" [--computer <id|name>] --scope \"<what and why>\" [--kind app|computer] [--log PATH]... [--data-dir PATH] [--process NAME] [--port N] [--cwd PATH]
   autopilot investigate request --kind system --target \"<name>\" --grant <grant id|environment> [--env VAR] --scope \"<what and why>\"
@@ -351,7 +351,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         }
         ["planning", rest @ ..] => {
             let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
-                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note, config, memory, initiative and ask");
+                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note, config, memory, initiative, ask and evidence");
             };
             (format!("planning.{tool}"), rest, Verb::Planning)
         }
