@@ -1,7 +1,7 @@
 use super::{AppWindow, PendingClose};
 use crate::shell::{ProjectRail, RailActions, RailProject, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
-use autopilot_shared::present::{close_guard, runtimes_online, ProjectScope};
+use autopilot_shared::present::{close_guard, computers_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, Dialog};
@@ -230,11 +230,11 @@ impl AppWindow {
     }
 
     pub(super) fn render_status_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> StatusBar {
-        let (connection, runtimes, origin, note, harness) = {
+        let (connection, computers, origin, note, harness) = {
             let app = self.app(cx);
             (
                 self.connection.clone(),
-                runtimes_online(&app.runtimes),
+                computers_online(&app.runtimes),
                 SharedString::from(self.client.base().to_owned()),
                 self.note.clone().map(Into::into),
                 crate::usage::harness_segment(&app.harnesses, &self.active_harness(cx)),
@@ -267,9 +267,14 @@ impl AppWindow {
                 let _ = report_view.update(cx, |view, cx| view.report_bug(None, window, cx));
             },
         );
+        let computers_view = cx.entity().downgrade();
+        let on_computers = Rc::new(move |window: &mut Window, cx: &mut App| {
+            let _ = computers_view.update(cx, |view, cx| view.open_settings_section("computers", window, cx));
+        });
         StatusBar {
             connection,
-            runtimes,
+            computers,
+            on_computers,
             origin,
             note,
             harness: Some(harness),

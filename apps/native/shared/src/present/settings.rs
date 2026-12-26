@@ -4,7 +4,7 @@ use crate::harness_credentials::{
 use crate::present::{plural, relative_time};
 use autopilot_contracts::computers::os_label;
 use autopilot_contracts::devices::{fact_text, DeviceView, FactSource};
-use autopilot_contracts::made_devices::{MadeDeviceView, MadeState};
+use autopilot_contracts::made_devices::{Driver, MadeDeviceView, MadeState};
 use autopilot_contracts::phones::{AttachedDeviceView, PhonePermission, PhoneState};
 use crate::runtime_identity::RuntimeApprovalState;
 
@@ -249,6 +249,25 @@ pub fn made_device_line(made: &MadeDeviceView, online: bool) -> String {
     }
 }
 
+fn engines(device: &DeviceView, ready: bool) -> impl Iterator<Item = (&'static str, Option<&str>)> {
+    let drivers = device.host.iter().flat_map(|host| &host.drivers).filter(move |driver| driver.ready == ready);
+    drivers.filter_map(|driver| Some((Driver::parse(&driver.driver)?.label(), driver.problem.as_deref())))
+}
+
+/// What a computer makes containers and virtual machines with; `None` when its worker reports nothing about it.
+pub fn engines_line(device: &DeviceView) -> Option<String> {
+    let ready: Vec<&str> = engines(device, true).map(|(label, _)| label).collect();
+    match ready.split_last() {
+        Some((only, [])) => Some(format!("Makes devices with {only}.")),
+        Some((last, others)) => Some(format!("Makes devices with {} and {last}.", others.join(", "))),
+        None => engines(device, false).next().map(|_| "Makes no devices: nothing here can make one yet.".to_owned()),
+    }
+}
+
+pub fn engine_problems(device: &DeviceView) -> Vec<String> {
+    engines(device, false).map(|(label, problem)| format!("{label}: {}", problem.unwrap_or("not ready"))).collect()
+}
+
 /// Whether the user can have an emulator or simulator deleted now.
 pub fn can_reset(device: &AttachedDeviceView) -> bool {
     !device.physical && device.holder.is_none() && matches!(device.state, PhoneState::Ready | PhoneState::Attention)
@@ -411,6 +430,24 @@ mod tests {
         assert_eq!(made_device_line(&made(MadeState::Ready, true, Some(full)), false), format!("Starting for \"Fix the login\": {full}."));
         assert_eq!(made_device_line(&made(MadeState::Ready, false, None), false), "Asleep until \"Fix the login\" needs it.");
         assert!(made_device_line(&made(MadeState::Draining, true, None), true).contains("its work is saved"));
+    }
+
+    #[test]
+    fn a_computer_says_what_it_can_make_devices_with_and_why_not() {
+        let device = |drivers: serde_json::Value| -> DeviceView {
+            serde_json::from_value(serde_json::json!({
+                "id": "rt_1", "name": "Studio", "kind": "physical", "online": true, "lastSeen": null, "approvalState": "approved", "facts": [],
+                "host": { "id": "host_1", "name": "Studio", "drivers": drivers }
+            }))
+            .unwrap()
+        };
+        let driver = |driver: &str, problem: Option<&str>| serde_json::json!({ "driver": driver, "ready": problem.is_none(), "problem": problem });
+        let mac = device(serde_json::json!([driver("docker", None), driver("apple-container", Some("it needs macOS 26")), driver("tart", None), driver("firecracker", None)]));
+        assert_eq!(engines_line(&mac).as_deref(), Some("Makes devices with Docker and Tart."));
+        assert_eq!(engine_problems(&mac), ["Apple's container: it needs macOS 26"]);
+        assert_eq!(engines_line(&device(serde_json::json!([driver("docker", None)]))).as_deref(), Some("Makes devices with Docker."));
+        assert!(engines_line(&device(serde_json::json!([driver("docker", Some("it does not answer"))]))).unwrap().starts_with("Makes no devices"));
+        assert_eq!(engines_line(&device(serde_json::json!([]))), None);
     }
 
     #[test]

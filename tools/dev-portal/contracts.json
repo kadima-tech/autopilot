@@ -19486,6 +19486,65 @@
         "shorthand"
       ]
     },
+    "OpenWorkView": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "workstreamId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "description": "The workstream's title."
+        },
+        "harnessId": {
+          "type": "string",
+          "description": "The harness that does the work."
+        },
+        "waits": {
+          "type": "boolean",
+          "description": "It has no computer yet, or lost the one it had."
+        },
+        "placement": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PlacementView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null until the first look for a computer."
+        },
+        "moved": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/WorkMoveView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it came to the computer it is on, when an agent moved it there."
+        }
+      },
+      "required": [
+        "runId",
+        "workstreamId",
+        "projectId",
+        "title",
+        "harnessId",
+        "waits",
+        "placement",
+        "moved"
+      ],
+      "description": "A workstream run that has not ended: the computer it runs on, or what it waits for."
+    },
     "PathStep": {
       "type": "object",
       "properties": {
@@ -34773,6 +34832,38 @@
         "design.options",
         "error"
       ]
+    },
+    "WorkMoveView": {
+      "type": "object",
+      "properties": {
+        "fromDeviceId": {
+          "type": "string"
+        },
+        "fromDeviceName": {
+          "type": "string"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the agent said it needs there."
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fromDeviceId",
+        "fromDeviceName",
+        "why",
+        "at"
+      ],
+      "description": "A run's last move from one computer to another."
     },
     "WorkStage": {
       "type": "object",

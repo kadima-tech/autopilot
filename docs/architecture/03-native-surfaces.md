@@ -128,6 +128,8 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `images` | Images already on the control plane: `AttachmentRef` / `ImageOutput` read from entries (`attachment_refs`, `image_outputs`, a port of `parseImageOutputs`), `attachment_path` (`attachmentUrl`), `ApiClient::image_bytes` / `attachment` (with the token, 32 MB cap), `parse_mentions` / `attachment_for_mention` (the contracts' `@⟦name⟧(attachment:id)` helpers), `prompt_layout` (`UserMessage`: mention chips inline outside code fences, the rest in the thumbnail row), the viewer's wrap-around `next_index` / `previous_index` (`ImagePreview`), and `image_dimensions` / `fit_within` for thumbnail sizes |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
+| `open_work` | The runs that have not ended (`GET /api/placements`): the ones that wait, the ones on a computer, and the line each row says, with the computer an agent moved a run from |
+| `device_templates` | What computers make devices from (`/api/device-templates`): each row's line, which can be deleted, and the dialog's fields checked with the server's own rule |
 | `pending` | What waits for the user: `GET /api/pending` read leniently (`Request`), where each request opens (`Destination`), `next` (the oldest after the one last opened, wrapping, and still right when that one was handled) and the count's wording |
 | `shell` | The new layout's rules: `ShellKind`, the top-bar tabs from the project's workflow (`tabs`: four fixed, one more per step with its own view), which tab a `Place` belongs to, and the breadcrumb. The sidebar's rows, their order, folding and keyboard steps are in `present::project_tree` |
 | `theme` | The `:root` tokens, `.pill.<status>` and `.board-column-dot.<status>` colours. A test parses `theme.tokens.css` and fails on drift |
@@ -419,8 +421,8 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     bar's Harness & usage popover, not in this sidebar.
   - Status bar: connection word only while connecting/reconnecting/offline
     (with the control plane's origin in its tooltip), one combined harness and
-    allowance control, and runtimes online plus **Report bug**
-    (`bug_report.rs`, `view/report.rs`). The voice mode control follows the
+    allowance control, and "N computers online", which opens Settings on
+    Computers, plus **Report bug** (`bug_report.rs`, `view/report.rs`). The voice mode control follows the
     combined one (see Voice mode below). The combined control shows the active
     harness's dot and name (no "harness" label and no model name) and the
     5h/weekly windows as small visual meters, with no plan or percentages;
