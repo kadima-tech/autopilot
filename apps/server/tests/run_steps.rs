@@ -64,7 +64,7 @@ async fn the_steps_a_run_declares_and_updates_are_shown_on_its_views() {
     assert_eq!(states(&over["steps"]), [("Restart replica", "done"), ("Verify after restart", "done")]);
     assert!(over["steps"][1]["finishedAt"].is_string() && over.get("liveStep").is_none(), "{over}");
     let late = run_tool(&stage.server, token, "update_steps", json!({})).await;
-    assert!(late.is_ok_and(|answer| answer.is_null()), "a finished run changes no steps");
+    assert!(late.unwrap_err().contains("invalid or has been revoked"), "a finished run changes no steps");
     stage.close().await;
 }
 
