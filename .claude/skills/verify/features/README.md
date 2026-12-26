@@ -13,6 +13,7 @@ The maintained source for verifying Autopilot's user-facing behaviour in the nat
 - Reach a screen with `show` steps or `shot` flags, open overlays with their shortcut, and type with `text`. Use a `click` only where a file says no other handle exists, and capture right after it so a missed click shows.
 - Journeys in `../journeys/` are the proven scripts; the feature files name them.
 - Create preconditions with `node $V command <name> …`. Never use a command to stand in for the user action being verified.
+- The app starts in the new layout. Add `--shell classic` to drive the classic one; the flag is saved in the instance's state like the user's own choice.
 - Navigation state persists per instance. When a journey needs a fixed start, use a fresh instance name.
 
 ## Proof and skip reporting

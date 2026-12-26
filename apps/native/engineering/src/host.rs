@@ -210,8 +210,8 @@ impl AppWindow {
             );
         }
 
-        if let Some(kind) = options.shell {
-            saved.shell.kind = kind;
+        if options.shell.is_some() {
+            saved.shell.chosen = options.shell;
         }
 
         if let Some(dir) = autopilot_shared::local_plugins::support_dir() {
@@ -284,7 +284,7 @@ impl AppWindow {
             .clone()
             .map(ProjectScope::Project)
             .unwrap_or_default();
-        let shell = saved.shell.kind;
+        let shell = saved.shell.kind();
         let workspace = cx.new(|_| Workspace::new(scope, config).with_shell(shell));
         resizable::init(saved.panel_sizes.clone(), saved.project_id.clone(), cx);
         let panel_scope = cx.observe(&workspace, |_, workspace, cx| {

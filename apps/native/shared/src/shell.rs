@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ShellKind {
-    #[default]
     Classic,
+    #[default]
     Tree,
 }
 
@@ -40,8 +40,15 @@ impl ShellKind {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ShellState {
-    pub kind: ShellKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<ShellKind>,
     pub folds: BTreeMap<String, bool>,
+}
+
+impl ShellState {
+    pub fn kind(&self) -> ShellKind {
+        self.chosen.unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,11 +230,18 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_choice_is_saved_and_the_classic_one_is_the_default() {
-        assert_eq!(serde_json::from_value::<ShellState>(json!({})).unwrap().kind, ShellKind::Classic);
-        let saved = ShellState { kind: ShellKind::Tree, folds: [("p1".to_owned(), false)].into_iter().collect() };
-        assert_eq!(serde_json::from_value::<ShellState>(serde_json::to_value(&saved).unwrap()).unwrap(), saved);
+    fn everyone_gets_the_new_layout_until_they_choose_the_classic_one() {
+        let read = |saved: serde_json::Value| serde_json::from_value::<ShellState>(saved).unwrap();
+        assert_eq!(read(json!({})).kind(), ShellKind::Tree, "a fresh start");
+        let unasked = read(json!({ "kind": "classic", "folds": { "p1": false } }));
+        assert_eq!(unasked.kind(), ShellKind::Tree, "a saved former default is not a choice");
+        assert_eq!(unasked.folds.get("p1"), Some(&false));
+        let kept = serde_json::to_value(ShellState::default()).unwrap();
+        assert!(kept.get("chosen").is_none(), "following the default is not saved as a choice");
         for kind in [ShellKind::Classic, ShellKind::Tree] {
+            let saved = ShellState { chosen: Some(kind), folds: [("p1".to_owned(), false)].into_iter().collect() };
+            let again = read(serde_json::to_value(&saved).unwrap());
+            assert_eq!((again.kind(), &again), (kind, &saved));
             assert_eq!(kind.other().other(), kind);
             assert_eq!(ShellKind::parse(serde_json::to_value(kind).unwrap().as_str().unwrap()), Some(kind));
         }

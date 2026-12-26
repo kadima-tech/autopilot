@@ -12,7 +12,7 @@ Quick capture lets a user jot a note from any screen without choosing a project.
 ## How to get to it (user POV)
 
 - Press ⌘⇧M on any screen.
-- Choose `Capture` in the top bar, right of `Find anything…`.
+- Choose `Capture` at the right of the top bar.
 - Choose `Capture a note` in the ⌘K palette.
 
 ## Driving it with verify.mjs
