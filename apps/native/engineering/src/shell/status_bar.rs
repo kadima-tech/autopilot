@@ -1,9 +1,10 @@
 use autopilot_shared::present::Tone;
 use autopilot_shared::harness::instances::AllowanceMeter;
+use autopilot_shared::terminal_drawer;
 use autopilot_shared::usage::HarnessHealth;
 use autopilot_shared::voice::{State as VoiceState, WAKE_PHRASE};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{tooltip, DotTone, Meter, StatusDot};
+use autopilot_ui::{icons, tooltip, DotTone, Keycap, Meter, StatusDot};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
 
@@ -75,6 +76,30 @@ impl VoiceSegment {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSegment {
+    pub open: bool,
+    pub running: usize,
+}
+
+impl TerminalSegment {
+    fn label(&self) -> String {
+        match self.running {
+            0 => terminal_drawer::TITLE.to_owned(),
+            running => format!("{} · {running}", terminal_drawer::TITLE),
+        }
+    }
+
+    fn tooltip(&self) -> &'static str {
+        match (self.open, self.running) {
+            (true, 0) => "Hide the terminal",
+            (true, _) => "Hide the terminal. Its shells keep running.",
+            (false, 0) => "Open a terminal in an agent's checkout or a repository",
+            (false, _) => "Show the terminal. Its shells are still running.",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Connection {
     Connecting,
@@ -118,7 +143,10 @@ impl Connection {
 #[derive(IntoElement)]
 pub struct StatusBar {
     pub connection: Connection,
-    pub runtimes: String,
+    pub computers: String,
+    pub on_computers: OnPress,
+    pub terminal: TerminalSegment,
+    pub on_terminal: OnPress,
     pub origin: SharedString,
     pub note: Option<SharedString>,
     pub harness: Option<HarnessSegment>,
@@ -135,7 +163,10 @@ impl RenderOnce for StatusBar {
         let base = theme().base;
         let StatusBar {
             connection,
-            runtimes,
+            computers,
+            on_computers,
+            terminal,
+            on_terminal,
             origin,
             note,
             harness,
@@ -328,7 +359,37 @@ impl RenderOnce for StatusBar {
                         )
                     }),
             )
-            .child(div().flex_none().child(runtimes))
+            .child(
+                div()
+                    .id("status-computers")
+                    .flex_none()
+                    .px(px(4.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(color(base.panel_3)).text_color(color(base.text)))
+                    .tooltip(tooltip("Your computers, what runs on them and what waits for one"))
+                    .on_click(move |_, window, cx| on_computers(window, cx))
+                    .child(computers),
+            )
+            .child(
+                div()
+                    .id("status-terminal")
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .cursor_pointer()
+                    .text_color(color(if terminal.open { base.text } else { base.dim }))
+                    .when(terminal.open, |el| el.bg(color(base.panel_3)))
+                    .hover(move |el| el.bg(color(base.panel_3)).text_color(color(base.text)))
+                    .tooltip(tooltip(terminal.tooltip()))
+                    .on_click(move |_, window, cx| on_terminal(window, cx))
+                    .child(icons::line("terminal", 13., if terminal.open { base.accent } else { base.dim }))
+                    .child(terminal.label())
+                    .child(Keycap::new(terminal_drawer::KEYCAP)),
+            )
             .children(report)
     }
 }
@@ -475,6 +536,15 @@ mod tests {
         }
         let denied = VoiceSegment::of(&VoiceState::Unavailable(Unavailable::PermissionDenied));
         assert!(denied.tooltip.contains("Privacy & Security"), "the fix is in the tooltip");
+    }
+
+    #[test]
+    fn the_terminal_control_counts_the_shells_that_keep_running_while_hidden() {
+        let segment = |open, running| TerminalSegment { open, running };
+        assert_eq!(segment(false, 0).label(), "Terminal");
+        assert_eq!(segment(false, 2).label(), "Terminal · 2");
+        assert_eq!(segment(false, 1).tooltip(), "Show the terminal. Its shells are still running.");
+        assert_eq!(segment(true, 2).tooltip(), "Hide the terminal. Its shells keep running.");
     }
 
     #[test]

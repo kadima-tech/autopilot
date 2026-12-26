@@ -38,6 +38,7 @@ pub const COMMANDS: &[&str] = &[
     "workstream.fixConflicts",
     "approval.resolve",
     "workstream.integrate",
+    "workstream.review",
 ];
 
 pub async fn row(db: &PgPool, table: &str, id: &str) -> sqlx::Result<Option<Row>> {
@@ -563,6 +564,7 @@ pub async fn execute(reach: &Reach<'_>, command: &autopilot_contracts::commands:
             Some(None) => Err(format!("{NO_REVIEWED_HEAD} Ask for changes to have it reviewed again, or merge it on the forge.")),
             approved => crate::domain::integration::integrate(reach, &input.workstream_id, actor_id, approved.flatten().as_deref()).await?,
         },
+        CommandInput::WorkstreamReview(input) => crate::domain::person_review::decide(reach, input, actor_id).await?,
         CommandInput::ApprovalResolve(input) => return crate::domain::approval_resolution::execute(reach, input, actor_id).await,
         _ => anyhow::bail!("this command does not run in the workstream lifecycle"),
     };

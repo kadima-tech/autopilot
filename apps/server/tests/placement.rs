@@ -342,3 +342,45 @@ async fn ranking_is_only_recorded_until_it_is_turned_on() {
     assert!(observed["preferred"]["reason"].as_str().unwrap().contains("least specialised"), "{observed}");
     assert_eq!((&ranked["deviceId"], &ranked["preferred"]), (&json!(RUNTIME), &Value::Null), "the Mac stays free for work that needs it: {ranked}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn open_work_says_where_it_runs_what_it_waits_for_and_where_it_came_from() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    execute(&db, PROJECT).await;
+    let mut linux = connect_box(&server, 1).await;
+    queue_run_since(&db, "first", 5, None).await;
+    wake(&db).await;
+    assert_eq!(next_lease(&mut linux).await["runId"], "first");
+    queue_run_since(&db, "second", 1, Some(MAC)).await;
+    wake(&db).await;
+    waiting(&db, "second", "%").await;
+
+    let open = async || {
+        let (status, answer) = server.call("GET", "/api/placements", None).await;
+        assert_eq!(status, 200, "{answer}");
+        answer["work"].as_array().unwrap().clone()
+    };
+    let work = open().await;
+    assert_eq!(work.iter().map(|work| (&work["title"], &work["waits"])).collect::<Vec<_>>(), [(&json!("first"), &json!(false)), (&json!("second"), &json!(true))]);
+    assert_eq!((&work[0]["placement"]["deviceId"], &work[0]["moved"]), (&json!(RUNTIME), &Value::Null));
+    assert_eq!(work[1]["placement"], placement(&server, "second").await);
+    assert_eq!(work[1]["placement"]["deviceId"], Value::Null);
+
+    execute(
+        &db,
+        &format!(
+            "insert into env_switches (id, run_id, workstream_id, lease_id, from_runtime_id, to_runtime_id, needs, why, status, committed_at)
+             values ('switch_first', 'first', 'ws_first', 'lease', '{MAC}', '{RUNTIME}', '[]', 'build the image', 'committed', '2026-12-26T09:00:00Z')"
+        ),
+    )
+    .await;
+    assert_eq!(open().await[0]["moved"], json!({ "fromDeviceId": MAC, "fromDeviceName": MAC, "why": "build the image", "at": "2026-12-26T09:00:00.000Z" }));
+    execute(&db, "update runs set status = 'completed' where id = 'first'").await;
+    assert_eq!(open().await.len(), 1, "ended work is not open");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}

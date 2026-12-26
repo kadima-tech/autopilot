@@ -70,6 +70,7 @@ impl Render for ResizeDrag {
 }
 
 const HANDLE_WIDTH: f32 = 5.;
+const TALLEST: f32 = 0.7;
 
 #[derive(IntoElement)]
 pub struct Resizable {
@@ -104,32 +105,33 @@ impl RenderOnce for Resizable {
             child,
         } = self;
         let base = theme().base;
-        let root = div()
-            .id(spec.id)
-            .relative()
-            .flex_none()
-            .h_full()
-            .min_h_0()
-            .flex();
-        let root = match (saved(&spec, cx), fraction) {
-            (Some(width), _) => root.w(px(width)),
-            (None, Some(fraction)) => root
+        let sideways = edge != Edge::Top;
+        let size = saved(&spec, cx);
+        let root = div().id(spec.id).relative().flex_none().flex();
+        let root = match (sideways, size, fraction) {
+            (false, size, _) => root
+                .w_full()
+                .h(px(size.unwrap_or(spec.default)))
+                .max_h(relative(TALLEST)),
+            (true, Some(width), _) => root.h_full().min_h_0().w(px(width)),
+            (true, None, Some(fraction)) => root
+                .h_full()
+                .min_h_0()
                 .w(relative(fraction))
                 .min_w(px(spec.min))
                 .max_w(px(spec.max)),
-            (None, None) => root.w(px(spec.default)),
+            (true, None, None) => root.h_full().min_h_0().w(px(spec.default)),
         };
         let handle = div()
             .id(SharedString::from(format!("{}-resize", spec.id)))
             .absolute()
             .top_0()
-            .bottom_0()
-            .w(px(HANDLE_WIDTH))
             .map(|el| match edge {
-                Edge::Right => el.right_0(),
-                Edge::Left => el.left_0(),
+                Edge::Right => el.bottom_0().right_0().w(px(HANDLE_WIDTH)),
+                Edge::Left => el.bottom_0().left_0().w(px(HANDLE_WIDTH)),
+                Edge::Top => el.left_0().right_0().h(px(HANDLE_WIDTH)),
             })
-            .cursor_col_resize()
+            .map(|el| if sideways { el.cursor_col_resize() } else { el.cursor_row_resize() })
             .hover(move |el| el.bg(color(base.accent_dim)))
             .tooltip(tooltip(HANDLE_HINT))
             .on_drag(ResizeDrag(spec.id), |drag, _, _, cx| cx.new(|_| drag.clone()))
@@ -142,13 +144,14 @@ impl RenderOnce for Resizable {
             if event.drag(cx).0 != spec.id {
                 return;
             }
-            let bounds = event.bounds;
-            let width = edge.dragged_width(
-                f32::from(bounds.left()),
-                f32::from(bounds.right()),
-                f32::from(event.event.position.x),
-            );
-            update(cx, |sizes, project| sizes.set(project, &spec, width));
+            let (bounds, pointer) = (event.bounds, event.event.position);
+            let (start, end, pointer) = if sideways {
+                (bounds.left(), bounds.right(), pointer.x)
+            } else {
+                (bounds.top(), bounds.bottom(), pointer.y)
+            };
+            let size = edge.dragged_size(f32::from(start), f32::from(end), f32::from(pointer));
+            update(cx, |sizes, project| sizes.set(project, &spec, size));
         })
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(child))
         .child(handle)

@@ -1,5 +1,6 @@
 use super::ChatWidgetData;
 use autopilot_contracts::discovery::DISCOVERY_CHOICE_ACTION;
+use autopilot_contracts::questions::AGENT_QUESTION_ACTION;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -8,6 +9,8 @@ use serde_json::Value;
 pub struct ChoiceOption {
     pub number: u32,
     pub title: String,
+    /// What an agent's question says about it; the other fields describe an approach of a discovery.
+    pub detail: String,
     pub size: String,
     pub changes: String,
     pub manual: String,
@@ -19,7 +22,7 @@ pub struct ChoiceOption {
 
 impl ChoiceOption {
     pub fn facts(&self) -> Vec<&str> {
-        [Some(self.changes.as_str()), Some(self.manual.as_str()), Some(self.repositories.as_str()), self.risk.as_deref()]
+        [Some(self.detail.as_str()), Some(self.changes.as_str()), Some(self.manual.as_str()), Some(self.repositories.as_str()), self.risk.as_deref()]
             .into_iter()
             .flatten()
             .filter(|fact| !fact.is_empty())
@@ -45,13 +48,16 @@ pub struct DiscoveryChoice {
     pub constraints: Vec<String>,
     pub options: Vec<ChoiceOption>,
     pub own_label: String,
+    pub own_hint: &'static str,
 }
 
 impl DiscoveryChoice {
     pub fn from_data(data: &ChatWidgetData) -> Option<Self> {
-        if data.text("action") != DISCOVERY_CHOICE_ACTION {
-            return None;
-        }
+        let own_hint = match data.text("action").as_str() {
+            DISCOVERY_CHOICE_ACTION => "Describe another approach; the agent continues with it.",
+            AGENT_QUESTION_ACTION => "The agent goes on with what you write.",
+            _ => return None,
+        };
         let scope = data.data.get("scope").cloned().unwrap_or(Value::Null);
         let options: Vec<ChoiceOption> = scope
             .get("options")
@@ -69,6 +75,7 @@ impl DiscoveryChoice {
             constraints,
             options,
             own_label: data.approval_answer_label().unwrap_or_else(|| "Write your own".to_owned()),
+            own_hint,
         })
     }
 
@@ -151,7 +158,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_discovery_choice_is_a_choice_card() {
+    fn a_question_of_an_agent_is_a_choice_card() {
+        let asked = autopilot_contracts::questions::AgentQuestion {
+            question: "Test on what?".into(),
+            options: vec![autopilot_contracts::questions::QuestionOption { number: 1, title: "Emulator".into(), detail: "No camera".into() }],
+        };
+        let card = json!({ "action": "agent_question", "title": "Test on what?", "scope": asked.scope() });
+        let choice = DiscoveryChoice::from_data(&data(card)).expect("a choice");
+        assert_eq!((choice.options[0].facts(), choice.own_label.as_str()), (vec!["No camera"], "Answer in your own words"));
+    }
+
+    #[test]
+    fn only_a_question_is_a_choice_card() {
         assert_eq!(DiscoveryChoice::from_data(&data(json!({ "action": "discovery_access", "scope": {} }))), None);
         let bare = DiscoveryChoice::from_data(&data(json!({ "action": "discovery_choice" }))).expect("a choice");
         assert!(bare.options.is_empty());

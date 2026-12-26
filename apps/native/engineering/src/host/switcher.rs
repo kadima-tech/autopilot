@@ -30,6 +30,7 @@ pub struct ProjectSwitcher {
     last_query: String,
     active: usize,
     expanded: bool,
+    wide: bool,
     host_focus: FocusHandle,
     _typed: Subscription,
     _entered: Subscription,
@@ -66,10 +67,16 @@ impl ProjectSwitcher {
             last_query: String::new(),
             active: 0,
             expanded: false,
+            wide: false,
             host_focus,
             _typed: typed,
             _entered: entered,
         }
+    }
+
+    pub fn set_wide(&mut self, wide: bool, cx: &mut Context<Self>) {
+        self.wide = wide;
+        cx.notify();
     }
 
     pub fn set_data(&mut self, projects: Vec<Project>, open: Vec<String>, cx: &mut Context<Self>) {
@@ -193,9 +200,14 @@ impl Render for ProjectSwitcher {
                 .into_any_element()
         };
 
-        let trigger = crate::shell::project_rail::tile("project-switcher-toggle", self.expanded, "+")
-            .text_size(px(16.))
-            .font_weight(gpui::FontWeight::NORMAL)
+        let trigger = if self.wide {
+            crate::shell::sidebar::open_project_row("project-switcher-toggle")
+        } else {
+            crate::shell::project_rail::tile("project-switcher-toggle", self.expanded, "+")
+                .text_size(px(16.))
+                .font_weight(gpui::FontWeight::NORMAL)
+        };
+        let trigger = trigger
             .tooltip(tooltip("Open a project"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_panel(window, cx)));
 

@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::vault_settings::{ClientDeviceApprovalState, VaultDeviceView};
 use crate::harness_credentials::VaultRecipientKind;
+use crate::needs::PlacementView;
 use crate::view;
 
 /// What a computer does for this install.
@@ -118,6 +119,34 @@ pub struct RuntimeHarnessSummary {
     /// Installed but signed in neither here nor through an account.
     #[contract(optional)]
     pub sign_in: Option<Vec<InstallableHarnessRef>>,
+}
+
+/// A workstream run that has not ended: the computer it runs on, or what it waits for.
+#[view(derive(Eq))]
+pub struct OpenWorkView {
+    pub run_id: String,
+    pub workstream_id: String,
+    pub project_id: String,
+    /// The workstream's title.
+    pub title: String,
+    /// The harness that does the work.
+    pub harness_id: String,
+    /// It has no computer yet, or lost the one it had.
+    pub waits: bool,
+    /// Null until the first look for a computer.
+    pub placement: Option<PlacementView>,
+    /// How it came to the computer it is on, when an agent moved it there.
+    pub moved: Option<WorkMoveView>,
+}
+
+/// A run's last move from one computer to another.
+#[view(derive(Eq))]
+pub struct WorkMoveView {
+    pub from_device_id: String,
+    pub from_device_name: String,
+    /// What the agent said it needs there.
+    pub why: Option<String>,
+    pub at: String,
 }
 
 const MACHINE_ID_DOMAIN: &str = "autopilot-machine-v1:";

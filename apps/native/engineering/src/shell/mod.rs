@@ -1,6 +1,8 @@
 pub mod project_rail;
+pub mod sidebar;
 pub mod status_bar;
 pub mod top_bar;
+pub mod tree_bar;
 
 pub use project_rail::{ProjectRail, RailActions, RailProject};
 pub use status_bar::{Connection, StatusBar};

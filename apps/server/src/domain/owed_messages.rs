@@ -14,7 +14,7 @@ use crate::domain::review_handoffs::Moving;
 use crate::domain::store::append_workstream;
 use crate::domain::tasks::prepare_continuation;
 use crate::domain::ticket_history::IN_PROGRESS_RUN_STATUSES;
-use crate::domain::delegations;
+use crate::domain::{delegations, questions};
 
 /// What a new message to a workstream has to wait for.
 pub struct Ahead {
@@ -52,7 +52,8 @@ pub async fn owe(tx: &mut PgConnection, workstream_id: &str, event_seq: i64) -> 
 }
 
 /// Someone stopped the run or closed the work, so what waits starts nothing until they write again.
-pub async fn hold(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<()> {
+pub async fn hold(tx: &mut PgConnection, workstream_id: &str) -> Result<()> {
+    questions::withdraw(tx, workstream_id).await?;
     sqlx::query("update owed_messages set held = true where workstream_id = $1").bind(workstream_id).execute(tx).await?;
     Ok(())
 }
@@ -63,14 +64,20 @@ pub async fn release(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result
     Ok(())
 }
 
-/// Whether the workstream has a message that starts its next run, also after a run that was stopped for it.
+/// Whether the workstream has a message that starts its next run, also after a run that was stopped for it, or a
+/// question whose answer does.
 pub async fn goes_on(db: impl PgExecutor<'_>, workstream_id: &str) -> sqlx::Result<bool> {
     sqlx::query_scalar(&format!("select {GOES_ON} from (select $1::text as workstream_id) d")).bind(workstream_id).fetch_one(db).await
 }
 
 /// [`goes_on`] for the workstream of the row `d`.
-pub const GOES_ON: &str = "(exists (select 1 from owed_messages o where o.workstream_id = d.workstream_id and not o.held)
-    or exists (select 1 from chat_pending_messages p where p.surface = 'workstream' and p.chat_id = d.workstream_id and p.mode = 'steer' and p.status in ('pending','delivering')))";
+pub const GOES_ON: &str = concat!(
+    "(exists (select 1 from owed_messages o where o.workstream_id = d.workstream_id and not o.held)
+    or exists (select 1 from chat_pending_messages p where p.surface = 'workstream' and p.chat_id = d.workstream_id and p.mode = 'steer' and p.status in ('pending','delivering'))
+    or ",
+    questions::open_question!(),
+    ")"
+);
 
 /// Whether a message starts the next run once this one has ended. A stop holds the chat's queue.
 pub async fn starts_next(db: &mut PgConnection, workstream_id: &str, stopped: bool) -> sqlx::Result<bool> {
