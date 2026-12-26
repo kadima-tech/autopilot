@@ -128,6 +128,11 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `images` | Images already on the control plane: `AttachmentRef` / `ImageOutput` read from entries (`attachment_refs`, `image_outputs`, a port of `parseImageOutputs`), `attachment_path` (`attachmentUrl`), `ApiClient::image_bytes` / `attachment` (with the token, 32 MB cap), `parse_mentions` / `attachment_for_mention` (the contracts' `@⟦name⟧(attachment:id)` helpers), `prompt_layout` (`UserMessage`: mention chips inline outside code fences, the rest in the thumbnail row), the viewer's wrap-around `next_index` / `previous_index` (`ImagePreview`), and `image_dimensions` / `fit_within` for thumbnail sizes |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
+| `open_work` | The runs that have not ended (`GET /api/placements`): the ones that wait, the ones on a computer, and the line each row says, with the computer an agent moved a run from |
+| `device_templates` | What computers make devices from (`/api/device-templates`): each row's line, which can be deleted, and the dialog's fields checked with the server's own rule |
+| `pending` | What waits for the user: `GET /api/pending` read leniently (`Request`), where each request opens (`Destination`), `next` (the oldest after the one last opened, wrapping, and still right when that one was handled) and the count's wording |
+| `shell` | The new layout's rules: `ShellKind`, the top-bar tabs from the project's workflow (`tabs`: four fixed, one more per step with its own view), which tab a `Place` belongs to, and the breadcrumb. The sidebar's rows, their order, folding and keyboard steps are in `present::project_tree` |
+| `terminal_drawer` | The terminal drawer's rules: where a shell can open (`spots`), and the open shells, the chosen spot and the shell on screen (`Shells`), which no view, project or layout change ends. |
 | `theme` | The `:root` tokens, `.pill.<status>` and `.board-column-dot.<status>` colours. A test parses `theme.tokens.css` and fails on drift |
 | `present` | Status labels and `workstream_tone` (the web's `statusTone`), `harness_tone` (a harness's dot from its install status), `short` (the one rule for a label cut to one line: whitespace collapsed, at most `max` characters ending in "…"), `plural` / `count_noun`, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the harness login command and runtime status (`login_command`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout; a `ptask_…` id in prose is its own span carrying the id (never in code or an existing link) |
@@ -240,7 +245,9 @@ things; the chat owns everything else:
   entries by `prompt` / `answer` / `line` / `thinking` / `activity`. Anything
   without a widget gets the fallback (its event type, faint mono), so a new
   kind never vanishes. `widgets::builtins()` covers prompt, answer, line,
-  thinking, the activity tree, approval (Approve / Deny through `decide`),
+  thinking, the activity tree, approval (Approve / Deny through `decide`; a
+  choice card with the options for a discovery's approaches and an agent's
+  question, `shared/src/chat/choice.rs`),
   run status (with a completed run's screenshots), image, diff summary and
   the rest of the agent's stream (`widgets/agent_stream.rs`: progress,
   commit, test; plus the file-changed row), so an activity group expands the
@@ -417,8 +424,8 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     bar's Harness & usage popover, not in this sidebar.
   - Status bar: connection word only while connecting/reconnecting/offline
     (with the control plane's origin in its tooltip), one combined harness and
-    allowance control, and runtimes online plus **Report bug**
-    (`bug_report.rs`, `view/report.rs`). The voice mode control follows the
+    allowance control, and "N computers online", which opens Settings on
+    Computers, **Terminal**, which opens the drawer (see The terminal below), plus **Report bug** (`bug_report.rs`, `view/report.rs`). The voice mode control follows the
     combined one (see Voice mode below). The combined control shows the active
     harness's dot and name (no "harness" label and no model name) and the
     5h/weekly windows as small visual meters, with no plan or percentages;
@@ -548,8 +555,50 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
   filed shows a 12 s toast whose "Open note" switches to that project's
   Planning → Notes, and whose ✕ sends `note.capture.ack`.
 
-Not yet in the native app: the terminal, the Plan and Details tabs, the
-project filter menu, and the harness detail panel.
+Not yet in the native app: the Plan and Details tabs, the project filter menu,
+and the harness detail panel.
+
+### The terminal
+
+The host owns the one terminal of the app (`host/terminal.rs`), a
+`TerminalPanel` from `autopilot_kit` that it draws as a drawer above the
+status bar in both layouts. ⌃`, View → Terminal and the status bar open and
+hide it. Its rules are in `autopilot_shared::terminal_drawer`: `spots` lists
+the agents and repositories a shell can open in, and `Shells` holds the open
+shells, the chosen spot and the shell on screen.
+
+- The panel closes its shells when it is dropped, so it lives as long as the
+  window. Hiding the drawer only stops drawing it.
+- A spot that leaves the list (an archived agent, a closed project) stays in
+  the picker while it is chosen or a shell is open in it.
+- Views have no terminal of their own. Their Terminal tabs send
+  `terminal.open` (`Intent::terminal`) with a workstream or a repository, and
+  the host answers it itself.
+- The shells run on the server, in the checkout it keeps for a workstream or
+  a repository (`/api/workstreams/{id}/terminals`,
+  `/api/repositories/{id}/terminals`), not on the computer an agent runs on.
+
+### The new layout
+
+`--shell tree` (View → Use the New Layout) draws the same views in another
+frame; the classic one is the default until the redesign is complete.
+`host/tree.rs` holds its data and actions, `shell/sidebar.rs` and
+`shell/tree_bar.rs` draw it, and the rules are in `autopilot_shared::shell` and
+`present::project_tree`.
+
+- The sidebar is the host's, not a view's. It lists the open projects with
+  their manager's activity, the requests that wait on the user, and their
+  engineers and breakouts. It reads `/api/pending` again on every `pending`
+  hint, and the project itself on `pending` and `activity`; hints that arrive
+  during a read lead to one more read.
+- Next (⌘⇧N) opens the oldest request, then the one after it, across
+  projects. Requests of projects that are not open are counted and offered as
+  one line that opens the oldest.
+- `Workspace.shell` tells views which layout is on. Engineering hides its own
+  list, Planning its header and tab strip; both still answer `View::place`
+  (the page and agent on show), which the tabs, breadcrumb and selection are
+  drawn from, and `View::actions` (what the breadcrumb row shows at its right).
+- j and k step through the tree. Folds are saved in the state file.
 
 ## What the native Planning and Design screens do today
 

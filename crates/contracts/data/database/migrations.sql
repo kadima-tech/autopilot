@@ -1968,7 +1968,7 @@ create trigger autopilot_pending after insert or update of status or delete on c
 drop trigger if exists autopilot_pending on attention_items;
 create trigger autopilot_pending after insert or update or delete on attention_items for each row execute function autopilot_announce_project('pending');
 drop trigger if exists autopilot_pending on review_handoffs;
-create trigger autopilot_pending after insert or update of stage, resolved_at on review_handoffs for each row execute function autopilot_announce_project('pending');
+create trigger autopilot_pending after insert or update of stage, resolved_at, reviewed_head on review_handoffs for each row execute function autopilot_announce_project('pending');
 drop trigger if exists autopilot_pending on design_versions;
 create trigger autopilot_pending after insert on design_versions for each row execute function autopilot_announce_project('pending');
 drop trigger if exists autopilot_pending on design_gate_decisions;

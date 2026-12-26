@@ -1,6 +1,7 @@
 use crate::delegations::{DelegationReview, DelegatorKind, ReviewStage};
 use crate::design_review::{design_gates, DesignGate};
 use crate::needs_action::{Action, NeedsAction, Variant, Wait};
+use crate::questions::QuestionOption;
 use crate::{contract, view};
 
 #[contract]
@@ -68,8 +69,13 @@ pub struct PendingItem {
     pub links: PendingLinks,
     /// What the user can do about it, the main answer first.
     pub actions: Vec<Action>,
+    /// For a `question` that offers answers: the `option` of `approval.resolve` is the number of one of them. Any other
+    /// answer is its `note`.
+    pub options: Vec<QuestionOption>,
     /// For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it.
     pub review: Option<DelegationReview>,
+    /// For a `review` and a `ready_to_merge`: the commit the forge has the change at. An approval names the one that was read.
+    pub head: Option<String>,
     /// The forge has the change at another commit than `review.reviewedHead`.
     pub head_moved: bool,
     /// Why a `ready_to_merge` does not offer `merge`; null when it does.
@@ -191,6 +197,11 @@ pub fn approval_actions(wait: &Wait, rule: Option<&str>) -> (PendingKind, Vec<Ac
     (PendingKind::Approval, std::iter::once(Action::Approve).chain(always).chain([Action::Deny]).collect())
 }
 
+/// What a question of an agent offers: one of its options, and an answer in words always.
+pub fn question_actions(options: usize) -> Vec<Action> {
+    (options > 0).then_some(Action::Choose).into_iter().chain([Action::Answer]).collect()
+}
+
 pub fn attention_kind(wait: &Wait) -> PendingKind {
     match wait.kind.as_str() {
         "clarification" => PendingKind::Question,
@@ -219,10 +230,14 @@ pub fn merge_blocked(reviewed_head: Option<&str>, head: Option<&str>) -> Option<
     }
 }
 
-/// What the user can do about a reviewed change.
-pub fn review_actions(kind: PendingKind, can_merge: bool) -> Vec<Action> {
-    let offered = if kind == PendingKind::ReadyToMerge { [Action::Merge, Action::RequestChanges] } else { [Action::RequestChanges, Action::Merge] };
-    offered.into_iter().filter(|action| can_merge || *action != Action::Merge).collect()
+/// What the user can do about a reviewed change. One that has their approval, or the review agent's, is theirs to merge;
+/// any other they approve first, when it is known at which commit it is.
+pub fn review_actions(kind: PendingKind, can_merge: bool, can_approve: bool) -> Vec<Action> {
+    let first = match kind {
+        PendingKind::ReadyToMerge if can_merge => Some(Action::Merge),
+        _ => can_approve.then_some(Action::Approve),
+    };
+    first.into_iter().chain([Action::RequestChanges]).collect()
 }
 
 pub fn gate_title(gate: DesignGate) -> &'static str {
@@ -301,6 +316,9 @@ mod tests {
         assert_eq!(approval_actions(&tool, None), (PendingKind::Approval, vec![Action::Approve, Action::Deny]));
         let choice = wait("approval", "approve", crate::discovery::DISCOVERY_CHOICE_ACTION);
         assert_eq!(approval_actions(&choice, None), (PendingKind::Question, vec![Action::Choose]));
+        let question = wait("approval", "approve", crate::questions::AGENT_QUESTION_ACTION);
+        assert_eq!(approval_actions(&question, None), (PendingKind::Question, vec![Action::Answer]));
+        assert_eq!((question_actions(2), question_actions(0)), (vec![Action::Choose, Action::Answer], vec![Action::Answer]));
     }
 
     #[test]
@@ -317,9 +335,10 @@ mod tests {
     fn an_approved_change_is_there_to_be_merged() {
         assert_eq!(review_kind(Some(ReviewStage::Approved)), PendingKind::ReadyToMerge);
         assert_eq!(review_kind(Some(ReviewStage::NeedsPerson)), PendingKind::Review);
-        assert_eq!(review_actions(PendingKind::ReadyToMerge, true), [Action::Merge, Action::RequestChanges]);
-        assert_eq!(review_actions(PendingKind::Review, true), [Action::RequestChanges, Action::Merge]);
-        assert_eq!(review_actions(PendingKind::Review, false), [Action::RequestChanges]);
+        assert_eq!(review_actions(PendingKind::ReadyToMerge, true, true), [Action::Merge, Action::RequestChanges]);
+        assert_eq!(review_actions(PendingKind::ReadyToMerge, false, true), [Action::Approve, Action::RequestChanges]);
+        assert_eq!(review_actions(PendingKind::Review, true, true), [Action::Approve, Action::RequestChanges], "merging is the step after approving");
+        assert_eq!(review_actions(PendingKind::Review, false, false), [Action::RequestChanges]);
     }
 
     #[test]

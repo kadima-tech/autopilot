@@ -1,5 +1,6 @@
 use autopilot_plugin::{Subject, View, ViewContext};
 use autopilot_shared::layout::{contribution_ref, ContributedTab, WorkspaceConfig};
+use autopilot_shared::shell::Page;
 use autopilot_shared::stream::StreamMessage;
 use gpui::{AnyView, App, Window};
 use std::collections::HashMap;
@@ -58,6 +59,14 @@ impl OtherTabs {
         for view in self.views.values() {
             view.subject_changed(&self.subject, cx);
         }
+    }
+
+    pub fn pages(&self) -> impl Iterator<Item = Page> + '_ {
+        self.tabs.iter().map(|tab| Page { key: tab.reference.clone(), title: tab.title.clone() })
+    }
+
+    pub fn page(&self) -> Option<&str> {
+        self.selected().and(self.open.as_deref())
     }
 
     pub fn titles(&self) -> impl Iterator<Item = String> + '_ {

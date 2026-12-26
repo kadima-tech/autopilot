@@ -30,9 +30,9 @@ pub fn shell_quote(value: &str) -> String {
     }
 }
 
-pub fn runtimes_online(runtimes: &[Runtime]) -> String {
+pub fn computers_online(runtimes: &[Runtime]) -> String {
     let online = runtimes.iter().filter(|r| r.is_online()).count();
-    format!("{online} runtime{} online", plural(online))
+    format!("{online} computer{} online", plural(online))
 }
 
 pub fn runtime_fingerprint(runtime: &Runtime) -> &str {
@@ -130,14 +130,14 @@ mod tests {
     }
 
     #[test]
-    fn runtimes_online_reads_like_the_status_bar() {
+    fn computers_online_reads_like_the_status_bar() {
         let runtimes: Vec<Runtime> = serde_json::from_value(json!([
             { "id": "rt1", "name": "laptop", "status": "online" },
             { "id": "rt2", "name": "ci", "status": "offline" }
         ]))
         .unwrap();
-        assert_eq!(runtimes_online(&runtimes), "1 runtime online");
-        assert_eq!(runtimes_online(&[]), "0 runtimes online");
+        assert_eq!(computers_online(&runtimes), "1 computer online");
+        assert_eq!(computers_online(&[]), "0 computers online");
     }
 
     #[test]

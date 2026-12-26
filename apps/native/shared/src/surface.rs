@@ -158,6 +158,7 @@ pub struct ViewState {
     pub voice: crate::voice::VoiceSettings,
     #[serde(skip_serializing_if = "crate::panel_sizes::PanelSizes::is_empty")]
     pub panel_sizes: crate::panel_sizes::PanelSizes,
+    pub shell: crate::shell::ShellState,
 }
 
 impl ViewState {
@@ -274,6 +275,7 @@ mod tests {
                 );
                 sizes
             },
+            shell: crate::shell::ShellState { kind: crate::shell::ShellKind::Tree, ..Default::default() },
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

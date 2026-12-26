@@ -179,7 +179,7 @@ async fn a_change_the_review_leaves_to_a_person_waits_until_they_send_it_back() 
     let items = pending(&stage.server, "").await;
     assert_eq!((each(&items, "kind"), each(&items, "title")), (vec!["review"], vec!["Review Fix the login"]), "{items:?}");
     let item = &items[0];
-    assert_eq!((&item["actions"], &item["review"]["stage"]), (&json!(["request_changes", "merge"]), &json!("needs_person")), "{item}");
+    assert_eq!((&item["actions"], &item["review"]["stage"]), (&json!(["request_changes"]), &json!("needs_person")), "{item}");
     assert!(item["detail"].as_str().unwrap().contains("Sessions end after an hour now."), "{item}");
     let links = &item["links"];
     assert_eq!((&links["workstreamId"], &links["ticketId"], &links["changeNumber"]), (&json!(workstream), &json!("ptask_b"), &json!(13)), "{item}");
@@ -309,7 +309,7 @@ async fn an_approved_change_with_a_newer_commit_is_stale_and_is_not_merged() {
     hears(&mut stream, &json!({ "kind": "pending", "projectId": "proj_del" })).await;
 
     let stale = ready(&stage).await;
-    assert_eq!((&stale["id"], &stale["headMoved"], &stale["actions"]), (&item["id"], &json!(true), &json!(["request_changes"])), "{stale}");
+    assert_eq!((&stale["id"], &stale["headMoved"], &stale["actions"]), (&item["id"], &json!(true), &json!(["approve", "request_changes"])), "{stale}");
     assert_eq!(stale["mergeBlocked"], "The change has commits that the review did not read.", "{stale}");
     let why = refused(&stage, &workstream).await;
     assert!(why.contains(&newer) && why.contains(item["review"]["reviewedHead"].as_str().unwrap()), "{why}");
@@ -343,7 +343,7 @@ async fn an_approval_that_names_no_commit_is_not_merged() {
     let Some(Approved { stage, workstream, .. }) = approved().await else { return };
     execute(&stage.db, "update review_handoffs set reviewed_head = null").await;
     let item = ready(&stage).await;
-    assert_eq!((&item["headMoved"], &item["actions"]), (&json!(false), &json!(["request_changes"])), "{item}");
+    assert_eq!((&item["headMoved"], &item["actions"]), (&json!(false), &json!(["approve", "request_changes"])), "{item}");
     let why = refused(&stage, &workstream).await;
     assert!(why.starts_with(item["mergeBlocked"].as_str().unwrap()), "{why}");
     stage.close().await;

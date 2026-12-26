@@ -13,7 +13,6 @@ use autopilot_kit::ci_panel::{CiEvent, CiPanel};
 use autopilot_kit::stages_panel::{StagesEvent, StagesPanel};
 use autopilot_kit::verify_inspector::VerifyInspector;
 use autopilot_kit::kept_desktop_panel::KeptDesktopPanel;
-use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
@@ -21,6 +20,7 @@ use autopilot_shared::api::{ApiClient, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::layout::contribution_ref;
 use autopilot_shared::present;
+use autopilot_shared::shell::ShellKind;
 use autopilot_shared::view_state::EngineeringState;
 use autopilot_ui::markdown::LinkHandler;
 use detail::Detail;
@@ -89,7 +89,12 @@ impl Tab {
     }
 
     fn parse(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tab| tab.key() == key)
+        Self::ALL.into_iter().find(|tab| tab.key() == key && tab.is_page())
+    }
+
+    /// The terminal opens in the app's drawer and not on a page of its own.
+    fn is_page(self) -> bool {
+        self != Tab::Terminal
     }
 }
 
@@ -122,7 +127,6 @@ pub struct EngineeringScreen {
     verify: Entity<VerifyPanel>,
     ci: Entity<CiPanel>,
     _ci: Subscription,
-    terminal: Entity<TerminalPanel>,
     desktop: Entity<KeptDesktopPanel>,
     stages: Entity<StagesPanel>,
     _stages: Subscription,
@@ -145,7 +149,6 @@ impl EngineeringScreen {
         others.sync(&app.config);
         let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
         let ci = cx.new(|cx| CiPanel::new(context.client.clone(), cx));
-        let terminal = cx.new(|cx| TerminalPanel::new(context.client.clone(), cx));
         let host = context.host.clone();
         let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, cx| {
             match event {
@@ -164,7 +167,6 @@ impl EngineeringScreen {
             verify,
             ci,
             _ci: ci_events,
-            terminal,
             desktop,
             stages,
             _stages: stage_events,
@@ -233,7 +235,7 @@ impl EngineeringScreen {
         if tabs.contains(&self.tab) {
             self.tab
         } else {
-            tabs[0]
+            tabs.into_iter().find(|tab| tab.is_page()).unwrap_or(Tab::Activity)
         }
     }
 
@@ -253,7 +255,7 @@ impl Render for EngineeringScreen {
             .flex_1()
             .min_h_0()
             .flex()
-            .child(self.render_sidebar(cx))
+            .children((self.app.shell == ShellKind::Classic).then(|| self.render_sidebar(cx)))
             .child(self.render_detail(cx))
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(viewer)

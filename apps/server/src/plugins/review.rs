@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use autopilot_contracts::delegations::ReviewStage;
+use autopilot_contracts::commands::WorkstreamReview;
+use autopilot_contracts::delegations::{PersonDecision, ReviewStage};
 use autopilot_contracts::events::ReviewAutomationAction as Automation;
 use autopilot_contracts::js;
 use autopilot_contracts::pending::NO_REVIEWED_HEAD;
@@ -21,6 +22,7 @@ use crate::domain::ids::new_id;
 use crate::domain::node_turns;
 use crate::domain::review_handoffs::{self, Decided, Decision, Of};
 use crate::domain::workflow_dispatch::{deliver_workflow_event_on, return_to_engineering, RETURN_TO, WorkflowEvent};
+use crate::domain::workstream_lifecycle::{text as row_text, Row};
 use crate::plugin_host::Provider;
 
 pub const REVIEW_PLUGIN_ID: &str = "autopilot.review";
@@ -48,6 +50,9 @@ const REVIEW_VERDICT_INSTRUCTIONS: [&str; 5] = [
     "appRunPassed is true only if you ran the application and it passed. Run it whenever the change can be seen in it. Approve only a change that is ready; an approval with appRunPassed false goes to a person, so say in the summary why you did not run it.",
     r#"Use "blocked" only when access you need is missing, such as a computer, a credential or a service you could not reach (name each one in the summary). A refused command is not that: its refusal names the rule and another route, so take that route. Do not request changes for what you could not check; request changes only for what you verified is wrong."#,
 ];
+
+/// How the engineer goes on with what a review asked for.
+pub const ADDRESS_COMMENTS: &str = "Address every comment, push to the same branch so the pull request updates and is reviewed again, and do not merge.";
 
 const BLOCKED_OUTCOME: &str = "blocked";
 
@@ -303,7 +308,7 @@ async fn plan_round(ports: &impl ReviewPorts, workstream: Option<&str>, settings
     }
     let message = crate::domain::ci_responder::clip(
         &format!(
-            "Review round {round} of {max}: the reviewer requested changes on this branch's pull request.\n\n{body}\n\nAddress every comment, push to the same branch so the pull request updates and is reviewed again, and do not merge."
+            "Review round {round} of {max}: the reviewer requested changes on this branch's pull request.\n\n{body}\n\n{ADDRESS_COMMENTS}"
         ),
         crate::domain::ci_responder::OBJECTIVE_CHARS,
     );
@@ -561,6 +566,34 @@ pub async fn review_workflow_event(ports: &impl ReviewPorts, event: &str, projec
     let stored = record_step(ports, project_id, &key, log, record, settled, Sender::of(source_node_id, payload)).await?;
     ports.log(&line);
     Ok(stored)
+}
+
+/// Adds a person's decision to the log, which later signals from CI go by.
+async fn record_person(ports: &impl ReviewPorts, project_id: &str, payload: &Value, outcome: VerdictOutcome, said: &str, source_node_id: Option<String>, now: &str) -> Result<Value> {
+    let Some(package_id) = text(payload, "id") else { anyhow::bail!("a person's review names no change") };
+    let key = format!("{project_id}:{package_id}");
+    let mut package = package_of(&package_id, payload);
+    if let Value::Array(paths) = ports.get(PATHS, &key).await? {
+        package.paths = paths.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    }
+    let (policy, _) = read_policy(ports, project_id).await?;
+    let log = read_log(ports, &key).await?;
+    let signal = ReviewSignal::Human { package, outcome, summary: said.to_string() };
+    let mut record = route_review(project_id, &policy, &signal, log.last(), now, &format!("{package_id}:{}", log.len() + 1));
+    record.event = Some("review.decided".into());
+    record_step(ports, project_id, &key, log, record, Settled::default(), Sender::of(source_node_id, payload)).await
+}
+
+pub async fn person_decided(reach: &Reach<'_>, ws: &Row, input: &WorkstreamReview) -> Result<()> {
+    let project_id = row_text(ws, "project_id");
+    let node = project_node(reach.db, &project_id, REVIEW_AGENT).await?;
+    let outcome = match input.decision {
+        PersonDecision::Approve => VerdictOutcome::Approve,
+        PersonDecision::RequestChanges => VerdictOutcome::RequestChanges,
+    };
+    let payload = json!({ "id": input.workstream_id, "workstreamId": input.workstream_id, "title": ws.get("title"), "sha": input.head });
+    let source_node_id = node.as_ref().map(|node| node.id.clone());
+    record_person(&Live { reach, node }, &project_id, &payload, outcome, input.comments.as_deref().unwrap_or_default(), source_node_id, &js::now_iso()).await.map(drop)
 }
 
 async fn with_known_paths(ports: &impl ReviewPorts, event: &str, project_id: &str, payload: &Value) -> Result<Value> {
