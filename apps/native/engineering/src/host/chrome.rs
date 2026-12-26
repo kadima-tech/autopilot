@@ -13,8 +13,8 @@ use std::rc::Rc;
 impl AppWindow {
     pub(super) fn set_scope(&mut self, scope: ProjectScope, cx: &mut Context<Self>) {
         if let ProjectScope::Project(id) = &scope {
-            if self.app(cx).project(id).is_some() {
-                self.open.open(id.clone());
+            if self.app(cx).project(id).is_some() && self.open.open(id.clone()) && self.is_tree() {
+                self.load_breakouts(id.clone(), cx);
             }
             self.load_workflow(id, cx);
         }
@@ -76,7 +76,20 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
+    pub(super) fn render_layout(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.is_tree() {
+            return vec![self.render_tree_layout(cx)];
+        }
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(self.render_rail(cx))
+            .child(crate::shell::content_frame(self.active_view().map(|view| view.element().into_any_element())));
+        vec![self.render_top_bar(cx).into_any_element(), body.into_any_element()]
+    }
+
+    fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
         let (entries, selected_view) = match self.app(cx).scope.project_id() {
             Some(_) => self.nav_toggle(cx),
             None => (Vec::new(), None),
@@ -102,7 +115,7 @@ impl AppWindow {
         .trailing(self.capture_trigger(cx))
     }
 
-    pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> ProjectRail {
+    fn render_rail(&self, cx: &mut Context<Self>) -> ProjectRail {
         let app = self.app(cx);
         let open: Vec<RailProject> = self
             .open
@@ -136,7 +149,7 @@ impl AppWindow {
         .switcher(self.switcher.clone())
     }
 
-    fn request_close(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn request_close(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.open.contains(&id) {
             return;
         }
@@ -208,7 +221,7 @@ impl AppWindow {
                     .text_size(text::small())
                     .text_color(color(theme().base.faint))
                     .child(
-                        "Closing only removes it from the project rail. The project and its work stay reachable from Open project (+) and All Projects.",
+                        "Closing only removes it from the list of open projects. The project and its work stay reachable from Open project (+) and All Projects.",
                     ),
             )
             .footer(keep)

@@ -17,6 +17,12 @@ pub enum StreamMessage {
         conversation_id: String,
     },
     Design,
+    Pending {
+        project_id: String,
+    },
+    Activity {
+        project_id: String,
+    },
     Chat {
         surface: String,
         id: String,
@@ -47,6 +53,8 @@ impl StreamMessage {
                 conversation_id: text("conversationId")?,
             },
             "design" => Self::Design,
+            "pending" => Self::Pending { project_id: text("projectId")? },
+            "activity" => Self::Activity { project_id: text("projectId")? },
             "chat" => Self::Chat {
                 surface: text("surface")?,
                 id: text("id")?,
@@ -294,6 +302,14 @@ mod tests {
         assert!(matches!(
             StreamMessage::parse(r#"{"kind":"note-captures"}"#),
             Some(StreamMessage::NoteCaptures)
+        ));
+        assert!(matches!(
+            StreamMessage::parse(r#"{"kind":"pending","projectId":"p1"}"#),
+            Some(StreamMessage::Pending { project_id }) if project_id == "p1"
+        ));
+        assert!(matches!(
+            StreamMessage::parse(r#"{"kind":"activity","projectId":"p1"}"#),
+            Some(StreamMessage::Activity { project_id }) if project_id == "p1"
         ));
         assert!(StreamMessage::parse(r#"{"kind":"note-capture"}"#).is_none());
         assert!(StreamMessage::parse(r#"{"kind":"planning"}"#).is_none());

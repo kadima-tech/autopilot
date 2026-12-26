@@ -124,7 +124,7 @@ impl CloseGuard {
                     ));
                 }
                 format!(
-                    "{project_name} still has {}. Closing it only removes it from the project rail: nothing is stopped, cancelled or archived, and the project stays in Open project and All Projects.",
+                    "{project_name} still has {}. Closing it only removes it from the list of open projects: nothing is stopped, cancelled or archived, and the project stays in Open project and All Projects.",
                     parts.join(" and ")
                 )
             }

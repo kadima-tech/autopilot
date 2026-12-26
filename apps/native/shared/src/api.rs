@@ -70,6 +70,8 @@ pub struct Project {
     pub open_workspaces: i64,
     #[serde(deserialize_with = "de::number")]
     pub total_workspaces: i64,
+    #[serde(deserialize_with = "de::opt")]
+    pub activity: Option<autopilot_contracts::pending::ProjectActivity>,
     #[serde(deserialize_with = "de::opt_string")]
     pub last_active_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -1492,6 +1494,16 @@ impl ApiClient {
 
     pub fn snapshot(&self) -> ApiResult<Snapshot> {
         self.get_json("/api/snapshot")
+    }
+
+    pub fn project(&self, id: &str) -> ApiResult<Option<Project>> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            #[serde(deserialize_with = "de::opt")]
+            project: Option<Project>,
+        }
+        Ok(self.get_json::<Body>(&format!("/api/projects/{}", encode(id)))?.project)
     }
 
     pub fn cached_snapshot(&self) -> Option<(Snapshot, Duration)> {

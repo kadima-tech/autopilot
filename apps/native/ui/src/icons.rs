@@ -155,6 +155,49 @@ const A2UI: &[(&str, &[u8])] = &[
     ),
 ];
 
+const LINE_PREFIX: &str = "icons/line/";
+
+macro_rules! line_icons {
+    ($($name:literal),* $(,)?) => {
+        &[$(($name, include_bytes!(concat!("../assets/icons/line/", $name, ".svg")))),*]
+    };
+}
+
+const LINE: &[(&str, &[u8])] = line_icons![
+    "arrow-left",
+    "arrow-right",
+    "branch",
+    "bubble",
+    "check",
+    "chevron-down",
+    "chevron-right",
+    "document",
+    "gear",
+    "key",
+    "layers",
+    "plus",
+    "question",
+    "search",
+    "shield",
+    "swatch",
+    "terminal",
+    "warning",
+];
+
+pub fn line(name: &str, size: f32, tint: u32) -> AnyElement {
+    debug_assert!(LINE.iter().any(|(icon, _)| *icon == name), "{name} has no icon");
+    tinted(format!("{LINE_PREFIX}{name}.svg"), size, tint)
+}
+
+fn tinted(path: String, size: f32, tint: u32) -> AnyElement {
+    svg()
+        .path(path)
+        .flex_none()
+        .size(px(size))
+        .text_color(crate::theme::color(tint))
+        .into_any_element()
+}
+
 pub fn a2ui_path(name: &str) -> Option<String> {
     A2UI.iter()
         .any(|(icon, _)| *icon == name)
@@ -162,14 +205,19 @@ pub fn a2ui_path(name: &str) -> Option<String> {
 }
 
 pub fn asset(path: &str) -> Option<&'static [u8]> {
-    let name = path.strip_prefix(PREFIX)?.strip_suffix(".svg")?;
-    A2UI.iter()
+    let (set, name) = match path.strip_prefix(LINE_PREFIX) {
+        Some(name) => (LINE, name),
+        None => (A2UI, path.strip_prefix(PREFIX)?),
+    };
+    let name = name.strip_suffix(".svg")?;
+    set.iter()
         .find(|(icon, _)| *icon == name)
         .map(|(_, bytes)| *bytes)
 }
 
 pub fn assets() -> impl Iterator<Item = String> {
-    A2UI.iter().map(|(name, _)| format!("{PREFIX}{name}.svg"))
+    let paths = |prefix: &'static str, set: &'static [(&str, &[u8])]| set.iter().map(move |(name, _)| format!("{prefix}{name}.svg"));
+    paths(PREFIX, A2UI).chain(paths(LINE_PREFIX, LINE))
 }
 
 pub struct Assets;
@@ -188,15 +236,7 @@ impl gpui::AssetSource for Assets {
 }
 
 pub fn a2ui(name: &str, size: f32, tint: u32) -> Option<AnyElement> {
-    let path = a2ui_path(name)?;
-    Some(
-        svg()
-            .path(path)
-            .flex_none()
-            .size(px(size))
-            .text_color(crate::theme::color(tint))
-            .into_any_element(),
-    )
+    Some(tinted(a2ui_path(name)?, size, tint))
 }
 
 pub fn path_document(path: &str, fill: u32) -> String {
@@ -238,6 +278,15 @@ mod tests {
         assert_eq!(A2UI.len(), ICONS.len());
         assert_eq!(a2ui_path("not-an-icon"), None);
         assert_eq!(asset("icons/bug.svg"), None);
+    }
+
+    #[test]
+    fn every_line_icon_is_drawn_with_the_same_pen() {
+        let pen = "viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.35\"";
+        for (name, bytes) in LINE {
+            assert!(std::str::from_utf8(bytes).unwrap().contains(pen), "{name}");
+            assert_eq!(asset(&format!("{LINE_PREFIX}{name}.svg")), Some(*bytes));
+        }
     }
 
     #[test]

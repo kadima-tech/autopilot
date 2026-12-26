@@ -1,25 +1,28 @@
 use super::PlanningScreen;
 use autopilot_kit::screen::{toolbar, ScreenEvent};
-use autopilot_shared::planning::BreakoutState;
+use autopilot_shared::planning::{BreakoutState, PlanningBreakout};
+use autopilot_shared::shell::ShellKind;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, EmptyNote, Tabs};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 impl PlanningScreen {
-    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn open_breakout_record(&self) -> Option<PlanningBreakout> {
+        let (conversation, _) = self.shown()?;
+        self.overview
+            .iter()
+            .flat_map(|o| &o.breakouts)
+            .find(|b| b.conversation_id == conversation.id)
+            .cloned()
+    }
+
+    pub(super) fn header_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let conversation = self.shown().map(|(c, _)| c);
-        let breakout = conversation.and_then(|conversation| {
-            self.overview
-                .iter()
-                .flat_map(|o| &o.breakouts)
-                .find(|b| b.conversation_id == conversation.id)
-                .cloned()
-        });
         let is_pm = conversation.is_none_or(|c| !c.is_breakout() && !c.is_external());
 
         let mut actions = Vec::new();
-        if breakout.is_some() {
+        if self.open_breakout_record().is_some() {
             actions.push(
                 Button::new("planning-back", "← All breakouts")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -37,30 +40,14 @@ impl PlanningScreen {
             );
         }
         actions.extend(self.release_button(cx));
+        actions
+    }
+
+    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let breakout = self.open_breakout_record();
         let deployments = self.render_deployments(cx);
-        let tabs = Tabs::new("planning-tabs")
-            .scrollable(self.tabs_scroll.clone())
-            .items(
-                self.tabs
-                    .iter()
-                    .map(|tab| tab.label().to_owned())
-                    .chain(self.others.titles()),
-            )
-            .keyboard_focus(self.tab_focus.clone())
-            .selected(match self.others.selected() {
-                Some(ix) => self.tabs.len() + ix,
-                None => self.tabs.iter().position(|tab| *tab == self.tab).unwrap_or(0),
-            })
-            .on_select(cx.listener(|this, ix: &usize, window, cx| {
-                match this.tabs.get(*ix).copied() {
-                    Some(tab) => this.set_tab(tab, cx),
-                    None => {
-                        this.others.open(*ix - this.tabs.len(), window, cx);
-                        cx.notify();
-                    }
-                }
-            }));
-        let below = div()
+        let empty = deployments.is_none() && breakout.is_none();
+        let facts = div()
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -84,10 +71,40 @@ impl PlanningScreen {
                             BreakoutState::Open => el,
                         }),
                 )
+            });
+        match self.shell {
+            ShellKind::Tree if empty => None,
+            ShellKind::Tree => Some(toolbar(Some(facts.pb(px(8.)).into_any_element()), Vec::new()).min_h(px(0.)).into_any_element()),
+            ShellKind::Classic => {
+                let below = facts.child(self.render_tabs(cx)).into_any_element();
+                Some(toolbar(Some(below), self.header_actions(cx)).into_any_element())
+            }
+        }
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> Tabs {
+        Tabs::new("planning-tabs")
+            .scrollable(self.tabs_scroll.clone())
+            .items(
+                self.tabs
+                    .iter()
+                    .map(|tab| tab.label().to_owned())
+                    .chain(self.others.titles()),
+            )
+            .keyboard_focus(self.tab_focus.clone())
+            .selected(match self.others.selected() {
+                Some(ix) => self.tabs.len() + ix,
+                None => self.tabs.iter().position(|tab| *tab == self.tab).unwrap_or(0),
             })
-            .child(tabs)
-            .into_any_element();
-        toolbar(Some(below), actions).into_any_element()
+            .on_select(cx.listener(|this, ix: &usize, window, cx| {
+                match this.tabs.get(*ix).copied() {
+                    Some(tab) => this.set_tab(tab, cx),
+                    None => {
+                        this.others.open(*ix - this.tabs.len(), window, cx);
+                        cx.notify();
+                    }
+                }
+            }))
     }
 
     pub(super) fn render_no_conversation(&self, cx: &mut Context<Self>) -> AnyElement {

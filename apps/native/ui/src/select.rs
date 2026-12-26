@@ -19,6 +19,7 @@ pub struct Select {
     compact: bool,
     upward: bool,
     quiet: bool,
+    title: bool,
     focus: Option<(FocusHandle, isize)>,
     tip: Option<SharedString>,
     on_select: Option<SelectHandler>,
@@ -36,6 +37,7 @@ impl Select {
             compact: false,
             upward: false,
             quiet: false,
+            title: false,
             focus: None,
             tip: None,
             on_select: None,
@@ -55,6 +57,11 @@ impl Select {
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
         self
+    }
+
+    pub fn title(mut self) -> Self {
+        self.title = true;
+        self.quiet()
     }
 
     pub fn focus_handle(mut self, handle: FocusHandle, tab_index: isize) -> Self {
@@ -157,6 +164,11 @@ impl RenderOnce for Select {
                 el.bg(color(base.panel_3))
             })
             .when(quiet, |el| el.text_color(color(base.dim)))
+            .when(self.title, |el| {
+                el.text_size(text::body())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(color(base.text))
+            })
             .when(quiet && !self.disabled, |el| {
                 el.hover(|el| el.bg(color(base.panel_3)))
             })
