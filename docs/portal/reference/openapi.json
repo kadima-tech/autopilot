@@ -14671,6 +14671,66 @@
           "ok"
         ]
       },
+      "OpenWorkView": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "workstreamId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "The workstream's title."
+          },
+          "harnessId": {
+            "type": "string",
+            "description": "The harness that does the work."
+          },
+          "waits": {
+            "type": "boolean",
+            "description": "It has no computer yet, or lost the one it had."
+          },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlacementView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until the first look for a computer."
+          },
+          "moved": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkMoveView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it came to the computer it is on, when an agent moved it there."
+          }
+        },
+        "required": [
+          "runId",
+          "workstreamId",
+          "projectId",
+          "title",
+          "harnessId",
+          "waits",
+          "placement",
+          "moved"
+        ],
+        "description": "A workstream run that has not ended: the computer it runs on, or what it waits for.",
+        "x-generated": "rust"
+      },
       "PathStep": {
         "type": "object",
         "properties": {
@@ -26978,6 +27038,39 @@
         ],
         "x-generated": "rust"
       },
+      "WorkMoveView": {
+        "type": "object",
+        "properties": {
+          "fromDeviceId": {
+            "type": "string"
+          },
+          "fromDeviceName": {
+            "type": "string"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the agent said it needs there."
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fromDeviceId",
+          "fromDeviceName",
+          "why",
+          "at"
+        ],
+        "description": "A run's last move from one computer to another.",
+        "x-generated": "rust"
+      },
       "WorkspaceConfig": {
         "type": "object",
         "properties": {
@@ -28462,13 +28555,27 @@
                   "items": {
                     "$ref": "#/components/schemas/MadeTemplateView"
                   }
+                },
+                "builtIn": {
+                  "type": "array",
+                  "description": "The ids of the templates that come with Autopilot and cannot be deleted.",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
-                "templates"
+                "templates",
+                "builtIn"
               ]
             },
             "example": {
+              "builtIn": [
+                "template_linux",
+                "template_linux_micro",
+                "template_macos",
+                "template_macos_xcode"
+              ],
               "templates": [
                 {
                   "id": "template_linux",
@@ -40381,6 +40488,85 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/pending.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/placements": {
+      "get": {
+        "summary": "List the work on your computers",
+        "description": "Every workstream run that has not ended, oldest first, with its latest\nplacement. When `waits` is true the run has no computer, and the\nplacement's reason says what it waits for. `moved` says which computer\nan agent moved the run from, and when.\n",
+        "responses": {
+          "200": {
+            "description": "The open runs of your projects.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "work": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OpenWorkView"
+                      }
+                    }
+                  },
+                  "required": [
+                    "work"
+                  ]
+                },
+                "example": {
+                  "work": [
+                    {
+                      "runId": "run_c54549f17c",
+                      "workstreamId": "ws_5f0c1b7a2e",
+                      "projectId": "proj_notes",
+                      "title": "Fix the empty cart on iPhone",
+                      "harnessId": "codex",
+                      "waits": true,
+                      "placement": {
+                        "jobId": "run_c54549f17c",
+                        "jobKind": "workstream",
+                        "deviceId": null,
+                        "deviceName": null,
+                        "epoch": null,
+                        "reason": "Waiting for a computer with macOS and Xcode 16 or later: Mac Studio has it but is offline.",
+                        "preferred": null,
+                        "needs": [
+                          {
+                            "need": "toolchain.xcode>=16",
+                            "strength": "must",
+                            "origin": "user",
+                            "because": null
+                          }
+                        ],
+                        "dropped": [],
+                        "considered": [],
+                        "createdAt": "2026-12-26T09:12:00.000Z"
+                      },
+                      "moved": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Computers, harnesses and accounts"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/devices.rs",
         "security": [
           {
             "operatorToken": []

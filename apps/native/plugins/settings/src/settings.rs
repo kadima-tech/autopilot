@@ -2,7 +2,8 @@ use autopilot_kit::OtherTabs;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::stream::StreamMessage;
-use autopilot_kit::screen::{self, section_head, ScreenEvent};
+use autopilot_shared::open_work::{self, OpenWorkView};
+use autopilot_kit::screen::{self, section_head, Coalesced, ScreenEvent};
 use autopilot_shared::api::{
     command_outcome, AccountView, ApiClient, ApiError, ApiResult, AttachedDeviceView, DeviceView, Harness, MadeState, PhonePermission, PhoneState, Runtime,
 };
@@ -22,7 +23,7 @@ use autopilot_shared::harness_credentials::{
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    can_reset, computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, measured_facts, made_device_line, phone_line, phone_needs_you, typed_fact, DECLARE_FACT_HINT, PHONE_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
+    can_reset, computer_state_label, computer_unavailable_heading, computer_work_line, declared_facts, engine_problems, engines_line, measured_facts, made_device_line, phone_line, phone_needs_you, typed_fact, DECLARE_FACT_HINT, PHONE_HINT, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -40,12 +41,19 @@ use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Focusable,
     FontWeight, SharedString, Subscription, Window,
 };
+use std::time::Duration;
 use zeroize::Zeroize;
+
+/// How long the server may take to find a computer for a run that just changed.
+const WORK_SETTLES: Duration = Duration::from_millis(1500);
 
 pub struct SettingsScreen {
     client: ApiClient,
     runtimes: Vec<Runtime>,
     devices: Vec<DeviceView>,
+    work: Vec<OpenWorkView>,
+    work_read: Coalesced,
+    templates: Entity<crate::templates::TemplatesPanel>,
     fact_input: Entity<TextInput>,
     declaring: Option<String>,
     harnesses: Vec<Harness>,
@@ -176,6 +184,10 @@ impl SettingsScreen {
             let client = client.clone();
             cx.new(|cx| crate::access::AccessPanel::new(client, cx))
         };
+        let templates = {
+            let client = client.clone();
+            cx.new(|cx| crate::templates::TemplatesPanel::new(client, cx))
+        };
         let voice_events = [
             cx.subscribe(&access, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())),
             cx.subscribe(&voice, |_, _, event: &ScreenEvent, cx| cx.emit(event.clone())),
@@ -190,6 +202,9 @@ impl SettingsScreen {
             client,
             runtimes,
             devices: Vec::new(),
+            work: Vec::new(),
+            work_read: Coalesced::default(),
+            templates,
             fact_input,
             declaring: None,
             harnesses,
@@ -249,6 +264,7 @@ impl SettingsScreen {
         };
         screen.refresh(cx);
         screen.refresh_settings(cx);
+        screen.read_work(Duration::ZERO, cx);
         screen
     }
 
@@ -269,6 +285,26 @@ impl SettingsScreen {
             self.harnesses = harnesses;
             cx.notify();
         }
+    }
+
+    /// Reads the open work and the devices it is on, once for everything that changes meanwhile.
+    fn read_work(&mut self, after: Duration, cx: &mut Context<Self>) {
+        if !self.work_read.start() {
+            return;
+        }
+        let read = move |client: ApiClient| {
+            std::thread::sleep(after);
+            Ok((client.open_work()?, client.devices()?))
+        };
+        screen::fetch(&self.client, cx, read, |this, result, cx| {
+            if let Ok((work, devices)) = result {
+                this.work = work;
+                this.devices = devices;
+            }
+            if this.work_read.finish() {
+                this.read_work(WORK_SETTLES, cx);
+            }
+        });
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -2435,6 +2471,10 @@ impl SettingsScreen {
                     .text_color(color(base.faint))
                     .child(computer_detail(computer, now)),
             );
+        let own: Vec<&DeviceView> = self.devices.iter().filter(|device| computer.keys.iter().any(|key| key.id == device.id)).collect();
+        card = card.children(own.iter().filter_map(|device| engines_line(device)).map(hint_text));
+        let ids: Vec<&str> = own.iter().map(|device| device.id.as_str()).collect();
+        card = card.children(open_work::on(&self.work, &ids).into_iter().map(|work| self.work_row(work, DotTone::Live, cx)).collect::<Vec<_>>());
         if let Some(worker) = self.computer_worker(computer) {
             let (labels, values, selected) = agent_limit_choices(worker.max_concurrent_setting, worker.max_concurrent);
             let runtime_id = worker.id.clone();
@@ -2555,18 +2595,19 @@ impl SettingsScreen {
                     })),
             );
         }
-        let phones: Vec<&AttachedDeviceView> =
-            self.devices.iter().filter(|device| computer.keys.iter().any(|key| key.id == device.id)).flat_map(|device| &device.attached).collect();
+        let phones: Vec<&AttachedDeviceView> = own.iter().flat_map(|device| &device.attached).collect();
         card = card.children(phones.into_iter().map(|phone| self.phone_row(phone, now, cx)).collect::<Vec<_>>());
         let made = self.devices.iter().filter_map(|device| Some((device, device.made.as_ref()?)));
         let made = made.filter(|(_, made)| made.state != MadeState::Gone && computer.keys.iter().any(|key| key.id == made.made_by));
         card = card.children(made.map(|(device, made)| {
             let tone = if made.state == MadeState::Ready && made.awake && device.online { DotTone::Live } else { DotTone::Idle };
-            device_row(tone, device.name.clone(), made_device_line(made, device.online), None)
+            let moved = open_work::on(&self.work, &[&device.id]).into_iter().find_map(|work| work.moved.as_ref());
+            let line = [Some(made_device_line(made, device.online)), moved.map(open_work::moved_line)].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            device_row(tone, device.name.clone(), line, None)
         }).collect::<Vec<_>>());
         if expanded {
-            let devices = self.devices.iter().filter(|device| computer.keys.iter().any(|key| key.id == device.id));
-            card = card.children(devices.map(|device| self.device_facts(device, cx)).collect::<Vec<_>>());
+            card = card.children(own.iter().flat_map(|device| engine_problems(device)).map(hint_text));
+            card = card.children(own.iter().map(|device| self.device_facts(device, cx)).collect::<Vec<_>>());
             card = card.child(
                 div()
                     .flex()
@@ -2579,16 +2620,33 @@ impl SettingsScreen {
         card.into_any_element()
     }
 
+    fn work_row(&self, work: &OpenWorkView, tone: DotTone, cx: &mut Context<Self>) -> AnyElement {
+        let id = work.workstream_id.clone();
+        let open = Button::new(SharedString::from(format!("work-open-{}", work.run_id)), "Open")
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenWorkstream(id.clone()))));
+        device_row(tone, work.title.clone(), open_work::line(work, &self.harnesses), None).child(open).into_any_element()
+    }
+
+    fn waiting_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rows: Vec<AnyElement> = open_work::waiting(&self.work).map(|work| self.work_row(work, DotTone::Warning, cx)).collect();
+        (!rows.is_empty()).then(|| {
+            let panel = Panel::new().surface(autopilot_ui::Surface::Raised).p(px(14.)).gap(px(10.)).children(rows);
+            div().flex().flex_col().gap(px(8.)).pb(px(10.)).child(section_head("Waiting for a computer", None)).child(panel).into_any_element()
+        })
+    }
+
     fn computers_section(&self, computers: &[ComputerView], cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
+            .children(self.waiting_section(cx))
             .child(section_head(
                 "Computers".to_owned(),
                 Some("Each computer that runs the app or takes work. Approve a computer before it can take work or use stored credentials."),
             ))
             .children(computers.iter().map(|computer| self.computer_card(computer, cx)))
+            .child(div().pt(px(10.)).child(self.templates.clone()))
             .into_any_element()
     }
 
@@ -3118,6 +3176,7 @@ impl SettingsScreen {
         if let Some(target) = self.revoke_form.as_ref() {
             out.push(self.revoke_dialog(target, cx));
         }
+        out.extend(self.templates.update(cx, |templates, cx| templates.dialog(cx)));
         if self.rotate_open {
             out.push(self.rotate_dialog(cx));
         }
@@ -3477,6 +3536,9 @@ impl SettingsScreen {
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         self.others.on_stream(message, cx);
+        if self.section == SettingsSection::Computers && matches!(message, StreamMessage::Workstream(_)) {
+            self.read_work(WORK_SETTLES, cx);
+        }
     }
 
     pub fn open_section(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
@@ -3498,6 +3560,9 @@ impl SettingsScreen {
     fn show_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.others.close();
         self.section = section;
+        if section == SettingsSection::Computers {
+            self.read_work(Duration::ZERO, cx);
+        }
         if section == SettingsSection::ExternalAccess {
             self.access.update(cx, |access, cx| access.refresh(cx));
         }
@@ -3599,6 +3664,8 @@ impl Render for SettingsScreen {
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.refresh(cx);
                 this.refresh_settings(cx);
+                this.read_work(Duration::ZERO, cx);
+                this.templates.update(cx, |templates, cx| templates.read(cx));
             }),
         );
         let section = self.section;

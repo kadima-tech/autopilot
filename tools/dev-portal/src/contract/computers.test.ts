@@ -100,6 +100,11 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   assert.equal(placed.status, 200);
   assert.match(placed.body.placement.reason, /^Waiting for a computer with CUDA GPU/);
   assert.equal((await placement("run_nope")).status, 404);
+  const open = await api.call("get", "/api/placements");
+  assert.equal(open.status, 200);
+  const waiting = open.body.work.find((work: { runId: string }) => work.runId === run);
+  assert.equal(waiting?.waits, true);
+  assert.match(waiting.placement.reason, /^Waiting for a computer with CUDA GPU/);
 
   assert.equal((await runtime("reject")).status, 200);
   assert.equal((await runtime("remove")).status, 200);
