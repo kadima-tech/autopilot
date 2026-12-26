@@ -121,6 +121,13 @@ fn together(messages: &[(i64, Value)]) -> Said {
     Said { seqs: messages.iter().map(|(seq, _)| *seq).collect(), text: texts.join("\n\n"), attachments: attachments.into_iter().map(|(_, reference)| reference).collect() }
 }
 
+/// Takes the messages that wait on a workstream out of the queue, as one text.
+pub async fn take(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<String> {
+    let said = together(&owed(&mut *tx, workstream_id).await?);
+    sqlx::query("delete from owed_messages where event_seq = any($1)").bind(&said.seqs).execute(tx).await?;
+    Ok(said.text)
+}
+
 /// Starts the workstream's next run with the messages that wait. `None` when nothing started.
 pub async fn deliver(db: &PgPool, workstream_id: &str) -> Result<Option<Value>> {
     loop {
@@ -157,11 +164,12 @@ pub async fn deliver(db: &PgPool, workstream_id: &str) -> Result<Option<Value>> 
     }
 }
 
-/// The workstreams `w` whose waiting messages can start a run.
+/// The workstreams `w` whose waiting messages can start a run. Those of a node turn wait for that turn.
 fn ready_to_start() -> String {
     format!(
         "exists (select 1 from owed_messages o where o.workstream_id = w.id and not o.held)
-         and not exists (select 1 from runs r where r.workstream_id = w.id and (r.status = any($1) or r.start_owed or r.id in ({STOPPING_RUNS})))"
+         and not exists (select 1 from runs r where r.workstream_id = w.id and (r.status = any($1) or r.start_owed or r.id in ({STOPPING_RUNS})))
+         and not exists (select 1 from node_turns n where n.step_workstream_id = w.id)"
     )
 }
 

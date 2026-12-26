@@ -4,11 +4,14 @@
 manager's `delegate` or investigation, a run's `ap delegate`, an MCP client's
 `propose_work`. Each stretch of that work (an **episode**) ends in exactly one
 report for whoever handed it over, whatever crashes, moves or is sent twice in
-between, and a project manager (PM) who handed it over gets a turn for it.
+between, and a project manager (PM) who handed it over gets a turn for it. An
+update about work that goes on gets one too, and ends nothing.
 `ReviewHandoff.tla` looks inside one such stretch whose change goes to a review
 agent: from the end of the engineer's run to the report with the verdict.
 `RunLeftovers.tla` looks at what the end of a run leaves on its workstream:
-the messages that waited for it, the change to open and the signal. CI
+the messages that waited for it, the change to open and the signal.
+`TurnMessages.tla` looks at the messages to an agent that works on a workflow
+node's turn, such as the reviewer, which takes no input while it runs. CI
 runs every check below on each pull request (`Formal models`,
 [`../README.md`](../README.md)).
 
@@ -37,6 +40,7 @@ Everything is in `apps/server/src/domain/`.
 | `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode. For a ticket's next step that a card started, a start that a crash cut short is repeated (`run_completion.rs` `start_owed_handoffs`) |
 | `Deadline` | `lease_fence.rs` `park_stuck`, called by `worker_hub.rs` `run_upkeep` |
 | `Pause`, `Continue` | `run_completion.rs` stores when the limit resets (`usage_limit.rs` `decide_run_pause`); `continue_paused_runs` starts the next run then, or reports that the pause waits for the user |
+| `Update`, `UpdateAgain` | `work_updates.rs` `record`, under the workstream's lock or the breakout's: the row in `agent_updates` and the line in the chat are one transaction. The key is the sender's `requestKey`; without one, a repeat of the sender's last update is that update |
 | `News`, `Wake` | `wakes.rs` `due` reads what is unhandled from the database every 2 seconds; the request key of a woken turn is new each time |
 | `StartTurn` | `wakes.rs` `take`, when a turn of the PM is leased |
 | `FinishTurn`, `TurnFails`, `Stop` | `wakes.rs` `settle`, in the transaction that ends the turn |
@@ -72,6 +76,27 @@ Of `RunLeftovers.tla`:
 | `Open` | `owed_steps.rs` `take` and `sweep`, with `workstream_lifecycle.rs` `auto_open_change` |
 | `Hand`, `Handled`, `HandingFails` | `signals.rs` `hand_to`: a row in `signal_deliveries` for each receiver that handled it. The key of `Act` is the signal's number |
 
+Of `TurnMessages.tla`:
+
+| Model action | Code |
+|---|---|
+| `Send` | `step_messages.rs` `send`: whether the turn still takes messages, the row in `owed_messages` and the cancel of an interruption are under the step workstream's lock |
+| `Claim` | `node_turns.rs` `claim_turn`: `step_messages.rs` `give` makes what waits part of the objective in the transaction that starts the pass |
+| `Complete`, `Ends` | `node_turns.rs` `complete`: with a message waiting, the turn is queued again under the same id and its plugin is not told |
+| `OldEnding` | `node_turns.rs` `fence`: each pass has its own lease and epoch, and the worker settles only the lease that is refused |
+| `BreaksOff` | `node_turns.rs` `finish`, and `complete` with a failure: what waits joins the objective in the transaction that ends the turn |
+| `TryAgain` | `node_turns.rs` `repeat_turn` copies the objective |
+| `Boot` | `node_turns.rs` `recover` |
+
+`TurnMessages.tla` leaves out two ways for a turn to end without an answer. After
+three tries that break off, the review is given up and a person is told
+(`ReviewHandoff.tla`). A turn whose work is closed or done over is cancelled.
+Then the message has no reader, and the step's log says so.
+
+A breakout returns once: `planning_refinement.rs` `return_breakout` closes it
+and stores its last update in one transaction that holds the breakout's row, and
+an update of a returned breakout is refused.
+
 The models leave out who decided and when a person was done with a change:
 `planning_actions.decided_by`, and `resolved_at` and its two columns on
 `review_handoffs`. They are written with the claim, the dismissal, or the event
@@ -80,7 +105,7 @@ that ends the wait, and no step above reads them; the pending feed does.
 ## The checks
 
 Results with TLC `2026.12.16` (the pinned jar), on a laptop with 14 cores; all
-of them together take under two minutes:
+them together take under two minutes:
 
 | Check | What is broken | Result |
 |---|---|---|
@@ -111,7 +136,14 @@ of them together take under two minutes:
 | `handled_at_start` | a report is ticked off when a turn starts with it | breaks `HandledMeansATurnHadIt` in 7 steps |
 | `stop_ticks_off` | a report is ticked off when the user stops its turn | breaks `HandledMeansATurnHadIt` in 7 steps |
 | `reused_wake_key` | the next episode wakes with the request key of the last one | breaks `EveryEndIsHandled` in 11 steps |
-
+| `updates-safety` | nothing: one delegation, two updates, three faults | pass: 51,439 states |
+| `updates-liveness` | nothing: one delegation, two updates, two faults | pass: 22,738 states |
+| `updates-reaches_update_and_end` | nothing: a PM that handled an update and then the end of the same work must be reachable | breaks `NeverHandlesUpdateAndEnd` in 11 steps |
+| `update_ends` | an update counts as the end of the work | breaks `ReportMeansStopped` in 4 steps |
+| `no_update_key` | an update that is sent again is another one | breaks `UpdateOnce` in 5 steps |
+| `update_only_shown` | an update lands in the chat but starts no turn | breaks `EveryUpdateIsHandled` in 10 steps |
+| `update_ends_with_work` | an update is news only until its work ends | breaks `EveryUpdateIsHandled` in 15 steps |
+| `updates-wake_in_memory` | the wake is a signal, which a crash loses | breaks `EveryUpdateIsHandled` in 9 steps |
 
 `ReviewHandoff.tla`, with 3 rounds and 3 tries of each review:
 
@@ -161,6 +193,20 @@ of them together take under two minutes:
 | `failure_is_handled` | a signal counts as handled when its receiver failed | breaks `EverySignalIsHandled` in 8 steps |
 | `no_signal_key` | a receiver cannot tell that it had the signal | breaks `NoSignalTwice` in 7 steps |
 
+`TurnMessages.tla`:
+
+| Check | What is broken | Result |
+|---|---|---|
+| `turn-safety` | nothing: three messages, four faults | pass: 4,970 states |
+| `turn-liveness` | nothing: two messages, three faults | pass: 750 states |
+| `turn-reaches_read_after_all` | nothing: an answer that had every message after something broke must be reachable | breaks `NeverReadAfterAll` in 5 steps |
+| `turn-decided_before_lock` | whether the turn takes messages is read first and acted on later | breaks `TheAnswerHadEveryMessage` in 4 steps |
+| `answer_counts` | a pass that ends is the answer, whatever waits | breaks `TheAnswerHadEveryMessage` in 4 steps |
+| `given_in_steps` | a message leaves the queue first and joins the question later | breaks `EveryMessageIsRead` in 9 steps |
+| `next_try_forgets` | the next try asks what the first one was asked | breaks `TheAnswerHadEveryMessage` in 7 steps |
+| `no_pass_fence` | the repeated ending of an earlier pass ends the one that runs | breaks `TheAnswerHadEveryMessage` in 6 steps |
+| `late_cancel` | an interruption stops the pass after its message is stored, so it can stop the next one | breaks `AMessageEndsNoTurn` in 7 steps |
+
 ## The rules
 
 | Rule | In plain words |
@@ -175,6 +221,8 @@ of them together take under two minutes:
 | `HandledMeansATurnHadIt` | A report is ticked off by a turn that completed with it, not by one that only started. |
 | `HandledOnce` | No report is handled twice. |
 | `EveryEndIsHandled` | Every report gets such a turn, whatever crashes or fails, unless the work goes on or the user stopped the turn. |
+| `UpdateOnce` | An update is stored and shown once, however often it is sent. |
+| `EveryUpdateIsHandled` | An update gets such a turn as well, also when its work ended or went on before. |
 
 And of a review:
 
@@ -203,6 +251,15 @@ And of what a run leaves:
 | `EveryMessageIsGiven` | Whatever crashes, a message that waits gets a run, unless a stop holds it. |
 | `EveryChangeIsOpened` | So is the change of a run that ended opened, |
 | `EverySignalIsHandled` | and every receiver handles the signal. |
+
+And of the messages to a node's turn:
+
+| Rule | In plain words |
+|---|---|
+| `TheAnswerHadEveryMessage` | The answer that counts took every message into account that the turn did not refuse. |
+| `OneAnswer` | However many passes and tries, one answer is used. |
+| `AMessageEndsNoTurn` | An interruption stops a pass, never the turn. |
+| `EveryMessageIsRead` | Whatever crashes or breaks off, a message that was taken gets an answer that had it. |
 
 ## Assumptions and what is left out
 
@@ -250,5 +307,9 @@ And of what a run leaves:
   workstream.
 - **The chat's queue** (`chat_engine.rs`) is not modelled. A message that fails
   is shown and does not hold up those behind it.
+- **Who sends an update** does not matter to `DelegationReport.tla`. One about
+  work that no chat asked for goes to the project's PM, and one about work of an
+  MCP client is stored as handled, because no turn starts there.
+- **Named steps** (`run_steps.rs`) are not modelled: nothing waits for them.
 - **Bounds.** Two delegations with two episodes each, and three faults; one
-  delegation with four.
+  delegation with four; one with two updates and three faults.

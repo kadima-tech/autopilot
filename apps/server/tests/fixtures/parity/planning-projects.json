@@ -28,7 +28,8 @@
           "status": "open",
           "summary": null,
           "title": "Docs",
-          "updatedAt": "<generated>"
+          "updatedAt": "<generated>",
+          "updates": []
         }
       ],
       "conversations": [
@@ -622,7 +623,8 @@
           "status": "open",
           "summary": null,
           "title": "Docs",
-          "updatedAt": "<generated>"
+          "updatedAt": "<generated>",
+          "updates": []
         }
       ],
       "conversations": [

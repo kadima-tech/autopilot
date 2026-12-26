@@ -50,10 +50,11 @@ CHECK
 # The report and the turn it gives. The size is the delegations.
 module=DelegationReport
 constants() {
-  echo "    Delegations = {$1}"
+  echo "    Delegations = {${1%%;*}}"
+  case $1 in *\;*) echo "    Updates = {${1#*;}}" ;; *) echo "    Updates = {}" ;; esac
   echo "    MaxEpisodes = 2"
 }
-safety='TypeOK OneRunAtATime EveryRunHasAReturnAddress EveryEndIsReported AtMostOneReport ReportMeansStopped HandledMeansATurnHadIt HandledOnce'
+safety='TypeOK OneRunAtATime EveryRunHasAReturnAddress EveryEndIsReported AtMostOneReport ReportMeansStopped HandledMeansATurnHadIt HandledOnce UpdateOnce'
 liveness='EveryDelegationComesBack EveryEpisodeIsReported EveryEndIsHandled'
 
 checks="
@@ -84,6 +85,19 @@ wake_in_memory|wake_in_memory|live|d1|1|EveryEndIsHandled
 handled_at_start|handled_at_start|only|d1|0|HandledMeansATurnHadIt
 stop_ticks_off|stop_ticks_off|only|d1|1|HandledMeansATurnHadIt
 reused_wake_key|reused_wake_key|live|d1|0|EveryEndIsHandled
+"
+run_checks "$checks"
+
+liveness="$liveness EveryUpdateIsHandled"
+checks="
+updates-safety|none|safety|d1;u1, u2|3|pass
+updates-liveness|none|live|d1;u1, u2|2|pass
+updates-reaches_update_and_end|none|only|d1;u1|0|NeverHandlesUpdateAndEnd
+update_ends|update_ends|only|d1;u1|0|ReportMeansStopped
+no_update_key|no_update_key|only|d1;u1|1|UpdateOnce
+update_only_shown|update_only_shown|live|d1;u1|0|EveryUpdateIsHandled
+update_ends_with_work|update_ends_with_work|live|d1;u1|0|EveryUpdateIsHandled
+updates-wake_in_memory|wake_in_memory|live|d1;u1|1|EveryUpdateIsHandled
 "
 run_checks "$checks"
 
@@ -150,6 +164,26 @@ opening_in_memory|opening_in_memory|live|m1|1|EveryChangeIsOpened
 marked_first|marked_first|live|m1|1|EverySignalIsHandled
 failure_is_handled|failure_is_handled|live|m1|1|EverySignalIsHandled
 no_signal_key|no_signal_key|only|m1|1|NoSignalTwice
+"
+run_checks "$checks"
+
+module=TurnMessages
+constants() {
+  echo "    Messages = {$1}"
+}
+safety='TypeOK TheAnswerHadEveryMessage OneAnswer AMessageEndsNoTurn'
+liveness='EveryMessageIsRead'
+
+checks="
+turn-safety|none|safety|m1, m2, m3|4|pass
+turn-liveness|none|live|m1, m2|3|pass
+turn-reaches_read_after_all|none|only|m1, m2|1|NeverReadAfterAll
+turn-decided_before_lock|decided_before_lock|only|m1|0|TheAnswerHadEveryMessage
+answer_counts|answer_counts|only|m1|0|TheAnswerHadEveryMessage
+given_in_steps|given_in_steps|live|m1|1|EveryMessageIsRead
+next_try_forgets|next_try_forgets|only|m1|1|TheAnswerHadEveryMessage
+no_pass_fence|no_pass_fence|only|m1|1|TheAnswerHadEveryMessage
+late_cancel|late_cancel|only|m1|0|AMessageEndsNoTurn
 "
 run_checks "$checks"
 tlc_summary

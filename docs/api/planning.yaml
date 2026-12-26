@@ -661,13 +661,55 @@ paths:
         "404":
           $ref: "#/components/responses/PlanningConversationNotFound"
 
+  /api/planning/breakouts/{id}/updates:
+    post:
+      summary: Send an update from a breakout to its PM
+      description: |
+        Tells the breakout's PM thread what it found so far, with the notes and
+        new-ticket proposals to go with it. The breakout stays open and may send
+        any number. The update shows in both chats and starts a turn of the PM,
+        which acts on it as far as the project's autonomy lets it. The same
+        `requestKey` is the same update; without one, a repeat of the breakout's
+        last update is that update. `return` is the one that closes it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The breakout's id (`pbreakout_…`).
+          schema: { type: string }
+          example: pbreakout_47d6a418b7
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BreakoutUpdateInput" }
+            example: { summary: Sign-in will be email links only., requestKey: sign-in }
+      responses:
+        "200":
+          $ref: "#/components/responses/PlanningBreakoutAnswer"
+        "400":
+          description: |
+            The summary is missing, the breakout already returned, a note is not
+            in the project, or an action is not a new-ticket proposal from this
+            breakout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This breakout has already returned its findings. }
+        "404":
+          description: No breakout has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Breakout not found }
+
   /api/planning/breakouts/{id}/return:
     post:
-      summary: Return a breakout's findings
+      summary: Return a breakout's findings and close it
       description: |
         Sends the reviewed `summary` back to the breakout's PM thread, with the
-        notes and new-ticket proposals selected in the return dialog, and marks
-        the breakout returned. Nothing is applied: proposals stay pending for
+        notes and new-ticket proposals selected in the return dialog, marks
+        the breakout returned and starts a turn of the PM for it. Nothing is applied: proposals stay pending for
         an explicit approval, and no ticket or board state changes.
       parameters:
         - name: id

@@ -9,6 +9,7 @@ use crate::domain::project_notes::{self, Step};
 use crate::domain::projector::lock_workstream;
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
+use crate::domain::work_updates;
 use crate::domain::project_tasks::{self, TicketWrite};
 use crate::domain::{
     app_settings, app_update, chat, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, mcp_oauth, note_capture, owed_messages,
@@ -222,6 +223,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> any
             tx.commit().await?;
             answer(revoked.map(|request| json!({ "request": request })))
         }
+        CommandInput::WorkstreamReport(input) => answer(work_updates::from_user(db, &input.workstream_id, &input.text, input.request_key.as_deref()).await?),
         CommandInput::WorkstreamUnarchive(input) => unarchive_workstream(db, &input.workstream_id, SETTINGS_ACTOR).await?,
         CommandInput::RunCancel(input) => cancel_run_command(db, &input.run_id, actor_id).await?,
         CommandInput::RunMessage(input) => message_run(db, &input.run_id, &input.text, SETTINGS_ACTOR).await?,

@@ -752,6 +752,8 @@ create table if not exists runs (
   needs          jsonb not null default '[]'::jsonb,
   -- The folders it changed, for guessing what later work there needs.
   touched        jsonb,
+  -- The plan it declared, from its last run.steps event.
+  steps          jsonb,
   created_at     timestamptz not null default now()
 );
 create index if not exists runs_start_owed_idx on runs (id) where start_owed;
@@ -1688,6 +1690,36 @@ create table if not exists agent_notices (
  check (kind in ('change_failed','approval_requested'))
 );
 create index if not exists agent_notices_unhandled_idx on agent_notices (chat_surface, chat_id) where handled_at is null;
+-- What a PM's chat is told about work that goes on: by the agent that does it,
+-- by the user, or from a breakout. It ends nothing, and wakes the chat like a
+-- report does. `closing` is the last one of a breakout, sent as it returned.
+create table if not exists agent_updates (
+ seq bigint generated always as identity unique,
+ id text primary key,
+ -- The run, the workstream whose user, or the breakout that sent it.
+ scope text not null,
+ request_key text,
+ project_id text not null references projects(id) on delete cascade,
+ author text not null,
+ summary text not null,
+ delegation_id text references delegations(id) on delete set null,
+ workstream_id text,
+ run_id text,
+ breakout_id text references planning_breakouts(id) on delete cascade,
+ note_ids jsonb not null default '[]'::jsonb,
+ action_ids jsonb not null default '[]'::jsonb,
+ closing boolean not null default false,
+ created_at timestamptz not null default now(),
+ chat_surface text not null,
+ chat_id text not null,
+ turn_id text,
+ handled_at timestamptz,
+ unique (scope, author, request_key),
+ check (author in ('agent','user'))
+);
+create index if not exists agent_updates_unhandled_idx on agent_updates (chat_surface, chat_id) where handled_at is null;
+create index if not exists agent_updates_delegation_idx on agent_updates (delegation_id);
+create index if not exists agent_updates_breakout_idx on agent_updates (breakout_id);
 -- Chats whose woken turns fail: how often in a row, why, and when the next is
 -- tried. A turn that completes removes the row.
 create table if not exists chat_wakes (

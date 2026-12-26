@@ -14,6 +14,7 @@ use crate::domain::{
 use crate::harness::normalize_harness_model;
 use crate::harness_settings::{HarnessSettingKey, HarnessSettingSource, HarnessSettings};
 use crate::needs::PlacementView;
+use crate::run_steps::RunStep;
 use crate::project_vault::RepositoryLocalSource;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::tool_approval::ToolApprovalRuleSource;
@@ -211,6 +212,9 @@ pub struct RunView {
     pub billing: Option<RunBilling>,
     /// Null for a run recorded before usage tracking existed.
     pub usage: Option<RunUsage>,
+    /// The plan the run declared; absent when it declared none. A run that is over has no running step.
+    #[contract(optional)]
+    pub steps: Option<Vec<RunStep>>,
 }
 
 #[crate::contract]
@@ -387,6 +391,50 @@ pub struct WorkstreamView {
     /// Who handed this work over; absent for work nobody delegated. A review or another step has the parent of the work it judges.
     #[contract(optional)]
     pub parent: Option<crate::pending::WorkstreamParent>,
+    /// The plan of the newest run that declared one; absent when none did.
+    #[contract(optional)]
+    pub steps: Option<Vec<RunStep>>,
+    /// The step the latest run is on now; absent when it names none.
+    #[contract(optional)]
+    pub live_step: Option<RunStep>,
+}
+
+/// One agent of a workstream's group: every workstream its links reach. The engineer, its reviewer and the discovery before them are one group.
+#[view]
+pub struct WorkstreamAgent {
+    pub workstream_id: String,
+    pub kind: WorkstreamKind,
+    /// "Engineering", "Review".
+    pub role: String,
+    pub title: String,
+    pub status: WorkstreamStatus,
+    /// Its latest run; null for a workflow node's turn and before the first run.
+    pub run_id: Option<String>,
+    /// The workflow node's turn, for a discovery, review or debt workstream.
+    pub turn_id: Option<String>,
+    /// How that run or turn stands ("running").
+    pub state: Option<String>,
+    pub adapter: Option<String>,
+    pub model: Option<String>,
+    pub runtime_id: Option<String>,
+    /// The name of the computer it runs or ran on.
+    pub computer: Option<String>,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub previous: Vec<WorkstreamLink>,
+    pub next: Vec<WorkstreamLink>,
+    /// The plan of the newest run that declared one.
+    pub steps: Vec<RunStep>,
+    /// Why a message to it is refused; null when it takes one.
+    pub refuses_messages: Option<String>,
+}
+
+#[view]
+pub struct WorkstreamAgents {
+    /// The workstream the group was asked for.
+    pub workstream_id: String,
+    /// Oldest first.
+    pub agents: Vec<WorkstreamAgent>,
 }
 
 /// One execution attempt group attached to a planning task.
@@ -415,6 +463,9 @@ pub struct ProjectTaskWorkstreamView {
     pub result_follow_ups: Vec<String>,
     /// The branch's CI as last observed; null before any read.
     pub ci: Option<CiObservation>,
+    /// The step the latest run is on now; absent when it names none.
+    #[contract(optional)]
+    pub live_step: Option<RunStep>,
 }
 
 /// The design ticket linked from a feature ticket.

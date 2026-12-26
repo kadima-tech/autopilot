@@ -12,6 +12,7 @@ use crate::environments::{
     EnvironmentKind, EnvironmentReleaseFlowInput, EnvironmentRequirement, ENVIRONMENT_KEY_MAX, ENVIRONMENT_NAME_MAX, ENVIRONMENT_REQUIREMENTS_MAX, ENVIRONMENT_URL_MAX,
     ENVIRONMENT_VERSION_MAX,
 };
+use crate::delegations::MAX_UPDATE_TEXT;
 use crate::events::{ApprovalDecision, DiscoveryDecisionKind};
 use crate::harness_credentials::{harness_credential_kind_schema, CredentialCiphertext, RecoveryWrap, VaultRecipient};
 use crate::planning::{DesignDecision, DESIGN_DECISION_MAX_REASON};
@@ -173,6 +174,22 @@ pub struct WorkstreamMessage {
     pub attachments: Vec<ImageAttachmentInput>,
     /// Deliver now: interrupt the running turn.
     pub interrupt: Option<bool>,
+    /// Which agent of the workstream's group gets it: the id of a workstream, a run or a node turn, as listed by
+    /// `GET /api/workstreams/{id}/agents`. Left out, it is the workstream's own agent.
+    #[contract(trim, min = 1, max = 200)]
+    pub to: Option<String>,
+}
+
+/// Tell the project's PM how delegated work is going, without ending it.
+#[contract]
+pub struct WorkstreamReport {
+    #[contract(id)]
+    pub workstream_id: String,
+    #[contract(trim, min(1, "Write the update"), max = MAX_UPDATE_TEXT)]
+    pub text: String,
+    /// A repeat with the same key is the same update.
+    #[contract(trim, min = 1, max = 200)]
+    pub request_key: Option<String>,
 }
 
 #[contract]
@@ -1236,6 +1253,7 @@ payloads! {
         "run.message" => RunMessage(RunMessage),
         "workstream.forkTranscript" => WorkstreamForkTranscript(WorkstreamForkTranscript),
         "workstream.message" => WorkstreamMessage(WorkstreamMessage),
+        "workstream.report" => WorkstreamReport(WorkstreamReport),
         "approval.resolve" => ApprovalResolve(ApprovalResolve),
         "workstream.integrate" => WorkstreamIntegrate(WorkstreamRef),
         /// Run one of the project's playbook operations in a workstream's checkout, so a reviewer

@@ -141,13 +141,22 @@ async fn try_open_step(db: &PgPool, turn_id: &str) -> Result<Option<String>> {
     Ok(Some(id))
 }
 
+/// The turn reads a message that came while it worked before its answer counts.
+pub async fn step_goes_on(db: &PgPool, turn_id: &str) {
+    recorded(db, turn_id, "queued", |kind, _| format!("{} takes another pass, to read the message it was sent", kind.label())).await;
+}
+
 pub async fn step_moved(db: &PgPool, turn_id: &str, status: &str, detail: Option<&str>) {
-    if let Err(err) = try_step_moved(db, turn_id, status, detail).await {
+    recorded(db, turn_id, status, |kind, title| status_message(kind, status, title, detail)).await;
+}
+
+async fn recorded(db: &PgPool, turn_id: &str, status: &str, message: impl FnOnce(WorkstreamKind, &str) -> String) {
+    if let Err(err) = try_recorded(db, turn_id, status, message).await {
         eprintln!("[server] could not record node turn {turn_id} on its workstream: {err:#}");
     }
 }
 
-async fn try_step_moved(db: &PgPool, turn_id: &str, status: &str, detail: Option<&str>) -> Result<()> {
+async fn try_recorded(db: &PgPool, turn_id: &str, status: &str, message: impl FnOnce(WorkstreamKind, &str) -> String) -> Result<()> {
     let step: Option<(String, String, String)> = sqlx::query_as(
         "select w.id, w.kind, w.title from node_turns n join workstreams w on w.id = n.step_workstream_id where n.id = $1",
     )
@@ -155,7 +164,7 @@ async fn try_step_moved(db: &PgPool, turn_id: &str, status: &str, detail: Option
     .fetch_optional(db)
     .await?;
     let Some((id, kind, title)) = step else { return Ok(()) };
-    let message = status_message(WorkstreamKind::from_stored(Some(&kind)), status, &title, detail);
+    let message = message(WorkstreamKind::from_stored(Some(&kind)), &title);
     let mut tx = db.begin().await?;
     append_workstream(&mut tx, &id, &[("step.status", json!({ "turnId": turn_id, "status": status, "message": message }))], ACTOR).await?;
     tx.commit().await?;

@@ -135,6 +135,7 @@ paths:
                   - run.message
                   - workstream.forkTranscript
                   - workstream.message
+                  - workstream.report
                   - approval.resolve
                   - workstream.integrate
                   - workstream.verify

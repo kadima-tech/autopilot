@@ -1,8 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::chat::{chat_entries_from_events, ChatSurface, CHAT_AGENT_STREAM_TYPES, PlanningProjection, PlanningProjectionContext, INTENT_ACTIVITY_TYPES};
-use autopilot_contracts::planning::{
-    NoteRefinementSession, PlanningAction, PlanningActionInput, PlanningActionStatus, PlanningActor, PlanningActorKind, PlanningBreakout,
+use autopilot_contracts::planning::{BreakoutUpdate, NoteRefinementSession, PlanningAction, PlanningActionInput, PlanningActionStatus, PlanningActor, PlanningActorKind, PlanningBreakout,
     PlanningBreakoutStatus, PlanningConversationKind,
 };
 use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
@@ -15,7 +14,7 @@ use crate::db::{iso, iso_opt, stored_json, stored_object};
 use crate::domain::chat::planning_surface;
 use crate::domain::note_refinement::list_refinement_sessions;
 use crate::domain::task_worker::planning_settings_from;
-use crate::domain::{agent_threads, store};
+use crate::domain::{agent_threads, store, work_updates};
 
 pub(crate) const SUPERSEDED_BY_NEWER: &str = "Replaced by a newer worker-start proposal for this ticket.";
 pub(crate) const ALREADY_STARTED: &str = "This ticket already has an active worker, so this proposal can no longer start one.";
@@ -213,7 +212,7 @@ async fn actions(db: &PgPool, conversation_id: &str) -> anyhow::Result<Vec<Plann
     Ok(views)
 }
 
-fn breakout_view(row: &PgRow) -> anyhow::Result<PlanningBreakout> {
+fn breakout_view(row: &PgRow, updates: Vec<BreakoutUpdate>) -> anyhow::Result<PlanningBreakout> {
     let strings = |column: &str| -> anyhow::Result<Vec<String>> {
         Ok(match stored_json(&row.try_get::<Value, _>(column)?) {
             Value::Array(items) => items.iter().map(|item| js::to_string(Some(item)).unwrap_or_else(|| "null".into())).collect(),
@@ -242,6 +241,7 @@ fn breakout_view(row: &PgRow) -> anyhow::Result<PlanningBreakout> {
         created_at: iso(row.try_get("created_at")?),
         updated_at: iso(row.try_get("updated_at")?),
         returned_at: iso_opt(row.try_get("returned_at")?),
+        updates,
     })
 }
 
@@ -250,7 +250,7 @@ pub async fn breakout_for_conversation(db: &PgPool, conversation_id: &str) -> an
 }
 
 pub(crate) async fn breakouts(db: &PgPool, column: &'static str, value: &str) -> anyhow::Result<Vec<PlanningBreakout>> {
-    sqlx::query(&format!(
+    let rows = sqlx::query(&format!(
         "select b.*, p.title as parent_title,
                 exists(select 1 from note_refinement_sessions s where s.conversation_id=b.conversation_id)
                 and not exists(select 1 from note_refinement_sessions s where s.conversation_id=b.conversation_id and s.status='open')
@@ -261,10 +261,10 @@ pub(crate) async fn breakouts(db: &PgPool, column: &'static str, value: &str) ->
     ))
     .bind(value)
     .fetch_all(db)
-    .await?
-    .iter()
-    .map(breakout_view)
-    .collect()
+    .await?;
+    let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
+    let mut updates = work_updates::of_breakouts(db, &ids).await?;
+    rows.iter().zip(&ids).map(|(row, id)| breakout_view(row, updates.remove(id).unwrap_or_default())).collect()
 }
 
 struct Cards {

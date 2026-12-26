@@ -10,13 +10,16 @@ use sqlx::{PgConnection, PgPool, Row};
 
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::{last_progress, Fence, PROGRESS_MINUTES};
-use crate::domain::{owed_starts, owed_steps};
+use crate::domain::projector::lock_workstream;
+use crate::domain::{owed_messages, owed_starts, owed_steps, step_messages, workstream_steps};
 use crate::domain::review_handoffs::Moving;
 use crate::domain::runtimes::public_key;
 use crate::domain::store::append_chat;
 use crate::plugin_host::PluginHost;
 
 pub const TURN_ID: &str = "nturn";
+const UNREAD: &str = "It had not read the last message to it.";
+const UNREAD_AND_FAILED: &str = "It had not read the last message to it. If this is tried again, the new turn reads it.";
 /// The error of a turn that a restart of the server cut off.
 pub const RESTARTED: &str = "The platform restarted while this turn was in flight.";
 
@@ -61,7 +64,7 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
     let mut tx = db.begin().await.map_err(|err| err.to_string())?;
     let id = insert_turn(&mut tx, input).await?;
     tx.commit().await.map_err(|err| err.to_string())?;
-    crate::domain::workstream_steps::open_step(db, &id).await;
+    workstream_steps::open_step(db, &id).await;
     Ok(json!({ "id": id }))
 }
 
@@ -279,8 +282,59 @@ pub async fn record_checkout(db: &PgPool, turn: &NodeTurn, message: &Value) -> s
     Ok(own == Some(true))
 }
 
-pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &str, error: Option<&str>, summary: Option<&str>, output: &Value) -> sqlx::Result<bool> {
-    let stored = (!output.is_null()).then(|| output.clone());
+#[derive(Clone, Copy, PartialEq)]
+pub enum Finished {
+    Ended,
+    /// A message came that it had not read, so it is queued for another pass and nobody is told an answer.
+    GoesOn,
+    /// It was over before.
+    Not,
+}
+
+/// How a turn ended, or how its worker says one pass of it did.
+pub struct TurnEnding<'a> {
+    pub status: &'a str,
+    pub error: Option<&'a str>,
+    pub summary: Option<&'a str>,
+    pub output: &'a Value,
+}
+
+pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &str, error: Option<&str>) -> anyhow::Result<bool> {
+    Ok(end(db, host, turn, &TurnEnding { status, error, summary: None, output: &Value::Null }, false).await? == Finished::Ended)
+}
+
+/// Takes the worker's word that the turn is over.
+pub async fn complete(db: &PgPool, host: &PluginHost, turn: &NodeTurn, ending: &TurnEnding<'_>) -> anyhow::Result<Finished> {
+    end(db, host, turn, ending, true).await
+}
+
+async fn end(db: &PgPool, host: &PluginHost, turn: &NodeTurn, ending: &TurnEnding<'_>, by_worker: bool) -> anyhow::Result<Finished> {
+    let TurnEnding { status, error, summary, output } = *ending;
+    let mut tx = db.begin().await?;
+    let mut unread = false;
+    if let Some(step) = &turn.step_workstream_id {
+        lock_workstream(&mut tx, step).await?;
+        unread = owed_messages::goes_on(&mut *tx, step).await?;
+        if unread && by_worker && status != "failed" {
+            let again: Option<String> = sqlx::query_scalar(
+                "update node_turns set status = 'queued', lease_id = null, lease_expires_at = null, runtime_id = null, started_at = null, summary = $2
+                  where id = $1 and status = 'running' returning id",
+            )
+            .bind(&turn.id)
+            .bind(summary)
+            .fetch_optional(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            if again.is_none() {
+                return Ok(Finished::Not);
+            }
+            workstream_steps::step_goes_on(db, &turn.id).await;
+            return Ok(Finished::GoesOn);
+        }
+        if unread {
+            step_messages::give(&mut tx, step, &turn.id).await?;
+        }
+    }
     let ended: Option<String> = sqlx::query_scalar(
         "update node_turns
             set status = $2, error = $3, summary = $4, output = $5::jsonb, finished_at = now(), lease_expires_at = null
@@ -291,17 +345,20 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
     .bind(status)
     .bind(error)
     .bind(summary)
-    .bind(stored)
-    .fetch_optional(db)
+    .bind(Some(output).filter(|output| !output.is_null()))
+    .fetch_optional(&mut *tx)
     .await?;
     if ended.is_none() {
-        return Ok(false);
+        return Ok(Finished::Not);
     }
-    crate::domain::workstream_steps::step_moved(db, &turn.id, status, if status == "completed" { summary } else { error }).await;
+    tx.commit().await?;
+    let said = if status == "completed" { summary } else { error }.unwrap_or_default();
+    let said = if unread { format!("{said} {}", if status == "failed" { UNREAD_AND_FAILED } else { UNREAD }).trim().to_string() } else { said.to_string() };
+    workstream_steps::step_moved(db, &turn.id, status, Some(&said)).await;
     if let Err(err) = tell_handler(db, host, &turn.id).await {
         eprintln!("[server] the {} turn handler failed: {err:#}", turn.agent);
     }
-    Ok(true)
+    Ok(Finished::Ended)
 }
 
 /// Gives the plugin that asked for a turn what became of it, as it is stored.
@@ -334,7 +391,7 @@ pub async fn tell_handler(db: &PgPool, host: &PluginHost, turn_id: &str) -> anyh
 }
 
 /// Ends the running reviews that did nothing new for as long as a run may.
-pub async fn end_stuck(db: &PgPool, host: &PluginHost, hub: &crate::domain::worker_hub::WorkerHub) -> sqlx::Result<()> {
+pub async fn end_stuck(db: &PgPool, host: &PluginHost, hub: &crate::domain::worker_hub::WorkerHub) -> anyhow::Result<()> {
     let progress = last_progress("e.chat_surface = 'workstream' and e.chat_id = n.step_workstream_id and e.turn_id = n.id", "n.started_at");
     let turns: Vec<NodeTurn> = sqlx::query(&format!(
         "select {TURN_COLUMNS} from node_turns n where status = 'running' and agent = $1
@@ -348,7 +405,7 @@ pub async fn end_stuck(db: &PgPool, host: &PluginHost, hub: &crate::domain::work
     .collect::<sqlx::Result<_>>()?;
     for turn in turns {
         let error = format!("No progress for {PROGRESS_MINUTES} minutes: the reviewer was busy but did nothing new.");
-        if finish(db, host, &turn, "failed", Some(&error), None, &Value::Null).await? {
+        if finish(db, host, &turn, "failed", Some(&error)).await? {
             if let Some(runtime_id) = &turn.runtime_id {
                 hub.cancel_turn(runtime_id, &turn.id);
             }
@@ -377,17 +434,17 @@ async fn turns_where(db: &PgPool, condition: &str) -> sqlx::Result<Vec<NodeTurn>
     sqlx::query(&format!("select {TURN_COLUMNS} from node_turns where {condition}")).fetch_all(db).await?.iter().map(node_turn).collect()
 }
 
-pub async fn expire(db: &PgPool, host: &PluginHost) -> sqlx::Result<Vec<String>> {
+pub async fn expire(db: &PgPool, host: &PluginHost) -> anyhow::Result<Vec<String>> {
     let mut freed = Vec::new();
     for turn in turns_where(db, "status = 'running' and lease_expires_at < now()").await? {
-        if finish(db, host, &turn, "failed", Some("The lease ran out before the turn finished."), None, &Value::Null).await? {
+        if finish(db, host, &turn, "failed", Some("The lease ran out before the turn finished.")).await? {
             freed.extend(turn.runtime_id);
         }
     }
     Ok(freed)
 }
 
-pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::domain::worker_hub::WorkerHub>, condition: &str, bind: &str, reason: &str) -> sqlx::Result<Vec<String>> {
+pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::domain::worker_hub::WorkerHub>, condition: &str, bind: &str, reason: &str) -> anyhow::Result<Vec<String>> {
     let turns: Vec<NodeTurn> = sqlx::query(&format!("select {TURN_COLUMNS} from node_turns where status in ('queued','leased','running') and ({condition})"))
         .bind(bind)
         .fetch_all(db)
@@ -397,7 +454,7 @@ pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::do
         .collect::<sqlx::Result<_>>()?;
     let mut ended = Vec::new();
     for turn in turns {
-        if finish(db, host, &turn, "cancelled", Some(reason), None, &Value::Null).await? {
+        if finish(db, host, &turn, "cancelled", Some(reason)).await? {
             if let (Some(hub), Some(runtime_id)) = (hub, turn.runtime_id.as_deref()) {
                 hub.cancel_turn(runtime_id, &turn.id);
             }
@@ -407,10 +464,10 @@ pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::do
     Ok(ended)
 }
 
-pub async fn recover(db: &PgPool, host: &PluginHost) -> sqlx::Result<usize> {
+pub async fn recover(db: &PgPool, host: &PluginHost) -> anyhow::Result<usize> {
     let turns = turns_where(db, "status in ('leased','running')").await?;
     for turn in &turns {
-        finish(db, host, turn, "failed", Some(RESTARTED), None, &Value::Null).await?;
+        finish(db, host, turn, "failed", Some(RESTARTED)).await?;
     }
     Ok(turns.len())
 }
@@ -420,7 +477,7 @@ fn instructions_of(value: Option<&Value>) -> Vec<String> {
     parsed.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|line| !js::trim(line).is_empty()).map(str::to_string).collect()
 }
 
-async fn fail_claim(db: &PgPool, host: &PluginHost, turn: &serde_json::Map<String, Value>, error: &str) -> sqlx::Result<()> {
+async fn fail_claim(db: &PgPool, host: &PluginHost, turn: &serde_json::Map<String, Value>, error: &str) -> anyhow::Result<()> {
     let turn = NodeTurn {
         id: turn.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
         project_id: turn.get("project_id").and_then(Value::as_str).unwrap_or_default().to_string(),
@@ -429,7 +486,7 @@ async fn fail_claim(db: &PgPool, host: &PluginHost, turn: &serde_json::Map<Strin
         runtime_id: turn.get("runtime_id").and_then(Value::as_str).map(str::to_string),
         step_workstream_id: turn.get("step_workstream_id").and_then(Value::as_str).map(str::to_string),
     };
-    finish(db, host, &turn, "failed", Some(error), None, &Value::Null).await.map(drop)
+    finish(db, host, &turn, "failed", Some(error)).await.map(drop)
 }
 
 #[derive(Clone, Copy)]
@@ -535,6 +592,11 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
         return Ok(None);
     }
     let lease_id = new_id("nlease");
+    let mut tx = db.begin().await?;
+    let step: Option<String> = sqlx::query_scalar("select step_workstream_id from node_turns where id = $1").bind(turn_id).fetch_one(&mut *tx).await?;
+    if let Some(step) = &step {
+        lock_workstream(&mut tx, step).await?;
+    }
     let epoch: Option<i32> = sqlx::query_scalar(
         "update node_turns
             set status = 'running', runtime_id = $2, lease_id = $3, epoch = epoch + 1,
@@ -545,10 +607,16 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
     .bind(turn_id)
     .bind(runtime_id)
     .bind(&lease_id)
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(epoch) = epoch else { return Ok(None) };
-    crate::domain::workstream_steps::step_moved(db, turn_id, "running", None).await;
+    let given = match &step {
+        Some(step) => step_messages::give(&mut tx, step, turn_id).await?,
+        None => None,
+    };
+    tx.commit().await?;
+    let asked = given.unwrap_or_else(|| field("objective"));
+    workstream_steps::step_moved(db, turn_id, "running", None).await;
     let profile = match &profile_id {
         Some(id) => crate::domain::harness_profiles::profile_payload(db, id).await?,
         None => None,
@@ -622,8 +690,8 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             lease.insert("tools".into(), json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": approval_url, "token": tool_token }));
         }
         let mut objective = match &checkout {
-            Some((.., note)) => format!("{note}\n\n{}", field("objective")),
-            None => field("objective"),
+            Some((.., note)) => format!("{note}\n\n{asked}"),
+            None => asked,
         };
         if field("agent") == crate::plugins::discovery_assess::DISCOVERY_AGENT {
             match discovery_repositories(db, host, runtime_id, project_id.unwrap_or_default()).await? {

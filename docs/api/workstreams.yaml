@@ -226,6 +226,32 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { ok: false, error: Unknown workstream. }
 
+  /api/workstreams/{id}/agents:
+    get:
+      summary: List the agents that work together with this one
+      description: |
+        The workstream's group: every workstream its links reach, oldest first.
+        The engineer, the reviewer of its change and the discovery before it are
+        one group, and any of them names the same one. Each entry has the agent's
+        run or turn, computer, times, the steps it declared and its links, so a
+        client can draw one worker made of several agents. `refusesMessages` says
+        why a message to that agent is refused; otherwise a `workstream.message`
+        with `to` set to its `workstreamId`, `runId` or `turnId` reaches it.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamAgents" }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown workstream. }
+
   /api/workstreams/{id}/change:
     get:
       summary: Read the workstream's change request

@@ -33,6 +33,9 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/runs/{id}/diff", { params: { id: runId } })).status, 200);
   assert.equal((await api.call("get", "/api/runs/{id}/diff", { params: { id: "run_nope" } })).status, 404);
   assert.equal((await ws("/change")).status, 404);
+  const group = await ws("/agents");
+  assert.deepEqual(group.body.agents.map((agent: { workstreamId: string }) => agent.workstreamId), [id]);
+  assert.equal((await ws("/agents", unknown)).status, 404);
 
   assert.equal((await ws("/ci")).body.state, "unconfigured");
   assert.equal((await ws("/ci", unknown)).status, 404);

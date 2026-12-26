@@ -412,6 +412,66 @@ Takes no arguments.
 }
 ```
 
+## update_steps
+
+**Say which steps the work has.** Names the steps of this run's own plan, such as "Restart replica" and "Verify after restart", which the project shows next to the work with their times. Optional. Send only the steps that are new or changed: a step you name again is updated, and one you leave out stays as it is. The server records when a step starts and ends, and on which computer. Without steps this returns the plan as it is.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `steps` | array of object |  | The new or changed steps. At most 50 items. |
+| `steps[].name` | string | yes | What identifies the step in the plan. At most 200 characters. |
+| `steps[].state` | "pending" \| "running" \| "done" \| "failed" \| "skipped" |  | pending for a new step unless you say otherwise. |
+| `steps[].detail` | string |  | What it does, or how it went. At most 2000 characters. |
+| `steps[].startedAt` | string |  | ISO 8601, when that is not now. |
+| `steps[].finishedAt` | string |  | ISO 8601, when that is not now. |
+| `steps[].computer` | string |  | The computer it runs on, when that is not this run's own. At most 200 characters. |
+| `replace` | boolean |  | The steps are the whole plan, in this order; the ones you leave out are dropped. |
+| `runId` | string |  | The run whose plan it is, for a device token. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "update_steps",
+    "arguments": {}
+  }
+}
+```
+
+## report_update
+
+**Tell the project's PM how the work is going.** Sends the project manager who follows this work an update while it goes on: a finding they should know now, a change of plan, or what you wait for. Optional: it ends nothing, and you may send any number. How the work ends is reported by itself, so do not send that.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `project:read` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `text` | string | yes | The update, complete in itself. At most 30000 characters. |
+| `requestKey` | string |  | A repeat with the same key is the same update. Without a key, a repeat of this run's last update is that update. At most 200 characters. |
+| `runId` | string |  | The run whose work it is about, for a device token. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "report_update",
+    "arguments": {
+      "text": "<text>"
+    }
+  }
+}
+```
+
 ## read_playbook
 
 **Read the project's playbook.** The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs.

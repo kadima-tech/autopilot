@@ -106,6 +106,8 @@ pub struct Projection {
     pub change_request: Option<ChangeLink>,
     pub workspace: WorkspaceState,
     pub run_statuses: Vec<(String, String)>,
+    /// The plan of each run that declared one.
+    pub run_steps: IndexMap<String, Value>,
 }
 
 pub struct LoggedEvent {
@@ -204,6 +206,7 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
     let mut discoveries: IndexMap<String, DerivedAttention> = IndexMap::new();
     let mut tool_approvals: HashSet<String> = HashSet::new();
     let mut step: Option<String> = None;
+    let mut run_steps: IndexMap<String, Value> = IndexMap::new();
 
     let end_run = |runs: &mut IndexMap<String, Run>,
                    task_runs: &mut IndexMap<String, Vec<String>>,
@@ -425,6 +428,9 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
                 Some("failed") => stats.tests_failed += 1.0,
                 _ => {}
             },
+            "run.steps" => {
+                run_steps.insert(run_id(), p.get("steps").cloned().unwrap_or_else(|| json!([])));
+            }
             "run.progress" => {
                 if let Some(step) = p.get("step").and_then(Value::as_f64) {
                     stats.steps_done = stats.steps_done.max(step);
@@ -588,6 +594,7 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
             .into_iter()
             .map(|(id, run)| (id, if run.status == "continued" { "paused".to_string() } else { run.status }))
             .collect(),
+        run_steps,
     }
 }
 
@@ -809,6 +816,19 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str, caus
         .bind(workstream_id)
         .bind(ids)
         .bind(statuses)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if !projection.run_steps.is_empty() {
+        let (ids, plans): (Vec<&String>, Vec<&Value>) = projection.run_steps.iter().unzip();
+        sqlx::query(
+            "update runs r set steps = v.steps
+               from (select unnest($2::text[]) as id, unnest($3::jsonb[]) as steps) v
+              where r.id = v.id and r.workstream_id = $1 and r.steps is distinct from v.steps",
+        )
+        .bind(workstream_id)
+        .bind(ids)
+        .bind(plans)
         .execute(&mut *tx)
         .await?;
     }

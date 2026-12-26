@@ -4,13 +4,13 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's contract in [`crates/contracts/src/commands.rs`](../../../crates/contracts/src/commands.rs); a field with a default may be left out. An unknown type is refused with `400`.
 
-104 command types.
+105 command types.
 
 | Group | Commands |
 | --- | --- |
 | [task](#task) | `task.create`, `task.retry` |
 | [run](#run) | `run.cancel`, `run.message` |
-| [workstream](#workstream) | `workstream.forkTranscript`, `workstream.message`, `workstream.integrate`, `workstream.verify`, `workstream.markReady`, `workstream.fixConflicts`, `workstream.archive`, `workstream.unarchive`, `workstream.unpushed.discard`, `workstream.unpushed.retry`, `workstream.openChange` |
+| [workstream](#workstream) | `workstream.forkTranscript`, `workstream.message`, `workstream.report`, `workstream.integrate`, `workstream.verify`, `workstream.markReady`, `workstream.fixConflicts`, `workstream.archive`, `workstream.unarchive`, `workstream.unpushed.discard`, `workstream.unpushed.retry`, `workstream.openChange` |
 | [approval](#approval) | `approval.resolve` |
 | [harness](#harness) | `harness.profile.import`, `harness.profile.delete`, `harness.models.refresh`, `harness.install`, `harness.profile.create`, `harness.profile.update`, `harness.vault.save`, `harness.vault.rewrap`, `harness.credential.save`, `harness.vault.rotate` |
 | [project](#project) | `project.vault.file.save`, `project.vault.file.remove`, `project.repository.linkCheckout`, `project.create`, `project.update`, `project.addRepository`, `project.assignRepository`, `project.removeRepository`, `project.reorder`, `project.integration.save`, `project.integration.delete`, `project.application.save`, `project.routing.save`, `project.mcp.save`, `project.mcp.remove`, `project.mcp.credential`, `project.mcp.oauth.start`, `project.mcp.oauth.disconnect`, `project.integration.sync`, `project.importConductor`, `project.syncConductor` |
@@ -98,6 +98,15 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | `attachments[].mimeType` | string | yes |  | 1–100 characters. |
 | `attachments[].data` | string | yes |  | Not empty. |
 | `interrupt` | boolean |  |  | Deliver now: interrupt the running turn. |
+| `to` | string |  |  | Which agent of the workstream's group gets it: the id of a workstream, a run or a node turn, as listed by `GET /api/workstreams/{id}/agents`. Left out, it is the workstream's own agent. 1–200 characters. |
+
+### workstream.report
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `workstreamId` | string | yes |  | Not empty. |
+| `text` | string | yes |  | 1–30000 characters. |
+| `requestKey` | string |  |  | A repeat with the same key is the same update. 1–200 characters. |
 
 ### workstream.integrate
 

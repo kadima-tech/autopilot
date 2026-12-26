@@ -2968,6 +2968,128 @@
       ]
     },
     {
+      "name": "update_steps",
+      "title": "Say which steps the work has",
+      "description": "Names the steps of this run's own plan, such as \"Restart replica\" and \"Verify after restart\", which the project shows next to the work with their times. Optional. Send only the steps that are new or changed: a step you name again is updated, and one you leave out stays as it is. The server records when a step starts and ends, and on which computer. Without steps this returns the plan as it is.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "The new or changed steps.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "What identifies the step in the plan."
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "running",
+                    "done",
+                    "failed",
+                    "skipped"
+                  ],
+                  "description": "pending for a new step unless you say otherwise."
+                },
+                "detail": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "What it does, or how it went."
+                },
+                "startedAt": {
+                  "type": "string",
+                  "description": "ISO 8601, when that is not now."
+                },
+                "finishedAt": {
+                  "type": "string",
+                  "description": "ISO 8601, when that is not now."
+                },
+                "computer": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "The computer it runs on, when that is not this run's own."
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "The steps are the whole plan, in this order; the ones you leave out are dropped."
+          },
+          "runId": {
+            "type": "string",
+            "description": "The run whose plan it is, for a device token."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "project:read"
+      ],
+      "holders": [
+        "run",
+        "device"
+      ]
+    },
+    {
+      "name": "report_update",
+      "title": "Tell the project's PM how the work is going",
+      "description": "Sends the project manager who follows this work an update while it goes on: a finding they should know now, a change of plan, or what you wait for. Optional: it ends nothing, and you may send any number. How the work ends is reported by itself, so do not send that.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 30000,
+            "description": "The update, complete in itself."
+          },
+          "requestKey": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "A repeat with the same key is the same update. Without a key, a repeat of this run's last update is that update."
+          },
+          "runId": {
+            "type": "string",
+            "description": "The run whose work it is about, for a device token."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "project:read"
+      ],
+      "holders": [
+        "run",
+        "device"
+      ]
+    },
+    {
       "name": "read_playbook",
       "title": "Read the project's playbook",
       "description": "The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs.",
@@ -3490,6 +3612,7 @@
     "memory.created",
     "memory.corrected",
     "breakout.opened",
+    "breakout.updated",
     "breakout.returned",
     "approval.requested",
     "approval.resolved",
@@ -3542,6 +3665,7 @@
     "review.needs_person",
     "work.not_started",
     "pm.not_woken",
+    "work.update",
     "change.failed",
     "approval.requested"
   ],
