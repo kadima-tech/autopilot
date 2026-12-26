@@ -21,7 +21,6 @@ use autopilot_chat::{
     ApiChatSource, ChatSource, ChatView, PolicyControl, Transcript, WidgetRegistry,
 };
 use autopilot_kit::screen::{self, ScreenEvent};
-use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
@@ -37,7 +36,7 @@ use autopilot_shared::planning::{
 use autopilot_shared::project_mcps::is_mcps_hint;
 use autopilot_shared::shell::{self, AgentRef, Page, Place, ShellKind};
 use autopilot_shared::stream::StreamMessage;
-use autopilot_shared::terminal::TerminalScope;
+use autopilot_shared::terminal_drawer;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::{Banner, InputEvent, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
@@ -136,7 +135,6 @@ pub struct PlanningScreen {
     refined_note: usize,
     project_record: Option<Project>,
     verify: Entity<VerifyPanel>,
-    terminal: Entity<TerminalPanel>,
     in_flight: Entity<InFlightPanel>,
     deployments: deployments::Deployments,
 }
@@ -210,7 +208,6 @@ impl PlanningScreen {
         let tab_focus = tabs.iter().map(|_| cx.focus_handle()).collect();
         let tabs_scroll = gpui::ScrollHandle::new();
         let verify = cx.new(|_| VerifyPanel::new(client.clone()));
-        let terminal = cx.new(|cx| TerminalPanel::new(client.clone(), cx));
         let in_flight = cx.new(|_| InFlightPanel::new());
         let screen = cx.entity().downgrade();
         in_flight.update(cx, |panel, _| {
@@ -236,7 +233,6 @@ impl PlanningScreen {
             deployments: deployments::Deployments::default(),
             project_record: None,
             verify,
-            terminal,
             client,
             links,
             registry,
@@ -338,7 +334,8 @@ impl PlanningScreen {
         self.tabs = tabs;
         self.refocus(cx);
         if dropped {
-            self.set_tab(self.tabs[0], cx);
+            let first = self.tabs.iter().copied().find(|tab| tab.is_page()).unwrap_or_default();
+            self.set_tab(first, cx);
         }
         cx.notify();
     }
@@ -729,6 +726,11 @@ impl PlanningScreen {
     }
 
     fn set_tab(&mut self, tab: PlanningTab, cx: &mut Context<Self>) {
+        if tab == PlanningTab::Terminal {
+            let spot = self.project_record.as_ref().and_then(|project| terminal_drawer::repositories(project).next());
+            cx.emit(ScreenEvent::OpenTerminal(spot));
+            return;
+        }
         self.others.close();
         if tab != self.tab {
             self.tab = tab;
@@ -792,22 +794,6 @@ impl PlanningScreen {
             .unwrap_or_default()
     }
 
-    fn render_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
-        let scopes = self
-            .project_record
-            .iter()
-            .flat_map(|project| &project.repositories)
-            .map(|repository| {
-                (
-                    TerminalScope::Repository(repository.id.clone()),
-                    repository.name.clone(),
-                )
-            })
-            .collect();
-        self.terminal.update(cx, |panel, cx| panel.show(scopes, cx));
-        self.terminal.clone().into_any_element()
-    }
-
     fn render_main(&self, cx: &mut Context<Self>) -> AnyElement {
         let chat = self.shown().map(|(_, chat)| chat.clone());
         let other = self.others.element();
@@ -815,7 +801,7 @@ impl PlanningScreen {
         let on_own_tab = other.is_none();
         let body: Option<AnyElement> = match self.tab {
             _ if !on_own_tab => other.map(IntoElement::into_any_element),
-            PlanningTab::Conversation | PlanningTab::Decisions => {
+            PlanningTab::Conversation | PlanningTab::Decisions | PlanningTab::Terminal => {
                 chat.is_none().then(|| self.render_no_conversation(cx))
             }
             PlanningTab::History => Some(self.render_history(cx)),
@@ -824,7 +810,6 @@ impl PlanningScreen {
             PlanningTab::Notes => Some(self.render_notes(cx)),
             PlanningTab::Memory => Some(self.render_memory(cx)),
             PlanningTab::Mcps => Some(self.render_mcps(cx)),
-            PlanningTab::Terminal => Some(self.render_terminal(cx)),
             PlanningTab::Board => Some(self.render_board(cx)),
             PlanningTab::Plan => Some(self.render_plan(cx)),
         };

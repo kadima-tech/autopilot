@@ -1,3 +1,4 @@
+use super::terminal::ToggleTerminal;
 use super::{AppWindow, PendingClose};
 use crate::shell::{ProjectRail, RailActions, RailProject, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
@@ -271,7 +272,13 @@ impl AppWindow {
         let on_computers = Rc::new(move |window: &mut Window, cx: &mut App| {
             let _ = computers_view.update(cx, |view, cx| view.open_settings_section("computers", window, cx));
         });
+        let terminal_view = cx.entity().downgrade();
+        let on_terminal = Rc::new(move |window: &mut Window, cx: &mut App| {
+            let _ = terminal_view.update(cx, |view, cx| view.toggle_terminal(&ToggleTerminal, window, cx));
+        });
         StatusBar {
+            terminal: self.terminal.segment(),
+            on_terminal,
             connection,
             computers,
             on_computers,
