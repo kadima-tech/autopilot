@@ -11,13 +11,14 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::{last_progress, Fence, PROGRESS_MINUTES};
 use crate::domain::projector::lock_workstream;
-use crate::domain::{owed_messages, owed_starts, owed_steps, step_messages, workstream_steps};
+use crate::domain::{mcp_access, owed_messages, owed_starts, owed_steps, step_messages, workstream_steps};
 use crate::domain::review_handoffs::Moving;
 use crate::domain::runtimes::public_key;
 use crate::domain::store::append_chat;
 use crate::plugin_host::PluginHost;
 
 pub const TURN_ID: &str = "nturn";
+pub const NO_WORKSTREAM: &str = "This turn is not listed as a workstream, so it has nowhere to show this.";
 const UNREAD: &str = "It had not read the last message to it.";
 const UNREAD_AND_FAILED: &str = "It had not read the last message to it. If this is tried again, the new turn reads it.";
 /// The error of a turn that a restart of the server cut off.
@@ -414,15 +415,17 @@ pub async fn end_stuck(db: &PgPool, host: &PluginHost, hub: &crate::domain::work
     Ok(())
 }
 
-pub fn decides_each_call(agent: &str) -> bool {
+/// Whether a turn of this agent gets a token: for its steps, its updates and what the guardrails ask.
+pub fn holds_token(agent: &str) -> bool {
     agent == crate::plugins::review::REVIEW_AGENT || agent == crate::plugins::discovery_assess::DISCOVERY_AGENT
 }
 
-pub async fn running_turn_for_token(db: &PgPool, token: &str) -> sqlx::Result<Option<(String, String, String)>> {
+pub async fn running_turn_for_token(db: &PgPool, token: &str) -> sqlx::Result<Option<NodeTurn>> {
     if token.is_empty() {
         return Ok(None);
     }
-    sqlx::query_as("select id, project_id, agent from node_turns where tool_token = $1 and status = 'running' order by created_at desc limit 1").bind(token).fetch_optional(db).await
+    let row = sqlx::query(&format!("select {TURN_COLUMNS} from node_turns where tool_token = $1 and status = 'running' order by created_at desc limit 1")).bind(token).fetch_optional(db).await?;
+    row.as_ref().map(node_turn).transpose()
 }
 
 pub async fn record_access_denied(db: &PgPool, turn_id: &str, call: &str) -> sqlx::Result<()> {
@@ -683,11 +686,11 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             lease.insert("broker".into(), broker);
         }
         lease.insert("resumeSessionId".into(), json!(resume));
-        let approval_url = crate::domain::tools::tool_approval_url(public_url, &configuration).filter(|_| decides_each_call(&field("agent")));
-        if let Some(approval_url) = approval_url {
+        if holds_token(&field("agent")) {
+            let approval_url = crate::domain::tools::tool_approval_url(public_url, &configuration);
             let tool_token = crate::domain::ids::random_uuid();
             sqlx::query("update node_turns set tool_token = $2, access_denied = '[]'::jsonb where id = $1").bind(turn_id).bind(&tool_token).execute(db).await?;
-            lease.insert("tools".into(), json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": approval_url, "token": tool_token }));
+            lease.insert("tools".into(), json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": approval_url, "mcpUrl": mcp_access::url(public_url), "token": tool_token }));
         }
         let mut objective = match &checkout {
             Some((.., note)) => format!("{note}\n\n{asked}"),

@@ -10,6 +10,7 @@ use sqlx::{PgPool, Row};
 
 use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
+use crate::domain::node_turns::{running_turn_for_token, NodeTurn};
 
 const TOKEN_PREFIX: &str = "apmcp_";
 const TOKEN_BYTES: usize = 32;
@@ -284,10 +285,19 @@ pub async fn list_mcp_calls(
 }
 pub const DEVICE_TOKEN_PREFIX: &str = "apdev_";
 
+/// Where the tools are called on this control plane.
+pub fn url(public_url: &str) -> String {
+    format!("{public_url}/api/mcp")
+}
+
 pub enum Holder {
     Client,
     Run { project_id: String, run_id: String, token: String },
     Device { runtime_id: String, incarnation: Option<String> },
+    /// A review or discovery turn.
+    Turn(NodeTurn),
+    /// The running turn of a breakout's own agent.
+    Breakout { project_id: String, breakout_id: String },
 }
 
 pub struct McpClient {
@@ -302,6 +312,8 @@ impl McpClient {
             Holder::Client => "client",
             Holder::Run { .. } => "run",
             Holder::Device { .. } => "device",
+            Holder::Turn(_) => "turn",
+            Holder::Breakout { .. } => "breakout",
         }
     }
 }
@@ -315,7 +327,10 @@ pub async fn authenticate_mcp_token(db: &PgPool, token: &str) -> Result<Option<M
         return authenticate_device(db, raw).await;
     }
     if !raw.starts_with(TOKEN_PREFIX) {
-        return authenticate_run(db, raw).await;
+        return Ok(match authenticate_run(db, raw).await? {
+            Some(run) => Some(run),
+            None => authenticate_turn(db, raw).await?,
+        });
     }
     let row: Option<(String, String)> =
         sqlx::query_as("select id, name from mcp_clients where token_hash = $1 and revoked_at is null").bind(hash_mcp_token(raw)).fetch_optional(db).await?;
@@ -328,6 +343,24 @@ async fn authenticate_run(db: &PgPool, token: &str) -> Result<Option<McpClient>>
     let Ok(run) = crate::domain::agent_tools::active_run_for_token(db, token, "The run has already finished").await? else { return Ok(None) };
     let holder = Holder::Run { project_id: run.project_id, run_id: run.run_id.clone(), token: token.to_string() };
     Ok(Some(McpClient { id: format!("{RUN_CLIENT_PREFIX}{}", run.run_id), name: format!("Run {}", run.run_id), holder }))
+}
+
+async fn authenticate_turn(db: &PgPool, token: &str) -> Result<Option<McpClient>> {
+    if let Some(turn) = running_turn_for_token(db, token).await? {
+        return Ok(Some(McpClient { id: format!("turn:{}", turn.id), name: format!("Turn {}", turn.id), holder: Holder::Turn(turn) }));
+    }
+    let breakout: Option<(String, String)> = sqlx::query_as(
+        "select b.id, b.project_id from chat_turns t join planning_breakouts b on b.conversation_id = t.chat_id
+          where t.token = $1 and t.status = 'running' and t.expires_at > now() limit 1",
+    )
+    .bind(token)
+    .fetch_optional(db)
+    .await?;
+    Ok(breakout.map(|(breakout_id, project_id)| McpClient {
+        id: format!("breakout:{breakout_id}"),
+        name: format!("Breakout {breakout_id}"),
+        holder: Holder::Breakout { project_id, breakout_id },
+    }))
 }
 
 async fn authenticate_device(db: &PgPool, token: &str) -> Result<Option<McpClient>> {
@@ -368,14 +401,14 @@ async fn device_projects(db: &PgPool, runtime_id: &str, incarnation: Option<&str
 pub async fn holder_projects(db: &PgPool, client: &McpClient) -> Result<Option<Vec<String>>> {
     Ok(match &client.holder {
         Holder::Client => None,
-        Holder::Run { project_id, .. } => Some(vec![project_id.clone()]),
+        Holder::Run { project_id, .. } | Holder::Turn(NodeTurn { project_id, .. }) | Holder::Breakout { project_id, .. } => Some(vec![project_id.clone()]),
         Holder::Device { runtime_id, incarnation } => Some(device_projects(db, runtime_id, incarnation.as_deref()).await?),
     })
 }
 
 pub async fn holder_run_token(db: &PgPool, client: &McpClient, run_id: Option<&str>) -> Result<String> {
     match &client.holder {
-        Holder::Client => bail!(McpRefusal("This tool acts on a run: call it with a run token or this computer's device token.".into())),
+        Holder::Client | Holder::Turn(_) | Holder::Breakout { .. } => bail!(McpRefusal("This tool acts on a run: call it with a run token or this computer's device token.".into())),
         Holder::Run { run_id: own, token, .. } => match run_id {
             Some(other) if other != own => bail!(McpRefusal("A run token acts only on its own run.".into())),
             _ => Ok(token.clone()),

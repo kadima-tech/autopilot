@@ -37,6 +37,13 @@
           "risk": "low",
           "title": "Discovery: Inspect it"
         },
+        "tools": {
+          "approvalUrl": null,
+          "imageUrl": "",
+          "mcpUrl": "<server>/api/mcp",
+          "openChangeUrl": null,
+          "token": "<generated>"
+        },
         "type": "lease",
         "workspace": {
           "baseBranch": "",
@@ -191,6 +198,13 @@
           "objective": "Working directory: the project's repositories are already checked out here at their default branch, in these folders, and are current: read the code from them.\n\n\nTicket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it",
           "risk": "low",
           "title": "Discovery: Inspect it"
+        },
+        "tools": {
+          "approvalUrl": null,
+          "imageUrl": "",
+          "mcpUrl": "<server>/api/mcp",
+          "openChangeUrl": null,
+          "token": "<generated>"
         },
         "type": "lease",
         "workspace": {

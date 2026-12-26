@@ -45,8 +45,8 @@ field, so discovery returns the permission before a call is made.
 | [`add_image`](portal/reference/mcp-tools.md#add_image) | `work:propose` | `run`, `device` | yes | Publish a screenshot or other image on a run's workstream, where the user sees it. |
 | [`delegate`](portal/reference/mcp-tools.md#delegate) | `work:propose` | `client`, `run`, `device` | yes | Start a new workstream in the project for another agent to carry out, with its own branch and run. |
 | [`list_reports`](portal/reference/mcp-tools.md#list_reports) | `project:read` | `client`, `run`, `device` | no | The work you delegated, newest first, each with its workstream, branch and change request and one report per ending: done, failed, stalled or cancelled, with a summary. |
-| [`update_steps`](portal/reference/mcp-tools.md#update_steps) | `project:read` | `run`, `device` | yes | Names the steps of this run's own plan, such as "Restart replica" and "Verify after restart", which the project shows next to the work with their times. |
-| [`report_update`](portal/reference/mcp-tools.md#report_update) | `project:read` | `run`, `device` | yes | Sends the project manager who follows this work an update while it goes on: a finding they should know now, a change of plan, or what you wait for. |
+| [`update_steps`](portal/reference/mcp-tools.md#update_steps) | `project:read` | `run`, `device`, `turn` | yes | Names the steps of this run's own plan, such as "Restart replica" and "Verify after restart", which the project shows next to the work with their times. |
+| [`report_update`](portal/reference/mcp-tools.md#report_update) | `project:read` | `run`, `device`, `turn`, `breakout` | yes | Sends the project manager who follows this work an update while it goes on: a finding they should know now, a change of plan, or what you wait for. |
 | [`read_playbook`](portal/reference/mcp-tools.md#read_playbook) | `project:read` | `client`, `run`, `device` | no | The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs. |
 | [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
 | [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
@@ -138,7 +138,7 @@ saying why; a missing or revoked token is `401` before any method runs.
 
 ## Run and device tokens, and the `ap` command
 
-The same endpoint answers three kinds of token:
+The same endpoint answers these kinds of token:
 
 - **MCP client token** (`apmcp_…`): the grants above decide what it reaches.
 - **Run token**: the token a run already holds. It reaches its own project,
@@ -153,8 +153,16 @@ The same endpoint answers three kinds of token:
   way a lease is: each hello revokes the runtime's earlier tokens, and a token
   reaches only leases taken by its own worker process, so a restarted worker
   never acts through its old process's lease.
+- **Turn token**: the token of a running review or discovery turn. It calls
+  `update_steps` and `report_update` for that turn, and nothing else. Each pass
+  of a turn has its own token, which ends with the pass.
+- **Breakout token**: the token of a breakout's own agent while its turn runs.
+  Of these tools it calls only `report_update`. Its planning tools are apart
+  from this endpoint.
 
-Every token reads vault files. For a run or device token, `read_vault_file`
+A tool is open to a turn or a breakout only when its `holders` name them.
+
+Client, run and device tokens read vault files. For a run or device token, `read_vault_file`
 answers with the file still encrypted and the vault key sealed to the token's
 computer, and `ap vault read` decrypts it there. An MCP client token has no
 computer of its own, so the server decrypts the file with the credential
@@ -358,14 +366,16 @@ first one back.
 
 ### Updates while the work goes on
 
-A run may tell the project manager behind its work how it is going, without
-ending it: `report_update` (`ap report --update "…"`, or `--update-file`). The
+A run, or a review or discovery turn, may tell the project manager behind its
+work how it is going, without ending it: `report_update` (`ap report --update "…"`, or `--update-file`). The
 PM's chat shows the update and the PM gets a turn for it. How the work ends is
 still reported by itself. `requestKey` makes a retry the same update; without
 one, a repeat of the run's last update is that update, and the answer has
 `duplicate` set. `list_reports` lists the updates of each delegation. The user
-sends one with the `workstream.report` command, and a breakout with
-`POST /api/planning/breakouts/{id}/updates`.
+sends one with the `workstream.report` command, and from a breakout with
+`POST /api/planning/breakouts/{id}/updates`. The breakout's own agent sends one
+with `report_update`; closing the breakout stays with the user. Each update has
+its `author`, `agent` or `user`.
 
 ## Naming the steps of the work
 
@@ -377,7 +387,8 @@ A call names only the steps that are new or changed, and `replace` makes the
 list the whole plan. The server fills in the times, and the run's computer
 unless the call names another. The plan is stored as the event `run.steps` and
 is shown on the run, its workstream (`steps`, `liveStep`) and its ticket's card
-(`liveStep`).
+(`liveStep`). A review or discovery turn names its steps the same way; they are
+on the turn's own workstream, and a later pass of the turn goes on with them.
 
 ## Attribution and audit
 

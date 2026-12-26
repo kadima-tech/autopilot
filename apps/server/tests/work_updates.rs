@@ -3,7 +3,7 @@ mod support;
 use serde_json::{json, Value};
 
 use support::delegation::{command, delegate, end_turn, finish, free, kinds, next_turn, prompt, stage, told, Stage};
-use support::worker::{lease_token, run_tool, wait_for};
+use support::worker::{fence, lease_token, next_lease, run_tool, tool_names, wait_for, with};
 
 const HANDLED: &str = "select not exists (select 1 from agent_updates where handled_at is null)";
 
@@ -121,5 +121,43 @@ async fn a_breakout_updates_its_pm_as_often_as_it_likes_and_closes_once() {
     stays_asleep(&mut stage, 3).await;
     let shown: Vec<String> = sqlx::query_scalar("select type from events where chat_id = 'pconv_del' and type like 'breakout.%' order by seq").fetch_all(&stage.db).await.unwrap();
     assert_eq!(shown, ["breakout.opened", "breakout.updated", "breakout.updated", "breakout.returned"]);
+    stage.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_breakouts_own_agent_updates_the_pm_and_can_do_nothing_else() {
+    let Some(mut stage) = stage().await else { return };
+    free(&stage.db).await;
+    let open = json!({ "title": "Pricing", "problem": "Decide how usage is priced" });
+    let (_, opened) = stage.server.call("POST", "/api/planning/conversations/pconv_del/breakouts", Some(&open)).await;
+    let conversation = opened["breakout"]["conversationId"].as_str().unwrap().to_owned();
+    let ask = json!({ "text": "Compare the plans", "requestId": "ask-1" });
+    let (status, asked) = stage.server.call("POST", &format!("/api/planning/conversations/{conversation}/messages"), Some(&ask)).await;
+    assert_eq!(status, 200, "{asked}");
+    let turn = next_lease(&mut stage.worker).await;
+    assert_eq!(turn["purpose"], "breakout", "{turn}");
+    assert!(turn["tools"]["mcpUrl"].as_str().unwrap().ends_with("/api/mcp"), "{}", turn["tools"]);
+    let token = lease_token(&turn);
+    assert_eq!(tool_names(&stage.server, token).await, ["report_update"]);
+    assert_eq!(run_tool(&stage.server, token, "list_projects", json!({})).await.unwrap_err(), "Unknown tool.");
+
+    let update = json!({ "text": "Two of three plans are clear." });
+    let sent = run_tool(&stage.server, token, "report_update", update.clone()).await.unwrap();
+    assert_eq!((&sent["duplicate"], &sent["chat"]["id"]), (&json!(false), &json!("pconv_del")), "{sent}");
+    let again = run_tool(&stage.server, token, "report_update", update).await.unwrap();
+    assert_eq!((&again["duplicate"], &again["updateId"]), (&json!(true), &sent["updateId"]));
+    let pm = next_turn(&mut stage.worker).await;
+    assert!(prompt(&pm).contains("Two of three plans are clear.") && prompt(&pm).contains("\"from\": \"breakout\""), "{}", prompt(&pm));
+    assert!(tool_names(&stage.server, lease_token(&pm)).await.is_empty(), "the PM has its own tools");
+    end_turn(&mut stage.worker, &pm, "completed", "NOTHING_TO_ADD").await;
+    wait_for(&stage.db, HANDLED).await;
+
+    let (_, seen) = stage.server.call("GET", &format!("/api/planning/conversations/{conversation}"), None).await;
+    let breakout = &seen["breakout"];
+    assert_eq!((&breakout["status"], &breakout["updates"][0]["author"], breakout["updates"].as_array().unwrap().len()), (&json!("open"), &json!("agent"), 1), "{breakout}");
+    stage.worker.send(with(&fence(&turn), json!({ "type": "complete", "status": "completed", "summary": "Compared.", "surface": "breakout" }))).await;
+    wait_for(&stage.db, &format!("select exists (select 1 from chat_turns where chat_id = '{conversation}' and status = 'completed')")).await;
+    let late = run_tool(&stage.server, token, "report_update", json!({ "text": "Late" })).await;
+    assert!(late.is_ok_and(|answer| answer.is_null()), "the token ends with the turn");
     stage.close().await;
 }

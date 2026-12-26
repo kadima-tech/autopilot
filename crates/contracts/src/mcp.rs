@@ -24,10 +24,14 @@ pub fn mcp_tools() -> &'static serde_json::Value {
     crate::constants::value("MCP_TOOLS")
 }
 
-/// `holder` is `client`, `run` or `device`; a tool without `holders` serves all three.
+/// Who may call a tool that names no `holders`.
+const DEFAULT_HOLDERS: [&str; 3] = ["client", "run", "device"];
+
+/// The tools a token of this `holder` may call. A `turn` (review, discovery) and a `breakout` get only the tools that name them.
 pub fn mcp_tools_for(holder: &str) -> impl Iterator<Item = &'static Value> + '_ {
-    mcp_tools().as_array().into_iter().flatten().filter(move |tool| {
-        tool.get("holders").and_then(Value::as_array).is_none_or(|holders| holders.iter().any(|allowed| allowed == holder))
+    mcp_tools().as_array().into_iter().flatten().filter(move |tool| match tool.get("holders").and_then(Value::as_array) {
+        Some(holders) => holders.iter().any(|allowed| allowed == holder),
+        None => DEFAULT_HOLDERS.contains(&holder),
     })
 }
 
@@ -118,4 +122,18 @@ pub struct McpCallView {
 
 pub fn normalize_mcp_scopes(values: &[String]) -> Vec<McpScope> {
     McpScope::ALL.iter().copied().filter(|scope| values.iter().any(|value| value == scope.as_str())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_and_a_breakout_get_only_the_tools_that_name_them() {
+        let names = |holder: &str| mcp_tools_for(holder).map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(names("turn"), ["update_steps", "report_update"]);
+        assert_eq!(names("breakout"), ["report_update"]);
+        assert!(names("client").contains(&"list_projects") && !names("client").contains(&"update_steps"));
+        assert!(names("run").contains(&"list_projects") && names("run").contains(&"update_steps"));
+    }
 }

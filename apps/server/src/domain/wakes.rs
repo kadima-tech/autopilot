@@ -202,7 +202,7 @@ async fn give(tx: &mut PgConnection, surface: &str, chat_id: &str, turn_id: &str
          )
          select json_strip_nulls(json_build_object(
                   'work', coalesce(d.title, b.title, w.title), 'event', case when u.closing then 'breakout_returned' else 'update' end,
-                  'from', case when u.breakout_id is null then u.author else 'breakout' end, 'summary', u.summary, 'ticketId', coalesce(d.ticket_id, w.project_task_id),
+                  'from', case when u.breakout_id is null then u.author else 'breakout' end, 'role', nullif(w.kind, 'work'), 'summary', u.summary, 'ticketId', coalesce(d.ticket_id, w.project_task_id),
                   'workstreamId', u.workstream_id, 'runId', u.run_id, 'breakoutId', u.breakout_id,
                   'noteIds', nullif(u.note_ids, '[]'::jsonb), 'actionIds', nullif(u.action_ids, '[]'::jsonb)))
            from taken u left join delegations d on d.id = u.delegation_id left join workstreams w on w.id = u.workstream_id

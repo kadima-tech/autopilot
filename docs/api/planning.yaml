@@ -670,7 +670,9 @@ paths:
         any number. The update shows in both chats and starts a turn of the PM,
         which acts on it as far as the project's autonomy lets it. The same
         `requestKey` is the same update; without one, a repeat of the breakout's
-        last update is that update. `return` is the one that closes it.
+        last update is that update. `return` is the one that closes it. The
+        breakout's own agent sends its updates with the MCP tool
+        `report_update`; `author` on each update says who sent it.
       parameters:
         - name: id
           in: path
