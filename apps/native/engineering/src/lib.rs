@@ -13,6 +13,7 @@ mod voice;
 
 use autopilot_plugin::Plugin;
 use autopilot_shared::api::API_TOKEN_ENV;
+use autopilot_shared::shell::ShellKind;
 use autopilot_shared::surface::{ControlEvent, Route, ViewId};
 use autopilot_shared::window_capture::CaptureFlags;
 use autopilot_ui::harness;
@@ -28,7 +29,7 @@ gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen VIEW] [--workstream ID] [--tab activity|changes] \
-[--state PATH] [--control] [--open-usage] [--open-voice] [--open-new-task] [--open-task ID] [--open-settings SECTION] \
+[--shell classic|tree] [--state PATH] [--control] [--open-usage] [--open-voice] [--open-new-task] [--open-task ID] [--open-settings SECTION] \
 [--open-updates check|available|blocked|current|failed] [--open-bug-report none|FAILING_CALL_JSON] \
 [--window-size WxH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture] [--capture-hidden]]";
@@ -47,6 +48,7 @@ fn parse_args() -> Result<Options, String> {
     let mut open_updates = None;
     let mut open_bug_report = None;
     let mut show_changes = None;
+    let mut shell = None;
     let mut state = None;
     let mut screen = None;
     let mut window_size = None;
@@ -98,6 +100,10 @@ fn parse_args() -> Result<Options, String> {
                 ));
             }
             "--tab" => show_changes = Some(value("--tab")? == "changes"),
+            "--shell" => {
+                let kind = value("--shell")?;
+                shell = Some(ShellKind::parse(&kind).ok_or_else(|| format!("unknown shell {kind}\n{USAGE}"))?);
+            }
             "--state" => state = Some(PathBuf::from(value("--state")?)),
             "--screen" => screen = Some(ViewId::new(value("--screen")?)),
             "-h" | "--help" => return Err(USAGE.to_owned()),
@@ -120,6 +126,7 @@ fn parse_args() -> Result<Options, String> {
         open_updates,
         open_bug_report,
         show_changes,
+        shell,
         state: state.or_else(default_state),
         screen,
         window_size,

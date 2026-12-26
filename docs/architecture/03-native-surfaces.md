@@ -128,6 +128,8 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | `attachments` | Image attachments before a command is sent: `MAX_ATTACHMENT*`, the accepted types, the web's refusal sentences (`useAttachments`), `formatSize` and the `{name, mimeType, data}` base64 payload |
 | `images` | Images already on the control plane: `AttachmentRef` / `ImageOutput` read from entries (`attachment_refs`, `image_outputs`, a port of `parseImageOutputs`), `attachment_path` (`attachmentUrl`), `ApiClient::image_bytes` / `attachment` (with the token, 32 MB cap), `parse_mentions` / `attachment_for_mention` (the contracts' `@⟦name⟧(attachment:id)` helpers), `prompt_layout` (`UserMessage`: mention chips inline outside code fences, the rest in the thumbnail row), the viewer's wrap-around `next_index` / `previous_index` (`ImagePreview`), and `image_dimensions` / `fit_within` for thumbnail sizes |
 | `surface` | `Screen`, `Route` and its web deep link, the `--state` file (`ViewState`), and the `--control` line protocol |
+| `pending` | What waits for the user: `GET /api/pending` read leniently (`Request`), where each request opens (`Destination`), `next` (the oldest after the one last opened, wrapping, and still right when that one was handled) and the count's wording |
+| `shell` | The new layout's rules: `ShellKind`, the top-bar tabs from the project's workflow (`tabs`: four fixed, one more per step with its own view), which tab a `Place` belongs to, and the breadcrumb. The sidebar's rows, their order, folding and keyboard steps are in `present::project_tree` |
 | `theme` | The `:root` tokens, `.pill.<status>` and `.board-column-dot.<status>` colours. A test parses `theme.tokens.css` and fails on drift |
 | `present` | Status labels and `workstream_tone` (the web's `statusTone`), `harness_tone` (a harness's dot from its install status), `short` (the one rule for a label cut to one line: whitespace collapsed, at most `max` characters ending in "…"), `plural` / `count_noun`, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the harness login command and runtime status (`login_command`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout; a `ptask_…` id in prose is its own span carrying the id (never in code or an existing link) |
@@ -550,6 +552,28 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
 
 Not yet in the native app: the terminal, the Plan and Details tabs, the
 project filter menu, and the harness detail panel.
+
+### The new layout
+
+`--shell tree` (View → Use the New Layout) draws the same views in another
+frame; the classic one is the default until the redesign is complete.
+`host/tree.rs` holds its data and actions, `shell/sidebar.rs` and
+`shell/tree_bar.rs` draw it, and the rules are in `autopilot_shared::shell` and
+`present::project_tree`.
+
+- The sidebar is the host's, not a view's. It lists the open projects with
+  their manager's activity, the requests that wait on the user, and their
+  engineers and breakouts. It reads `/api/pending` again on every `pending`
+  hint, and the project itself on `pending` and `activity`; hints that arrive
+  during a read lead to one more read.
+- Next (⌘⇧N) opens the oldest request, then the one after it, across
+  projects. Requests of projects that are not open are counted and offered as
+  one line that opens the oldest.
+- `Workspace.shell` tells views which layout is on. Engineering hides its own
+  list, Planning its header and tab strip; both still answer `View::place`
+  (the page and agent on show), which the tabs, breadcrumb and selection are
+  drawn from, and `View::actions` (what the breadcrumb row shows at its right).
+- j and k step through the tree. Folds are saved in the state file.
 
 ## What the native Planning and Design screens do today
 

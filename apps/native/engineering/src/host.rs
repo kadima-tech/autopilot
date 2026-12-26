@@ -7,6 +7,7 @@ mod overlays;
 mod report;
 pub mod switcher;
 mod task_links;
+mod tree;
 mod views;
 mod voice;
 
@@ -25,6 +26,7 @@ use autopilot_shared::api::ApiClient;
 use autopilot_shared::attention;
 use autopilot_shared::navigation::{ProjectWorkflows, RememberedViews};
 use autopilot_shared::present::{CloseGuard, OpenProjects, ProjectScope};
+use autopilot_shared::shell::ShellKind;
 use autopilot_shared::stream::LiveStream;
 use autopilot_shared::surface::{Route, ViewId, ViewState, TEST_INPUT_ENV};
 use autopilot_shared::refs::RefDirectory;
@@ -78,6 +80,7 @@ pub struct Options {
     pub open_updates: Option<String>,
     pub open_bug_report: Option<Option<autopilot_shared::bug_report::FailingCall>>,
     pub show_changes: Option<bool>,
+    pub shell: Option<ShellKind>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,
     pub window_size: Option<(f32, f32)>,
@@ -130,6 +133,7 @@ pub struct AppWindow {
     usage: Entity<UsagePanel>,
     voice: Entity<VoiceService>,
     panel_save: Option<Task<()>>,
+    tree: tree::TreeState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -204,6 +208,10 @@ impl AppWindow {
             );
         }
 
+        if let Some(kind) = options.shell {
+            saved.shell.kind = kind;
+        }
+
         if let Some(dir) = autopilot_shared::local_plugins::support_dir() {
             autopilot_shared::read_cache::set_dir(dir);
         }
@@ -274,7 +282,8 @@ impl AppWindow {
             .clone()
             .map(ProjectScope::Project)
             .unwrap_or_default();
-        let workspace = cx.new(|_| Workspace::new(scope, config));
+        let shell = saved.shell.kind;
+        let workspace = cx.new(|_| Workspace::new(scope, config).with_shell(shell));
         resizable::init(saved.panel_sizes.clone(), saved.project_id.clone(), cx);
         let panel_scope = cx.observe(&workspace, |_, workspace, cx| {
             let project = workspace.read(cx).scope.project_id().map(str::to_owned);
@@ -323,6 +332,7 @@ impl AppWindow {
             usage,
             voice,
             panel_save: None,
+            tree: tree::TreeState::default(),
             _subscriptions: vec![
                 panel_scope,
                 panel_saves,
@@ -348,6 +358,7 @@ impl AppWindow {
         view.load_workspace(cx);
         view.load_tasks(cx);
         view.load_providers(cx);
+        view.load_tree(cx);
         view.poll_machines(cx);
         view
     }
@@ -371,11 +382,15 @@ impl AppWindow {
     }
 
     fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
-        self.tell_active(Intent::new(intents::SELECT_NEXT), window, cx);
+        if !self.tell_active(Intent::new(intents::SELECT_NEXT), window, cx) && self.is_tree() {
+            self.step_tree(1, window, cx);
+        }
     }
 
     fn select_previous(&mut self, _: &SelectPrevious, window: &mut Window, cx: &mut Context<Self>) {
-        self.tell_active(Intent::new(intents::SELECT_PREVIOUS), window, cx);
+        if !self.tell_active(Intent::new(intents::SELECT_PREVIOUS), window, cx) && self.is_tree() {
+            self.step_tree(-1, window, cx);
+        }
     }
 
     fn show_activity(&mut self, _: &ShowActivity, window: &mut Window, cx: &mut Context<Self>) {
@@ -424,6 +439,8 @@ impl Render for AppWindow {
             .on_action(cx.listener(Self::new_task_action))
             .on_action(cx.listener(Self::open_search))
             .on_action(cx.listener(Self::toggle_capture))
+            .on_action(cx.listener(Self::next_request))
+            .on_action(cx.listener(Self::switch_shell))
             .size_full()
             .flex()
             .flex_col()
@@ -431,17 +448,7 @@ impl Render for AppWindow {
             .text_color(color(theme().base.text))
             .font_family(UI_FONT)
             .text_size(px(13.))
-            .child(self.render_top_bar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(self.render_rail(cx))
-                    .child(crate::shell::content_frame(
-                        self.active_view().map(|view| view.element().into_any_element()),
-                    )),
-            )
+            .children(self.render_layout(cx))
             .child(self.render_status_bar(window, cx))
             .children(self.render_overlays())
             .child(self.capture.clone())

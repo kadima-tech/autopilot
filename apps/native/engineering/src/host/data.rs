@@ -198,6 +198,7 @@ impl AppWindow {
             workspace: Some(app.config.clone()),
             voice: self.voice.read(cx).settings().clone(),
             panel_sizes: autopilot_ui::resizable::sizes(cx),
+            shell: self.saved.shell.clone(),
         }
     }
 
@@ -212,11 +213,14 @@ impl AppWindow {
                 self.connection = Connection::Live;
                 self.capture.update(cx, |capture, cx| capture.refresh(cx));
                 self.load_workspace(cx);
+                self.load_tree(cx);
             }
             Inbound::Live(LiveUpdate::Disconnected(error)) => {
                 self.connection = Connection::Reconnecting(error)
             }
-            Inbound::Live(LiveUpdate::Message(message)) => match message {
+            Inbound::Live(LiveUpdate::Message(message)) => {
+                self.tree_on_stream(&message, cx);
+                match message {
                 StreamMessage::Snapshot(snapshot) => self.apply_snapshot(*snapshot, cx),
                 StreamMessage::Workstream(workstream) => {
                     let update = (*workstream).clone();
@@ -255,7 +259,7 @@ impl AppWindow {
                     self.forward(&message, cx);
                     return true;
                 }
-            },
+            }},
             Inbound::Control(ControlInput::Message(Control::Show { route })) => {
                 self.show_route(route, window, cx)
             }

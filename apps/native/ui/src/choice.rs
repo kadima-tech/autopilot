@@ -16,6 +16,7 @@ pub struct Choices {
     focus: Vec<FocusHandle>,
     on_select: Option<SelectHandler>,
     vertical: bool,
+    reselect: bool,
 }
 
 impl Choices {
@@ -28,6 +29,7 @@ impl Choices {
             focus: Vec::new(),
             on_select: None,
             vertical: false,
+            reselect: false,
         }
     }
 
@@ -43,6 +45,7 @@ impl Choices {
             focus,
             on_select,
             vertical,
+            reselect,
         } = self;
         let count = labels.len();
         labels.into_iter().enumerate().map(move |(ix, label)| {
@@ -87,7 +90,7 @@ impl Choices {
                     })
             });
             match on_select.clone() {
-                Some(handler) if !active => {
+                Some(handler) if !active || reselect => {
                     item.on_click(move |_: &ClickEvent, window, cx| handler(&ix, window, cx))
                 }
                 _ => item,
@@ -118,6 +121,11 @@ pub trait ChoiceBuilder: Sized {
 
     fn selected(mut self, ix: usize) -> Self {
         self.choices().selected = Some(ix);
+        self
+    }
+
+    fn reselect(mut self, reselect: bool) -> Self {
+        self.choices().reselect = reselect;
         self
     }
 

@@ -5,13 +5,17 @@ use autopilot_shared::layout::LayoutView;
 use autopilot_shared::navigation::{self, NavView};
 use autopilot_shared::present::ProjectScope;
 use autopilot_shared::projects::workflow::ProjectWorkflow;
+use autopilot_shared::shell;
 use gpui::{App, Context, Window};
 
 impl AppWindow {
     pub(super) fn nav_views(&self, cx: &App) -> Vec<NavView> {
         let app = self.app(cx);
         match app.scope.project_id() {
-            Some(project) => navigation::project_views(self.workflows.get(project), &app.config),
+            Some(project) => {
+                let steps = navigation::project_views(self.workflows.get(project), &app.config);
+                if self.is_tree() { shell::views(&self.shell_tabs(cx), steps) } else { steps }
+            }
             None => navigation::top_level_views(&app.config, intents::PROJECT_CLOSE),
         }
     }
@@ -32,6 +36,10 @@ impl AppWindow {
         self.workflows
             .all()
             .find_map(|workflow| navigation::find(&navigation::project_views(workflow, config), id).cloned())
+    }
+
+    pub(super) fn nav_title(&self, cx: &App) -> String {
+        self.find_nav(&self.active, cx).map(|view| view.title).unwrap_or_default()
     }
 
     pub(super) fn nav_entry(&self, id: &str, cx: &App) -> Option<LayoutView> {

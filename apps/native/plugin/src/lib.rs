@@ -3,10 +3,11 @@ use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Runtime, Work
 use autopilot_shared::bug_report::Shown;
 use autopilot_shared::layout::{contribution_ref, WorkspaceConfig};
 use autopilot_shared::present::ProjectScope;
+use autopilot_shared::shell::{Place, ShellKind};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::markdown::LinkHandler;
-use gpui::{AnyView, App, Entity, FocusHandle, KeyBinding, Window};
+use gpui::{AnyElement, AnyView, App, Entity, FocusHandle, KeyBinding, Window};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -142,6 +143,7 @@ pub struct Workspace {
     pub loaded: bool,
     pub config: WorkspaceConfig,
     pub voice: autopilot_shared::voice::settings::Snapshot,
+    pub shell: ShellKind,
 }
 
 impl Workspace {
@@ -151,6 +153,11 @@ impl Workspace {
             config,
             ..Default::default()
         }
+    }
+
+    pub fn with_shell(mut self, shell: ShellKind) -> Self {
+        self.shell = shell;
+        self
     }
 
     pub fn project(&self, id: &str) -> Option<&Project> {
@@ -278,6 +285,14 @@ pub trait View {
 
     fn shown(&self, _cx: &App) -> Option<Shown> {
         None
+    }
+
+    fn place(&self, _cx: &App) -> Place {
+        Place::default()
+    }
+
+    fn actions(&self, _cx: &mut App) -> Vec<AnyElement> {
+        Vec::new()
     }
 }
 
