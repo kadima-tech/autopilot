@@ -93,7 +93,7 @@ impl EngineeringScreen {
         }
         let to = self.workflow.recipient.clone();
         let selected = to.as_ref().and_then(|id| choices.iter().position(|choice| &choice.workstream_id == id)).unwrap_or(0);
-        detail.backend.set_recipient(to);
+        detail.backend.set_recipient(choices.get(selected).filter(|_| to.is_some()).cloned());
         let this = cx.entity().downgrade();
         let labels = choices.iter().map(|choice| SharedString::from(format!("To {}", choice.label))).collect();
         let control = (choices.len() > 1).then(|| PolicyControl {

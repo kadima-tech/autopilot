@@ -191,6 +191,10 @@ pub struct Recipient {
     pub label: String,
 }
 
+pub fn sent_to(recipient: &Recipient) -> String {
+    format!("Sent to {}. Its answer comes in its own conversation.", recipient.label)
+}
+
 /// The agents that take a message, the open workstream's own first. Two of one role go by their titles.
 pub fn recipients(group: &WorkstreamAgents) -> Vec<Recipient> {
     let own = |agent: &&WorkstreamAgent| agent.workstream_id == group.workstream_id;

@@ -289,7 +289,7 @@ The **new layout** (`--shell tree`, or View → Use the New Layout) stands besid
   - **Steps**: a green check when done, an `--accent` dot while running, a `--red` warning when failed, an open circle when not begun or skipped; the time at the right. The running step's detail is open, or that of the last one that failed. Pressing a step opens or closes its detail, and it then stays that way.
   - **Below the steps**: "Review changes →" in amber while a review waits, then CI with its counts, Terminal, and Brief & run details.
   - **Footer**: "Message agent" puts the cursor in the composer. "Update PM →" is the primary button, and a plain one while a review waits.
-- **Recipient**: when more than one agent takes messages, the composer has a **Select** "To Engineering", "To Review". It starts on the page's own agent.
+- **Recipient**: when more than one agent takes messages, the composer has a **Select** "To Engineering", "To Review". It starts on the page's own agent. A message to another agent does not show in this conversation: the composer says "Sent to Review. Its answer comes in its own conversation."
 
 **Work in a conversation** (both layouts; `kit/src/evidence.rs`, `planning/src/widgets.rs`):
 

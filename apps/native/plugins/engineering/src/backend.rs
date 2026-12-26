@@ -5,6 +5,7 @@ use autopilot_shared::actions::{self, Command};
 use autopilot_shared::needs_action::{self, Action, NeedsAction};
 use autopilot_shared::api::{ApiClient, ApiResult, Attention, Workstream};
 use autopilot_shared::harness::RequestFields;
+use autopilot_shared::live_work::{self, Recipient};
 use autopilot_shared::chat::{
     workstream_composer, ChatEntry, ChatEntryKind, ChatRef, ChatRole, ChatSurface, ChatView,
     ChatWidgetData, ComposerSpec, WidgetKind,
@@ -20,7 +21,7 @@ pub struct WorkstreamBackend {
     id: String,
     workstream: Mutex<Workstream>,
     /// The other agent of the group that messages go to.
-    recipient: Mutex<Option<String>>,
+    recipient: Mutex<Option<Recipient>>,
 }
 
 impl WorkstreamBackend {
@@ -38,8 +39,12 @@ impl WorkstreamBackend {
         }
     }
 
-    pub fn set_recipient(&self, recipient: Option<String>) {
+    pub fn set_recipient(&self, recipient: Option<Recipient>) {
         *self.recipient.lock().unwrap_or_else(PoisonError::into_inner) = recipient;
+    }
+
+    fn recipient(&self) -> Option<Recipient> {
+        self.recipient.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn workstream(&self) -> Workstream {
@@ -80,15 +85,18 @@ impl ChatBackend for WorkstreamBackend {
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome {
         let ws = self.workstream();
-        let recipient = self.recipient.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let recipient = self.recipient();
         let result = Command::message(
             &self.id,
-            recipient.as_deref(),
+            recipient.as_ref().map(|to| to.workstream_id.as_str()),
             &request.text,
             request.mode.interrupts(),
             &request.attachments,
         )
         .run(client)?;
+        if let Some(to) = recipient {
+            return Ok(Some(live_work::sent_to(&to)));
+        }
         let noun = actions::change_noun(ws.pr_provider.as_deref());
         Ok(actions::success_note(
             "workstream.message",
@@ -97,6 +105,10 @@ impl ChatBackend for WorkstreamBackend {
             noun,
             false,
         ))
+    }
+
+    fn sends_elsewhere(&self) -> bool {
+        self.recipient().is_some()
     }
 
     fn stop(&self, client: &ApiClient) -> Outcome {

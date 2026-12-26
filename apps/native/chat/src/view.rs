@@ -49,6 +49,7 @@ struct Outgoing {
     users: usize,
     pending: usize,
     acked: bool,
+    elsewhere: bool,
 }
 
 impl Outgoing {
@@ -792,6 +793,7 @@ impl<S: ChatSource> ChatView<S> {
             Some(metadata) if draft => a2ui::transport::outbound(&text, &[], Some(&metadata)),
             _ => text,
         };
+        let elsewhere = self.source.read(cx).sends_elsewhere();
         let task = self
             .source
             .update(cx, |source, cx| source.send(wire, images, mode, cx));
@@ -834,6 +836,7 @@ impl<S: ChatSource> ChatView<S> {
             users,
             pending,
             acked: false,
+            elsewhere,
         });
         if running {
             self.outgoing.as_mut().map(|o| o.users = usize::MAX);
@@ -850,7 +853,7 @@ impl<S: ChatSource> ChatView<S> {
         }
         let model = self.source.read(cx).view();
         match self.outgoing.as_mut() {
-            Some(outgoing) if outgoing.arrived(model) => self.outgoing = None,
+            Some(outgoing) if outgoing.elsewhere || outgoing.arrived(model) => self.outgoing = None,
             Some(outgoing) => outgoing.acked = true,
             None => {}
         }
@@ -1249,7 +1252,7 @@ impl<S: ChatSource> Render for ChatView<S> {
         };
 
         let mut model = self.source.read(cx).view().clone();
-        if let Some(outgoing) = self.outgoing.as_ref().filter(|o| !o.arrived(&model)) {
+        if let Some(outgoing) = self.outgoing.as_ref().filter(|o| !o.elsewhere && !o.arrived(&model)) {
             model.entries.push(outgoing.entry.clone());
         }
         let scroll = match &keep {
@@ -1472,6 +1475,7 @@ mod draft_tests {
         view: ChatViewModel,
         composer: ComposerSpec,
         refuse: Option<String>,
+        elsewhere: bool,
     }
 
     impl ChatSource for Conversation {
@@ -1483,6 +1487,9 @@ mod draft_tests {
         }
         fn draft_key(&self) -> Option<ChatRef> {
             Some(self.key.clone())
+        }
+        fn sends_elsewhere(&self) -> bool {
+            self.elsewhere
         }
         fn send(
             &mut self,
@@ -1509,6 +1516,7 @@ mod draft_tests {
                 view: ChatViewModel::default(),
                 composer: workstream_composer(),
                 refuse: None,
+                elsewhere: false,
             });
             chat_view(
                 source,
@@ -1615,6 +1623,17 @@ mod draft_tests {
         });
         cx.run_until_parked();
         assert_eq!(outgoing_text(&chat, cx), None, "the real entry replaced it");
+    }
+
+    #[gpui::test]
+    fn a_message_for_another_conversation_leaves_none_here(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        cx.update(|cx| source.update(cx, |source, _| source.elsewhere = true));
+        type_text(&chat, "ship it", cx);
+        cx.update(|cx| chat.update(cx, |chat, cx| chat.submit(false, cx)));
+        cx.run_until_parked();
+        assert_eq!((text(&chat, cx).as_str(), outgoing_text(&chat, cx)), ("", None));
     }
 
     struct SizedByContent(Entity<ChatView<Conversation>>);

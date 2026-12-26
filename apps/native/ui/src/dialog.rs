@@ -146,7 +146,11 @@ impl RenderOnce for Dialog {
             div()
                 .id(self.id)
                 .key_context(CONTEXT)
-                .when_some(on_escape, |el, handler| el.on_action(move |_: &CloseDialog, window, cx| handler(&ClickEvent::default(), window, cx)))
+                .when_some(on_escape, |el, handler| el.on_action(move |_: &CloseDialog, window, cx| {
+                    if !crate::select::close_menu(cx) {
+                        handler(&ClickEvent::default(), window, cx)
+                    }
+                }))
                 .occlude()
                 .w(viewport.width)
                 .h(viewport.height)
@@ -158,5 +162,43 @@ impl RenderOnce for Dialog {
                 .child(crate::web_preview::cover())
                 .child(crate::motion::fade_in(modal, enter)),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Select;
+    use gpui::{Context, FocusHandle, Modifiers, Render, TestAppContext};
+
+    struct Screen {
+        focus: FocusHandle,
+        closed: usize,
+    }
+
+    impl Render for Screen {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            Dialog::new("dialog", "A dialog")
+                .on_close(cx.listener(|this, _: &ClickEvent, _, _| this.closed += 1))
+                .child(div().track_focus(&self.focus).child("A field"))
+                .child(div().debug_selector(|| "menu".into()).child(Select::new("menu").options(["One", "Two"])))
+        }
+    }
+
+    #[gpui::test]
+    fn escape_closes_an_open_menu_and_then_the_dialog(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (screen, cx) = cx.add_window_view(|window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus);
+            Screen { focus, closed: 0 }
+        });
+        cx.run_until_parked();
+        let menu = cx.debug_bounds("menu").expect("the menu was laid out").center();
+        cx.simulate_click(menu, Modifiers::default());
+        cx.simulate_keystrokes("escape");
+        assert_eq!(screen.read_with(cx, |screen, _| screen.closed), 0, "only the menu closed");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(screen.read_with(cx, |screen, _| screen.closed), 1);
     }
 }

@@ -3,16 +3,31 @@ use crate::popover;
 use crate::theme::{color, text, theme, translucent};
 use crate::tooltip;
 use gpui::{
-    div, prelude::*, px, App, ClickEvent, ElementId, FocusHandle, KeyBinding, KeyDownEvent, NoAction,
-    SharedString, Window,
+    div, prelude::*, px, App, ClickEvent, ElementId, Entity, FocusHandle, Global, KeyDownEvent,
+    SharedString, WeakEntity, Window,
 };
 use std::rc::Rc;
 
-const OPEN_CONTEXT: &str = "SelectOpen";
+/// The menu that was opened last.
+struct LastMenu(WeakEntity<bool>);
 
-/// Escape closes an open menu before anything around it.
-pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("escape", NoAction {}, Some(OPEN_CONTEXT))]
+impl Global for LastMenu {}
+
+fn toggle_menu(open: &Entity<bool>, cx: &mut App) {
+    cx.set_global(LastMenu(open.downgrade()));
+    open.update(cx, |open, cx| {
+        *open = !*open;
+        cx.notify();
+    });
+}
+
+/// Closes the open menu and says whether there was one.
+pub(crate) fn close_menu(cx: &mut App) -> bool {
+    let Some(menu) = cx.try_global::<LastMenu>().and_then(|last| last.0.upgrade()) else { return false };
+    menu.update(cx, |open, cx| {
+        cx.notify();
+        std::mem::take(open)
+    })
 }
 
 #[derive(IntoElement)]
@@ -134,7 +149,6 @@ impl RenderOnce for Select {
         let disabled = self.disabled;
         let trigger = div()
             .id(self.id.clone())
-            .when(is_open, |el| el.key_context(OPEN_CONTEXT))
             .flex()
             .items_center()
             .gap(px(if quiet { 5. } else { 8. }))
@@ -187,10 +201,7 @@ impl RenderOnce for Select {
                         if let Some((handle, _)) = &focus_for_click {
                             window.focus(handle);
                         }
-                        toggle.update(cx, |o, cx| {
-                            *o = !*o;
-                            cx.notify();
-                        })
+                        toggle_menu(&toggle, cx)
                     })
             })
             .when_some(focus, |el, (handle, tab_index)| {
@@ -209,11 +220,8 @@ impl RenderOnce for Select {
                                 }
                             });
                         } else if !disabled && (key == "enter" || key == "space") {
-                            toggle.update(cx, |o, cx| {
-                                *o = !*o;
-                                cx.stop_propagation();
-                                cx.notify();
-                            });
+                            cx.stop_propagation();
+                            toggle_menu(&toggle, cx);
                         }
                     })
             })
