@@ -512,6 +512,64 @@ Takes no arguments.
 }
 ```
 
+## ask_user
+
+**Ask the user a question.** Ask the user something that only they can decide, with options to choose from or for an answer in words. It shows in their list of things that wait, and answers `pending` with the question's id: read the answer with `read_answer`. The same question again is the same question. When nothing is left to do without the answer, end the turn: the answer starts the run's next one. Ask only when a wrong guess would cost real rework; decide everything else yourself.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `question` | string | yes | The question, in one sentence. |
+| `detail` | string |  | What the user needs to know to answer it, in Markdown. |
+| `options` | array of object |  | Two to 6 answers to choose from. The user can always write another one. Leave it out for a question that needs an answer in words. |
+| `options[].title` | string | yes | The answer, in a few words. |
+| `options[].detail` | string |  | What choosing it means. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "ask_user",
+    "arguments": {
+      "question": "<question>"
+    }
+  }
+}
+```
+
+## read_answer
+
+**Read the user's answer.** What the user answered to a question of `ask_user`: `pending` while nobody has, `answered` with the option they chose and what they wrote, or `declined` when they leave it to the agent. `message` says it in words.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `questionId` | string | yes | The id that `ask_user` gave. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "read_answer",
+    "arguments": {
+      "questionId": "<questionId>"
+    }
+  }
+}
+```
+
 ## switch_computer
 
 **Move a run to another computer.** Move the run to a computer that has what the work needs. Its commits, uncommitted changes and conversation go along; ignored files, installed dependencies, build output and running servers do not. The run stays where it is until the other computer is ready, and if anything fails it carries on there. Answers `waiting` while the other computer is prepared (call it again with the same needs), `ready` when the run should end its turn, or `here` when this computer already fits.

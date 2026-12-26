@@ -3,21 +3,24 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::Result;
-use autopilot_contracts::delegations::{DelegationOutcome, DelegationReview, EarlierRound, ReviewStage};
+use autopilot_contracts::delegations::{DelegationOutcome, DelegationReview, EarlierRound, PersonDecision, PersonReview, ReviewStage};
 use autopilot_contracts::project_workflow::project_workflow;
 use autopilot_contracts::workflow_events::route_workflow_event;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
+use crate::db::iso;
 use crate::domain::agent_threads::QUESTION_RUN_MODE;
 use crate::domain::ci_responder::clip;
+use crate::domain::delegations::Reviewed;
 use crate::domain::hosted_commands::{Core, Reach};
 use crate::domain::ids::new_id;
 use crate::domain::projector::lock_workstream;
 use crate::domain::workflow_dispatch::change_update_event;
 use crate::domain::workstream_lifecycle::{self as lifecycle, text};
-use crate::domain::{delegations, discovery_decisions, node_turns, usage_limit, workstream_steps};
+use crate::domain::workstream_messages::{message_workstream, Message};
+use crate::domain::{delegations, node_turns, usage_limit, workstream_steps};
 use crate::plugins::native::plugin_enabled;
 use crate::plugins::review::{ReviewSettings, REVIEW_ACTOR, REVIEW_AGENT, REVIEW_PLUGIN_ID};
 
@@ -62,6 +65,9 @@ pub const AWAITS_THE_USER: &str = concat!(
        and coalesce(w.pr_status->>'merged', 'false') <> 'true' and lower(coalesce(w.pr_status->>'state', '')) not in ('merged','closed')
        and not exists (select 1 from runs r where r.workstream_id = h.workstream_id and r.id <> h.run_id and r.mode is distinct from 'question' and r.created_at > h.updated_at)"
 );
+
+/// The latest thing a person decided about the handoff `h`, as `p`.
+pub const PERSONS_WORD: &str = "left join lateral (select * from person_reviews where handoff_id = h.id order by created_at desc, id desc limit 1) p on true";
 
 /// The workstreams whose handoff a task of this process is moving on, so the sweep leaves them alone.
 static MOVING: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
@@ -114,13 +120,18 @@ pub async fn rounds_for(reach: &Reach<'_>, ws: &lifecycle::Row) -> Result<Option
     Ok(review.map(|delivery| ReviewSettings::from_config(delivery.to.config.as_ref()).max_rounds))
 }
 
-/// The round after one that asked for changes is the next; one that other work cut short is held again.
+/// The round after one that asked for changes is the next; one that other work cut short is held again. What a person
+/// sends back starts over, so the review agent has all its rounds for it.
 async fn next_round(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<i32> {
-    let last: Option<(String, i32)> =
-        sqlx::query_as("select stage, round from review_handoffs where workstream_id = $1 order by created_at desc, id desc limit 1").bind(workstream_id).fetch_optional(tx).await?;
+    let last: Option<(String, i32, bool)> = sqlx::query_as(&format!(
+        "select h.stage, h.round, p.id is not null from review_handoffs h {PERSONS_WORD} where h.workstream_id = $1 order by h.created_at desc, h.id desc limit 1"
+    ))
+    .bind(workstream_id)
+    .fetch_optional(tx)
+    .await?;
     Ok(match last {
-        Some((stage, round)) if stage == "returned" => round + 1,
-        Some((stage, round)) if stage == "superseded" => round,
+        Some((stage, round, false)) if stage == "returned" => round + 1,
+        Some((stage, round, _)) if stage == "superseded" => round,
         _ => 1,
     })
 }
@@ -187,6 +198,12 @@ pub async fn run_started(tx: &mut PgConnection, workstream_id: &str, run_id: &st
     .bind(QUESTION_RUN_MODE)
     .execute(tx)
     .await?;
+    Ok(())
+}
+
+/// The review's comments wait for the run that works now, and the next one starts with them.
+pub async fn returned(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<()> {
+    sqlx::query("update review_handoffs set stage = 'returned', updated_at = now() where workstream_id = $1 and stage = 'returning'").bind(workstream_id).execute(tx).await?;
     Ok(())
 }
 
@@ -347,7 +364,7 @@ async fn end(db: &PgPool, of: Of<'_>, (stage, outcome): (ReviewStage, Delegation
         let earlier = latest(&mut tx, &of).await?.remove(&workstream_id).map(|review| review.earlier_rounds).unwrap_or_default();
         said = with_rounds(&said, &earlier);
     }
-    delegations::reviewed(&mut tx, &workstream_id, &run_id, outcome, &said, round).await?;
+    delegations::reviewed(&mut tx, &workstream_id, &run_id, &Reviewed { outcome, said: &said, round, by_person: false }).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -530,7 +547,9 @@ pub async fn open(reach: &Reach<'_>, run: &lifecycle::Row, ws: &lifecycle::Row) 
 
 /// Starts the engineer on a review's comments.
 pub async fn send_back(reach: &Reach<'_>, workstream_id: &str, message: &str) -> Result<Result<(), String>> {
-    let sent = discovery_decisions::message_workstream(reach, workstream_id, message, REVIEW_ACTOR).await?;
+    let Some(hub) = reach.hub else { return Ok(Err("No computers are connected.".into())) };
+    let message = Message { workstream_id, text: message, attachments: &[], actor_id: REVIEW_ACTOR, interrupt: false, mode: "work", annotation: Map::new(), pending_id: None };
+    let sent = message_workstream(hub, message).await?.map(drop);
     if sent.is_ok() {
         workstream_steps::link_review_return(reach.db, workstream_id).await?;
     }
@@ -539,22 +558,43 @@ pub async fn send_back(reach: &Reach<'_>, workstream_id: &str, message: &str) ->
 
 /// A person gets the change whose comments did not reach the engineer.
 pub async fn not_returned(db: &PgPool, workstream_id: &str, why: &str) -> Result<()> {
-    let findings: Option<Option<String>> =
-        sqlx::query_scalar("select coalesce(summary, feedback) from review_handoffs where workstream_id = $1 and stage = 'returning'").bind(workstream_id).fetch_optional(db).await?;
-    let said = format!("The review asked for changes, but the engineer could not go on with them: {why}\n\n{}", findings.flatten().unwrap_or_default());
+    let asked: Option<(bool, Option<String>)> =
+        sqlx::query_as(&format!("select p.id is not null, coalesce(p.comments, h.summary, h.feedback) from review_handoffs h {PERSONS_WORD} where h.workstream_id = $1 and h.stage = 'returning'"))
+            .bind(workstream_id)
+            .fetch_optional(db)
+            .await?;
+    let (by_person, findings) = asked.unwrap_or_default();
+    let who = if by_person { "A person" } else { "The review" };
+    let said = format!("{who} asked for changes, but the engineer could not go on with them: {why}\n\n{}", findings.unwrap_or_default());
     end(db, Of::At(workstream_id, ReviewStage::Returning), (ReviewStage::NeedsPerson, DelegationOutcome::NeedsPerson), said.trim(), None).await.map(drop)
+}
+
+fn person_of(row: &PgRow) -> Result<Option<PersonReview>> {
+    let Some(decision) = row.try_get::<Option<String>, _>("person_decision")? else { return Ok(None) };
+    Ok(Some(PersonReview {
+        decision: PersonDecision::from_wire(&decision).ok_or_else(|| anyhow::anyhow!("a person's review has a decision this server does not know"))?,
+        head: row.try_get("person_head")?,
+        comments: row.try_get("person_comments")?,
+        decided_at: iso(row.try_get("person_decided_at")?),
+    }))
 }
 
 /// The latest review of each of these workstreams, with the rounds before it that sent the same work back.
 pub async fn latest(db: &mut PgConnection, workstream_ids: &[String]) -> Result<HashMap<String, DelegationReview>> {
-    let rows = sqlx::query("select * from review_handoffs where workstream_id = any($1) order by workstream_id, created_at desc, id desc").bind(workstream_ids).fetch_all(db).await?;
+    let rows = sqlx::query(&format!(
+        "select h.*, p.decision as person_decision, p.head as person_head, p.comments as person_comments, p.created_at as person_decided_at
+           from review_handoffs h {PERSONS_WORD} where h.workstream_id = any($1) order by h.workstream_id, h.created_at desc, h.id desc"
+    ))
+    .bind(workstream_ids)
+    .fetch_all(db)
+    .await?;
     let mut found = HashMap::new();
     for handoffs in rows.chunk_by(|a, b| a.get::<&str, _>("workstream_id") == b.get::<&str, _>("workstream_id")) {
         let mut read = Vec::new();
         for row in handoffs {
             let stage: String = row.try_get("stage")?;
             let stage = ReviewStage::from_wire(&stage).ok_or_else(|| anyhow::anyhow!("a review has a stage this server does not know"))?;
-            if !read.is_empty() && !matches!(stage, ReviewStage::Returned | ReviewStage::Superseded) {
+            if !read.is_empty() && (!matches!(stage, ReviewStage::Returned | ReviewStage::Superseded) || person_of(row)?.is_some()) {
                 break;
             }
             read.push((
@@ -571,7 +611,7 @@ pub async fn latest(db: &mut PgConnection, workstream_ids: &[String]) -> Result<
         let mut earlier_rounds: Vec<EarlierRound> = read.filter(|(stage, _)| *stage == ReviewStage::Returned).map(|(_, round)| round).collect();
         earlier_rounds.reverse();
         let max_rounds = handoffs[0].try_get::<i32, _>("max_rounds")?.into();
-        let review = DelegationReview { stage, round: last.round, max_rounds, reviewed_head: last.reviewed_head, summary: last.summary, earlier_rounds };
+        let review = DelegationReview { stage, round: last.round, max_rounds, reviewed_head: last.reviewed_head, summary: last.summary, person: person_of(&handoffs[0])?, earlier_rounds };
         found.insert(handoffs[0].try_get("workstream_id")?, review);
     }
     Ok(found)

@@ -17,6 +17,7 @@ use crate::db::stored_object;
 use crate::domain::providers::{exec_tool, file_paths, parse_repo_slug, push_branch, ref_path, unified_patch, ComparedFile};
 use crate::plugin_host::process::CallError;
 use crate::plugin_host::Forge;
+use crate::plugins::forge_review::{As, PostedReview};
 use crate::plugins::native::{no_such_method, NativeForge};
 
 const NOT_AUTHENTICATED: &str = "GitHub is not authenticated";
@@ -64,6 +65,11 @@ pub fn merge_methods_for(settings: &Value) -> Vec<&'static str> {
 pub fn refuses_merge_method(status: u16, message: &str) -> bool {
     static METHOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)\b(merge commits|squash merges|rebase merges)\b.*\bnot allowed\b|linear history|must not contain merge commits").unwrap());
     (status == 405 || status == 422) && METHOD.is_match(message)
+}
+
+fn refuses_own_review(status: u16, payload: &Value) -> bool {
+    let said = |value: &Value| value.to_string().to_lowercase().contains("your own pull request");
+    status == 422 && (payload.get("errors").is_some_and(said) || payload.get("message").is_some_and(said))
 }
 
 fn mergeable_state(pull: &Value, merged: bool) -> String {
@@ -267,6 +273,7 @@ impl GitHub<'_> {
             "getChangeRequest" => plain(self.get_change_request(arg(args, 0), js::to_number(args.get(1))).await),
             "markChangeRequestReady" => plain(self.mark_ready(arg(args, 0)).await),
             "commentOnChangeRequest" => plain(self.comment(arg(args, 0)).await),
+            "reviewChangeRequest" => plain(self.review(arg(args, 0)).await),
             "mergeChangeRequest" => plain(self.merge(arg(args, 0)).await),
             "closeChangeRequest" => plain(self.close(arg(args, 0)).await),
             "compare" => self.compare(&arg_text(args, 0), &arg_text(args, 1), &arg_text(args, 2)).await,
@@ -439,6 +446,43 @@ impl GitHub<'_> {
             return Err(format!("GitHub refused to comment on pull request #{}: {}", js::number(number), refusal(&reply.json(), reply.status)));
         }
         Ok(Value::Null)
+    }
+
+    /// GitHub takes no approval or request for changes from the account that opened the pull request, so that one comments.
+    async fn review(&self, input: &Value) -> Result<Value, String> {
+        let review = PostedReview::read(input);
+        let path = format!("/repos/{}/pulls/{}/reviews", repo_slug(&input["repo"]), js::number(review.number));
+        let token = self.authenticated().await?;
+        let refused = |reply: &Reply| format!("GitHub refused the review of pull request #{}: {}", js::number(review.number), refusal(&reply.json(), reply.status));
+        for page in 1.. {
+            let reply = self.send_with(&token, "GET", &format!("{path}?per_page=100&page={page}"), None).await?;
+            if !reply.ok() {
+                return Err(refused(&reply));
+            }
+            let posted = reply.json().as_array().cloned().unwrap_or_default();
+            if let Some(found) = review.among(&posted) {
+                let commented = found.get("state").and_then(Value::as_str) == Some("COMMENTED");
+                return Ok(review.answer(if commented { As::Comment } else { As::Review }, true));
+            }
+            if posted.len() < 100 {
+                break;
+            }
+        }
+        let event = if review.approves { "APPROVE" } else { "REQUEST_CHANGES" };
+        for (event, body, posted) in [(event, review.body(), As::Review), ("COMMENT", review.as_comment(), As::Comment)] {
+            let mut request = json!({ "event": event, "body": body });
+            if let Some(sha) = &review.sha {
+                request["commit_id"] = json!(sha);
+            }
+            let reply = self.send_with(&token, "POST", &path, Some(&request)).await?;
+            if reply.ok() {
+                return Ok(review.answer(posted, false));
+            }
+            if posted == As::Comment || !refuses_own_review(reply.status, &reply.json()) {
+                return Err(refused(&reply));
+            }
+        }
+        Err(format!("GitHub took no review of pull request #{}", js::number(review.number)))
     }
 
     /// GitHub may still refuse an allowed method (a linear-history ruleset, unreadable settings), so the next is tried.

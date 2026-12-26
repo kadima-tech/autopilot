@@ -242,6 +242,65 @@ async fn a_change_request_opens_as_a_draft_by_its_title_and_reads_back_its_state
     );
 }
 
+fn review_of(approves: bool, comments: &str) -> Value {
+    json!({ "repo": { "slug": "acme/app", "remoteUrl": null }, "number": 7, "sha": "abc", "approves": approves, "comments": comments, "key": "k1" })
+}
+
+const NOTE: &str = "<!-- autopilot-review:k1 -->";
+
+/// What GitLab is asked to do, without what is only read.
+fn posts(gitlab: &FakeGitLab) -> Vec<(String, Value)> {
+    let tail = |url: &str| url.rsplit('/').next().unwrap().to_string();
+    gitlab.sent().into_iter().filter(|(method, ..)| method == "POST").map(|(_, url, body)| (tail(&url), body)).collect()
+}
+
+/// GitLab with this account's approval, its answer to an approval and the notes.
+fn reviewing(approved: bool, approving: u16, notes: Value) -> FakeGitLab {
+    FakeGitLab::new(move |path| match path.split('?').next().unwrap().rsplit('/').next().unwrap() {
+        "approvals" => (200, json!({ "user_has_approved": approved })),
+        "approve" => (approving, json!({ "message": "401 Unauthorized" })),
+        "notes" => (200, notes.clone()),
+        _ => (201, json!({})),
+    })
+}
+
+#[tokio::test]
+async fn a_persons_approval_is_theirs_on_gitlab_at_the_commit_they_read() {
+    let gitlab = reviewing(false, 201, json!([]));
+    let answer = gitlab.api(GITLAB).call("reviewChangeRequest", &[review_of(true, "")]).await.unwrap();
+    assert_eq!(answer, json!({ "postedAs": "review", "existed": false }));
+    assert_eq!(posts(&gitlab), [("approve".to_string(), json!({ "sha": "abc" }))]);
+
+    let again = reviewing(true, 201, json!([]));
+    let answer = again.api(GITLAB).call("reviewChangeRequest", &[review_of(true, "")]).await.unwrap();
+    assert_eq!((answer, posts(&again)), (json!({ "postedAs": "review", "existed": true }), vec![]));
+
+    let moved = reviewing(false, 409, json!([]));
+    let error = moved.api(GITLAB).call("reviewChangeRequest", &[review_of(true, "")]).await.unwrap_err();
+    assert!(error.message.starts_with("GitLab refused the review of merge request !7"), "{}", error.message);
+}
+
+#[tokio::test]
+async fn an_author_who_may_not_approve_on_gitlab_leaves_a_note() {
+    let gitlab = reviewing(false, 401, json!([]));
+    let answer = gitlab.api(GITLAB).call("reviewChangeRequest", &[review_of(true, "Fine.")]).await.unwrap();
+    assert_eq!(answer, json!({ "postedAs": "comment", "existed": false }));
+    assert_eq!(posts(&gitlab)[1], ("notes".to_string(), json!({ "body": format!("Approved in Autopilot.\n\nFine.\n\n{NOTE}") })));
+}
+
+#[tokio::test]
+async fn a_request_for_changes_takes_the_approval_back_and_is_one_note_on_gitlab() {
+    let gitlab = reviewing(true, 201, json!([{ "body": "Older" }]));
+    let answer = gitlab.api(GITLAB).call("reviewChangeRequest", &[review_of(false, "Round it.")]).await.unwrap();
+    assert_eq!(answer, json!({ "postedAs": "comment", "existed": false }));
+    let note = json!({ "body": format!("Changes requested in Autopilot.\n\nRound it.\n\n{NOTE}") });
+    assert_eq!(posts(&gitlab), [("unapprove".to_string(), Value::Null), ("notes".to_string(), note.clone())]);
+
+    let again = reviewing(false, 201, json!([note]));
+    let answer = again.api(GITLAB).call("reviewChangeRequest", &[review_of(false, "Round it.")]).await.unwrap();
+    assert_eq!((answer, posts(&again)), (json!({ "postedAs": "comment", "existed": true }), vec![]));
+}
+
 #[tokio::test]
 async fn a_merge_gitlab_refuses_or_leaves_open_fails() {
     let repo = json!({ "slug": "acme/app", "remoteUrl": null });

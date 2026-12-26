@@ -7,6 +7,7 @@ use autopilot_contracts::events::ApprovalDecision;
 use autopilot_contracts::investigate::is_investigate_approval_action;
 use autopilot_contracts::access_grants::ACCESS_APPROVAL_ACTIONS;
 use autopilot_contracts::js;
+use autopilot_contracts::questions::AGENT_QUESTION_ACTION;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::tool_approval::AUTO_APPROVE_TOOLS_KEY;
 use serde_json::{json, Map, Value};
@@ -19,7 +20,7 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::projector::lock_workstream;
 use crate::domain::tool_approvals::{Conversation, AUTO_APPROVED_NOTE, PLANNING_SURFACES};
 use crate::domain::workstream_lifecycle::{row, Row};
-use crate::domain::{access_grants, approvals, commit_limit, credential_files, discovery_decisions, investigations};
+use crate::domain::{access_grants, approvals, commit_limit, credential_files, discovery_decisions, investigations, questions};
 use crate::stream;
 
 
@@ -124,6 +125,14 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         let pending = sqlx::query("select * from approvals where id = $1").bind(approval_id).fetch_one(db).await?;
         let note = decision.note.map(js::trim).filter(|note| !note.is_empty());
         return discovery_decisions::answer_choice(reach, &pending, decision.approved, note, decision.option, actor_id).await;
+    }
+
+    if action == AGENT_QUESTION_ACTION {
+        if decision.auto_approve || decision.remember {
+            return Ok(Err("A question of an agent is answered by the user each time".into()));
+        }
+        let note = decision.note.map(js::trim).filter(|note| !note.is_empty());
+        return questions::answer(reach, approval_id, decision.approved, decision.option, note, actor_id).await;
     }
 
     if action == COMMIT_LIMIT_ACTION {

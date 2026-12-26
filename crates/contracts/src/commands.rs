@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 use crate::attachments::MAX_ATTACHMENTS;
 use crate::configuration::{ConfigurationScope, MAX_CONFIGURATION_VALUE};
 use crate::discovery::DiscoveryPackageInput;
+use crate::delegations::PersonDecision;
 use crate::design_review::{DesignContext, DesignDirectionDecision, DesignGate, DesignGateDecision, DesignIntent, DesignOutputMode, DesignStage};
 use crate::domain::{
     ChatDecisionWidget, ChatDeliveryMode, InitialTaskStatus, ProjectIntegrationProvider, ProjectStage, ProjectTaskKind, ProjectTaskStatus, Risk,
@@ -187,7 +188,7 @@ pub struct ApprovalResolve {
     pub auto_approve: Option<bool>,
     /// An investigation approval's reach: the computer it was asked for, or every computer the project uses.
     pub reach: Option<ApprovalReach>,
-    /// A discovery choice (1-based); left out with a `note`, the user chose their own approach.
+    /// The number of the option chosen, for a discovery choice or an agent's question; left out with a `note`, the answer is the user's own.
     #[contract(min = 1, max = crate::discovery::DISCOVERY_OPTIONS_MAX)]
     pub option: Option<i64>,
 }
@@ -203,6 +204,30 @@ pub enum ApprovalReach {
 pub struct WorkstreamRef {
     #[contract(id)]
     pub workstream_id: String,
+}
+
+fn person_review(value: &Value) -> Vec<crate::schema::Issue> {
+    let has = |key: &str| value.get(key).and_then(Value::as_str).is_some_and(|text| !text.is_empty());
+    let missing = |key: &str, message: &str| vec![crate::schema::Issue::custom(vec![crate::schema::PathSegment::from(key)], message)];
+    match value.get("decision").and_then(Value::as_str) {
+        Some("approve") if !has("head") => missing("head", "Name the commit that was read"),
+        Some("request_changes") if !has("comments") => missing("comments", "Say what should change"),
+        _ => Vec::new(),
+    }
+}
+
+/// A person's review of a change that waits on them.
+#[contract(refine = person_review)]
+pub struct WorkstreamReview {
+    #[contract(id)]
+    pub workstream_id: String,
+    pub decision: PersonDecision,
+    /// The commit the person read, which is the item's `head`. An approval needs it and is refused when the change has moved on.
+    #[contract(trim, max = 64)]
+    pub head: Option<String>,
+    /// What the engineer goes on with. A request for changes needs it.
+    #[contract(trim, max = 20000)]
+    pub comments: Option<String>,
 }
 
 #[contract]
@@ -1238,6 +1263,10 @@ payloads! {
         "workstream.message" => WorkstreamMessage(WorkstreamMessage),
         "approval.resolve" => ApprovalResolve(ApprovalResolve),
         "workstream.integrate" => WorkstreamIntegrate(WorkstreamRef),
+        /// Approve a change that review leaves to a person, or send it back to its engineer with
+        /// comments. Both are also posted as a review on the forge. An approval does not merge:
+        /// that is `workstream.integrate`.
+        "workstream.review" => WorkstreamReview(WorkstreamReview),
         /// Run one of the project's playbook operations in a workstream's checkout, so a reviewer
         /// can run the tests, start the app (`fake` or `real` data) or take a screenshot before
         /// approving. `route` names the screen for `capture`.

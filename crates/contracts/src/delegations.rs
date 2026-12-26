@@ -52,6 +52,25 @@ pub enum ReviewStage {
     Superseded,
 }
 
+/// A person's word on a change that went through review.
+#[contract]
+pub enum PersonDecision {
+    /// The change is theirs to merge; nothing is merged by it.
+    Approve,
+    /// It goes back to the engineer with their comments.
+    RequestChanges,
+}
+
+/// The latest thing a person decided in a review.
+#[view]
+pub struct PersonReview {
+    pub decision: PersonDecision,
+    /// The commit they read; null when they named none.
+    pub head: Option<String>,
+    pub comments: Option<String>,
+    pub decided_at: String,
+}
+
 /// The latest review of delegated work.
 #[view]
 pub struct DelegationReview {
@@ -59,11 +78,12 @@ pub struct DelegationReview {
     /// Counts from 1; a review that asks for changes ends its round.
     pub round: i64,
     pub max_rounds: i64,
-    /// The commit the review read.
+    /// The commit the review read, or the one a person approved after it.
     pub reviewed_head: Option<String>,
-    /// What the review said, or why it did not decide.
+    /// What the review agent said, or why it did not decide.
     pub summary: Option<String>,
-    /// The rounds that sent this work back before, oldest first.
+    pub person: Option<PersonReview>,
+    /// The rounds that sent this work back since a person last decided on it, oldest first.
     pub earlier_rounds: Vec<EarlierRound>,
 }
 

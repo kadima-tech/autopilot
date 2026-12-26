@@ -8,7 +8,9 @@ between, and a project manager (PM) who handed it over gets a turn for it.
 `ReviewHandoff.tla` looks inside one such stretch whose change goes to a review
 agent: from the end of the engineer's run to the report with the verdict.
 `RunLeftovers.tla` looks at what the end of a run leaves on its workstream:
-the messages that waited for it, the change to open and the signal. CI
+the messages that waited for it, the change to open and the signal.
+`AgentQuestion.tla` looks at a question a run asks the user, and how its answer
+gets back to the work. CI
 runs every check below on each pull request (`Formal models`,
 [`../README.md`](../README.md)).
 
@@ -58,6 +60,9 @@ Of `ReviewHandoff.tla`, in `review_handoffs.rs` unless it says otherwise:
 | `SendBack` | `send_back`; `run_started` closes the row in the transaction that queues the run |
 | `NotReturned` | `not_returned` |
 | `PersonWrites`, `PersonSettles` | `run_started`; `settled_by_a_person` |
+| `PersonApproves`, `PersonReturns` | `person_review.rs` `record`: the decision, the stage and the new episode in one transaction. `SendBack` then does the rest, as for the review agent's comments |
+| `Push`, `Reads`, `unread` | `person_review.rs` `decide` reads the head from the forge and refuses to approve another one than the person names |
+| `person` in `NextRound` | `review_handoffs.rs` `next_round` |
 | `Boot` | `node_turns.rs` `recover` ends the review that was cut off; `delegations.rs` `recover` leaves work in review alone |
 
 Of `RunLeftovers.tla`:
@@ -71,6 +76,19 @@ Of `RunLeftovers.tla`:
 | `Stop` | `commands.rs` `cancel_run`, and closing the work (`workstream_lifecycle.rs`): `owed_messages.rs` `hold` |
 | `Open` | `owed_steps.rs` `take` and `sweep`, with `workstream_lifecycle.rs` `auto_open_change` |
 | `Hand`, `Handled`, `HandingFails` | `signals.rs` `hand_to`: a row in `signal_deliveries` for each receiver that handled it. The key of `Act` is the signal's number |
+
+Of `AgentQuestion.tla`, in `questions.rs` unless it says otherwise:
+
+| Model action | Code |
+|---|---|
+| `Ask` | `ask`, the MCP tool `ask_user`; the same question of the same run is the one it asked before |
+| `Answer`, `owed` | `answer`, from `approval.resolve`: the answer and `answerOwed` in the approval's scope |
+| `Read` | `read_answer` and a repeated `ask`, under the workstream's lock and only while the run works |
+| `RunEnds` | `run_completion.rs` `complete_run`: with an open question it hands the delegation on and opens neither a review nor a change |
+| `HandOver` | `hand_over`, from the end of the run and from the signal loop (`sweep`) |
+| `Start` | `owed_messages.rs` `deliver` |
+| `Stop` | `withdraw`, called by `owed_messages.rs` `hold` |
+| `Boot` | `delegations.rs` `recover` leaves work with an open question alone (`owed_messages.rs` `GOES_ON`) |
 
 The models leave out who decided and when a person was done with a change:
 `planning_actions.decided_by`, and `resolved_at` and its two columns on
@@ -117,23 +135,30 @@ of them together take under two minutes:
 
 | Check | What is broken | Result |
 |---|---|---|
-| `review-safety` | nothing: two episodes, five faults | pass: 162,884 states |
-| `review-liveness` | nothing: two episodes, three faults | pass: 74,853 states |
+| `review-safety` | nothing: three episodes, five faults | pass: 1,063,820 states |
+| `review-liveness` | nothing: two episodes, three faults | pass: 95,206 states |
 | `review-reaches_approval_after_rework` | nothing: an approval in the second round must be reachable | breaks `NeverApprovedAfterRework` in 10 steps |
 | `review-reaches_out_of_rounds` | nothing: three rounds without an approval must be reachable | breaks `NeverOutOfRounds` in 15 steps |
 | `review-reaches_person_after_rework` | nothing: a high-risk change that is reviewed, reworked, approved by the agent and left to a person must be reachable | breaks `NeverLeftToAPersonAfterRework` in 10 steps |
 | `review-reaches_out_of_rounds-high_risk` | nothing: so must one that runs out of rounds | breaks `NeverOutOfRoundsAtHighRisk` in 15 steps |
-| `approval_is_enough` | the agent's approval of a high-risk change ends as approved | breaks `HighRiskIsNeverApproved` in 5 steps |
+| `review-reaches_a_persons_approval` | nothing: a person's approval of a change the agent sent back must be reachable | breaks `NeverApprovedByAPerson` in 7 steps |
+| `review-reaches_a_persons_return` | nothing: so must a person's comments after the last round | breaks `NeverReturnedByAPerson` in 15 steps |
+| `approved_unread` | a person's approval also counts for commits that came after they read it | breaks `APersonApprovesWhatTheyRead` in 5 steps |
+| `decided_after_the_report` | what a person decides belongs to the episode that was reported | breaks `NoReportBeforeTheVerdict` in 4 steps |
+| `approved_after_the_report` | the same | breaks `OneReportPerDelegation` in 4 steps |
+| `person_return_in_memory` | only a task of the server knows that a person's comments go to the engineer | breaks `EveryEpisodeIsReported` in 11 steps |
+| `person_return_is_a_round` | a person's return counts as one more round of the review agent | breaks `RoundsAreBounded` in 16 steps |
+| `approval_is_enough` | the agent's approval of a high-risk change ends as approved | breaks `HighRiskIsAPersonsToApprove` in 5 steps |
 | `done_before_review` | the run's end is reported although the change goes to review | breaks `NoReportBeforeTheVerdict` in 2 steps |
 | `handoff_in_memory` | only a task of the server knows that a review follows | breaks `EveryEpisodeIsReported` in 4 steps |
 | `report_after_verdict` | the verdict ends the work, the report is a later step | breaks `TheVerdictIsReported` in 3 steps |
-| `report_after_verdict-crash` | the same, with a crash in between | breaks `EveryEpisodeIsReported` in 8 steps |
+| `report_after_verdict-crash` | the same, with a crash in between | breaks `EveryEpisodeIsReported` in 6 steps |
 | `changes_are_reported` | every request for changes is a report | breaks `NoReportBeforeTheVerdict` in 5 steps |
 | `changes_are_reported-twice` | the same | breaks `OneReportPerDelegation` in 6 steps |
 | `recovery_stalls_review` | a restart takes work in review for work that never got its run | breaks `WorkInReviewIsNotStalled` in 4 steps |
 | `recovery_stalls_review-twice` | the same | breaks `OneReportPerDelegation` in 6 steps |
 | `cleanup_stalls_review` | the check that settles a ticket with nothing running does so | breaks `WorkInReviewIsNotStalled` in 3 steps |
-| `no_sweep` | a step whose task is gone is not taken up again | breaks `EveryEpisodeIsReported` in 4 steps |
+| `no_sweep` | a step whose task is gone is not taken up again | breaks `EveryEpisodeIsReported` in 6 steps |
 | `sweep_beside` | the sweep also takes up a step that a task is on | breaks `CommentsReachTheEngineerOnce` in 8 steps |
 | `review_queued_twice` | a review is queued without looking for one that has the change | breaks `OneReviewAtATime` in 4 steps |
 | `review_beside_engineer` | a change that is opened late is reviewed while the engineer goes on | breaks `NobodyWorksDuringAReview` in 4 steps |
@@ -160,6 +185,23 @@ of them together take under two minutes:
 | `marked_first` | a signal counts as handled before it is | breaks `EverySignalIsHandled` in 10 steps |
 | `failure_is_handled` | a signal counts as handled when its receiver failed | breaks `EverySignalIsHandled` in 8 steps |
 | `no_signal_key` | a receiver cannot tell that it had the signal | breaks `NoSignalTwice` in 7 steps |
+
+`AgentQuestion.tla`:
+
+| Check | What is broken | Result |
+|---|---|---|
+| `question-safety` | nothing: six faults | pass: 198 states |
+| `question-liveness` | nothing: four faults | pass: 134 states |
+| `question-reaches_read` | nothing: a run that reads its answer and ends must be reachable | breaks `NeverReadByItsRun` in 5 steps |
+| `question-reaches_next_run` | nothing: so must a run that starts with the answer | breaks `NeverStartsTheNext` in 7 steps |
+| `answer_in_memory` | only the task that stores an answer knows that somebody has to get it | breaks `EveryAnswerIsHeard` in 7 steps |
+| `message_in_steps` | the message is stored, that the answer is given is stored later | breaks `AnAnswerIsHeardOnce` in 6 steps |
+| `read_keeps_it_owed` | a run reads the answer and it still counts as not given | breaks `AnAnswerIsHeardOnce` in 6 steps |
+| `sent_while_working` | the answer becomes a message although the run that asked still works | breaks `AnAnswerIsHeardOnce` in 5 steps |
+| `reported_at_the_end` | the run's end is reported although it waits for an answer | breaks `ReportMeansOver` in 3 steps |
+| `recovery_ends_it` | a restart takes waiting work for work that never got its run | breaks `ReportMeansOver` in 5 steps |
+| `stop_keeps_asking` | a stop leaves the question open | breaks `AStopHolds` in 3 steps |
+| `closed_in_silence` | work that is closed while it waits is not reported | breaks `EveryWorkIsReported` in 5 steps |
 
 ## The rules
 
@@ -188,8 +230,9 @@ And of a review:
 | `OneReviewAtATime` | A change has one reviewer. |
 | `NobodyWorksDuringAReview` | The engineer and the reviewer take turns. |
 | `CommentsReachTheEngineerOnce` | The comments of a round start the engineer once. |
-| `ApprovalIsOfThisWork` | An approval that is reported is the newest review's. |
-| `HighRiskIsNeverApproved` | The last word on a high-risk change is a person's. |
+| `ApprovalIsOfThisWork` | An approval that is reported is the newest review's, or a person's after it. |
+| `HighRiskIsAPersonsToApprove` | The last word on a high-risk change is a person's. |
+| `APersonApprovesWhatTheyRead` | A person's approval is of the commits they read. |
 | `EveryEpisodeIsReported` | Whatever breaks off, the work comes back. |
 
 And of what a run leaves:
@@ -203,6 +246,16 @@ And of what a run leaves:
 | `EveryMessageIsGiven` | Whatever crashes, a message that waits gets a run, unless a stop holds it. |
 | `EveryChangeIsOpened` | So is the change of a run that ended opened, |
 | `EverySignalIsHandled` | and every receiver handles the signal. |
+
+And of a question:
+
+| Rule | In plain words |
+|---|---|
+| `AnAnswerIsHeardOnce` | The run that asked reads the answer, or one later run starts with it. |
+| `OneReport`, `ReportMeansOver` | The work is reported once, and not while an answer would go on with it. |
+| `AStopHolds` | After a stop no answer starts a run. |
+| `EveryAnswerIsHeard` | Whatever crashes, an answer gets to the work, unless it was stopped. |
+| `EveryWorkIsReported` | Work ends with a report unless the user is still asked. |
 
 ## Assumptions and what is left out
 
@@ -237,6 +290,11 @@ And of what a run leaves:
   there it is tried again until it works.
 - **The comment on the pull request** is sent after the verdict is stored, once,
   and is lost when that fails. The engineer gets the comments either way.
+- **The forge has a person's review before Autopilot does.** A crash in between
+  leaves it there; the repeat finds it by its key (`forge_review.rs`) and records
+  the decision.
+- **A run that read its answer and then died** does not get it again by itself.
+  The answer stands in the chat its next run continues.
 - **A person who goes on after the report** starts a new episode, whose rounds
   count from one.
 - **What is given up.** A message that cannot start a run is reported instead, a

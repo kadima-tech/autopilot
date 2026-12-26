@@ -6,11 +6,12 @@ use sqlx::PgConnection;
 
 use crate::domain::agent_threads::QUESTION_RUN_MODE;
 use crate::domain::attachments::{insert_attachment, prepare_attachments, ImageInput};
-use crate::domain::{owed_messages, signals};
+use crate::domain::{owed_messages, review_handoffs, signals};
 use crate::domain::projector::lock_workstream;
 use crate::domain::store::append_workstream;
 use crate::domain::tasks::prepare_continuation;
 use crate::domain::worker_hub::WorkerHub;
+use crate::plugins::review::REVIEW_ACTOR;
 use crate::stream;
 
 fn image_inputs(attachments: &[Value]) -> Vec<ImageInput> {
@@ -91,6 +92,9 @@ pub async fn message_workstream(hub: &WorkerHub, message: Message<'_>) -> Result
         let Some(next) = next else {
             for seq in seqs {
                 owed_messages::owe(&mut tx, workstream_id, seq).await?;
+            }
+            if actor_id == REVIEW_ACTOR {
+                review_handoffs::returned(&mut tx, workstream_id).await?;
             }
             let stopped = ahead.running.filter(|_| message.interrupt);
             if let Some(run_id) = &stopped {

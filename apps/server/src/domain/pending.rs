@@ -5,9 +5,10 @@ use autopilot_contracts::delegations::{DelegationReview, ReviewStage};
 use autopilot_contracts::design_review::{awaiting_gate, DesignGate, DesignStage};
 use autopilot_contracts::needs_action::{Action, NeedsAction, Variant, Wait};
 use autopilot_contracts::pending::{
-    approval_actions, attention_kind, decision_outcome, gate_actions, gate_title, merge_blocked, proposal_kind, proposal_outcome, review_actions, review_kind, ChatPointer, HandledBy, HandledDecision, HandledFeed,
+    approval_actions, attention_kind, decision_outcome, gate_actions, gate_title, merge_blocked, proposal_kind, proposal_outcome, question_actions, review_actions, review_kind, ChatPointer, HandledBy, HandledDecision, HandledFeed,
     HandledItem, PendingFeed, PendingItem, PendingKind, PendingLinks,
 };
+use autopilot_contracts::questions::{AgentQuestion, AGENT_QUESTION_ACTION};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sqlx::postgres::PgRow;
@@ -117,7 +118,11 @@ impl Source {
                 .into(),
             Source::Review => "select h.id, w.project_id, h.workstream_id, w.project_task_id as ticket_id, h.run_id, h.resolved_at as at, h.resolved_by as by,
                         jsonb_build_object('stage', h.stage, 'decision', h.resolved_with) as data
-                   from review_handoffs h join workstreams w on w.id = h.workstream_id where h.resolved_at is not null and h.resolved_by = any($3)"
+                   from review_handoffs h join workstreams w on w.id = h.workstream_id where h.resolved_at is not null and h.resolved_by = any($3)
+                 union all
+                 select h.id, w.project_id, h.workstream_id, w.project_task_id, h.run_id, p.created_at, p.actor_id,
+                        jsonb_build_object('stage', p.stage, 'decision', case p.decision when 'approve' then 'approved' else 'changes_requested' end, 'note', p.comments)
+                   from person_reviews p join review_handoffs h on h.id = p.handoff_id join workstreams w on w.id = h.workstream_id where p.actor_id = any($3)"
                 .into(),
             Source::Design => "select r.id, r.project_id, null::text as workstream_id, r.project_task_id as ticket_id, null::text as run_id, d.created_at as at, d.actor_id as by,
                         jsonb_build_object('review_id', r.id, 'title', r.title, 'gate', d.gate, 'decision', d.decision, 'note', d.note) as data
@@ -271,6 +276,10 @@ impl Found {
         merge_blocked(head("reviewed_head").as_deref(), head("head").as_deref()).filter(|_| self.kind() == PendingKind::ReadyToMerge)
     }
 
+    fn question(&self) -> Option<AgentQuestion> {
+        (self.source == Source::Approval && text(&self.data, "action") == AGENT_QUESTION_ACTION).then(|| AgentQuestion::of_scope(&Value::Object(self.object("scope"))))
+    }
+
     fn gate(&self) -> Option<DesignGate> {
         DesignGate::from_wire(&text(&self.data, "gate"))
     }
@@ -385,17 +394,23 @@ async fn asked(db: &PgPool, found: &[Found]) -> Result<HashMap<String, Asked>> {
 }
 
 fn item(found: &Found, asked: Option<&Asked>, review: Option<DelegationReview>, now: DateTime<Utc>) -> PendingItem {
+    let options = found.question().map(|question| question.options);
     let (detail, actions) = match found.source {
         Source::Approval => {
             let scope = found.object("scope");
-            (asked.map(|asked| asked.detail.clone()).unwrap_or_default(), approval_actions(&found.wait(), scope.get("rule").and_then(Value::as_str)).1)
+            let actions = match &options {
+                Some(options) => question_actions(options.len()),
+                None => approval_actions(&found.wait(), scope.get("rule").and_then(Value::as_str)).1,
+            };
+            (asked.map(|asked| asked.detail.clone()).unwrap_or_default(), actions)
         }
         Source::Action => (text(&found.data, "reason"), vec![Action::Apply, Action::Dismiss]),
         Source::Setting => (text(&found.data, "purpose"), vec![Action::SetValue]),
         Source::Attention => (text(&found.data, "detail"), NeedsAction::of_wait(&found.wait()).actions),
         Source::Review => {
             let can_merge = found.change_url.is_some() && found.merge_blocked().is_none();
-            (review.as_ref().and_then(|review| review.summary.clone()).unwrap_or_default(), review_actions(found.kind(), can_merge))
+            let can_approve = found.change_url.is_some() && present(&found.data, "head").is_some();
+            (review.as_ref().and_then(|review| review.summary.clone()).unwrap_or_default(), review_actions(found.kind(), can_merge, can_approve))
         }
         Source::Design => (String::new(), found.gate().map(gate_actions).unwrap_or_default()),
     };
@@ -411,7 +426,9 @@ fn item(found: &Found, asked: Option<&Asked>, review: Option<DelegationReview>, 
         age_seconds: (now - found.at).num_seconds().max(0),
         links: found.links(),
         actions,
+        options: options.unwrap_or_default(),
         review,
+        head: present(&found.data, "head").filter(|_| found.source == Source::Review),
         head_moved: found.head_moved(),
         merge_blocked: found.merge_blocked(),
     }
@@ -503,13 +520,19 @@ fn decided(found: &Found) -> (HandledDecision, String, Option<String>) {
     let plain = |decision: HandledDecision, note| (decision, decision_outcome(decision).to_string(), note);
     let stored = || HandledDecision::from_wire(&text(&found.data, "decision")).unwrap_or(HandledDecision::Resolved);
     match found.source {
+        Source::Approval if found.question().is_some() && text(&found.data, "status") == "approved" => {
+            let option = found.object("scope").get("option").and_then(Value::as_i64);
+            let answer = found.question().map(|question| question.answer(option, None)).filter(|answer| !answer.is_empty());
+            let outcome = answer.map_or_else(|| decision_outcome(HandledDecision::Answered).to_string(), |answer| format!("Answered: {answer}"));
+            (HandledDecision::Answered, outcome, present(&found.data, "note"))
+        }
         Source::Approval => plain(if text(&found.data, "status") == "approved" { HandledDecision::Approved } else { HandledDecision::Denied }, present(&found.data, "note")),
         Source::Action => {
             let (decision, outcome) = proposal_outcome(&text(&found.object("action"), "kind"), &text(&found.data, "status"), found.data.get("error").and_then(Value::as_str));
             (decision, outcome, None)
         }
         Source::Setting => plain(HandledDecision::Provided, None),
-        Source::Attention | Source::Review => plain(stored(), None),
+        Source::Attention | Source::Review => plain(stored(), present(&found.data, "note")),
         Source::Design => plain(if text(&found.data, "decision") == "approved" { HandledDecision::Approved } else { HandledDecision::ChangesRequested }, present(&found.data, "note")),
     }
 }

@@ -105,8 +105,16 @@ pub async fn taken_up_for_review(tx: &mut PgConnection, workstream_id: &str) -> 
     Ok(())
 }
 
+pub struct Reviewed<'a> {
+    pub outcome: DelegationOutcome,
+    pub said: &'a str,
+    pub round: i32,
+    pub by_person: bool,
+}
+
 /// Ends the delegations whose finished run was handed to review, in the transaction that records how that went.
-pub async fn reviewed(tx: &mut PgConnection, workstream_id: &str, run_id: &str, outcome: DelegationOutcome, said: &str, round: i32) -> anyhow::Result<()> {
+pub async fn reviewed(tx: &mut PgConnection, workstream_id: &str, run_id: &str, review: &Reviewed<'_>) -> anyhow::Result<()> {
+    let Reviewed { outcome, said, round, by_person } = *review;
     let rows = sqlx::query("select * from delegations where workstream_id = $1 and run_id is null and ended_at is null for update").bind(workstream_id).fetch_all(&mut *tx).await?;
     if rows.is_empty() {
         return Ok(());
@@ -125,6 +133,7 @@ pub async fn reviewed(tx: &mut PgConnection, workstream_id: &str, run_id: &str, 
     payload.insert("review".into(), json!(said));
     payload.insert("reason".into(), json!(said));
     payload.insert("round".into(), json!(round));
+    payload.insert("byPerson".into(), json!(by_person));
     let summary = match (said.trim(), done.as_str()) {
         ("", done) => done.to_string(),
         (said, "") => said.to_string(),

@@ -348,6 +348,9 @@ pub fn start_dispatch(core: Core) {
             if let Err(err) = crate::domain::owed_steps::sweep(&core.reach()).await {
                 eprintln!("[server] could not take the steps that ended runs owe: {err:#}");
             }
+            if let Err(err) = crate::domain::questions::sweep(core.reach().db).await {
+                eprintln!("[server] could not look for answers that wait: {err:#}");
+            }
             if let Err(err) = crate::domain::owed_messages::sweep(&core.reach()).await {
                 eprintln!("[server] could not look for messages that wait: {err:#}");
             }

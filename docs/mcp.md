@@ -49,6 +49,8 @@ field, so discovery returns the permission before a call is made.
 | [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
 | [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
 | [`list_devices`](portal/reference/mcp-tools.md#list_devices) | `project:read` | `client`, `run`, `device` | no | The computers and other devices work can run on, with what each has: its system, toolchains, Docker, harnesses and declared access, each marked as measured or declared, and which desktop drivers its host has ready. |
+| [`ask_user`](portal/reference/mcp-tools.md#ask_user) | `work:propose` | `run`, `device` | yes | Ask the user something that only they can decide, with options to choose from or for an answer in words. |
+| [`read_answer`](portal/reference/mcp-tools.md#read_answer) | `work:propose` | `run`, `device` | yes | What the user answered to a question of `ask_user`: `pending` while nobody has, `answered` with the option they chose and what they wrote, or `declined` when they leave it to the agent. |
 | [`switch_computer`](portal/reference/mcp-tools.md#switch_computer) | `work:propose` | `run`, `device` | yes | Move the run to a computer that has what the work needs. |
 | [`attach_device`](portal/reference/mcp-tools.md#attach_device) | `work:propose` | `run`, `device` | yes | Give the run a phone for as long as it needs it: an Android emulator or iOS simulator that Autopilot keeps, or a connected phone that the user lets agents use. |
 | [`detach_device`](portal/reference/mcp-tools.md#detach_device) | `work:propose` | `run`, `device` | yes | Give back the phones the run holds, or its place in line for them. |
@@ -141,7 +143,8 @@ The same endpoint answers three kinds of token:
 - **MCP client token** (`apmcp_…`): the grants above decide what it reaches.
 - **Run token**: the token a run already holds. It reaches its own project,
   with every scope, and can act on its own run (`workstream_status`,
-  `open_pull_request`, `add_image`), move it to another computer
+  `open_pull_request`, `add_image`), ask the user something (`ask_user`,
+  `read_answer`), move it to another computer
   (`switch_computer`), start other agents (`delegate`) and read how that work
   ended (`list_reports`).
 - **Device token** (`apdev_…`): every connected worker gets one in its
@@ -170,6 +173,8 @@ made device has it there from its first connection.
 ```sh
 ap tickets                       # the project's tickets
 ap delegate --title "Document ap" --objective "…"
+ap ask "Test the camera on what?" --option "Emulator: no real camera" --option "Physical device"   # the user decides
+ap ask --wait apv_…              # keep waiting for the answer
 ap reports                       # how the work you delegated ended, and what is still open
 ap delegate --title "Sign the app" --needs "macos,xcode>=16"   # it waits for such a computer
 ap playbook show                 # the commands earlier runs verified
@@ -193,6 +198,12 @@ ap device forward gpu-box:8080                # a port there, as a port here
 ap status --run run_…            # a run's state, with a device token
 ap mcp                           # the same tools to a local MCP client over stdio
 ```
+
+`ap ask` is for what only the user can decide. The question waits in their list
+of things to decide, with the options as answers and room for another one. The
+command waits up to 100 seconds and then says how to go on: `ap ask --wait` waits
+longer, and a run with nothing left to do ends its turn, since the answer starts
+its next one. Asking the same again gives the same question and its answer.
 
 Quote `--needs`: a shell reads a bare `>` as a redirect.
 

@@ -21,6 +21,7 @@ pub mod canvas_store;
 pub mod github;
 pub mod gitlab;
 pub mod linear;
+pub mod forge_review;
 pub mod formal_stategraph;
 pub mod formal_verification;
 pub mod node_kit;

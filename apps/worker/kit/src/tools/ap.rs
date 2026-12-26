@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use autopilot_contracts::devices::{fact_text, DeviceView, FactSource};
 use autopilot_contracts::needs::{listed, DeviceMatch};
 use autopilot_contracts::harness_credentials::{open_sealed_vault_key, CredentialCiphertext, SealedBoxEnvelope};
+use autopilot_contracts::questions::question_waiting;
 use autopilot_contracts::project_vault::{decrypt_project_vault_file, ProjectVaultFileRef};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -86,6 +87,8 @@ pub(super) fn platform(dir: Option<&Path>, run_url: &str, run_token: &str) -> Op
     (!url.is_empty() && !token.is_empty()).then(|| Platform { url, auth: auth(token) })
 }
 
+const OUT_OF_REACH: &str = "could not reach Autopilot";
+
 pub(crate) async fn call(platform: &Platform, tool: &str, arguments: Value) -> Result<Value, String> {
     let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments } });
     let answer = rpc(platform, &request.to_string()).await?.unwrap_or(Value::Null);
@@ -109,7 +112,7 @@ async fn rpc(platform: &Platform, body: &str) -> Result<Option<Value>, String> {
         .timeout(platform.auth.timeout)
         .send()
         .await
-        .map_err(|err| format!("could not reach Autopilot at {}: {err}", platform.url))?;
+        .map_err(|err| format!("{OUT_OF_REACH} at {}: {err}", platform.url))?;
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err("Autopilot refused this token: it is invalid, revoked, or this worker process has been replaced.".into());
     }
@@ -125,6 +128,9 @@ pub(super) const USAGE: &str = "  ap projects
   ap ticket <ticketId>
   ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--needs \"macos,xcode>=16\"] [--request-key KEY]
               [--repo ID] [--project ID]
+  ap ask \"...\" [--detail \"...\"] [--option \"TITLE: what it means\"]... [--json]
+                                  ask the user what only they can decide, and wait for the answer
+  ap ask --wait <questionId>      keep waiting for it
   ap reports [--json]             how the work you delegated ended
   ap playbook show [--project ID]
   ap test | ap app run | ap app capture   [--project ID]
@@ -144,7 +150,7 @@ pub(super) const USAGE: &str = "  ap projects
   ap setup   (outside runs: puts ap on your PATH and adds ap mcp to your harnesses)";
 
 pub(super) fn is_platform_verb(words: &[&str]) -> bool {
-    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["reports", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..])
+    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["ask", ..] | ["reports", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["device", ..] | ["env", ..] | ["vault", ..])
 }
 
 struct Flags {
@@ -290,6 +296,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         ["device", verb] if *verb != "list" => (&words[2..], &["--needs", "--run", "--on", "--out", "--for", "--app"]),
         ["playbook", "show"] | ["app", _] | ["device", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out", "--needs"]),
         ["env", _] => (&words[2..], &["--needs", "--why"]),
+        ["ask", ..] => (&words[1..], &["--detail", "--option", "--wait"]),
         _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo", "--needs", "--request-key"]),
     };
     let flags = match flags(rest, known) {
@@ -340,6 +347,7 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
                 ToolOutcome::print(vec![format!("{verb} as workstream {} (run {}).", super::json_text(&value, "workstreamId"), super::json_text(&value, "runId"))])
             })
         }
+        ["ask", ..] => return ask(&platform, &flags).await,
         ["reports", ..] => called("list_reports", json!({})).await.map(|value| if flags.json { pretty(&value) } else { ToolOutcome::print(report_lines(&value)) }),
         ["playbook", "show"] => called("read_playbook", with_project(json!({}), &flags)).await.map(|value| pretty(&value["playbook"])),
         ["test", ..] => return run_playbook(&platform, "test", &flags).await,
@@ -357,6 +365,62 @@ pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mu
         _ => return ToolOutcome::usage("unknown command"),
     };
     answer.unwrap_or_else(ToolOutcome::fail)
+}
+
+/// `Title: what it means`, as `--option` takes it.
+fn option_argument(text: &str) -> Value {
+    match text.split_once(": ") {
+        Some((title, detail)) if !title.trim().is_empty() => json!({ "title": title, "detail": detail }),
+        _ => json!({ "title": text }),
+    }
+}
+
+async fn ask(platform: &Platform, flags: &Flags) -> ToolOutcome {
+    let deadline = tokio::time::Instant::now() + super::ACCESS_WAIT_SLICE;
+    let asked = match (flags.get("--wait"), flags.positional.as_slice()) {
+        (Some(id), []) => json!({ "questionId": id, "status": "pending", "message": question_waiting(id) }),
+        (None, [question]) => {
+            let options: Vec<Value> = flags.values.iter().filter(|(flag, _)| flag == "--option").map(|(_, option)| option_argument(option)).collect();
+            let mut arguments = json!({ "question": question });
+            if let Some(detail) = flags.get("--detail") {
+                arguments["detail"] = json!(detail);
+            }
+            if !options.is_empty() {
+                arguments["options"] = json!(options);
+            }
+            match call(platform, "ask_user", arguments).await {
+                Ok(asked) => asked,
+                Err(error) => return ToolOutcome::fail(error),
+            }
+        }
+        _ => return ToolOutcome::usage("ask needs one question in quotes, or --wait with a question's id"),
+    };
+    let waits = asked["status"] == "pending";
+    if waits {
+        eprintln!("autopilot: Asked as {}. Waiting for the user's answer in Autopilot…", super::json_text(&asked, "questionId"));
+    }
+    match if waits { await_answer(platform, asked, deadline).await } else { Ok(asked) } {
+        Ok(answer) if flags.json => pretty(&answer),
+        Ok(answer) => ToolOutcome::print(vec![super::json_text(&answer, "message")]),
+        Err(error) => ToolOutcome::fail(error),
+    }
+}
+
+/// Asks for the answer until there is one or the time is up. A server that is away for a moment is asked again.
+async fn await_answer(platform: &Platform, asked: Value, deadline: tokio::time::Instant) -> Result<Value, String> {
+    let mut latest = asked;
+    loop {
+        match call(platform, "read_answer", json!({ "questionId": latest["questionId"] })).await {
+            Ok(answer) if answer["status"] != "pending" => return Ok(answer),
+            Ok(answer) => latest = answer,
+            Err(error) if error.starts_with(OUT_OF_REACH) => {}
+            Err(error) => return Err(error),
+        }
+        if tokio::time::Instant::now() + super::DECISION_POLL > deadline {
+            return Ok(latest);
+        }
+        tokio::time::sleep(super::DECISION_POLL).await;
+    }
 }
 
 /// One line per delegated piece of work, and under it how it ended last.
@@ -547,6 +611,33 @@ mod tests {
         assert_eq!(outcome.stdout, ["Delegated as workstream ws_1 (run run_1)."]);
         let requests = server.join().unwrap();
         assert!(requests[0].contains(r#""needs":"macos,xcode>=16""#), "{}", requests[0]);
+    }
+
+    #[tokio::test]
+    async fn a_question_offers_its_options_and_prints_the_answer() {
+        let answer = |content: Value| json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": content, "isError": false } }).to_string();
+        let asked = json!({ "questionId": "apv_1", "status": "pending", "message": "Nobody has answered yet." });
+        let answered = json!({ "questionId": "apv_1", "status": "answered", "option": 2, "message": "The user chose option 2: Physical device" });
+        let (url, server) = serving("", vec![answer(asked), answer(answered.clone()), answer(answered)]);
+        let words = ["ask", "Test on what?", "--detail", "The camera matters.", "--option", "Emulator: no camera", "--option", "Physical device"].map(str::to_owned);
+        assert!(is_platform_verb(&["ask"]));
+        let outcome = run(&words, Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(outcome.stdout, ["The user chose option 2: Physical device"]);
+        let waited = run(&["ask", "--wait", "apv_1"].map(str::to_owned), Some(platform_at(&url)), &mut std::io::empty()).await;
+        assert_eq!(waited.stdout, outcome.stdout);
+        let requests = server.join().unwrap();
+        let sent: Value = serde_json::from_str(requests[0].split("\r\n\r\n").last().unwrap().trim_end_matches('\0')).unwrap();
+        let arguments = json!({ "question": "Test on what?", "detail": "The camera matters.", "options": [{ "title": "Emulator", "detail": "no camera" }, { "title": "Physical device" }] });
+        assert_eq!(sent["params"], json!({ "name": "ask_user", "arguments": arguments }));
+        assert!(requests[2].contains(r#""name":"read_answer""#) && requests[2].contains("apv_1"), "{}", requests[2]);
+        assert_ne!(run(&words[..1], Some(platform_at(&url)), &mut std::io::empty()).await.code, 0);
+    }
+
+    #[tokio::test]
+    async fn waiting_for_an_answer_outlasts_a_server_that_is_away() {
+        let away = Platform::of_run("http://127.0.0.1:1", "apdev_test");
+        let asked = json!({ "questionId": "apv_1", "status": "pending", "message": "Nobody has answered yet." });
+        assert_eq!(await_answer(&away, asked.clone(), tokio::time::Instant::now()).await, Ok(asked));
     }
 
     #[tokio::test]

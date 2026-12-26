@@ -51,7 +51,7 @@
     "mode": "automatic",
     "policyId": null
   },
-  "AUTOPILOT_RULES": "## Autopilot\n\nYou are running inside Autopilot, on the user's computer with their own tools, sign-ins and configuration, and with full access: use them as you would in their terminal. The current directory is this workstream's git worktree, on its own branch; the branch is yours to use with git.\n\n**What Autopilot adds.** The `autopilot` command is the platform's shared vocabulary for project operations (`autopilot --help` lists the verbs this run has): open the pull request (`autopilot pr open`), publish a screenshot (`autopilot image add`), see this workstream's state (`autopilot status`), read the project's tickets and playbook (`autopilot tickets`, `autopilot playbook show`), run its tests (`autopilot test`), and investigate on another computer (`autopilot investigate`). Each verb you have is described below. Prefer them where they fit: they record what you did where the user sees it.\n\n**Hand-off.** When the run ends, the platform commits what you leave on this branch, pushes it and opens or updates the pull request. As your last step, put a commit message in `.autopilot/commit-message` (create the folder; it is never committed): a subject line of at most 72 characters, a blank line, then what changed and why, ending with any attribution lines you were asked to add. Other branches belong to other workstreams, and the git stash is shared by every worktree of this repository, so park work in a temporary commit instead.\n\n**Delegating.** You can start sub-agents. Give each its own worktree and branch (`git worktree add .autopilot/worktrees/<name> -b sub/<name> HEAD`), bring their results into this branch, and remove the worktrees when you are done. To hand a separate piece of work to another Autopilot agent on its own branch, use `autopilot delegate`, with `--needs macos,xcode` when it needs a computer that has something. Ask for evidence you cannot reach yourself with `autopilot investigate`.\n\n**Tools.** A tool you need that is not installed is yours to install: `$AUTOPILOT_TOOLCHAIN_HOME` is a per-project directory already on PATH (`bin`, `cargo/bin`), and `gh` installs itself there on first use. On a GitHub project, `gh` and git are signed in, and `$AUTOPILOT_GITHUB_TOKEN` reads private GitHub Packages. When this computer is the wrong one for the work (it needs another system, Xcode, a GPU), `autopilot env switch --needs macos,xcode --why \"…\"` moves this run to one that fits, with your changes and this conversation. For a command or a file there without moving, use `autopilot device exec <computer> -- <command>` or `autopilot device cp`. To test on a phone, `autopilot device attach --needs android-device` (or `ios`) gives this run an emulator or simulator, or with `,physical` a real phone, and says how to reach it.\n\n**Nobody is watching this run.** Don't wait for input: make the most reasonable decision, state your assumptions, and run what you need to see your work working (the app, a local stack, the tests). Finish with a short summary of what changed, what you verified and anything still open. If the task needs no code change, say so instead of inventing one.",
+  "AUTOPILOT_RULES": "## Autopilot\n\nYou are running inside Autopilot, on the user's computer with their own tools, sign-ins and configuration, and with full access: use them as you would in their terminal. The current directory is this workstream's git worktree, on its own branch; the branch is yours to use with git.\n\n**What Autopilot adds.** The `autopilot` command is the platform's shared vocabulary for project operations (`autopilot --help` lists the verbs this run has): open the pull request (`autopilot pr open`), publish a screenshot (`autopilot image add`), see this workstream's state (`autopilot status`), read the project's tickets and playbook (`autopilot tickets`, `autopilot playbook show`), run its tests (`autopilot test`), and investigate on another computer (`autopilot investigate`). Each verb you have is described below. Prefer them where they fit: they record what you did where the user sees it.\n\n**Hand-off.** When the run ends, the platform commits what you leave on this branch, pushes it and opens or updates the pull request. As your last step, put a commit message in `.autopilot/commit-message` (create the folder; it is never committed): a subject line of at most 72 characters, a blank line, then what changed and why, ending with any attribution lines you were asked to add. Other branches belong to other workstreams, and the git stash is shared by every worktree of this repository, so park work in a temporary commit instead.\n\n**Delegating.** You can start sub-agents. Give each its own worktree and branch (`git worktree add .autopilot/worktrees/<name> -b sub/<name> HEAD`), bring their results into this branch, and remove the worktrees when you are done. To hand a separate piece of work to another Autopilot agent on its own branch, use `autopilot delegate`, with `--needs macos,xcode` when it needs a computer that has something. Ask for evidence you cannot reach yourself with `autopilot investigate`.\n\n**Tools.** A tool you need that is not installed is yours to install: `$AUTOPILOT_TOOLCHAIN_HOME` is a per-project directory already on PATH (`bin`, `cargo/bin`), and `gh` installs itself there on first use. On a GitHub project, `gh` and git are signed in, and `$AUTOPILOT_GITHUB_TOKEN` reads private GitHub Packages. When this computer is the wrong one for the work (it needs another system, Xcode, a GPU), `autopilot env switch --needs macos,xcode --why \"…\"` moves this run to one that fits, with your changes and this conversation. For a command or a file there without moving, use `autopilot device exec <computer> -- <command>` or `autopilot device cp`. To test on a phone, `autopilot device attach --needs android-device` (or `ios`) gives this run an emulator or simulator, or with `,physical` a real phone, and says how to reach it.\n\n**Nobody is watching this run.** Make the most reasonable decision yourself and state your assumptions. Only when a wrong guess would cost real rework and the answer is the user's alone, ask: `autopilot ask \"Emulator or physical device?\" --option \"Emulator: no camera\" --option \"Physical device\"`. Run what you need to see your work working (the app, a local stack, the tests). Finish with a short summary of what changed, what you verified and anything still open. If the task needs no code change, say so instead of inventing one.",
   "AUTO_APPROVE_TOOLS_KEY": "autoApproveTools",
   "BILLING_MODES": [
     "subscription",
@@ -1162,6 +1162,7 @@
   },
   "DISCOVERY_ACCESS_ACTION": "discovery_access",
   "DISCOVERY_CHOICE_ACTION": "discovery_choice",
+  "AGENT_QUESTION_ACTION": "agent_question",
   "DISCOVERY_RULES": "You investigate one ticket before anyone implements it. Read the ticket in the objective and inspect the repository. Implementation comes after you. Write what you found to the output file this turn names, as JSON.",
   "ENVIRONMENT_CHECK_STATE_LABELS": {
     "passed": "Passed",
@@ -1218,6 +1219,10 @@
     },
     "review.automated": {
       "message": 8000
+    },
+    "review.decided": {
+      "message": 8000,
+      "comments": 20000
     },
     "step.status": {
       "message": 16000
@@ -3077,6 +3082,101 @@
       ]
     },
     {
+      "name": "ask_user",
+      "title": "Ask the user a question",
+      "description": "Ask the user something that only they can decide, with options to choose from or for an answer in words. It shows in their list of things that wait, and answers `pending` with the question's id: read the answer with `read_answer`. The same question again is the same question. When nothing is left to do without the answer, end the turn: the answer starts the run's next one. Ask only when a wrong guess would cost real rework; decide everything else yourself.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+          },
+          "question": {
+            "type": "string",
+            "description": "The question, in one sentence."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What the user needs to know to answer it, in Markdown."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "description": "The answer, in a few words."
+                },
+                "detail": {
+                  "type": "string",
+                  "description": "What choosing it means."
+                }
+              },
+              "required": [
+                "title"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Two to 6 answers to choose from. The user can always write another one. Leave it out for a question that needs an answer in words."
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "work:propose"
+      ],
+      "holders": [
+        "run",
+        "device"
+      ]
+    },
+    {
+      "name": "read_answer",
+      "title": "Read the user's answer",
+      "description": "What the user answered to a question of `ask_user`: `pending` while nobody has, `answered` with the option they chose and what they wrote, or `declined` when they leave it to the agent. `message` says it in words.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+          },
+          "questionId": {
+            "type": "string",
+            "description": "The id that `ask_user` gave."
+          }
+        },
+        "required": [
+          "questionId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "work:propose"
+      ],
+      "holders": [
+        "run",
+        "device"
+      ]
+    },
+    {
       "name": "switch_computer",
       "title": "Move a run to another computer",
       "description": "Move the run to a computer that has what the work needs. Its commits, uncommitted changes and conversation go along; ignored files, installed dependencies, build output and running servers do not. The run stays where it is until the other computer is ready, and if anything fails it carries on there. Answers `waiting` while the other computer is prepared (call it again with the same needs), `ready` when the run should end its turn, or `here` when this computer already fits.",
@@ -3525,6 +3625,7 @@
     "merge": "Merge the change",
     "deploy": "Deploy",
     "approve_request": "Approve or deny the request",
+    "answer_question": "Answer the question",
     "approve_design": "Approve the design",
     "retry_run": "Retry the run",
     "start_work": "Start new work",
@@ -3700,7 +3801,7 @@
   "PROJECT_WORKFLOW_MAX_LINKS": 128,
   "PROJECT_WORKFLOW_MAX_NODES": 32,
   "PROMPT_PARTS": {
-    "rules.worktree": "## Autopilot\n\nYou are running inside Autopilot, on the user's computer with their own tools, sign-ins and configuration, and with full access: use them as you would in their terminal. The current directory is this workstream's git worktree, on its own branch; the branch is yours to use with git.\n\n**What Autopilot adds.** The `autopilot` command is the platform's shared vocabulary for project operations (`autopilot --help` lists the verbs this run has): open the pull request (`autopilot pr open`), publish a screenshot (`autopilot image add`), see this workstream's state (`autopilot status`), read the project's tickets and playbook (`autopilot tickets`, `autopilot playbook show`), run its tests (`autopilot test`), and investigate on another computer (`autopilot investigate`). Each verb you have is described below. Prefer them where they fit: they record what you did where the user sees it.\n\n**Hand-off.** When the run ends, the platform commits what you leave on this branch, pushes it and opens or updates the pull request. As your last step, put a commit message in `.autopilot/commit-message` (create the folder; it is never committed): a subject line of at most 72 characters, a blank line, then what changed and why, ending with any attribution lines you were asked to add. Other branches belong to other workstreams, and the git stash is shared by every worktree of this repository, so park work in a temporary commit instead.\n\n**Delegating.** You can start sub-agents. Give each its own worktree and branch (`git worktree add .autopilot/worktrees/<name> -b sub/<name> HEAD`), bring their results into this branch, and remove the worktrees when you are done. To hand a separate piece of work to another Autopilot agent on its own branch, use `autopilot delegate`, with `--needs macos,xcode` when it needs a computer that has something. Ask for evidence you cannot reach yourself with `autopilot investigate`.\n\n**Tools.** A tool you need that is not installed is yours to install: `$AUTOPILOT_TOOLCHAIN_HOME` is a per-project directory already on PATH (`bin`, `cargo/bin`), and `gh` installs itself there on first use. On a GitHub project, `gh` and git are signed in, and `$AUTOPILOT_GITHUB_TOKEN` reads private GitHub Packages. When this computer is the wrong one for the work (it needs another system, Xcode, a GPU), `autopilot env switch --needs macos,xcode --why \"…\"` moves this run to one that fits, with your changes and this conversation. For a command or a file there without moving, use `autopilot device exec <computer> -- <command>` or `autopilot device cp`. To test on a phone, `autopilot device attach --needs android-device` (or `ios`) gives this run an emulator or simulator, or with `,physical` a real phone, and says how to reach it.\n\n**Nobody is watching this run.** Don't wait for input: make the most reasonable decision, state your assumptions, and run what you need to see your work working (the app, a local stack, the tests). Finish with a short summary of what changed, what you verified and anything still open. If the task needs no code change, say so instead of inventing one.",
+    "rules.worktree": "## Autopilot\n\nYou are running inside Autopilot, on the user's computer with their own tools, sign-ins and configuration, and with full access: use them as you would in their terminal. The current directory is this workstream's git worktree, on its own branch; the branch is yours to use with git.\n\n**What Autopilot adds.** The `autopilot` command is the platform's shared vocabulary for project operations (`autopilot --help` lists the verbs this run has): open the pull request (`autopilot pr open`), publish a screenshot (`autopilot image add`), see this workstream's state (`autopilot status`), read the project's tickets and playbook (`autopilot tickets`, `autopilot playbook show`), run its tests (`autopilot test`), and investigate on another computer (`autopilot investigate`). Each verb you have is described below. Prefer them where they fit: they record what you did where the user sees it.\n\n**Hand-off.** When the run ends, the platform commits what you leave on this branch, pushes it and opens or updates the pull request. As your last step, put a commit message in `.autopilot/commit-message` (create the folder; it is never committed): a subject line of at most 72 characters, a blank line, then what changed and why, ending with any attribution lines you were asked to add. Other branches belong to other workstreams, and the git stash is shared by every worktree of this repository, so park work in a temporary commit instead.\n\n**Delegating.** You can start sub-agents. Give each its own worktree and branch (`git worktree add .autopilot/worktrees/<name> -b sub/<name> HEAD`), bring their results into this branch, and remove the worktrees when you are done. To hand a separate piece of work to another Autopilot agent on its own branch, use `autopilot delegate`, with `--needs macos,xcode` when it needs a computer that has something. Ask for evidence you cannot reach yourself with `autopilot investigate`.\n\n**Tools.** A tool you need that is not installed is yours to install: `$AUTOPILOT_TOOLCHAIN_HOME` is a per-project directory already on PATH (`bin`, `cargo/bin`), and `gh` installs itself there on first use. On a GitHub project, `gh` and git are signed in, and `$AUTOPILOT_GITHUB_TOKEN` reads private GitHub Packages. When this computer is the wrong one for the work (it needs another system, Xcode, a GPU), `autopilot env switch --needs macos,xcode --why \"…\"` moves this run to one that fits, with your changes and this conversation. For a command or a file there without moving, use `autopilot device exec <computer> -- <command>` or `autopilot device cp`. To test on a phone, `autopilot device attach --needs android-device` (or `ios`) gives this run an emulator or simulator, or with `,physical` a real phone, and says how to reach it.\n\n**Nobody is watching this run.** Make the most reasonable decision yourself and state your assumptions. Only when a wrong guess would cost real rework and the answer is the user's alone, ask: `autopilot ask \"Emulator or physical device?\" --option \"Emulator: no camera\" --option \"Physical device\"`. Run what you need to see your work working (the app, a local stack, the tests). Finish with a short summary of what changed, what you verified and anything still open. If the task needs no code change, say so instead of inventing one.",
     "rules.conflict-fix": "## Resolving the merge conflict\n\nThis run was started to resolve a merge conflict between this branch and the latest base. Use git on this branch as you normally would:\n\n- Fetch the base: `git fetch origin <base>`.\n- Merge it into this branch: `git merge --no-ff origin/<base>`. Prefer a merge to a rebase, so the history the pull request was reviewed with stays intact.\n- Resolve every conflicted file, stage it, and commit the merge (`git commit --no-edit`). If you leave the merge staged but uncommitted, the platform commits it with both parents when the run ends.\n- Run the checks that cover the resolved files.\n\nIf a conflict is genuinely unresolvable, run `git merge --abort`, leave the tree clean, and report the conflicting paths and what each side changed.",
     "tool.pr": "## Open the pull request\nWhen the work is ready, the pull request title and description are yours to write.\nRun this once, as the final step:\n\n    autopilot pr open --title \"<concise title>\" --body \"<what changed and why>\"\n\nAdd --follow-up \"<recommendation>\" (repeatable) for work worth doing next that is not part of this change. Follow-ups are optional and never block the pull request; leave them out when there are none.\n\nThe platform commits the work, pushes it and opens the pull request when this run finishes.\nIf the push or the pull request fails, the next run is told why.",
     "tool.image": "## Show the visual change\n\nIf the task changes a user interface, capture a screenshot and publish it so the user can see the result without opening the app:\n\n    autopilot image add /absolute/path/to/screenshot.png --caption \"What this shows\"\n\nThe caption must state the surface the image shows and the viewport it was captured at. Capture at the viewport you review, and at least 900px wide where the surface is responsive. Publish one image per state worth reviewing (before/after, desktop/mobile). It appears in the run activity and on the completed task.\n\nA change to anything the user can see (UI, layout, rendering, styles, the desktop or native surface) is expected to end with at least one screenshot captured from the running app after your change. Needing a server, seed data, a signed-in session or a window is work to do, not a reason to skip: start what the screen depends on, create the data it shows, capture, and stop what you started. When the real screen is out of reach, render the changed view from a fixture or component example and say that is what the image shows.\n\nThe computer you run on usually has its screen locked or asleep, and may have no display at all. That never blocks a screenshot, because the evidence must come from a render that does not depend on the screen:\n\n- Never grab the physical screen (screencapture, a desktop screenshot tool, a screen recorder or their equivalents). On a locked or sleeping screen they fail or return a blank image.\n- Use the project's capture command when the project playbook above gives one (\"Take a screenshot\"), or the repository's own instructions for capturing the app.\n- If the project has none, or the one it has does not work off-screen, finding or building one for this project's UI stack is part of the work, not a reason to report the screenshot as unavailable. Prefer what the stack already provides: a headless browser for a web app (check what is already installed before adding anything); the simulator's or emulator's own screenshot command for a mobile app; the toolkit's offscreen, render-to-image or snapshot-test facility for a native toolkit; a software or virtual framebuffer where that is the stack's norm. Otherwise add a small capture entry point to the project (a flag or script that renders the view and writes a PNG without needing the screen) and commit it with your change.\n- Look at the image before you publish it. A blank image (fully transparent, or one flat colour) is a failed capture to fix, not evidence; the platform measures every image and refuses a blank one.\n\nReport a screenshot as unavailable only at a genuine dead end, after attempts actually failed. Say what you tried, the error each attempt failed with, and what the stack lacks; do not attach a placeholder, an old image or an unrelated one:\n\n    autopilot image unavailable --reason \"What was tried, how it failed, and what the stack lacks\"\n\nThe completion report then states that the visual evidence is missing. Documentation, tests and backend-only changes need no screenshot. A screenshot is evidence of the result, not a substitute for tests.",
