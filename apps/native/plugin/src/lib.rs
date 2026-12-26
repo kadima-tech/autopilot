@@ -5,6 +5,8 @@ use autopilot_shared::layout::{contribution_ref, WorkspaceConfig};
 use autopilot_shared::present::ProjectScope;
 use autopilot_shared::shell::{Place, ShellKind};
 use autopilot_shared::stream::StreamMessage;
+use autopilot_shared::terminal::TerminalScope;
+use autopilot_shared::terminal_drawer::Spot;
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::markdown::LinkHandler;
 use gpui::{AnyElement, AnyView, App, Entity, FocusHandle, KeyBinding, Window};
@@ -30,6 +32,8 @@ pub mod intents {
     pub const PROJECT_SETTINGS_TAB: &str = "autopilot.projects/settings";
     pub const PROJECT_IMPORT: &str = "project.import";
     pub const SETTINGS_SECTION_OPEN: &str = "settings.section.open";
+
+    pub const TERMINAL_OPEN: &str = "terminal.open";
 
     pub const HIGHLIGHT: &str = "highlight";
 
@@ -61,6 +65,22 @@ impl Intent {
         }
         self.args[key] = value.into();
         self
+    }
+
+    pub fn terminal(spot: &Spot) -> Self {
+        let (key, id) = match &spot.scope {
+            TerminalScope::Workstream(id) => ("workstream", id),
+            TerminalScope::Repository(id) => ("repository", id),
+        };
+        Self::new(intents::TERMINAL_OPEN).with(key, id.clone()).with("label", spot.label.clone())
+    }
+
+    pub fn terminal_spot(&self) -> Option<Spot> {
+        let scope = match (self.text("workstream"), self.text("repository")) {
+            (Some(id), _) => TerminalScope::Workstream(id.to_owned()),
+            (None, id) => TerminalScope::Repository(id?.to_owned()),
+        };
+        Some(Spot { scope, label: self.text("label").unwrap_or_default().to_owned() })
     }
 
     pub fn in_project(mut self, project: impl Into<String>) -> Self {

@@ -326,8 +326,13 @@ impl PlanningTab {
     pub fn parse(key: Option<&str>) -> Self {
         Self::PRIMARY
             .into_iter()
-            .find(|tab| Some(tab.key()) == key)
+            .find(|tab| Some(tab.key()) == key && tab.is_page())
             .unwrap_or_default()
+    }
+
+    /// The terminal opens in the app's drawer and not on a page of its own.
+    pub fn is_page(self) -> bool {
+        self != PlanningTab::Terminal
     }
 
     pub fn row_index(self) -> Option<usize> {
@@ -1880,7 +1885,8 @@ mod tests {
     #[test]
     fn tabs_round_trip_through_the_state_file_and_default_to_the_conversation() {
         for tab in PlanningTab::PRIMARY {
-            assert_eq!(PlanningTab::parse(Some(tab.key())), tab);
+            let shown = if tab.is_page() { tab } else { PlanningTab::Conversation };
+            assert_eq!(PlanningTab::parse(Some(tab.key())), shown);
             assert_eq!(
                 tab.row_index().map(|ix| PlanningTab::PRIMARY[ix]),
                 Some(tab)

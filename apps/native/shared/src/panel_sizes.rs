@@ -7,7 +7,7 @@ pub struct PanelSpec {
     pub default: f32,
     pub min: f32,
     pub max: f32,
-    /// One width for the whole app and not one for each project.
+    /// One size for the whole app and not one for each project.
     pub shared: bool,
 }
 
@@ -40,6 +40,7 @@ pub mod panels {
     use super::{panel, shared, PanelSpec};
 
     pub const SHELL_SIDEBAR: PanelSpec = shared(panel("shell.sidebar", 310., 240., 480.));
+    pub const SHELL_TERMINAL: PanelSpec = shared(panel("shell.terminal", 280., 140., 900.));
     pub const ENGINEERING_SIDEBAR: PanelSpec = panel("engineering.sidebar", 320., 220., 560.);
     pub const ENGINEERING_FILES: PanelSpec = panel("engineering.files", 260., 160., 520.);
     pub const DESIGN_LIST: PanelSpec = panel("design.list", 320., 220., 560.);
@@ -53,8 +54,9 @@ pub mod panels {
     pub const CANVAS_AGENT: PanelSpec = panel("canvas.agent", 258., 220., 520.);
     pub const SETTINGS_NAV: PanelSpec = panel("settings.nav", 190., 150., 360.);
 
-    pub const ALL: [PanelSpec; 13] = [
+    pub const ALL: [PanelSpec; 14] = [
         SHELL_SIDEBAR,
+        SHELL_TERMINAL,
         ENGINEERING_SIDEBAR,
         ENGINEERING_FILES,
         DESIGN_LIST,
@@ -74,13 +76,15 @@ pub mod panels {
 pub enum Edge {
     Right,
     Left,
+    Top,
 }
 
 impl Edge {
-    pub fn dragged_width(self, left: f32, right: f32, pointer: f32) -> f32 {
+    /// `start` and `end` are the panel's left and right, or its top and bottom.
+    pub fn dragged_size(self, start: f32, end: f32, pointer: f32) -> f32 {
         match self {
-            Self::Right => pointer - left,
-            Self::Left => right - pointer,
+            Self::Right => pointer - start,
+            Self::Left | Self::Top => end - pointer,
         }
     }
 }
@@ -229,8 +233,9 @@ mod tests {
 
     #[test]
     fn the_dragged_edge_moves_and_the_other_stays() {
-        assert_eq!(Edge::Right.dragged_width(100., 420., 500.), 400.);
-        assert_eq!(Edge::Left.dragged_width(900., 1200., 800.), 400.);
+        assert_eq!(Edge::Right.dragged_size(100., 420., 500.), 400.);
+        assert_eq!(Edge::Left.dragged_size(900., 1200., 800.), 400.);
+        assert_eq!(Edge::Top.dragged_size(600., 860., 500.), 360.);
     }
 
     #[test]

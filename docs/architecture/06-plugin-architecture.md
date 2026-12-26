@@ -464,7 +464,8 @@ remove with its confirmation, the sync toggles).
 
 The host window (`apps/native/engineering/src/host`) owns only what views
 share: the API client, snapshot and stream, project tabs, top and status bars,
-overlays and the state file. It looks a view up in the registry by the
+overlays, the terminal drawer (it answers `terminal.open` itself) and the
+state file. It looks a view up in the registry by the
 contribution the layout names, forwards every stream message to the views it
 has created, saves each view's state under its view id, and routes intents.
 The View menu and the view shortcuts are built from the layout and rebuilt

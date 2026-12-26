@@ -7,6 +7,7 @@ mod overlays;
 mod report;
 pub mod switcher;
 mod task_links;
+mod terminal;
 mod tree;
 mod views;
 mod voice;
@@ -134,6 +135,7 @@ pub struct AppWindow {
     voice: Entity<VoiceService>,
     panel_save: Option<Task<()>>,
     tree: tree::TreeState,
+    terminal: terminal::TerminalDrawer,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -295,6 +297,7 @@ impl AppWindow {
                 let _ = this.update(cx, |this, cx| this.save_state(cx));
             }));
         });
+        let terminal = terminal::TerminalDrawer::new(client.clone(), window, cx);
         let wanted = options.screen.clone().or(saved.screen.clone());
         let mut view = Self {
             links: task_links::link_handler(tasks.clone(), inbound.clone()),
@@ -333,6 +336,7 @@ impl AppWindow {
             voice,
             panel_save: None,
             tree: tree::TreeState::default(),
+            terminal,
             _subscriptions: vec![
                 panel_scope,
                 panel_saves,
@@ -441,6 +445,7 @@ impl Render for AppWindow {
             .on_action(cx.listener(Self::toggle_capture))
             .on_action(cx.listener(Self::next_request))
             .on_action(cx.listener(Self::switch_shell))
+            .on_action(cx.listener(Self::toggle_terminal))
             .size_full()
             .flex()
             .flex_col()
@@ -449,6 +454,7 @@ impl Render for AppWindow {
             .font_family(UI_FONT)
             .text_size(px(13.))
             .children(self.render_layout(cx))
+            .children(self.render_terminal(cx))
             .child(self.render_status_bar(window, cx))
             .children(self.render_overlays())
             .child(self.capture.clone())

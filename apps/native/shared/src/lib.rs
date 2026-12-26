@@ -58,6 +58,7 @@ pub mod stream;
 pub mod surface;
 pub mod task_snapshot;
 pub mod terminal;
+pub mod terminal_drawer;
 pub mod text;
 pub mod theme;
 pub mod usage;
