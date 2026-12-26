@@ -107,6 +107,54 @@ async fn what_waits_is_listed_across_projects_with_the_oldest_first() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_item_carries_what_its_page_decides_on() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    waits(&db).await;
+
+    let items = pending(&server, "").await;
+    let of = |id: &str| items.iter().find(|item| item["id"] == id).unwrap();
+    assert_eq!(of("approval:apv_tool")["approval"], json!({ "action": "tool", "scope": { "rule": "bash:git push" } }));
+    let proposal = &of("action:paction_new")["proposal"];
+    assert_eq!((&proposal["kind"], &proposal["title"], &proposal["objective"]), (&json!("create_task"), &json!("Dark mode"), &json!("Dim it")), "{proposal}");
+    let setting = &of("setting:creq_key")["setting"];
+    assert_eq!((&setting["key"], &setting["secret"], &setting["requestedScope"], &setting["status"]), (&json!("k1"), &json!(true), &json!("project"), &json!("pending")), "{setting}");
+    for item in &items {
+        let given = ["approval", "proposal", "setting"].iter().filter(|field| !item[**field].is_null()).count();
+        assert_eq!(given, usize::from(!matches!(item["kind"].as_str(), Some("design" | "failure"))), "{item}");
+    }
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_names_the_approach_the_user_chose() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    waits(&db).await;
+    let way = |title: &str| json!({ "title": title, "changes": "", "manualSteps": [], "repositories": [], "size": "small", "risk": "", "violates": [] });
+    let discovery = json!({ "status": "options_proposed", "summary": "Two ways.", "risks": [], "inspected": [], "couldNotInspect": [], "asked": [], "packages": [], "bug": false, "constraints": [], "updatedAt": "2026-01-01T00:00:00.000Z", "options": [way("Migrate"), way("Script")] });
+    sqlx::query("update project_tasks set discovery = $1 where id = 'ptask_one'").bind(&discovery).execute(&db).await.unwrap();
+    let scope = json!({ "projectTaskId": "ptask_one", "options": [{ "number": 1, "title": "Migrate" }, { "number": 2, "title": "Script" }] });
+    sqlx::query("update approvals set action = 'discovery_choice', scope = $1 where id = 'apv_tool'").bind(&scope).execute(&db).await.unwrap();
+
+    let (status, answer) = command(&server, "approval.resolve", json!({ "approvalId": "apv_tool", "decision": "approved", "option": 2 })).await;
+    assert_eq!((status, &answer["ok"]), (200, &json!(true)), "{answer}");
+    let items = handled(&server, "").await["items"].clone();
+    assert_eq!((&items[0]["id"], &items[0]["kind"], &items[0]["outcome"]), (&json!("approval:apv_tool"), &json!("question"), &json!("Answered: Script")), "{items}");
+    let told: Value = sqlx::query_scalar("select payload from events where type = 'approval.resolved'").fetch_one(&db).await.unwrap();
+    assert_eq!((&told["option"], &told["answer"]), (&json!(2), &json!("Script")), "{told}");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_the_user_decides_moves_to_the_history() {
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;

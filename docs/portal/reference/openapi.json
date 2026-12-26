@@ -5824,6 +5824,116 @@
         "description": "One Conductor workspace (a git worktree on its own branch) captured while reading the catalog. Only the open/unarchived rows become Autopilot workstreams at import time.",
         "x-generated": "rust"
       },
+      "ConfigurationRequestView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "requestedScope": {
+            "$ref": "#/components/schemas/ConfigurationScope"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConfigurationStatus"
+          },
+          "valueScope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigurationScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "setBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "setAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "conversationId",
+          "key",
+          "name",
+          "purpose",
+          "destination",
+          "secret",
+          "required",
+          "requestedScope",
+          "status",
+          "valueScope",
+          "setBy",
+          "setAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "x-generated": "rust"
+      },
+      "ConfigurationScope": {
+        "type": "string",
+        "enum": [
+          "project",
+          "account"
+        ],
+        "x-generated": "rust"
+      },
+      "ConfigurationStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "set",
+          "revoked"
+        ],
+        "x-generated": "rust"
+      },
       "ConsideredDevice": {
         "type": "object",
         "properties": {
@@ -14881,6 +14991,25 @@
         ],
         "x-generated": "rust"
       },
+      "PendingApproval": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "What it covers, as in the `approval.requested` event: the labels of its answers, the approaches of a discovery, the command of an investigation."
+          }
+        },
+        "required": [
+          "action",
+          "scope"
+        ],
+        "description": "What an approval is for.",
+        "x-generated": "rust"
+      },
       "PendingChange": {
         "type": "object",
         "properties": {
@@ -15781,6 +15910,40 @@
             },
             "description": "For a `question` that offers answers: the `option` of `approval.resolve` is the number of one of them. Any other answer is its `note`."
           },
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingApproval"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an item with an `approvalId`."
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an item with an `actionId`: the change that is applied, as the `action` of a `PlanningAction`."
+          },
+          "setting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigurationRequestView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `setting`: where the value goes and whether it is a secret. Never the value."
+          },
           "review": {
             "anyOf": [
               {
@@ -15832,6 +15995,9 @@
           "links",
           "actions",
           "options",
+          "approval",
+          "proposal",
+          "setting",
           "review",
           "head",
           "headMoved",
@@ -40878,7 +41044,7 @@
     "/api/pending": {
       "get": {
         "summary": "List what waits on the user",
-        "description": "Everything that waits on the user, across the projects of the current\nprofile, oldest first. Items that have waited equally long are ordered\nby `id`, so the order is the same on every read and the next item is\nthe one after the current one.\n\nAn `id` stays the same for as long as the item waits. `kind` says what\nit is and `actions` what the user can do, the main answer first. Each\naction is carried out by the command or route that already exists:\n\n| Action | Carried out by |\n| --- | --- |\n| `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |\n| `always_allow` | `approval.resolve` with `remember: true` |\n| `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |\n| `answer` on a `question` with an `approvalId` | `approval.resolve` with the answer as its `note` |\n| `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |\n| `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |\n| `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |\n| `approve`, `request_changes` on a `review` or a `ready_to_merge` | `workstream.review` |\n| `merge` | `workstream.integrate` |\n| `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |\n| `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |\n| `discard` | `workstream.unpushed.discard` |\n| `view_log`, and any other `answer` | open `links.chat` |\n\nA `ready_to_merge` is a change that the review agent approved, and a\n`review` one whose last review ended as `needs_person` or\n`out_of_rounds`. Both wait until the change is merged or closed, in the\napp or on the forge, the workstream is archived, or another run or\nreview starts on it.\n\nA `ready_to_merge` offers `merge` only while the forge has the change\nat the commit that was reviewed, `review.reviewedHead`. Otherwise\n`mergeBlocked` says why not, and `headMoved` is true when the forge has\nit at another commit. `workstream.integrate` reads the change again\nand refuses such a merge itself.\n\nApproving and merging are two steps. `workstream.review` takes a\n`decision`:\n\n- `approve` with `head`, the commit that was read (the item's `head`).\n  The forge gets an approving review, or a comment when the connected\n  account opened the change itself. The item becomes a\n  `ready_to_merge`, and nothing is merged. When the forge has the\n  change at another commit, the approval is refused.\n- `request_changes` with `comments`. The forge gets them as a review,\n  the engineer goes on with them, and the review agent looks at the\n  result again, counting its rounds from one.\n\nSending the same decision again changes nothing and answers\n`existed: true`. Neither works while the review agent has the change.\n`approve` is not offered while it is not known at which commit the\nforge has the change.\n\n```json\n{ \"type\": \"workstream.review\", \"payload\": { \"workstreamId\": \"ws_7e61b0c2aa\", \"decision\": \"approve\", \"head\": \"4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10\" } }\n```\n\nAn agent's own question is a `question` whose `options` are the\nanswers it offers; without any it wants an answer in words. The answer\ngoes to the run that asked, or starts the next one when that is over:\n\n```json\n{ \"type\": \"approval.resolve\", \"payload\": { \"approvalId\": \"apv_52b1\", \"decision\": \"approved\", \"option\": 2, \"note\": \"The Pixel on my desk.\" } }\n```\n\n`decision: denied` leaves the question to the agent.\n\nA `failure` of work that a project manager delegated is not listed\nwhile the project manager may still resolve it: its report is not\nhandled yet. It is listed once the turn that had the report completed\nand the failure is still there, once three turns in a row could not\nrun, or when the user stopped the turn. A failure is listed at once\nwhen no project manager can act on it without the user: the work was\nnot delegated, a run or an MCP client delegated it, or the project's\nautonomy is not `delegate`. The same rule holds for a workstream's\n`attentions`, where `withProjectManager` marks such a failure.\n\nWhat the project manager applies by itself, and permissions for\ndevices and computers, which belong to no project, are not listed.\n\nThe stream sends `{ \"kind\": \"pending\", \"projectId\": … }` when the list\nof a project changes.\n",
+        "description": "Everything that waits on the user, across the projects of the current\nprofile, oldest first. Items that have waited equally long are ordered\nby `id`, so the order is the same on every read and the next item is\nthe one after the current one.\n\nAn `id` stays the same for as long as the item waits. `kind` says what\nit is and `actions` what the user can do, the main answer first. Each\naction is carried out by the command or route that already exists:\n\n| Action | Carried out by |\n| --- | --- |\n| `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |\n| `always_allow` | `approval.resolve` with `remember: true` |\n| `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |\n| `answer` on a `question` with an `approvalId` | `approval.resolve` with the answer as its `note` |\n| `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |\n| `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |\n| `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |\n| `approve`, `request_changes` on a `review` or a `ready_to_merge` | `workstream.review` |\n| `merge` | `workstream.integrate` |\n| `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |\n| `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |\n| `discard` | `workstream.unpushed.discard` |\n| `view_log`, and any other `answer` | open `links.chat` |\n\nWhat there is to decide on comes with the item: `approval` for one with\nan `approvalId`, `proposal` for one with an `actionId`, `setting` for a\n`setting` and `review` for a reviewed change. A value or a secret is\nnever in the list.\n\nA `ready_to_merge` is a change that the review agent approved, and a\n`review` one whose last review ended as `needs_person` or\n`out_of_rounds`. Both wait until the change is merged or closed, in the\napp or on the forge, the workstream is archived, or another run or\nreview starts on it.\n\nA `ready_to_merge` offers `merge` only while the forge has the change\nat the commit that was reviewed, `review.reviewedHead`. Otherwise\n`mergeBlocked` says why not, and `headMoved` is true when the forge has\nit at another commit. `workstream.integrate` reads the change again\nand refuses such a merge itself.\n\nApproving and merging are two steps. `workstream.review` takes a\n`decision`:\n\n- `approve` with `head`, the commit that was read (the item's `head`).\n  The forge gets an approving review, or a comment when the connected\n  account opened the change itself. The item becomes a\n  `ready_to_merge`, and nothing is merged. When the forge has the\n  change at another commit, the approval is refused.\n- `request_changes` with `comments`. The forge gets them as a review,\n  the engineer goes on with them, and the review agent looks at the\n  result again, counting its rounds from one.\n\nSending the same decision again changes nothing and answers\n`existed: true`. Neither works while the review agent has the change.\n`approve` is not offered while it is not known at which commit the\nforge has the change.\n\n```json\n{ \"type\": \"workstream.review\", \"payload\": { \"workstreamId\": \"ws_7e61b0c2aa\", \"decision\": \"approve\", \"head\": \"4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10\" } }\n```\n\nAn agent's own question is a `question` whose `options` are the\nanswers it offers; without any it wants an answer in words. The answer\ngoes to the run that asked, or starts the next one when that is over:\n\n```json\n{ \"type\": \"approval.resolve\", \"payload\": { \"approvalId\": \"apv_52b1\", \"decision\": \"approved\", \"option\": 2, \"note\": \"The Pixel on my desk.\" } }\n```\n\n`decision: denied` leaves the question to the agent.\n\nA `failure` of work that a project manager delegated is not listed\nwhile the project manager may still resolve it: its report is not\nhandled yet. It is listed once the turn that had the report completed\nand the failure is still there, once three turns in a row could not\nrun, or when the user stopped the turn. A failure is listed at once\nwhen no project manager can act on it without the user: the work was\nnot delegated, a run or an MCP client delegated it, or the project's\nautonomy is not `delegate`. The same rule holds for a workstream's\n`attentions`, where `withProjectManager` marks such a failure.\n\nWhat the project manager applies by itself, and permissions for\ndevices and computers, which belong to no project, are not listed.\n\nThe stream sends `{ \"kind\": \"pending\", \"projectId\": … }` when the list\nof a project changes.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/PendingProjectId"
@@ -40926,6 +41092,9 @@
                         "request_changes"
                       ],
                       "options": [],
+                      "approval": null,
+                      "proposal": null,
+                      "setting": null,
                       "review": {
                         "stage": "needs_person",
                         "round": 1,

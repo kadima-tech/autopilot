@@ -1264,6 +1264,8 @@ start nothing to the TypeScript engine's recorded answers.
   is the user's to merge or decide on (`AWAITS_THE_USER`) and the gates of a design review. There is no
   table of pending items to keep in step. The oldest comes first, then the
   smallest id, and the voice assistant lists the same items.
+  An item carries what its page decides on: `approval` (the action and its
+  scope), `proposal` (the project manager's action) or `setting`.
   `GET /api/pending/handled` has only what the user decided, so **a new way to
   settle one of these must record who did it**: `resolved_by` or `decided_by`
   holds the actor, `local-user` in the app and `voice` by voice. An attention

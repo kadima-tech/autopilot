@@ -987,6 +987,7 @@ pub fn draft_parts(action: &Value) -> Vec<(&'static str, String)> {
     };
     let reason = text_at(input, "designReason");
     [
+        ("Objective", text_at(input, "objective")),
         ("Outcome", text_at(input, "outcome")),
         ("Boundaries", text_at(input, "boundaries")),
         ("Acceptance criteria", text_at(input, "acceptanceCriteria")),
@@ -1736,6 +1737,8 @@ mod tests {
                 ("Design", "Design required: New first-run screens".to_owned()),
             ]
         );
+        let ticket = json!({ "action": { "kind": "create_task", "objective": "Dim the app" } });
+        assert_eq!(draft_parts(&ticket), vec![("Objective", "Dim the app".to_owned())]);
         let revision = json!({ "kind": "revised", "reason": "Tour is out of scope",
             "fields": ["acceptanceCriteria", "designDecision"] });
         assert_eq!(

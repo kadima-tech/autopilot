@@ -1,7 +1,7 @@
 use super::{relative_time, status_label, GroupKey, Tone};
 use crate::api::{Project, Workstream};
 use crate::branch;
-use crate::pending::{Destination, Request};
+use crate::pending::Request;
 use crate::planning::{BreakoutState, PlanningBreakout};
 use crate::shell::AgentRef;
 use autopilot_contracts::pending::{ActivityState, PendingKind};
@@ -314,17 +314,6 @@ impl Tree<'_> {
     }
 }
 
-pub fn open_request<'a>(pending: &'a [Request], opened: Option<&str>, agent: Option<&AgentRef>) -> Option<&'a str> {
-    let request = pending.iter().find(|request| Some(request.id.as_str()) == opened)?;
-    let there = match (request.destination(), agent) {
-        (Destination::Workstream(id), Some(AgentRef::Workstream(shown))) => &id == shown,
-        (Destination::Conversation(id), Some(AgentRef::Breakout(shown))) => &id == shown,
-        (Destination::Workstream(_), _) | (_, Some(_)) => false,
-        (_, None) => true,
-    };
-    there.then_some(request.id.as_str())
-}
-
 pub fn step(rows: &[TreeRow], delta: isize) -> Option<&TreeRow> {
     let stops: Vec<&TreeRow> = rows.iter().filter(|row| matches!(row.kind, RowKind::Project { .. } | RowKind::Request { .. } | RowKind::Agent { .. })).collect();
     let last = stops.len().checked_sub(1)?;
@@ -479,14 +468,11 @@ mod tests {
     }
 
     #[test]
-    fn an_open_request_stays_lit_while_its_place_is_shown() {
-        let pending = [request("ask", "p", Some("a"))];
-        let on = |id: &str| Some(AgentRef::Workstream(id.to_owned()));
-        assert_eq!(open_request(&pending, Some("ask"), on("a").as_ref()), Some("ask"));
-        assert_eq!(open_request(&pending, Some("ask"), on("b").as_ref()), None);
-        assert_eq!(open_request(&pending, Some("ask"), None), None);
-        assert_eq!(open_request(&[], Some("ask"), on("a").as_ref()), None, "it was handled");
-        assert_eq!(open_request(&[request("plan", "p", None)], Some("plan"), None), Some("plan"));
+    fn the_page_of_a_request_lights_only_that_request() {
+        let data = Data { projects: vec![project("p")], pending: Some(vec![request("ask", "p", Some("a")), request("other", "p", None)]), workstreams: vec![ws("a", "running", "2026-01-02")], ..Default::default() };
+        let lit = |selected| lines(&data.rows(selected)).into_iter().filter(|line| line.starts_with('>')).collect::<Vec<_>>();
+        assert_eq!(lit(Selected { request: Some("ask"), ..Default::default() }), ["> ! ask 9m"]);
+        assert_eq!(lit(Selected { request: Some("handled"), ..Default::default() }), Vec::<String>::new());
     }
 
     #[test]

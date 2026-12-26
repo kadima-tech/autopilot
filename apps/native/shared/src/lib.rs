@@ -38,6 +38,7 @@ pub use autopilot_platform::machine;
 pub mod markdown;
 pub mod panel_sizes;
 pub mod pending;
+pub mod request_page;
 pub mod memory;
 pub mod planning;
 pub mod pm_report;

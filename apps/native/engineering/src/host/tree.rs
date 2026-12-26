@@ -1,3 +1,4 @@
+use super::requests::{NextRequest, ShowHandled};
 use super::{AppWindow, KEY_CONTEXT};
 use crate::shell::sidebar::{OnAction, Sidebar, SidebarAction};
 use crate::shell::tree_bar::{CrumbRow, TreeBar};
@@ -5,7 +6,6 @@ use autopilot_kit::screen::Coalesced;
 use autopilot_plugin::{intents, Intent};
 use autopilot_shared::api::{ApiClient, ApiResult, Workstream};
 use autopilot_shared::navigation::ALL_PROJECTS;
-use autopilot_shared::pending::{self, Destination, Request, RequestPlace};
 use autopilot_shared::planning::PlanningBreakout;
 use autopilot_shared::present::project_tree::{self, RowKind, Section, Selected, Tree, TreeRow};
 use autopilot_shared::present::{now_seconds, ProjectScope};
@@ -16,7 +16,7 @@ use gpui::{actions, div, prelude::*, AnyElement, App, Context, KeyBinding, Scrol
 use std::collections::HashMap;
 use std::rc::Rc;
 
-actions!(host, [NextRequest, SwitchShell]);
+actions!(host, [SwitchShell]);
 
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("cmd-shift-n", NextRequest, Some(KEY_CONTEXT))]
@@ -24,13 +24,11 @@ pub fn bindings() -> Vec<KeyBinding> {
 
 #[derive(Default)]
 pub(super) struct TreeState {
-    pending: Option<Vec<Request>>,
-    pending_read: Coalesced,
+    pub(super) pending_read: Coalesced,
     breakouts: HashMap<String, Vec<PlanningBreakout>>,
     archived: Option<Vec<Workstream>>,
     archived_read: Coalesced,
     reads: HashMap<(&'static str, String), Coalesced>,
-    opened: Option<RequestPlace>,
     scroll: ScrollHandle,
 }
 
@@ -45,6 +43,7 @@ impl AppWindow {
 
     pub(super) fn set_shell(&mut self, kind: ShellKind, cx: &mut Context<Self>) {
         self.saved.shell.kind = kind;
+        self.leave_requests();
         self.workspace.update(cx, |app, cx| {
             app.shell = kind;
             cx.notify();
@@ -56,10 +55,10 @@ impl AppWindow {
     }
 
     pub(super) fn load_tree(&mut self, cx: &mut Context<Self>) {
+        self.load_pending(cx);
         if !self.is_tree() {
             return;
         }
-        self.load_pending(cx);
         for project in self.open.ids().to_vec() {
             self.load_breakouts(project, cx);
         }
@@ -69,12 +68,14 @@ impl AppWindow {
     }
 
     pub(super) fn tree_on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
+        if matches!(message, StreamMessage::Pending { .. }) {
+            self.load_pending(cx);
+        }
         if !self.is_tree() {
             return;
         }
         match message {
             StreamMessage::Pending { project_id } => {
-                self.load_pending(cx);
                 self.load_project(project_id.clone(), cx);
             }
             StreamMessage::Activity { project_id } => self.load_project(project_id.clone(), cx),
@@ -82,24 +83,6 @@ impl AppWindow {
             StreamMessage::Workstream(workstream) if workstream.archived && self.archive_is_open() => self.load_archive(cx),
             _ => {}
         }
-    }
-
-    fn load_pending(&mut self, cx: &mut Context<Self>) {
-        if !self.tree.pending_read.start() {
-            return;
-        }
-        self.fetch(
-            cx,
-            |client| client.pending(),
-            |this, result, cx| {
-                if let Ok(pending) = result {
-                    this.tree.pending = Some(pending);
-                }
-                if this.tree.pending_read.finish() {
-                    this.load_pending(cx);
-                }
-            },
-        );
     }
 
     fn read_project<T: Send + 'static>(
@@ -186,20 +169,26 @@ impl AppWindow {
         self.active_view().map(|view| view.place(cx)).unwrap_or_default()
     }
 
+    /// The place of the project's own view, also while a request's page covers it.
+    pub(super) fn under(&self, cx: &App) -> Place {
+        self.views.get(&self.active).map(|open| open.view.place(cx)).unwrap_or_default()
+    }
+
     fn tree_rows(&self, cx: &App) -> Vec<TreeRow> {
         let app = self.app(cx);
-        let agent = app.scope.project_id().and_then(|_| self.place(cx).agent);
-        let opened = self.tree.opened.as_ref().map(|place| place.id.as_str());
-        let request = project_tree::open_request(self.tree.pending.as_deref().unwrap_or_default(), opened, agent.as_ref());
+        let selected = match self.request_page() {
+            Some(_) => Selected { request: self.open_request_id(), ..Selected::default() },
+            None => Selected { project: app.scope.project_id(), agent: app.scope.project_id().and_then(|_| self.place(cx).agent), request: None },
+        };
         let tasks = self.tasks.borrow();
         Tree {
             projects: self.open.projects(&app.projects),
             workstreams: &app.workstreams,
             archived: self.tree.archived.as_deref(),
             breakouts: &self.tree.breakouts,
-            pending: self.tree.pending.as_deref(),
+            pending: app.pending.as_ref().map(|pending| pending.as_slice()),
             folds: &self.saved.shell.folds,
-            selected: Selected { project: app.scope.project_id(), agent, request },
+            selected,
             ticket: &|id| tasks.get(id)?.identifier.clone(),
             now: now_seconds(),
         }
@@ -216,25 +205,6 @@ impl AppWindow {
         if let Some(action) = action {
             self.on_sidebar(action, window, cx);
         }
-    }
-
-    pub(super) fn next_request(&mut self, _: &NextRequest, window: &mut Window, cx: &mut Context<Self>) {
-        let feed = self.tree.pending.as_deref().unwrap_or_default();
-        if let Some(request) = pending::next(feed, self.tree.opened.as_ref()).cloned() {
-            self.open_request(&request, window, cx);
-        }
-    }
-
-    fn open_request(&mut self, request: &Request, window: &mut Window, cx: &mut Context<Self>) {
-        let intent = match request.destination() {
-            Destination::Workstream(id) => Intent::new(intents::WORKSTREAM_OPEN).with("id", id),
-            Destination::Conversation(id) => Intent::new(intents::PM_OPEN).with("conversation", id),
-            Destination::Design(id) => Intent::new(intents::DESIGN_TASK_OPEN).with("id", id),
-            Destination::Ticket(id) => Intent::new(intents::TASK_OPEN).with("id", id).with(intents::TASK_PAGE, true),
-            Destination::ProjectManager => Intent::new(intents::PM_OPEN),
-        };
-        self.tree.opened = Some(request.place());
-        self.open_in(intent, &request.project_id, window, cx);
     }
 
     fn open_in(&mut self, intent: Intent, project: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -261,25 +231,17 @@ impl AppWindow {
                 cx.notify();
             }
             SidebarAction::Elsewhere => {
-                let feed = self.tree.pending.as_deref().unwrap_or_default();
-                let oldest = project_tree::elsewhere(feed, self.open.ids()).first().map(|request| (*request).clone());
+                let feed = self.feed(cx).unwrap_or_default();
+                let oldest = project_tree::elsewhere(&feed, self.open.ids()).first().map(|request| (*request).clone());
                 if let Some(request) = oldest {
                     self.open_request(&request, window, cx);
                 }
             }
-            SidebarAction::Project(id) => {
-                self.tree.opened = None;
-                self.open_in(Intent::new(intents::PM_OPEN), &id, window, cx);
-            }
+            SidebarAction::Handled => self.show_handled(&ShowHandled, window, cx),
+            SidebarAction::Project(id) => self.open_in(Intent::new(intents::PM_OPEN), &id, window, cx),
             SidebarAction::Close(id) => self.request_close(id, cx),
-            SidebarAction::Request(id) => {
-                let found = self.tree.pending.iter().flatten().find(|request| request.id == id).cloned();
-                if let Some(request) = found {
-                    self.open_request(&request, window, cx);
-                }
-            }
+            SidebarAction::Request(id) => self.dispatch(Intent::new(intents::REQUEST_OPEN).with("id", id), window, cx),
             SidebarAction::Agent(project, agent) => {
-                self.tree.opened = None;
                 let intent = match agent {
                     AgentRef::Workstream(id) => Intent::new(intents::WORKSTREAM_OPEN).with("id", id),
                     AgentRef::Breakout(id) => Intent::new(intents::PM_OPEN).with("conversation", id),
@@ -310,7 +272,6 @@ impl AppWindow {
     }
 
     fn show_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.tree.opened = None;
         if let Some(tab) = self.shell_tabs(cx).into_iter().next() {
             self.show_tab(&tab, window, cx);
         }
@@ -323,13 +284,15 @@ impl AppWindow {
             let _ = view.update(cx, |this, cx| this.on_sidebar(action, window, cx));
         });
         let open = self.open.ids();
+        let feed = self.feed(cx);
         Sidebar {
             rows,
             projects: open.len(),
             any_open: project_tree::any_open(&self.saved.shell.folds, open),
-            pending: self.tree.pending.as_ref().map(Vec::len),
-            elsewhere: project_tree::elsewhere(self.tree.pending.as_deref().unwrap_or_default(), open).len(),
-            all_projects: self.app(cx).scope == ProjectScope::All,
+            pending: feed.as_ref().map(|feed| feed.len()),
+            elsewhere: feed.as_ref().map_or(0, |feed| project_tree::elsewhere(feed, open).len()),
+            handled: self.request_page().is_some() && self.open_request_id().is_none(),
+            all_projects: self.app(cx).scope == ProjectScope::All && self.request_page().is_none(),
             scroll: self.tree.scroll.clone(),
             open_project: self.switcher.clone().into_any_element(),
             on,
@@ -338,7 +301,7 @@ impl AppWindow {
 
     pub(super) fn render_tree_bar(&self, cx: &mut Context<Self>) -> TreeBar {
         let tabs = self.shell_tabs(cx);
-        let selected = shell::selected_tab(&tabs, &self.active, &self.place(cx));
+        let selected = shell::selected_tab(&tabs, &self.active, &self.under(cx));
         let title = self.app(cx).scope_project().map_or(ALL_PROJECTS.to_owned(), |project| project.name.clone());
         let titles = tabs.iter().map(|tab| tab.title.clone().into()).collect();
         let (view, settings) = (cx.entity().downgrade(), cx.entity().downgrade());
@@ -411,7 +374,7 @@ impl AppWindow {
                     .flex_col()
                     .bg(color(theme().base.bg))
                     .child(self.render_tree_bar(cx))
-                    .children(self.render_crumb(cx))
+                    .children(self.request_page().is_none().then(|| self.render_crumb(cx)).flatten())
                     .child(div().flex_1().min_h_0().flex().flex_col().overflow_hidden().children(self.active_view().map(|view| view.element()))),
             )
             .into_any_element()

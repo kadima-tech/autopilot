@@ -1,12 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
+use autopilot_contracts::configuration::ConfigurationRequestView;
 use autopilot_contracts::delegations::{DelegationReview, ReviewStage};
 use autopilot_contracts::design_review::{awaiting_gate, DesignGate, DesignStage};
+use autopilot_contracts::discovery::DISCOVERY_CHOICE_ACTION;
 use autopilot_contracts::needs_action::{Action, NeedsAction, Variant, Wait};
 use autopilot_contracts::pending::{
     approval_actions, attention_kind, decision_outcome, gate_actions, gate_title, merge_blocked, proposal_kind, proposal_outcome, question_actions, review_actions, review_kind, ChatPointer, HandledBy, HandledDecision, HandledFeed,
-    HandledItem, PendingFeed, PendingItem, PendingKind, PendingLinks,
+    HandledItem, PendingApproval, PendingFeed, PendingItem, PendingKind, PendingLinks,
 };
 use autopilot_contracts::questions::{AgentQuestion, AGENT_QUESTION_ACTION};
 use chrono::{DateTime, Utc};
@@ -17,7 +19,7 @@ use sqlx::{PgPool, Row};
 use crate::db::{iso, stored_json};
 use crate::domain::chat::planning_surface;
 use crate::domain::voice::clip;
-use crate::domain::{planning, review_handoffs, wakes};
+use crate::domain::{configuration, planning, review_handoffs, wakes};
 
 /// The tables a wait is kept in, and the prefix of its id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -393,7 +395,7 @@ async fn asked(db: &PgPool, found: &[Found]) -> Result<HashMap<String, Asked>> {
         .collect())
 }
 
-fn item(found: &Found, asked: Option<&Asked>, review: Option<DelegationReview>, now: DateTime<Utc>) -> PendingItem {
+fn item(found: &Found, asked: Option<&Asked>, review: Option<DelegationReview>, setting: Option<ConfigurationRequestView>, now: DateTime<Utc>) -> PendingItem {
     let options = found.question().map(|question| question.options);
     let (detail, actions) = match found.source {
         Source::Approval => {
@@ -427,6 +429,9 @@ fn item(found: &Found, asked: Option<&Asked>, review: Option<DelegationReview>, 
         links: found.links(),
         actions,
         options: options.unwrap_or_default(),
+        approval: (found.source == Source::Approval).then(|| PendingApproval { action: text(&found.data, "action"), scope: found.object("scope") }),
+        proposal: (found.source == Source::Action).then(|| found.object("action")),
+        setting,
         review,
         head: present(&found.data, "head").filter(|_| found.source == Source::Review),
         head_moved: found.head_moved(),
@@ -448,12 +453,15 @@ pub async fn feed(db: &PgPool, owner: &str, project_id: Option<&str>) -> Result<
     let asked = asked(db, &found).await?;
     let reviewed: Vec<String> = found.iter().filter(|item| item.source == Source::Review).filter_map(|item| item.workstream_id.clone()).collect();
     let mut reviews = if reviewed.is_empty() { HashMap::new() } else { review_handoffs::latest(&mut *db.acquire().await?, &reviewed).await? };
+    let requested: Vec<String> = found.iter().filter(|item| item.source == Source::Setting).map(|item| item.id.clone()).collect();
+    let mut settings = if requested.is_empty() { HashMap::new() } else { configuration::requests(db, &requested).await? };
     let now = Utc::now();
     let items: Vec<PendingItem> = found
         .iter()
         .map(|waits| {
             let review = waits.workstream_id.as_ref().filter(|_| waits.source == Source::Review).and_then(|id| reviews.remove(id));
-            item(waits, asked.get(&waits.id).filter(|_| waits.source == Source::Approval), review, now)
+            let setting = settings.remove(&waits.id).filter(|_| waits.source == Source::Setting);
+            item(waits, asked.get(&waits.id).filter(|_| waits.source == Source::Approval), review, setting, now)
         })
         .collect();
     Ok(PendingFeed { count: items.len() as i64, items })
@@ -520,9 +528,11 @@ fn decided(found: &Found) -> (HandledDecision, String, Option<String>) {
     let plain = |decision: HandledDecision, note| (decision, decision_outcome(decision).to_string(), note);
     let stored = || HandledDecision::from_wire(&text(&found.data, "decision")).unwrap_or(HandledDecision::Resolved);
     match found.source {
-        Source::Approval if found.question().is_some() && text(&found.data, "status") == "approved" => {
-            let option = found.object("scope").get("option").and_then(Value::as_i64);
-            let answer = found.question().map(|question| question.answer(option, None)).filter(|answer| !answer.is_empty());
+        Source::Approval if matches!(text(&found.data, "action").as_str(), AGENT_QUESTION_ACTION | DISCOVERY_CHOICE_ACTION) && text(&found.data, "status") == "approved" => {
+            let scope = found.object("scope");
+            let number = scope.get("option").and_then(Value::as_i64);
+            let chosen = scope.get("options").and_then(Value::as_array).into_iter().flatten().find(|option| number.is_some() && option["number"].as_i64() == number);
+            let answer = chosen.and_then(|option| option["title"].as_str()).filter(|title| !title.is_empty());
             let outcome = answer.map_or_else(|| decision_outcome(HandledDecision::Answered).to_string(), |answer| format!("Answered: {answer}"));
             (HandledDecision::Answered, outcome, present(&found.data, "note"))
         }

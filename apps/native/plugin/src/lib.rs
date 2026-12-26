@@ -2,6 +2,7 @@ use autopilot_chat::WidgetRegistry;
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Runtime, Workstream};
 use autopilot_shared::bug_report::Shown;
 use autopilot_shared::layout::{contribution_ref, WorkspaceConfig};
+use autopilot_shared::pending::{Destination, Request};
 use autopilot_shared::present::ProjectScope;
 use autopilot_shared::shell::{Place, ShellKind};
 use autopilot_shared::stream::StreamMessage;
@@ -34,6 +35,11 @@ pub mod intents {
     pub const SETTINGS_SECTION_OPEN: &str = "settings.section.open";
 
     pub const TERMINAL_OPEN: &str = "terminal.open";
+
+    pub const REQUEST_OPEN: &str = "request.open";
+    pub const REQUEST_NEXT: &str = "request.next";
+    pub const REQUEST_LEAVE: &str = "request.leave";
+    pub const REQUESTS_HANDLED: &str = "requests.handled";
 
     pub const HIGHLIGHT: &str = "highlight";
 
@@ -109,6 +115,18 @@ impl Intent {
     }
 }
 
+impl From<Destination> for Intent {
+    fn from(destination: Destination) -> Self {
+        match destination {
+            Destination::Workstream(id) => Self::new(intents::WORKSTREAM_OPEN).with("id", id),
+            Destination::Conversation(id) => Self::new(intents::PM_OPEN).with("conversation", id),
+            Destination::Design(id) => Self::new(intents::DESIGN_TASK_OPEN).with("id", id),
+            Destination::Ticket(id) => Self::new(intents::TASK_OPEN).with("id", id).with(intents::TASK_PAGE, true),
+            Destination::ProjectManager => Self::new(intents::PM_OPEN),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum HostRequest {
@@ -164,6 +182,8 @@ pub struct Workspace {
     pub config: WorkspaceConfig,
     pub voice: autopilot_shared::voice::settings::Snapshot,
     pub shell: ShellKind,
+    /// What waits on the user, oldest first; `None` until it was read.
+    pub pending: Option<Rc<Vec<Request>>>,
 }
 
 impl Workspace {

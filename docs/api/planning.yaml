@@ -228,6 +228,11 @@ paths:
         | `discard` | `workstream.unpushed.discard` |
         | `view_log`, and any other `answer` | open `links.chat` |
 
+        What there is to decide on comes with the item: `approval` for one with
+        an `approvalId`, `proposal` for one with an `actionId`, `setting` for a
+        `setting` and `review` for a reviewed change. A value or a secret is
+        never in the list.
+
         A `ready_to_merge` is a change that the review agent approved, and a
         `review` one whose last review ended as `needs_person` or
         `out_of_rounds`. Both wait until the change is merged or closed, in the
@@ -320,6 +325,9 @@ paths:
                       changeNumber: 12
                     actions: [approve, request_changes]
                     options: []
+                    approval: null
+                    proposal: null
+                    setting: null
                     review:
                       stage: needs_person
                       round: 1

@@ -12,7 +12,7 @@ use autopilot_shared::needs_action::{Variant, Wait};
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{code_block, Button, Pill, Select};
-use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Window};
 
 pub const APPROVE: &str = "approve";
 pub const DENY: &str = "deny";
@@ -24,10 +24,10 @@ pub const CHOICE_CARD: &str = "discovery-choice-card";
 
 pub fn approval_command(approval_id: &str, decision: &str) -> Option<Command> {
     if let Some(number) = chosen_option(decision) {
-        return Some(Command::choose_option(approval_id, number));
+        return Some(Command::answer(approval_id, Some(number), ""));
     }
     if let Some(answer) = approval_answer(decision) {
-        return Some(Command::answer_approval(approval_id, answer));
+        return Some(Command::answer(approval_id, None, answer));
     }
     if let Some(investigation) = InvestigationDecision::decode(decision) {
         return Some(Command::resolve_investigation(
@@ -119,25 +119,7 @@ impl Approval {
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(card.title.clone()))
                     .child(Pill::new("attention", tag)),
             )
-            .child(div().text_size(text::small()).text_color(color(base.dim)).child(card.where_line.clone()))
-            .child(if card.target_kind {
-                div().child(card.subject.clone())
-            } else {
-                code_block(card.subject.clone()).text_size(text::small())
-            })
-            .children(card.facts.iter().map(|fact| div().text_size(text::small()).text_color(color(base.dim)).child(fact.clone())))
-            .children(card.parts.iter().map(|part| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .py(px(5.))
-                    .border_b_1()
-                    .border_color(color(base.line))
-                    .child(Pill::new(behavior_pill(part.decision), part.decision.label()))
-                    .child(div().child(part.text.clone()))
-                    .child(div().text_size(text::small()).text_color(color(base.dim)).child(format!("· {}", part.reason)))
-            }))
+            .children(investigation_details(&card))
             .when(card.has_reach, |el| {
                 el.child(
                     div()
@@ -220,6 +202,56 @@ impl Approval {
     }
 }
 
+pub fn investigation_details(card: &InvestigationApproval) -> Vec<AnyElement> {
+    let base = theme().base;
+    let dim = |text: String| div().text_size(text::small()).text_color(color(base.dim)).child(text);
+    let mut out = vec![
+        dim(card.where_line.clone()).into_any_element(),
+        if card.target_kind { div().child(card.subject.clone()) } else { code_block(card.subject.clone()).text_size(text::small()) }.into_any_element(),
+    ];
+    out.extend(card.facts.iter().map(|fact| dim(fact.clone()).into_any_element()));
+    out.extend(card.parts.iter().map(|part| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .py(px(5.))
+            .border_b_1()
+            .border_color(color(base.line))
+            .child(Pill::new(behavior_pill(part.decision), part.decision.label()))
+            .child(div().child(part.text.clone()))
+            .child(dim(format!("\u{b7} {}", part.reason)))
+            .into_any_element()
+    }));
+    out
+}
+
+pub fn option_body(option: &ChoiceOption) -> Div {
+    let base = theme().base;
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}. {}", option.number, option.title)))
+                .when(!option.size.is_empty(), |el| el.child(Pill::new("backlog", option.size.clone())))
+                .children(option.tags().into_iter().map(|(status, label)| Pill::new(status, label))),
+        )
+        .children(option.facts().into_iter().map(|fact| {
+            div().text_size(text::small()).text_color(color(base.dim)).child(fact.to_owned())
+        }))
+        .when_some(option.breaks.clone(), |el, breaks| {
+            el.child(div().text_size(text::small()).text_color(color(base.red)).child(breaks))
+        })
+}
+
 pub fn choice_option(option: &ChoiceOption, choose: Button) -> AnyElement {
     let base = theme().base;
     let choose = if option.breaks.is_some() { choose } else { choose.primary() };
@@ -230,30 +262,7 @@ pub fn choice_option(option: &ChoiceOption, choose: Button) -> AnyElement {
         .rounded(px(5.))
         .border_1()
         .border_color(color(base.line))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}. {}", option.number, option.title)))
-                        .when(!option.size.is_empty(), |el| el.child(Pill::new("backlog", option.size.clone())))
-                        .children(option.tags().into_iter().map(|(status, label)| Pill::new(status, label))),
-                )
-                .children(option.facts().into_iter().map(|fact| {
-                    div().text_size(text::small()).text_color(color(base.dim)).child(fact.to_owned())
-                }))
-                .when_some(option.breaks.clone(), |el, breaks| {
-                    el.child(div().text_size(text::small()).text_color(color(base.red)).child(breaks))
-                }),
-        )
+        .child(option_body(option))
         .child(div().flex_none().child(choose))
         .into_any_element()
 }

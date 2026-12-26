@@ -31,6 +31,7 @@ members = [
     "apps/native/plugins/canvas",
     "apps/native/plugins/projects",
     "apps/native/plugins/workflow",
+    "apps/native/plugins/requests",
     "apps/native/plugins/settings",
     "apps/native/plugins/workspace",
     "apps/native/plugins/linear",
