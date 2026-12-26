@@ -321,4 +321,4 @@ Turns that take another pass: the pin moved to `911b70b5`. `worker_hub.rs` hands
 
 A question to the user: the pin moved to `4d88df43`. A run that completes while the user still has to answer its question goes to no review and opens no change (`run_completion.rs`); the same transaction as before hands its delegation on. What becomes of the answer is modelled in [`../delegation`](../delegation/README.md). No lease, epoch, fence or completion step changed.
 
-Waiting reasons on screen: the pin moved to `833b2d3d`. When `dispatch.rs` writes a new reason why a run waits, it now also publishes a stream hint for the run's workstream, in the same transaction, so that clients read it again. Which run a computer gets is decided as before. No epoch, fence, heartbeat, expiry, adoption or recovery step changed.
+Waiting reasons on screen: the pin moved to `e70fc081`. When `dispatch.rs` writes a new reason why a run waits, it now also publishes a stream hint for the run's workstream, in the same transaction, so that clients read it again. Which run a computer gets is decided as before. No epoch, fence, heartbeat, expiry, adoption or recovery step changed.
