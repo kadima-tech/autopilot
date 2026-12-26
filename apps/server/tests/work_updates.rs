@@ -49,7 +49,7 @@ async fn an_agents_update_wakes_the_pm_once_and_the_work_goes_on() {
     let news = prompt(&turn).rsplit("How work you delegated ended").next().unwrap().to_string();
     assert!(news.contains("\"outcome\": \"done\"") && !news.contains("It lags 40 s"), "{news}");
     let late = run_tool(&stage.server, lease_token(&lease), "report_update", json!({ "text": "Late" })).await;
-    assert!(late.is_ok_and(|answer| answer.is_null()), "the token is refused altogether");
+    assert!(late.unwrap_err().contains("invalid or has been revoked"), "the token is refused altogether");
     stage.close().await;
 }
 

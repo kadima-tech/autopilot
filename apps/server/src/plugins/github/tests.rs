@@ -231,6 +231,57 @@ async fn github_names_its_reason_when_it_refuses_to_close_a_pull_request() {
     assert_eq!(err.message, "GitHub refused to close pull request #7: Resource not accessible by integration");
 }
 
+fn review_of(decision: Value) -> Value {
+    let mut review = json!({ "repo": { "slug": "acme/app", "remoteUrl": REMOTE }, "number": 7, "sha": "abc", "comments": "Round the totals.", "key": "k1" });
+    review.as_object_mut().unwrap().extend(decision.as_object().unwrap().clone());
+    json!([review])
+}
+
+const REVIEWS: &str = "https://api.github.com/repos/acme/app/pulls/7/reviews";
+
+#[tokio::test]
+async fn github_gets_a_persons_review_at_the_commit_they_read() {
+    for (approves, event) in [(true, "APPROVE"), (false, "REQUEST_CHANGES")] {
+        let github = FakeGitHub::new(|sent| if sent.method == "GET" { (200, json!([{ "body": "Older", "state": "COMMENTED" }])) } else { (200, json!({ "id": 1 })) });
+        let answer = call(&github, "reviewChangeRequest", review_of(json!({ "approves": approves }))).await.unwrap();
+        assert_eq!(answer, json!({ "postedAs": "review", "existed": false }));
+        let sent = github.sent();
+        assert_eq!((sent[0].url.as_str(), sent[1].url.as_str(), sent.len()), (format!("{REVIEWS}?per_page=100&page=1").as_str(), REVIEWS, 2));
+        assert_eq!(sent[1].body, json!({ "event": event, "body": "Round the totals.\n\n<!-- autopilot-review:k1 -->", "commit_id": "abc" }));
+    }
+}
+
+#[tokio::test]
+async fn github_does_not_get_the_same_review_twice() {
+    let github = FakeGitHub::new(|sent| {
+        let full: Vec<Value> = (0..100).map(|id| json!({ "id": id, "body": "Older", "state": "COMMENTED" })).collect();
+        if sent.url.ends_with("&page=1") { (200, json!(full)) } else { (200, json!([{ "body": "Fine.\n\n<!-- autopilot-review:k1 -->", "state": "APPROVED" }])) }
+    });
+    let answer = call(&github, "reviewChangeRequest", review_of(json!({ "approves": true }))).await.unwrap();
+    assert_eq!(answer, json!({ "postedAs": "review", "existed": true }));
+    assert!(github.sent().iter().all(|sent| sent.method == "GET"), "{:?}", github.urls());
+}
+
+#[tokio::test]
+async fn github_gets_a_comment_from_the_account_that_opened_the_pull_request() {
+    for (approves, said) in [(true, "Approved in Autopilot."), (false, "Changes requested in Autopilot.")] {
+        let github = FakeGitHub::new(|sent| match (sent.method.as_str(), sent.body["event"].as_str()) {
+            ("GET", _) => (200, json!([])),
+            (_, Some("COMMENT")) => (200, json!({ "id": 1 })),
+            _ => (422, json!({ "message": "Unprocessable Entity", "errors": ["Can not approve your own pull request"] })),
+        });
+        let answer = call(&github, "reviewChangeRequest", review_of(json!({ "approves": approves }))).await.unwrap();
+        assert_eq!(answer, json!({ "postedAs": "comment", "existed": false }));
+        let comment = github.sent().pop().unwrap().body;
+        assert_eq!((&comment["event"], &comment["commit_id"]), (&json!("COMMENT"), &json!("abc")));
+        assert!(comment["body"].as_str().unwrap().starts_with(said), "{comment}");
+    }
+    let github = FakeGitHub::new(|sent| if sent.method == "GET" { (200, json!([])) } else { (422, json!({ "message": "No commit found for SHA: abc" })) });
+    let err = call(&github, "reviewChangeRequest", review_of(json!({ "approves": true }))).await.unwrap_err();
+    assert_eq!(err.message, "GitHub refused the review of pull request #7: No commit found for SHA: abc");
+    assert_eq!(github.sent().len(), 2, "another refusal is not worked around");
+}
+
 fn pull() -> Value {
     json!([{ "repo": { "slug": "acme/app", "remoteUrl": REMOTE }, "number": 7, "sha": "abc" }])
 }

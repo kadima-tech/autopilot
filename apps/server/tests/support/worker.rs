@@ -328,7 +328,7 @@ pub async fn run_tool(server: &Server, token: &str, name: &str, arguments: Value
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
     let answer = server.http.post(format!("{}/api/mcp", server.base)).bearer_auth(token).json(&body).send().await.unwrap();
     let answer: Value = answer.json().await.unwrap();
-    let result = &answer["result"];
+    let Some(result) = answer.get("result") else { return Err(answer["error"].to_string()) };
     if result["isError"] == true {
         return Err(result["structuredContent"]["error"].as_str().unwrap_or_default().to_owned());
     }

@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use crate::contract;
 use crate::discovery::{discovery_attention, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DISCOVERY_OPEN_STATUSES};
+use crate::questions::AGENT_QUESTION_ACTION;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
@@ -175,6 +176,7 @@ impl Wait {
         match self.approval_action.as_str() {
             DISCOVERY_ACCESS_ACTION => return Variant::MissingAccess,
             DISCOVERY_CHOICE_ACTION => return Variant::Options,
+            AGENT_QUESTION_ACTION => return Variant::OpenQuestion,
             _ => {}
         }
         if self.dedupe_key.starts_with("discovery:") {
