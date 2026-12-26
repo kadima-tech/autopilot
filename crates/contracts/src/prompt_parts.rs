@@ -285,6 +285,15 @@ mod tests {
     }
 
     #[test]
+    fn each_role_is_told_of_the_reporting_commands_its_token_allows() {
+        let told = |part| ["`ap steps`", "`ap report --update`"].map(|command| prompt_part(part).unwrap().matches(command).count());
+        for part in [PromptPartId::RulesWorktree, PromptPartId::RoleReview, PromptPartId::RoleDiscovery] {
+            assert_eq!(told(part), [1, 1], "{}", part.as_str());
+        }
+        assert_eq!(told(PromptPartId::RoleBreakout), [0, 1]);
+    }
+
+    #[test]
     fn the_screenshot_rule_asks_for_a_screen_independent_render_and_names_no_one_project() {
         let prompt = image_tool_prompt();
         for wording in [
