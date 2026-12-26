@@ -6,6 +6,7 @@ mod navigation;
 mod overlays;
 mod report;
 pub mod switcher;
+mod requests;
 mod task_links;
 mod terminal;
 mod tree;
@@ -135,6 +136,7 @@ pub struct AppWindow {
     voice: Entity<VoiceService>,
     panel_save: Option<Task<()>>,
     tree: tree::TreeState,
+    requests: requests::Requests,
     terminal: terminal::TerminalDrawer,
     _subscriptions: Vec<Subscription>,
 }
@@ -276,6 +278,7 @@ impl AppWindow {
         };
         let voice_events = cx.subscribe_in(&voice, window, Self::on_voice_event);
         let voice_redraw = cx.observe(&voice, |_, _, cx| cx.notify());
+        let focus_lost = cx.on_focus_lost(window, |this, window, _| window.focus(&this.focus));
         let tasks = Rc::new(RefCell::new(RefDirectory::default()));
 
         let config = saved.workspace.clone().unwrap_or_default().usable();
@@ -339,6 +342,7 @@ impl AppWindow {
             voice,
             panel_save: None,
             tree: tree::TreeState::default(),
+            requests: requests::Requests::default(),
             terminal,
             _subscriptions: vec![
                 panel_scope,
@@ -347,6 +351,7 @@ impl AppWindow {
                 updates_redraw,
                 voice_events,
                 voice_redraw,
+                focus_lost,
                 capture_events,
                 switcher_events,
                 usage_events,
@@ -448,6 +453,7 @@ impl Render for AppWindow {
             .on_action(cx.listener(Self::open_search))
             .on_action(cx.listener(Self::toggle_capture))
             .on_action(cx.listener(Self::next_request))
+            .on_action(cx.listener(Self::show_handled))
             .on_action(cx.listener(Self::switch_shell))
             .on_action(cx.listener(Self::toggle_terminal))
             .size_full()

@@ -78,6 +78,8 @@ async fn an_option_chosen_in_the_feed_reaches_the_run_that_asked() {
     assert_eq!(feed(&stage, "/api/pending").await, Vec::<Value>::new());
     let handled = feed(&stage, "/api/pending/handled").await;
     assert_eq!((&handled[0]["decision"], &handled[0]["outcome"], &handled[0]["note"]), (&json!("answered"), &json!("Answered: Physical device"), &json!("The Pixel on my desk.")), "{handled:?}");
+    let told: Value = sqlx::query_scalar("select payload from events where type = 'approval.resolved'").fetch_one(&stage.db).await.unwrap();
+    assert_eq!((&told["option"], &told["answer"]), (&json!(2), &json!("Physical device")), "{told}");
 
     finish(&mut stage.worker, &lease, "completed", None).await;
     wait_for(&stage.db, "select exists (select 1 from agent_reports)").await;

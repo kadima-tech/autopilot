@@ -2,7 +2,9 @@ use crate::delegations::{DelegationReview, DelegatorKind, ReviewStage};
 use crate::design_review::{design_gates, DesignGate};
 use crate::needs_action::{Action, NeedsAction, Variant, Wait};
 use crate::questions::QuestionOption;
+use crate::configuration::ConfigurationRequestView;
 use crate::{contract, view};
+use serde_json::{Map, Value};
 
 #[contract]
 pub enum PendingKind {
@@ -52,6 +54,15 @@ pub struct PendingLinks {
     pub change_number: Option<i64>,
 }
 
+/// What an approval is for.
+#[view]
+pub struct PendingApproval {
+    pub action: String,
+    /// What it covers, as in the `approval.requested` event: the labels of its answers, the approaches of a discovery, the
+    /// command of an investigation.
+    pub scope: Map<String, Value>,
+}
+
 /// Something that waits on the user.
 #[view]
 pub struct PendingItem {
@@ -72,6 +83,12 @@ pub struct PendingItem {
     /// For a `question` that offers answers: the `option` of `approval.resolve` is the number of one of them. Any other
     /// answer is its `note`.
     pub options: Vec<QuestionOption>,
+    /// For an item with an `approvalId`.
+    pub approval: Option<PendingApproval>,
+    /// For an item with an `actionId`: the change that is applied, as the `action` of a `PlanningAction`.
+    pub proposal: Option<Map<String, Value>>,
+    /// For a `setting`: where the value goes and whether it is a secret. Never the value.
+    pub setting: Option<ConfigurationRequestView>,
     /// For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it.
     pub review: Option<DelegationReview>,
     /// For a `review` and a `ready_to_merge`: the commit the forge has the change at. An approval names the one that was read.

@@ -105,7 +105,7 @@ impl AppWindow {
         if self.app(cx).scope.project_id() == Some(project.as_str())
             && navigation::find(&self.nav_views(cx), &self.active).is_none()
         {
-            self.show_scope_start(window, cx);
+            self.under_requests(|this| this.show_scope_start(window, cx));
         }
         cx.notify();
     }

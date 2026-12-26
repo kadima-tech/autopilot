@@ -3177,7 +3177,11 @@
         "option": {
           "type": "integer",
           "minimum": 1,
-          "description": "The approach chosen on a discovery choice (1-based)."
+          "description": "The option chosen on a discovery choice or an agent's question (1-based)."
+        },
+        "answer": {
+          "type": "string",
+          "description": "The title of that option."
         }
       },
       "required": [
@@ -20048,6 +20052,24 @@
         "state"
       ]
     },
+    "PendingApproval": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "What it covers, as in the `approval.requested` event: the labels of its answers, the approaches of a discovery, the command of an investigation."
+        }
+      },
+      "required": [
+        "action",
+        "scope"
+      ],
+      "description": "What an approval is for."
+    },
     "PendingFeed": {
       "type": "object",
       "properties": {
@@ -20123,6 +20145,40 @@
           },
           "description": "For a `question` that offers answers: the `option` of `approval.resolve` is the number of one of them. Any other answer is its `note`."
         },
+        "approval": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PendingApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For an item with an `approvalId`."
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For an item with an `actionId`: the change that is applied, as the `action` of a `PlanningAction`."
+        },
+        "setting": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/ConfigurationRequestView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a `setting`: where the value goes and whether it is a secret. Never the value."
+        },
         "review": {
           "anyOf": [
             {
@@ -20174,6 +20230,9 @@
         "links",
         "actions",
         "options",
+        "approval",
+        "proposal",
+        "setting",
         "review",
         "head",
         "headMoved",

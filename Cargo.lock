@@ -568,6 +568,7 @@ dependencies = [
  "autopilot-plugin-linear",
  "autopilot-plugin-planning",
  "autopilot-plugin-projects",
+ "autopilot-plugin-requests",
  "autopilot-plugin-settings",
  "autopilot-plugin-workflow",
  "autopilot-plugin-workspace",
@@ -715,6 +716,19 @@ version = "0.1.0"
 dependencies = [
  "autopilot-chat",
  "autopilot-contracts",
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin-requests"
+version = "0.1.0"
+dependencies = [
+ "autopilot-chat",
  "autopilot-kit",
  "autopilot-plugin",
  "autopilot-shared",

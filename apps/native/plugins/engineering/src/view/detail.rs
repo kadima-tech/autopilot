@@ -5,6 +5,8 @@ use autopilot_kit::screen;
 use autopilot_kit::screen::section_head;
 use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
+use autopilot_shared::chat::approval_answer_question;
+use autopilot_shared::request_page::question;
 use autopilot_shared::branch::{branch_state, kind_badge, BranchMarks, BranchState};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, UsageTotals, Workstream};
 use autopilot_shared::images::AttachmentRef;
@@ -25,8 +27,8 @@ use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_shared::investigate::{WatchView, WATCHING};
 use autopilot_ui::{
-    code_block, diff_row, mono, Banner, Button, EmptyNote, ImageViewer, Pill,
-    SelectableList, Tag, Tabs,
+    code_block, diff_row, mono, Banner, Button, ButtonVariant, EmptyNote, ImageViewer, Pill,
+    Select, SelectableList, Tag, Tabs,
 };
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
@@ -434,6 +436,36 @@ impl EngineeringScreen {
                     }
                 }
             }))
+    }
+
+    pub(super) fn render_answer(&self, ws: &Workstream, idle: bool, cx: &mut Context<Self>) -> AnyElement {
+        let approval = actions::open_approval(ws).and_then(|asked| asked.approval_id.clone()).unwrap_or_default();
+        let feed = self.app.pending.as_ref().map(|pending| pending.as_slice());
+        let asked = question(feed, &approval).cloned();
+        let options: Vec<String> = asked.iter().filter_map(|asked| asked.choice()).flat_map(|choice| choice.options).map(|option| option.title).collect();
+        if let Some(asked) = asked.filter(|_| !options.is_empty()) {
+            return Select::new("primary-answer")
+                .compact()
+                .placeholder("Choose an answer")
+                .options(options)
+                .disabled(!idle)
+                .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                    if let Some(command) = asked.option_command(*ix) {
+                        this.run_command("primary", command, cx);
+                    }
+                }))
+                .into_any_element();
+        }
+        Button::new("primary-action", "Answer")
+            .variant(ButtonVariant::Warning)
+            .disabled(!idle)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.set_tab(Tab::Activity, cx);
+                if let Some(detail) = &this.detail {
+                    detail.chat.update(cx, |chat, cx| chat.answer(approval_answer_question(&approval), window, cx));
+                }
+            }))
+            .into_any_element()
     }
 
     pub(super) fn render_head_actions(

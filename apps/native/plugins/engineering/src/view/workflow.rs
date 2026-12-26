@@ -342,6 +342,9 @@ impl EngineeringScreen {
     pub(super) fn primary_button(&self, ws: &Workstream, cx: &mut Context<Self>) -> Option<(AnyElement, bool)> {
         let action = self.primary_action(ws)?;
         let busy = self.detail.as_ref().and_then(|detail| detail.busy.as_deref());
+        if action.kind == ActionKind::Answer {
+            return Some((self.render_answer(ws, busy.is_none(), cx), false));
+        }
         let button = Button::new("primary-action", action.label.clone())
             .variant(variant(self.branch_state(ws).button_tone(action.kind)))
             .when_some(action.title.clone(), |button, title| button.tooltip_text(title))

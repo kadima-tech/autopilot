@@ -1,9 +1,11 @@
+use std::collections::HashMap;
+
 use autopilot_contracts::configuration::{ConfigurationRequestView, ConfigurationScope, ConfigurationStatus, MAX_CONFIGURATION_VALUE};
 use autopilot_contracts::js;
 use autopilot_contracts::schema::{js_length, js_trim};
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
@@ -55,6 +57,11 @@ pub fn map_configuration_request(row: &PgRow) -> sqlx::Result<ConfigurationReque
         created_at: iso(row.try_get("created_at")?),
         updated_at: iso(row.try_get("updated_at")?),
     })
+}
+
+pub async fn requests(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, ConfigurationRequestView>> {
+    let rows = sqlx::query("select * from configuration_requests where id = any($1)").bind(ids).fetch_all(db).await?;
+    rows.iter().map(|row| map_configuration_request(row).map(|request| (request.id.clone(), request))).collect()
 }
 
 pub fn stored_value(config: &Value) -> Option<&str> {

@@ -1,6 +1,6 @@
 use autopilot_shared::navigation::ALL_PROJECTS;
 use autopilot_shared::panel_sizes::{panels, Edge};
-use autopilot_shared::pending::{self, PendingKind};
+use autopilot_shared::pending::{self, icon as request_icon, PendingKind};
 use autopilot_shared::present::palette::NEW_TASK;
 use autopilot_shared::present::project_tree::{RowKind, Section, TreeRow};
 use autopilot_shared::present::{count_noun, initials, Tone};
@@ -28,6 +28,7 @@ pub enum SidebarAction {
     Next,
     CollapseAll,
     Elsewhere,
+    Handled,
     Project(String),
     Close(String),
     Request(String),
@@ -44,22 +45,11 @@ pub struct Sidebar {
     pub any_open: bool,
     pub pending: Option<usize>,
     pub elsewhere: usize,
+    pub handled: bool,
     pub all_projects: bool,
     pub scroll: ScrollHandle,
     pub open_project: AnyElement,
     pub on: OnAction,
-}
-
-fn request_icon(kind: Option<PendingKind>) -> &'static str {
-    match kind {
-        Some(PendingKind::Approval) => "shield",
-        Some(PendingKind::Review | PendingKind::ReadyToMerge) => "branch",
-        Some(PendingKind::Failure) => "warning",
-        Some(PendingKind::Setting) => "key",
-        Some(PendingKind::Design) => "swatch",
-        Some(PendingKind::Proposal | PendingKind::Refinement) => "document",
-        Some(PendingKind::Question) | None => "question",
-    }
 }
 
 fn id(parts: &[&str]) -> ElementId {
@@ -215,6 +205,13 @@ impl Sidebar {
                             .text_size(if waiting { text::title() } else { text::body() })
                             .text_color(color(if waiting { base.text } else { base.dim }))
                             .child(pending::heading(self.pending)),
+                    )
+                    .child(
+                        quiet_button("tree-handled")
+                            .when(self.handled, |el| el.text_color(color(base.accent)))
+                            .tooltip(tooltip("What you handled, newest first"))
+                            .on_click(self.press(SidebarAction::Handled))
+                            .child("Handled"),
                     )
                     .when(waiting, |el| {
                         el.child(
@@ -440,7 +437,7 @@ impl RenderOnce for Sidebar {
         let elsewhere = (self.elsewhere > 0).then(|| {
             self.row("tree-elsewhere".into(), 30., false, SidebarAction::Elsewhere)
                 .mt(px(8.))
-                .tooltip(tooltip("Opens the oldest one and its project"))
+                .tooltip(tooltip("Opens the oldest one"))
                 .child(Self::lead("question", base.dim))
                 .child(Self::label(format!("{} in projects that are not open", count_noun(self.elsewhere, "request")), base.dim))
         });
