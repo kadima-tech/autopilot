@@ -1,11 +1,16 @@
 use anyhow::Result;
+use autopilot_contracts::chat::ChatSurface;
+use autopilot_contracts::delegations::UpdateAuthor;
 use autopilot_contracts::js;
 use autopilot_contracts::note_text::project_note_title;
-use autopilot_contracts::planning::{BreakoutOpenInput, BreakoutReturnInput, NoteRefinementSession, PlanningActionInput, PlanningBreakout, RefineNoteProposal};
+use autopilot_contracts::pending::ChatPointer;
+use autopilot_contracts::planning::{BreakoutOpenInput, BreakoutReturnInput, BreakoutUpdateInput, NoteRefinementSession, PlanningActionInput, PlanningBreakout, RefineNoteProposal};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
+use crate::domain::chat::planning_surface;
+use crate::domain::delegations;
 use crate::domain::ids::new_id;
 use crate::domain::note_refinement::{self as refinement, OpenRefinement};
 use crate::domain::planning;
@@ -13,6 +18,7 @@ use crate::domain::planning_actions::{self, changed, conversation, event, settin
 use crate::domain::planning_turns::{self, Conversation};
 use crate::domain::project_notes;
 use crate::domain::tool_input::{self, Fields};
+use crate::domain::work_updates::{self, NewUpdate, OfBreakout, Sender};
 
 const DRAFT_FIELDS: [&str; 7] = ["title", "outcome", "boundaries", "acceptanceCriteria", "status", "designDecision", "designReason"];
 
@@ -57,58 +63,130 @@ pub async fn open_breakout(p: &Planning<'_>, parent_id: &str, input: &Value) -> 
     let opened = json!({ "breakoutId": breakout_id, "conversationId": conversation_id, "title": body.title, "problem": body.problem });
     planning_turns::event_in(&mut tx, parent.surface(), parent_id, None, "breakout.opened", opened.as_object().unwrap()).await?;
     let linked = json!({ "breakoutId": breakout_id, "parentConversationId": parent_id, "parentConversationTitle": parent.title, "title": body.title, "problem": body.problem });
-    planning_turns::event_in(&mut tx, autopilot_contracts::chat::ChatSurface::Breakout, &conversation_id, None, "breakout.linked", linked.as_object().unwrap()).await?;
+    planning_turns::event_in(&mut tx, ChatSurface::Breakout, &conversation_id, None, "breakout.linked", linked.as_object().unwrap()).await?;
     tx.commit().await?;
     changed(db, &parent.project_id, &parent.id).await?;
     breakout(db, &breakout_id).await?.ok_or_else(|| thrown("Could not open the breakout."))
 }
 
-pub async fn return_breakout(p: &Planning<'_>, breakout_id: &str, input: &Value) -> Result<PlanningBreakout> {
-    let db = p.db();
+struct Breakout {
+    id: String,
+    project_id: String,
+    conversation_id: String,
+    parent_id: String,
+    title: String,
+}
+
+/// What a breakout tells its PM thread.
+struct Findings {
+    summary: String,
+    note_ids: Vec<String>,
+    action_ids: Vec<String>,
+}
+
+/// The breakout, locked, while it has not returned.
+async fn open_one(tx: &mut PgConnection, breakout_id: &str) -> Result<Breakout> {
     let row: Option<(String, String, String, String, String)> =
-        sqlx::query_as("select project_id, conversation_id, parent_conversation_id, title, status from planning_breakouts where id=$1").bind(breakout_id).fetch_optional(db).await?;
+        sqlx::query_as("select project_id, conversation_id, parent_conversation_id, title, status from planning_breakouts where id=$1 for update").bind(breakout_id).fetch_optional(tx).await?;
     let Some((project_id, conversation_id, parent_id, title, status)) = row else { return Err(thrown("Breakout not found")) };
     if status != "open" {
         return Err(thrown("This breakout has already returned its findings."));
     }
-    let body: BreakoutReturnInput = tool_input::parse(Some(input))?;
-    let note_ids: Vec<String> = refinement::unique(&body.note_ids).into_iter().cloned().collect();
-    let action_ids: Vec<String> = refinement::unique(&body.action_ids).into_iter().cloned().collect();
+    Ok(Breakout { id: breakout_id.to_string(), project_id, conversation_id, parent_id, title })
+}
+
+/// Refuses notes and proposals that are not the breakout's to pass on.
+async fn findings(tx: &mut PgConnection, breakout: &Breakout, summary: String, note_ids: &[String], action_ids: &[String]) -> Result<Findings> {
+    let note_ids: Vec<String> = refinement::unique(note_ids).into_iter().cloned().collect();
+    let action_ids: Vec<String> = refinement::unique(action_ids).into_iter().cloned().collect();
     if !note_ids.is_empty() {
-        let found: Vec<String> = sqlx::query_scalar("select id from project_notes where project_id=$1 and id = any($2::text[])").bind(&project_id).bind(&note_ids).fetch_all(db).await?;
+        let found: Vec<String> = sqlx::query_scalar("select id from project_notes where project_id=$1 and id = any($2::text[])").bind(&breakout.project_id).bind(&note_ids).fetch_all(&mut *tx).await?;
         if found.len() != note_ids.len() {
             return Err(thrown("Every returned note must belong to this project."));
         }
     }
     if !action_ids.is_empty() {
         let found: Vec<String> = sqlx::query_scalar("select id from planning_actions where conversation_id=$1 and id = any($2::text[]) and action->>'kind'='create_task'")
-            .bind(&conversation_id)
+            .bind(&breakout.conversation_id)
             .bind(&action_ids)
-            .fetch_all(db)
+            .fetch_all(tx)
             .await?;
         if found.len() != action_ids.len() {
             return Err(thrown("Every returned ticket proposal must be a new-ticket proposal from this breakout."));
         }
     }
-    let parent = conversation(db, &parent_id).await?;
-    let mut tx = db.begin().await?;
-    sqlx::query(
-        "update planning_breakouts set status='returned',summary=$2,note_ids=$3::jsonb,action_ids=$4::jsonb,returned_at=now(),updated_at=now() where id=$1 and status='open'",
+    Ok(Findings { summary, note_ids, action_ids })
+}
+
+/// Shows the findings in both chats and leaves them for the PM's next turn. False when this repeats an earlier update.
+async fn tell_pm(tx: &mut PgConnection, breakout: &Breakout, findings: &Findings, request_key: Option<&str>, closing: bool) -> Result<bool> {
+    let Findings { summary, note_ids, action_ids } = findings;
+    let (chat, kind) = delegations::listening_chat(tx, &breakout.project_id, breakout.parent_id.clone()).await?;
+    let surface = planning_surface(kind.as_deref());
+    let sent = work_updates::record(
+        tx,
+        &NewUpdate {
+            sender: Sender { scope: &breakout.id, author: UpdateAuthor::User },
+            request_key,
+            project_id: &breakout.project_id,
+            text: summary,
+            delegation_id: None,
+            workstream_id: None,
+            run_id: None,
+            breakout: Some(OfBreakout { id: &breakout.id, note_ids, action_ids, closing }),
+            chat: &ChatPointer { surface: surface.as_str().into(), id: chat.clone() },
+            wakes: true,
+        },
     )
-    .bind(breakout_id)
-    .bind(&body.summary)
-    .bind(json!(note_ids))
-    .bind(json!(action_ids))
-    .execute(&mut *tx)
     .await?;
-    let mine = json!({ "breakoutId": breakout_id, "parentConversationId": parent_id, "summary": body.summary, "noteIds": note_ids, "actionIds": action_ids });
-    planning_turns::event_in(&mut tx, autopilot_contracts::chat::ChatSurface::Breakout, &conversation_id, None, "breakout.returned", mine.as_object().unwrap()).await?;
-    let theirs = json!({ "breakoutId": breakout_id, "conversationId": conversation_id, "title": title, "summary": body.summary, "noteIds": note_ids, "actionIds": action_ids });
-    planning_turns::event_in(&mut tx, parent.surface(), &parent_id, None, "breakout.returned", theirs.as_object().unwrap()).await?;
+    if sent.duplicate {
+        return Ok(false);
+    }
+    let event = if closing { "breakout.returned" } else { "breakout.updated" };
+    let mine = json!({ "breakoutId": breakout.id, "parentConversationId": breakout.parent_id, "summary": summary, "noteIds": note_ids, "actionIds": action_ids });
+    planning_turns::event_in(tx, ChatSurface::Breakout, &breakout.conversation_id, None, event, mine.as_object().unwrap()).await?;
+    let theirs = json!({ "breakoutId": breakout.id, "conversationId": breakout.conversation_id, "title": breakout.title, "summary": summary, "noteIds": note_ids, "actionIds": action_ids });
+    planning_turns::event_in(tx, surface, &chat, None, event, theirs.as_object().unwrap()).await?;
+    Ok(true)
+}
+
+async fn told(db: &PgPool, sent: &Breakout) -> Result<PlanningBreakout> {
+    changed(db, &sent.project_id, &sent.conversation_id).await?;
+    changed(db, &sent.project_id, &sent.parent_id).await?;
+    breakout(db, &sent.id).await?.ok_or_else(|| thrown("Breakout not found"))
+}
+
+/// Tells the PM what the breakout found so far. It stays open, and any number may follow.
+pub async fn update_breakout(p: &Planning<'_>, breakout_id: &str, input: &Value) -> Result<PlanningBreakout> {
+    let db = p.db();
+    let mut tx = db.begin().await?;
+    let breakout = open_one(&mut tx, breakout_id).await?;
+    let body: BreakoutUpdateInput = tool_input::parse(Some(input))?;
+    let findings = findings(&mut tx, &breakout, body.summary, &body.note_ids, &body.action_ids).await?;
+    if tell_pm(&mut tx, &breakout, &findings, body.request_key.as_deref(), false).await? {
+        sqlx::query("update planning_breakouts set updated_at=now() where id=$1").bind(breakout_id).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
-    changed(db, &project_id, &conversation_id).await?;
-    changed(db, &project_id, &parent_id).await?;
-    breakout(db, breakout_id).await?.ok_or_else(|| thrown("Breakout not found"))
+    told(db, &breakout).await
+}
+
+/// Tells the PM what the breakout found and closes it.
+pub async fn return_breakout(p: &Planning<'_>, breakout_id: &str, input: &Value) -> Result<PlanningBreakout> {
+    let db = p.db();
+    let mut tx = db.begin().await?;
+    let breakout = open_one(&mut tx, breakout_id).await?;
+    let body: BreakoutReturnInput = tool_input::parse(Some(input))?;
+    let findings = findings(&mut tx, &breakout, body.summary, &body.note_ids, &body.action_ids).await?;
+    tell_pm(&mut tx, &breakout, &findings, None, true).await?;
+    sqlx::query("update planning_breakouts set status='returned',summary=$2,note_ids=$3::jsonb,action_ids=$4::jsonb,returned_at=now(),updated_at=now() where id=$1")
+        .bind(breakout_id)
+        .bind(&findings.summary)
+        .bind(json!(findings.note_ids))
+        .bind(json!(findings.action_ids))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    told(db, &breakout).await
 }
 
 async fn refinement_notes(db: &PgPool, project_id: &str, scope: Option<&[String]>) -> Result<Vec<autopilot_contracts::views::ProjectNoteView>> {

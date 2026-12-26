@@ -81,6 +81,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/planning/conversations/{id}/refinements", post(start_refinement))
         .route("/api/planning/conversations/{id}/refinements/{session}/open", post(open_refinement))
         .route("/api/planning/conversations/{id}/refinements/{session}/decisions", post(decide_refinement))
+        .route("/api/planning/breakouts/{id}/updates", post(update_breakout))
         .route("/api/planning/breakouts/{id}/return", post(return_breakout))
         .route("/api/planning/conversations/{id}/messages", post(send))
         .route("/api/planning/conversations/{id}/stop", post(stop))
@@ -184,6 +185,10 @@ async fn start_refinement(State(state): State<AppState>, Path(id): Path<String>,
 
 async fn open_refinement(State(state): State<AppState>, Path((id, session)): Path<(String, String)>, request: Request) -> Response {
     planned(state, request, async |p, _, _| Ok(with_ok(planning_refinement::open_refinement_session(p, &id, &session).await?))).await
+}
+
+async fn update_breakout(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
+    planned(state, request, async |p, body, _| Ok(json!({ "ok": true, "breakout": planning_refinement::update_breakout(p, &id, &body).await? }))).await
 }
 
 async fn return_breakout(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {

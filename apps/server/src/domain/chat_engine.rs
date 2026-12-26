@@ -23,7 +23,7 @@ use crate::domain::workstream_messages::{message_workstream, stop_for_steering, 
 use crate::domain::hosted_commands::Reach;
 use crate::domain::planning_actions::{self, Planning};
 use crate::domain::review_handoffs::Moving;
-use crate::domain::{board_start, delegations, owed_messages, planning_refinement};
+use crate::domain::{board_start, delegations, owed_messages, planning_refinement, step_messages, workstream_agents};
 
 pub const STEER_REASON: &str = "Interrupted: the user sent a message to change course.";
 const STOPPED: &str = "Stopped by user";
@@ -67,7 +67,11 @@ pub async fn execute(hub: &WorkerHub, command: &CommandInput, actor_id: &str) ->
         CommandInput::ChatSend(input) => send(hub, input, actor_id).await,
         CommandInput::WorkstreamMessage(input) => {
             let attachments = input.attachments.iter().map(attachment_json).collect();
-            send_message(hub, ChatSurface::Workstream, &input.workstream_id, Outgoing::message(input.text.clone(), attachments, input.interrupt == Some(true), actor_id)).await
+            let outgoing = Outgoing::message(input.text.clone(), attachments, input.interrupt == Some(true), actor_id);
+            match &input.to {
+                None => send_message(hub, ChatSurface::Workstream, &input.workstream_id, outgoing).await,
+                Some(to) => send_to_agent(hub, &input.workstream_id, to, outgoing).await,
+            }
         }
         CommandInput::ChatStop(ChatStop { r#ref }) => stop(hub, surface_of(r#ref.surface.as_str()), &r#ref.id).await,
         CommandInput::ChatPendingDeliver(ChatPendingDeliver { r#ref, id }) => deliver_pending(hub, surface_of(r#ref.surface.as_str()), &r#ref.id, id.as_deref()).await,
@@ -79,6 +83,17 @@ pub async fn execute(hub: &WorkerHub, command: &CommandInput, actor_id: &str) ->
         Ok(result) => crate::domain::commands::done(result),
         Err(err) => crate::domain::commands::refused(err.to_string()),
     })
+}
+
+/// Sends to one agent of the workstream's group, and says which one that was.
+async fn send_to_agent(hub: &WorkerHub, workstream_id: &str, to: &str, outgoing: Outgoing) -> Result<Value> {
+    let recipient = match workstream_agents::recipient(hub.db(), workstream_id, to).await? {
+        Ok(recipient) => recipient,
+        Err(error) => return Err(chat_error(StatusCode::BAD_REQUEST, &error)),
+    };
+    let mut sent = send_message(hub, ChatSurface::Workstream, &recipient.workstream_id, outgoing).await?;
+    sent["to"] = json!({ "workstreamId": recipient.workstream_id, "role": recipient.kind.label(), "title": recipient.title });
+    Ok(sent)
 }
 
 fn surface_of(surface: &str) -> ChatSurface {
@@ -194,6 +209,11 @@ pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut i
             return crate::domain::design_commands::send_from_chat(hub, data_dir, id, &input.text, &input.attachments, choice)
                 .await?
                 .map_err(|error| chat_error(StatusCode::BAD_REQUEST, &error));
+        }
+        if surface == ChatSurface::Workstream {
+            if let Some(answer) = step_messages::send(hub, id, &input.text, input.attachments.len(), input.interrupt, &input.actor_id).await? {
+                return answer.map_err(|error| chat_error(StatusCode::CONFLICT, &error));
+            }
         }
         send_pending(hub, surface, id, input, active.is_some()).await
     };

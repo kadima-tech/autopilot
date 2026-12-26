@@ -90,7 +90,7 @@ async fn load_run_results(db: &PgPool, workstream_ids: &[String]) -> sqlx::Resul
 fn map_workstream(ws: &Value, result: Option<&RunResult>) -> Value {
     let latest = &ws["latestRun"];
     let completed_summary = if latest.get("status").and_then(Value::as_str) == Some("completed") { latest["summary"].clone() } else { Value::Null };
-    json!({
+    let mut view = json!({
         "id": ws["id"],
         "title": ws["title"],
         "status": ws["status"],
@@ -109,7 +109,11 @@ fn map_workstream(ws: &Value, result: Option<&RunResult>) -> Value {
         "resultDiffstat": result.map_or(Value::Null, |result| result.diffstat.clone()),
         "resultFollowUps": result.map_or_else(Vec::new, |result| result.follow_ups.clone()),
         "ci": ws["ci"],
-    })
+    });
+    if let Some(step) = ws.get("liveStep") {
+        view["liveStep"] = step.clone();
+    }
+    view
 }
 
 fn status_rank(status: &str) -> Option<usize> {

@@ -861,11 +861,12 @@ impl WorkerHub {
                         hub.error(conn, &format!("{err:#}"));
                         false
                     });
-                    match node_turns::finish(&hub.db, &host, &turn, status, error.as_deref(), summary.as_deref(), &output).await {
-                        Ok(_) => {
+                    let ending = node_turns::TurnEnding { status, error: error.as_deref(), summary: summary.as_deref(), output: &output };
+                    match node_turns::complete(&hub.db, &host, &turn, &ending).await {
+                        Ok(finished) => {
                             hub.confirm(conn, &message);
                             hub.node_released(&runtime_id);
-                            if own_checkout {
+                            if own_checkout && finished != node_turns::Finished::GoesOn {
                                 hub.release_workspaces(std::slice::from_ref(&turn.id));
                             }
                         }

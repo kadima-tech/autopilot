@@ -177,6 +177,7 @@ impl PlanningScreen {
                     &b.problem,
                     BreakoutState::parse(&b.status),
                     b.summary.as_deref().unwrap_or(""),
+                    false,
                     &b.parent_conversation_title,
                     Some(button.into_any_element()),
                 ))

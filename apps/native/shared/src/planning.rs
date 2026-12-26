@@ -486,6 +486,10 @@ pub fn history_entry(
             format!("Opened breakout: {}", or("title", "focused problem")),
             text_at(payload, "problem"),
         ),
+        "breakout.updated" => entry(
+            format!("Updated the PM from breakout: {}", or("title", "breakout")),
+            text_at(payload, "summary"),
+        ),
         "breakout.returned" => entry(
             format!("Returned breakout findings: {}", or("title", "breakout")),
             text_at(payload, "summary"),

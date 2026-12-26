@@ -375,11 +375,18 @@ impl ChatWidget for Breakout {
             )
             .into_any_element()
         });
+        let updated = entry.event_type.as_deref() == Some("breakout.updated");
+        let summary = if updated {
+            text_at(payload, "summary")
+        } else {
+            pick("summary")
+        };
         breakout_card(
             &pick("title"),
             &pick("problem"),
             state,
-            &pick("summary"),
+            &summary,
+            updated,
             &pick("parentConversationTitle"),
             open,
         )
@@ -392,9 +399,20 @@ pub fn breakout_card(
     problem: &str,
     state: BreakoutState,
     summary: &str,
+    updated: bool,
     parent: &str,
     open: Option<AnyElement>,
 ) -> gpui::Div {
+    let findings = |heading: &str| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(title(heading.to_owned()))
+            .when(!summary.is_empty(), |el| {
+                el.child(cards::dim(summary.to_owned()))
+            })
+    };
     card()
         .child(
             row()
@@ -415,15 +433,10 @@ pub fn breakout_card(
         .when(!problem.is_empty(), |el| {
             el.child(cards::dim(problem.to_owned()))
         })
-        .child(if state == BreakoutState::Returned {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(title("Returned findings"))
-                .when(!summary.is_empty(), |el| {
-                    el.child(cards::dim(summary.to_owned()))
-                })
+        .child(if updated {
+            findings("Findings so far")
+        } else if state == BreakoutState::Returned {
+            findings("Returned findings")
                 .child(hint("Nothing was created or started by returning."))
         } else {
             hint(state.note())

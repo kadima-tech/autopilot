@@ -11,6 +11,8 @@ pub enum PmReportKind {
     Blocked,
     NeedsDecision,
     Cancelled,
+    /// How work that goes on is going.
+    Update,
 }
 
 impl PmReportKind {
@@ -21,6 +23,7 @@ impl PmReportKind {
             PmReportKind::Blocked => "Blocked",
             PmReportKind::NeedsDecision => "Needs a decision",
             PmReportKind::Cancelled => "Cancelled",
+            PmReportKind::Update => "Update",
         }
     }
 }
@@ -161,6 +164,9 @@ pub const REVIEW_APPROVED: &str = "review.approved";
 pub const REVIEW_OUT_OF_ROUNDS: &str = "review.out_of_rounds";
 pub const REVIEW_NEEDS_PERSON: &str = "review.needs_person";
 
+/// What a worker, or the user for it, tells the project manager while the work goes on. No event of that name is stored either.
+pub const WORK_UPDATE: &str = "work.update";
+
 /// A project manager whose turns for reports keep failing. No event of that name is stored either.
 pub const PM_NOT_WOKEN: &str = "pm.not_woken";
 
@@ -175,6 +181,7 @@ pub const PM_REPORTABLE_EVENT_TYPES: &[&str] = &[
     REVIEW_NEEDS_PERSON,
     WORK_NOT_STARTED,
     PM_NOT_WOKEN,
+    WORK_UPDATE,
     "change.failed",
     "approval.requested",
 ];
@@ -227,6 +234,7 @@ pub fn pm_report_dedupe_key(kind: &str, payload: &Map<String, Value>) -> Option<
         "run.completed" | "run.failed" | "run.stalled" | "run.paused" | "run.cancelled" => keyed("run:", run_id),
         REVIEW_APPROVED | REVIEW_OUT_OF_ROUNDS | REVIEW_NEEDS_PERSON => keyed("review:", run_id),
         WORK_NOT_STARTED => keyed("delegation:", text(payload, "delegationId")),
+        WORK_UPDATE => keyed("update:", text(payload, "updateId")),
         PM_NOT_WOKEN => keyed("wake:", text(payload, "wakeId")),
         "change.failed" => keyed("change-failed:", run_id),
         "approval.requested" => keyed("approval:", text(payload, "approvalId")),
@@ -408,6 +416,13 @@ fn draft_for(source: &PmReportSource, subject: &PmReportSubject) -> Option<Draft
                 &[Op::Report, Op::UpdatePlan, Op::StartWork],
             ))
         }
+        WORK_UPDATE => Some(Draft::new(
+            PmReportKind::Update,
+            format!("{name}: {}", text(p, "text")),
+            "The work has not ended with this.",
+            None,
+            &[Op::Report, Op::UpdatePlan],
+        )),
         PM_NOT_WOKEN => {
             let reason = first_line(p, "reason");
             Some(Draft::new(
@@ -638,6 +653,15 @@ mod tests {
     }
 
     #[test]
+    fn an_update_is_passed_on_in_full_and_asks_nothing() {
+        let said = "Restarted the replica.\n\nIt lags 40 s behind, so I wait before I verify.";
+        let update = pm_report_for_event(&source(WORK_UPDATE, json!({ "updateId": "u1", "runId": "r1", "text": said })), &subject()).unwrap();
+        assert_eq!((update.kind, update.disposition), (PmReportKind::Update, PmReportDisposition::Informational));
+        assert_eq!(update.happened, format!("“Fix login”: {said}"));
+        assert_eq!((update.dedupe_key.as_str(), update.run_id.as_deref()), ("update:u1", Some("r1")));
+    }
+
+    #[test]
     fn events_that_are_not_reportable_or_lack_an_identity_give_no_report() {
         assert!(pm_report_for_event(&source("run.queued", json!({ "runId": "r1" })), &subject()).is_none());
         assert!(pm_report_for_event(&source("agent.message", json!({ "runId": "r1", "text": "hi" })), &subject()).is_none());
@@ -667,6 +691,7 @@ mod tests {
             (REVIEW_NEEDS_PERSON, json!({ "runId": "r" })),
             (WORK_NOT_STARTED, json!({ "delegationId": "d" })),
             (PM_NOT_WOKEN, json!({ "wakeId": "w" })),
+            (WORK_UPDATE, json!({ "updateId": "u", "text": "Half done." })),
             ("change.failed", json!({ "runId": "r", "error": "x" })),
             ("approval.requested", json!({ "approvalId": "a", "action": "x", "title": "x" })),
         ];

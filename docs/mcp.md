@@ -45,6 +45,8 @@ field, so discovery returns the permission before a call is made.
 | [`add_image`](portal/reference/mcp-tools.md#add_image) | `work:propose` | `run`, `device` | yes | Publish a screenshot or other image on a run's workstream, where the user sees it. |
 | [`delegate`](portal/reference/mcp-tools.md#delegate) | `work:propose` | `client`, `run`, `device` | yes | Start a new workstream in the project for another agent to carry out, with its own branch and run. |
 | [`list_reports`](portal/reference/mcp-tools.md#list_reports) | `project:read` | `client`, `run`, `device` | no | The work you delegated, newest first, each with its workstream, branch and change request and one report per ending: done, failed, stalled or cancelled, with a summary. |
+| [`update_steps`](portal/reference/mcp-tools.md#update_steps) | `project:read` | `run`, `device` | yes | Names the steps of this run's own plan, such as "Restart replica" and "Verify after restart", which the project shows next to the work with their times. |
+| [`report_update`](portal/reference/mcp-tools.md#report_update) | `project:read` | `run`, `device` | yes | Sends the project manager who follows this work an update while it goes on: a finding they should know now, a change of plan, or what you wait for. |
 | [`read_playbook`](portal/reference/mcp-tools.md#read_playbook) | `project:read` | `client`, `run`, `device` | no | The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs. |
 | [`list_vault_files`](portal/reference/mcp-tools.md#list_vault_files) | `project:read` | `client`, `run`, `device` | no | The files the project keeps in its vault (path, repository, size, checksum and when they changed). |
 | [`read_vault_file`](portal/reference/mcp-tools.md#read_vault_file) | `project:read` | `client`, `run`, `device` | no | One vault file. |
@@ -171,6 +173,9 @@ made device has it there from its first connection.
 ap tickets                       # the project's tickets
 ap delegate --title "Document ap" --objective "…"
 ap reports                       # how the work you delegated ended, and what is still open
+ap steps set "Restart replica" "Verify after restart"   # this run's plan; optional
+ap steps start "Restart replica" # also done, fail, skip and add, with --detail "…"
+ap report --update "The replica lags 40 s, so I wait."   # tells the PM; the work goes on
 ap delegate --title "Sign the app" --needs "macos,xcode>=16"   # it waits for such a computer
 ap playbook show                 # the commands earlier runs verified
 ap test                          # runs the playbook's test command here
@@ -350,6 +355,29 @@ report.
 often it is sent, and the answer to a repeat has `duplicate` set. Without a key,
 a run that sends the same request again while the first is still open gets the
 first one back.
+
+### Updates while the work goes on
+
+A run may tell the project manager behind its work how it is going, without
+ending it: `report_update` (`ap report --update "…"`, or `--update-file`). The
+PM's chat shows the update and the PM gets a turn for it. How the work ends is
+still reported by itself. `requestKey` makes a retry the same update; without
+one, a repeat of the run's last update is that update, and the answer has
+`duplicate` set. `list_reports` lists the updates of each delegation. The user
+sends one with the `workstream.report` command, and a breakout with
+`POST /api/planning/breakouts/{id}/updates`.
+
+## Naming the steps of the work
+
+`update_steps` (`ap steps`) lets a run say what its own steps are, such as
+"Restart replica" and "Verify after restart". It is optional: a run that never
+calls it works as before. Each step has a name, a state (`pending`, `running`,
+`done`, `failed` or `skipped`), an optional detail, its times and its computer.
+A call names only the steps that are new or changed, and `replace` makes the
+list the whole plan. The server fills in the times, and the run's computer
+unless the call names another. The plan is stored as the event `run.steps` and
+is shown on the run, its workstream (`steps`, `liveStep`) and its ticket's card
+(`liveStep`).
 
 ## Attribution and audit
 

@@ -114,6 +114,7 @@
         "start_owed": false,
         "started_at": "<generated>",
         "status": "completed",
+        "steps": null,
         "summary": "done",
         "task_id": "task_ws",
         "task_snapshot": {
@@ -185,6 +186,7 @@
         "start_owed": false,
         "started_at": null,
         "status": "stalled",
+        "steps": null,
         "summary": null,
         "task_id": "task_odd",
         "task_snapshot": null,

@@ -1,3 +1,4 @@
+use crate::pending::ChatPointer;
 use crate::{contract, view};
 
 /// `work` has a branch of its own; an `investigation` answers a question.
@@ -83,6 +84,36 @@ pub struct Delegator {
     pub id: String,
 }
 
+pub const MAX_UPDATE_TEXT: usize = 30_000;
+
+#[contract]
+pub enum UpdateAuthor {
+    /// The agent that does the work.
+    Agent,
+    User,
+}
+
+/// What the project's PM was told about work that goes on. It ends nothing, and there may be any number of them.
+#[view]
+pub struct WorkUpdate {
+    pub id: String,
+    pub author: UpdateAuthor,
+    pub text: String,
+    /// The run it was sent from, or that was the latest when the user sent it.
+    pub run_id: Option<String>,
+    pub sent_at: String,
+}
+
+/// The answer to an update.
+#[view]
+pub struct WorkUpdateSent {
+    pub update_id: String,
+    /// The PM was told this before; nothing was sent again.
+    pub duplicate: bool,
+    /// The chat that hears it.
+    pub chat: ChatPointer,
+}
+
 /// How one episode of a delegation ended. There is exactly one per episode.
 #[view]
 pub struct AgentReport {
@@ -117,4 +148,7 @@ pub struct Delegation {
     pub review: Option<DelegationReview>,
     /// Newest first.
     pub reports: Vec<AgentReport>,
+    /// What was said about it while it went on, newest first.
+    #[contract(default)]
+    pub updates: Vec<WorkUpdate>,
 }
