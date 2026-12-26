@@ -1204,7 +1204,9 @@ start nothing to the TypeScript engine's recorded answers.
   [`verification/delegation`](../verification/delegation/README.md).
 - **Updates about work that goes on** (`domain/work_updates.rs`): `ap report
   --update`, the `workstream.report` command and a breakout's `updates` route
-  each write a row in `agent_updates`. The one for a workstream goes to the chat
+  each write a row in `agent_updates`. So does `report_update` from a review or
+  discovery turn (about the work it judges) and from a breakout's own agent
+  (`planning_refinement::update_from_agent`). The one for a workstream goes to the chat
   of its newest delegation (`HANDED_OVER_BY`), or to the project's PM when no
   chat asked for the work, together with its `pm.report` line. It touches
   neither the delegation's episode nor its `ended_at`. `wakes.rs` treats a row
@@ -1659,8 +1661,9 @@ breadth.
   names a node turn, so none is cancelled from a chat.
 - **What discovery reads** (`apps/server/src/plugins/discovery.rs`,
   `apps/server/src/plugins/discovery_context.rs`): a review or discovery turn carries its own
-  tool token (`node_turns::decides_each_call`), so each call is decided by the
-  control plane: it runs builds, tests, inspection and local servers, and only
+  tool token (`node_turns::holds_token`). With it the agent names its steps and
+  sends updates (`mcp_access::Holder::Turn`, which reaches no other tool). Under
+  guardrails each call is also decided by the control plane: it runs builds, tests, inspection and local servers, and only
   the restricted operations in `docs/agent-permissions.md` (for a read-only
   run also git and `gh` writes) are refused, each naming its rule. A discovery turn gets every
   repository checked out, the first repository's forge credential in its

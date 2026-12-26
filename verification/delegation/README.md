@@ -40,7 +40,7 @@ Everything is in `apps/server/src/domain/`.
 | `Resume` | a new `run.queued` on the workstream of an ended delegation opens the next episode. For a ticket's next step that a card started, a start that a crash cut short is repeated (`run_completion.rs` `start_owed_handoffs`) |
 | `Deadline` | `lease_fence.rs` `park_stuck`, called by `worker_hub.rs` `run_upkeep` |
 | `Pause`, `Continue` | `run_completion.rs` stores when the limit resets (`usage_limit.rs` `decide_run_pause`); `continue_paused_runs` starts the next run then, or reports that the pause waits for the user |
-| `Update`, `UpdateAgain` | `work_updates.rs` `record`, under the workstream's lock or the breakout's: the row in `agent_updates` and the line in the chat are one transaction. The key is the sender's `requestKey`; without one, a repeat of the sender's last update is that update |
+| `Update`, `UpdateAgain` | `work_updates.rs` `record`, under the workstream's lock or the breakout's, whether the engineer, a reviewer or discovery turn, or a breakout's own agent sent it: the row in `agent_updates` and the line in the chat are one transaction. The key is the sender's `requestKey`; without one, a repeat of the sender's last update is that update |
 | `News`, `Wake` | `wakes.rs` `due` reads what is unhandled from the database every 2 seconds; the request key of a woken turn is new each time |
 | `StartTurn` | `wakes.rs` `take`, when a turn of the PM is leased |
 | `FinishTurn`, `TurnFails`, `Stop` | `wakes.rs` `settle`, in the transaction that ends the turn |

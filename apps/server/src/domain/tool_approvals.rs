@@ -90,8 +90,8 @@ async fn requester(db: &PgPool, token: &str, finished_error: &str) -> sqlx::Resu
     if token.is_empty() {
         return Ok(Err(refusal));
     }
-    if let Some((turn_id, project_id, _)) = crate::domain::node_turns::running_turn_for_token(db, token).await? {
-        return Ok(Ok(Requester { run_id: turn_id, project_id, task_id: None, conversation: Conversation::NodeTurn, role: RunRole::ReadOnly }));
+    if let Some(turn) = crate::domain::node_turns::running_turn_for_token(db, token).await? {
+        return Ok(Ok(Requester { run_id: turn.id, project_id: turn.project_id, task_id: None, conversation: Conversation::NodeTurn, role: RunRole::ReadOnly }));
     }
     let surfaces: Vec<String> = PLANNING_SURFACES.iter().map(|surface| surface.to_string()).collect();
     let turn = sqlx::query(

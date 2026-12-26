@@ -51,7 +51,8 @@ export function renderMcpToolsPage(): string {
     "What `tools/list` returns from `POST /api/mcp`, tool by tool. Each tool states the scope it needs in " +
       "`_meta.autopilot.requiredScopes`; a call without that scope on the project is refused with a readable reason " +
       "(`isError: true`), not a protocol error. **Tokens** says who may call it: `client` is an MCP client token, " +
-      "`run` a run's own token and `device` a connected worker's device token. How they work is in [External MCP clients](../../mcp.md).",
+      "`run` a run's own token, `device` a connected worker's device token, `turn` the token of a review or discovery " +
+      "turn and `breakout` that of a breakout's own agent. How they work is in [External MCP clients](../../mcp.md).",
     "",
     "## Scopes",
     "",

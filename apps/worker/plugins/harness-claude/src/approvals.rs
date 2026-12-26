@@ -71,6 +71,7 @@ mod tests {
             image_url: String::new(),
             memory_url: None,
             approval_url: approval_url.map(str::to_owned),
+            mcp_url: None,
             token: "t".into(),
         }
     }

@@ -1615,6 +1615,9 @@
           "id": {
             "type": "string"
           },
+          "author": {
+            "$ref": "#/components/schemas/UpdateAuthor"
+          },
           "summary": {
             "type": "string"
           },
@@ -1636,6 +1639,7 @@
         },
         "required": [
           "id",
+          "author",
           "summary",
           "noteIds",
           "actionIds",
@@ -40988,7 +40992,7 @@
     "/api/planning/breakouts/{id}/updates": {
       "post": {
         "summary": "Send an update from a breakout to its PM",
-        "description": "Tells the breakout's PM thread what it found so far, with the notes and\nnew-ticket proposals to go with it. The breakout stays open and may send\nany number. The update shows in both chats and starts a turn of the PM,\nwhich acts on it as far as the project's autonomy lets it. The same\n`requestKey` is the same update; without one, a repeat of the breakout's\nlast update is that update. `return` is the one that closes it.\n",
+        "description": "Tells the breakout's PM thread what it found so far, with the notes and\nnew-ticket proposals to go with it. The breakout stays open and may send\nany number. The update shows in both chats and starts a turn of the PM,\nwhich acts on it as far as the project's autonomy lets it. The same\n`requestKey` is the same update; without one, a repeat of the breakout's\nlast update is that update. `return` is the one that closes it. The\nbreakout's own agent sends its updates with the MCP tool\n`report_update`; `author` on each update says who sent it.\n",
         "parameters": [
           {
             "name": "id",

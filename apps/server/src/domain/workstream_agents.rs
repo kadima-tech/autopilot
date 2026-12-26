@@ -10,7 +10,8 @@ use sqlx::{PgPool, Row};
 
 use crate::db::iso_opt;
 use crate::domain::workstream_steps::links_of;
-use crate::domain::{run_steps, step_messages};
+use crate::domain::run_steps::{self, PLANNED};
+use crate::domain::step_messages;
 
 const GROUP: &str = "with recursive grouped(id) as (
     select w.id from workstreams w where w.id = $1
@@ -33,7 +34,7 @@ pub async fn load(db: &PgPool, workstream_id: &str) -> anyhow::Result<Option<Wor
            from grouped g join workstreams w on w.id = g.id
            left join lateral (select * from runs where workstream_id = w.id order by created_at desc limit 1) r on true
            left join lateral (select * from node_turns where step_workstream_id = w.id order by created_at desc, id desc limit 1) n on true
-           left join lateral (select steps, status, finished_at from runs where workstream_id = w.id and steps is not null order by created_at desc limit 1) planned on true
+           {PLANNED}
            left join runtimes rt on rt.id = coalesce(n.runtime_id, r.runtime_id)
           order by w.created_at, w.id"
     ))

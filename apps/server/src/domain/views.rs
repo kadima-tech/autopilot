@@ -27,7 +27,8 @@ use crate::domain::harness_profiles::{list_profiles, setting_fields};
 use crate::domain::delegations::HANDED_OVER_BY;
 use crate::domain::model_selection::safe_model_catalog;
 use crate::domain::providers::provider_for_remote;
-use crate::domain::{accounts, app_settings, jev_routing, project_activity, project_integrations, project_vault, run_steps, runtimes};
+use crate::domain::run_steps::{self, PLANNED};
+use crate::domain::{accounts, app_settings, jev_routing, project_activity, project_integrations, project_vault, runtimes};
 
 fn status_rank(status: Option<&Value>) -> u8 {
     match status.and_then(Value::as_str) {
@@ -212,7 +213,8 @@ fn truthy(value: &Value) -> bool {
     autopilot_contracts::js::truthy(Some(value))
 }
 
-const WORKSTREAM_SELECT: &str = "
+fn select_workstreams(which: &str) -> String {
+    format!("
   select w.*,
          r.id as latest_run_id, r.task_id as latest_run_task_id, r.attempt as latest_run_attempt,
          r.status as latest_run_status, r.adapter as latest_run_adapter, r.model as latest_run_model,
@@ -237,10 +239,9 @@ const WORKSTREAM_SELECT: &str = "
     left join lateral (
       select * from runs where workstream_id = w.id order by created_at desc limit 1
     ) r on true
-    left join lateral (
-      select steps, status, finished_at from runs where workstream_id = w.id and steps is not null order by created_at desc limit 1
-    ) planned on true
-";
+    {PLANNED}
+    {which}")
+}
 
 type Timestamp = Option<chrono::DateTime<chrono::Utc>>;
 
@@ -525,7 +526,8 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>, links: (Vec<Value>, Vec<
     if !steps.is_empty() {
         view["steps"] = to_value(&steps);
     }
-    if let Some(step) = live_step(&plan_of(row, "latest_run_")?) {
+    let latest = if row.try_get::<Option<String>, _>("latest_run_id")?.is_some() { plan_of(row, "latest_run_")? } else { steps };
+    if let Some(step) = live_step(&latest) {
         view["liveStep"] = to_value(step);
     }
     Ok(view)
@@ -543,7 +545,7 @@ async fn workstream_views(db: &PgPool, rows: Vec<PgRow>) -> sqlx::Result<Vec<Val
 }
 
 pub async fn load_workstream_view(db: &PgPool, id: &str) -> sqlx::Result<Option<Value>> {
-    let Some(row) = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.id = $1")).bind(id).fetch_optional(db).await? else { return Ok(None) };
+    let Some(row) = sqlx::query(&select_workstreams("where w.id = $1")).bind(id).fetch_optional(db).await? else { return Ok(None) };
     Ok(workstream_views(db, vec![row]).await?.pop())
 }
 
@@ -551,7 +553,7 @@ pub async fn list_workstreams_for_project_tasks(db: &PgPool, project_task_ids: &
     if project_task_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.project_task_id = any($1) and w.archived = false order by w.updated_at desc"))
+    let rows = sqlx::query(&select_workstreams("where w.project_task_id = any($1) and w.archived = false order by w.updated_at desc"))
         .bind(project_task_ids)
         .fetch_all(db)
         .await?;
@@ -559,7 +561,7 @@ pub async fn list_workstreams_for_project_tasks(db: &PgPool, project_task_ids: &
 }
 
 pub async fn list_workstream_views(db: &PgPool, archived: bool, owner: &str) -> sqlx::Result<Vec<Value>> {
-    let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.archived = $1 and w.owner_profile_id = $2 order by w.updated_at desc"))
+    let rows = sqlx::query(&select_workstreams("where w.archived = $1 and w.owner_profile_id = $2 order by w.updated_at desc"))
         .bind(archived)
         .bind(owner)
         .fetch_all(db)

@@ -17,7 +17,7 @@ use crate::domain::mcp_access::{self, sha256_hex, Holder, McpClient, McpRefusal}
 use crate::domain::planning_actions::Planning;
 use crate::domain::tasks::{create_task_from, Origin};
 use crate::domain::workstream_lifecycle::{request_change, ChangeRequestInput};
-use crate::domain::{device_holds, devices, env_switch, project_playbook, project_vault, reach, routing, run_steps, work_updates};
+use crate::domain::{device_holds, devices, env_switch, planning_refinement, project_playbook, project_vault, reach, routing, run_steps, work_updates};
 
 fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
@@ -68,10 +68,18 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
             let image = ImageInput { name: field("name"), mime_type: field("mimeType"), data: field("data"), caption: field("caption"), source: field("source") };
             answered(agent_tools::attach_image(db, p.reach.data_dir, &run_token().await?, &image).await?)
         }
-        "update_steps" => answered(run_steps::update(db, &run_token().await?, &given(input)?).await?),
+        "update_steps" => answered(match &client.holder {
+            Holder::Turn(turn) => run_steps::update_of_turn(db, turn, &given(input)?).await?,
+            _ => run_steps::update(db, &run_token().await?, &given(input)?).await?,
+        }),
         "report_update" => {
             let words = work_updates::text_of(text(input, "text").unwrap_or_default()).map_err(McpRefusal)?;
-            answered(work_updates::from_run(db, &run_token().await?, &words, text(input, "requestKey")).await?)
+            let key = text(input, "requestKey");
+            match &client.holder {
+                Holder::Turn(turn) => answered(work_updates::from_turn(db, turn, &words, key).await?),
+                Holder::Breakout { breakout_id, .. } => Ok(serde_json::to_value(planning_refinement::update_from_agent(p, breakout_id, words, key).await?)?),
+                _ => answered(work_updates::from_run(db, &run_token().await?, &words, key).await?),
+            }
         }
         "delegate" => delegate(p, client, input).await,
         "list_reports" => list_reports(p, client, input).await,
@@ -215,6 +223,7 @@ async fn read_vault_file(p: &Planning<'_>, client: &McpClient, input: &Value) ->
             file["content"] = json!(decrypt_on_server(db, &file, &ciphertext).await?);
             return Ok(file);
         }
+        Holder::Turn(_) | Holder::Breakout { .. } => bail!(McpRefusal("This token reads no vault files.".into())),
         Holder::Device { runtime_id, .. } => runtime_id.clone(),
         Holder::Run { run_id, .. } => {
             let runtime: Option<String> = sqlx::query_scalar("select runtime_id from leases where run_id = $1 and status = 'active' order by created_at desc limit 1")

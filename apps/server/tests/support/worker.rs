@@ -323,12 +323,21 @@ impl Transcript {
     }
 }
 
+async fn mcp(server: &Server, token: &str, method: &str, params: Value) -> Value {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let answer = server.http.post(format!("{}/api/mcp", server.base)).bearer_auth(token).json(&body).send().await.unwrap();
+    answer.json::<Value>().await.unwrap()["result"].take()
+}
+
+/// The platform tools a token may call.
+pub async fn tool_names(server: &Server, token: &str) -> Vec<String> {
+    let listed = mcp(server, token, "tools/list", json!({})).await;
+    listed["tools"].as_array().into_iter().flatten().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect()
+}
+
 /// Calls a platform tool the way the agent of a run does.
 pub async fn run_tool(server: &Server, token: &str, name: &str, arguments: Value) -> Result<Value, String> {
-    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
-    let answer = server.http.post(format!("{}/api/mcp", server.base)).bearer_auth(token).json(&body).send().await.unwrap();
-    let answer: Value = answer.json().await.unwrap();
-    let result = &answer["result"];
+    let result = mcp(server, token, "tools/call", json!({ "name": name, "arguments": arguments })).await;
     if result["isError"] == true {
         return Err(result["structuredContent"]["error"].as_str().unwrap_or_default().to_owned());
     }
