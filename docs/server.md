@@ -885,6 +885,18 @@ responder's message and an agent thread's question to a worker
 `tests/parity_last_paths.rs` drives a scripted worker through a workstream
 chat (`live/workstream-chat`).
 
+`workstream.message` with `to` goes to another agent of the workstream's group
+(`domain/workstream_agents.rs`, every workstream that `workstream_links` reach),
+named by its workstream, one of its runs or its turn. A reviewer or another
+workflow node's turn takes no input while it runs, so `domain/step_messages.rs`
+keeps the message in `owed_messages` under the step workstream's lock.
+`node_turns::claim_turn` makes it part of the objective of a turn that starts.
+A turn that completes while a message waits is queued again under the same id:
+its answer is not used, its plugin is not told, and the next pass gets both the
+message and the earlier answer. An interrupting message cancels the pass that
+runs. A turn that fails or is stopped keeps the message in its objective, which
+`repeat_turn` copies to the next try. A turn that is over refuses messages.
+
 #### The workstream commands
 
 `domain/workstream_lifecycle.rs`: `workstream.archive` and
@@ -1190,6 +1202,14 @@ start nothing to the TypeScript engine's recorded answers.
   (`owed_messages::GOES_ON`).
   `GET /api/projects/{id}/delegations` and the tool `list_reports` read them. The models are in
   [`verification/delegation`](../verification/delegation/README.md).
+- **Updates about work that goes on** (`domain/work_updates.rs`): `ap report
+  --update`, the `workstream.report` command and a breakout's `updates` route
+  each write a row in `agent_updates`. The one for a workstream goes to the chat
+  of its newest delegation (`HANDED_OVER_BY`), or to the project's PM when no
+  chat asked for the work, together with its `pm.report` line. It touches
+  neither the delegation's episode nor its `ended_at`. `wakes.rs` treats a row
+  like a report: it wakes the chat, and the turn that completes with it handles
+  it. A breakout's `return` writes its last one (`closing`).
 - **The review of finished work** (`domain/review_handoffs.rs`): when the
   workflow sends a finished run's change to the review agent (`rounds_for`),
   `complete_run` calls `begin` in the ending's transaction: the delegation is

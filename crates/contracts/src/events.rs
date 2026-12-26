@@ -2,6 +2,7 @@ use serde_json::{Map, Value};
 
 use crate::agent_threads::{AgentAuthorInput, AgentThreadRef};
 use crate::attachments::{AttachmentRef, ImageOutput};
+use crate::run_steps::{RunStep, MAX_RUN_STEPS};
 use crate::domain::{PushRefusalKind, Risk, Severity, WorkspaceMode, WorkstreamStatus};
 use crate::visual_evidence::VisualEvidence;
 use crate::{contract, payloads, view};
@@ -352,6 +353,15 @@ pub struct RunProgress {
     pub total: Option<f64>,
     /// The computer switch whose work the worker has restored.
     pub landed: Option<String>,
+}
+
+/// The run's whole plan, after each change to it.
+#[contract]
+pub struct RunSteps {
+    #[contract(id)]
+    pub run_id: String,
+    #[contract(max = MAX_RUN_STEPS)]
+    pub steps: Vec<RunStep>,
 }
 
 /// Harness reasoning, kept apart from the user-facing answer.
@@ -838,6 +848,7 @@ payloads! {
         "run.leased" => RunLeased(RunLeased),
         "run.started" => RunStarted(RunStarted),
         "run.progress" => RunProgress(RunProgress),
+        "run.steps" => RunSteps(RunSteps),
         "agent.thinking" => AgentThinking(AgentThinking),
         "agent.message" => AgentMessage(AgentMessage),
         "agent.image" => AgentImage(AgentImage),

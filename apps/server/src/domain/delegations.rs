@@ -15,9 +15,17 @@ use crate::domain::review_handoffs::{self, IN_REVIEW, OPEN, UNSTARTED};
 use crate::domain::run_completion::HANDOFF_ACTION;
 use crate::domain::store;
 use crate::domain::task_worker::planning_settings_from;
+use crate::domain::work_updates;
 
 const REPLACED: &str = "A newer delegation of this ticket took over.";
 const RESTARTED: &str = "The server restarted before the next run of this work could start. Start it again.";
+
+/// Joins `d`, the newest delegation of the work of the workstream `w`. A step has that of the work it judges, or of its ticket's.
+pub const HANDED_OVER_BY: &str = "join lateral (
+             select d.* from delegations d
+               left join lateral (select workstream_id, project_task_id from node_turns where step_workstream_id = w.id limit 1) step on true
+              where d.workstream_id = coalesce(step.workstream_id, w.id) or (step.workstream_id is null and d.ticket_id = step.project_task_id)
+              order by d.created_at desc, d.id desc limit 1) d on true";
 
 pub enum DelegatedBy {
     Chat { surface: ChatSurface, id: String },
@@ -390,7 +398,7 @@ pub async fn post(tx: &mut PgConnection, project_id: &str, chat: &str, surface: 
 
 /// Who hears a report meant for a chat, and that conversation's kind: a breakout that was handed back is heard by the
 /// chat it came from, and a chat that is gone or that an agent's question opened by the project's manager.
-async fn listening_chat(tx: &mut PgConnection, project_id: &str, chat: String) -> sqlx::Result<(String, Option<String>)> {
+pub async fn listening_chat(tx: &mut PgConnection, project_id: &str, chat: String) -> sqlx::Result<(String, Option<String>)> {
     let found: Option<(String, Option<String>)> = sqlx::query_as(
         "select c.id, c.kind from planning_conversations c
           where c.id = coalesce((select b.parent_conversation_id from planning_breakouts b where b.conversation_id = $1 and b.status = 'returned'), $1)",
@@ -408,7 +416,8 @@ async fn listening_chat(tx: &mut PgConnection, project_id: &str, chat: String) -
 pub async fn pass_on(tx: &mut PgConnection, chat: &str) -> sqlx::Result<bool> {
     let projects: Vec<String> = sqlx::query_scalar(
         "select d.project_id from agent_reports r join delegations d on d.id = r.delegation_id where r.chat_id = $1 and r.handled_at is null
-         union select d.project_id from agent_notices n join delegations d on d.id = n.delegation_id where n.chat_id = $1 and n.handled_at is null",
+         union select d.project_id from agent_notices n join delegations d on d.id = n.delegation_id where n.chat_id = $1 and n.handled_at is null
+         union select u.project_id from agent_updates u where u.chat_id = $1 and u.handled_at is null",
     )
     .bind(chat)
     .fetch_all(&mut *tx)
@@ -420,11 +429,12 @@ pub async fn pass_on(tx: &mut PgConnection, chat: &str) -> sqlx::Result<bool> {
             continue;
         }
         moved = true;
-        for news in ["agent_reports", "agent_notices"] {
-            sqlx::query(&format!(
-                "update {news} r set chat_surface = $3, chat_id = $4, turn_id = null from delegations d
-                  where d.id = r.delegation_id and d.project_id = $2 and r.chat_id = $1 and r.handled_at is null"
-            ))
+        for (news, of_project) in [
+            ("agent_reports", "exists (select 1 from delegations d where d.id = r.delegation_id and d.project_id = $2)"),
+            ("agent_notices", "exists (select 1 from delegations d where d.id = r.delegation_id and d.project_id = $2)"),
+            ("agent_updates", "r.project_id = $2"),
+        ] {
+            sqlx::query(&format!("update {news} r set chat_surface = $3, chat_id = $4, turn_id = null where {of_project} and r.chat_id = $1 and r.handled_at is null"))
             .bind(chat)
             .bind(&project)
             .bind(planning_surface(kind.as_deref()).as_str())
@@ -522,6 +532,7 @@ pub async fn list(db: &PgPool, whose: Whose<'_>) -> anyhow::Result<Vec<Delegatio
     .await?;
     let ids: Vec<String> = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<_>>()?;
     let reported = sqlx::query("select * from agent_reports where delegation_id = any($1) order by episode desc").bind(&ids).fetch_all(db).await?;
+    let mut updates = work_updates::of_delegations(db, &ids).await?;
     let workstreams: Vec<String> = rows.iter().filter_map(|row| row.try_get::<Option<String>, _>("workstream_id").transpose()).collect::<sqlx::Result<_>>()?;
     let mut reviews = review_handoffs::latest(&mut *db.acquire().await?, &workstreams).await?;
     rows.iter()
@@ -549,6 +560,7 @@ pub async fn list(db: &PgPool, whose: Whose<'_>) -> anyhow::Result<Vec<Delegatio
                 open: row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("ended_at")?.is_none(),
                 created_at: iso(row.try_get("created_at")?),
                 reports,
+                updates: updates.remove(&id).unwrap_or_default(),
                 id,
             })
         })

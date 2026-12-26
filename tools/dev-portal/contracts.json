@@ -43,6 +43,13 @@
       }
     },
     {
+      "type": "workstream.report",
+      "description": "",
+      "payload": {
+        "$ref": "#/components/schemas/WorkstreamReport"
+      }
+    },
+    {
       "type": "approval.resolve",
       "description": "",
       "payload": {
@@ -1275,6 +1282,128 @@
         },
         "requiredScopes": [
           "project:read"
+        ]
+      },
+      {
+        "name": "update_steps",
+        "title": "Say which steps the work has",
+        "description": "Names the steps of this run's own plan, such as \"Restart replica\" and \"Verify after restart\", which the project shows next to the work with their times. Optional. Send only the steps that are new or changed: a step you name again is updated, and one you leave out stays as it is. The server records when a step starts and ends, and on which computer. Without steps this returns the plan as it is.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "steps": {
+              "type": "array",
+              "maxItems": 50,
+              "description": "The new or changed steps.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "What identifies the step in the plan."
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "running",
+                      "done",
+                      "failed",
+                      "skipped"
+                    ],
+                    "description": "pending for a new step unless you say otherwise."
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "description": "What it does, or how it went."
+                  },
+                  "startedAt": {
+                    "type": "string",
+                    "description": "ISO 8601, when that is not now."
+                  },
+                  "finishedAt": {
+                    "type": "string",
+                    "description": "ISO 8601, when that is not now."
+                  },
+                  "computer": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "The computer it runs on, when that is not this run's own."
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "replace": {
+              "type": "boolean",
+              "description": "The steps are the whole plan, in this order; the ones you leave out are dropped."
+            },
+            "runId": {
+              "type": "string",
+              "description": "The run whose plan it is, for a device token."
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "project:read"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
+      },
+      {
+        "name": "report_update",
+        "title": "Tell the project's PM how the work is going",
+        "description": "Sends the project manager who follows this work an update while it goes on: a finding they should know now, a change of plan, or what you wait for. Optional: it ends nothing, and you may send any number. How the work ends is reported by itself, so do not send that.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 30000,
+              "description": "The update, complete in itself."
+            },
+            "requestKey": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "A repeat with the same key is the same update. Without a key, a repeat of this run's last update is that update."
+            },
+            "runId": {
+              "type": "string",
+              "description": "The run whose work it is about, for a device token."
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "project:read"
+        ],
+        "holders": [
+          "run",
+          "device"
         ]
       },
       {
@@ -3268,6 +3397,80 @@
       "required": [
         "summary"
       ]
+    },
+    "BreakoutUpdate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "noteIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "actionIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sentAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "summary",
+        "noteIds",
+        "actionIds",
+        "sentAt"
+      ],
+      "description": "An update a breakout sent to its PM thread."
+    },
+    "BreakoutUpdateInput": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30000
+        },
+        "noteIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "maxItems": 100,
+          "default": []
+        },
+        "actionIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "maxItems": 100,
+          "default": []
+        },
+        "requestKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "A repeat with the same key is the same update."
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "description": "Findings for the PM from a breakout that stays open."
     },
     "BriefAttention": {
       "type": "object",
@@ -7229,6 +7432,13 @@
             "$ref": "#/components/schemas/AgentReport"
           },
           "description": "Newest first."
+        },
+        "updates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WorkUpdate"
+          },
+          "description": "What was said about it while it went on, newest first."
         }
       },
       "required": [
@@ -20882,6 +21092,13 @@
               "type": "null"
             }
           ]
+        },
+        "updates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/BreakoutUpdate"
+          },
+          "description": "The updates it sent before it returned, newest first."
         }
       },
       "required": [
@@ -21910,7 +22127,8 @@
         "failed",
         "blocked",
         "needs_decision",
-        "cancelled"
+        "cancelled",
+        "update"
       ]
     },
     "PmReportStep": {
@@ -26223,6 +26441,14 @@
             }
           ],
           "description": "The branch's CI as last observed; null before any read."
+        },
+        "liveStep": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/RunStep"
+            }
+          ],
+          "description": "The step the latest run is on now; absent when it names none."
         }
       },
       "required": [
@@ -30047,6 +30273,136 @@
       ],
       "description": "The run's stored status when it began to be derived from the log."
     },
+    "RunStep": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Unique in the plan."
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/RunStepState"
+            }
+          ],
+          "default": "pending"
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "What it does, or how it went."
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "finishedAt": {
+          "type": "string"
+        },
+        "computer": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "The name of the computer it runs or ran on."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "A step of a run's own plan (\"Restart replica\")."
+    },
+    "RunStepInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/RunStepState"
+            }
+          ],
+          "description": "A new step is `pending` unless this says otherwise."
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "What it does, or how it went. An empty text clears it."
+        },
+        "startedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO 8601. The server fills in when the step was reported as running."
+        },
+        "finishedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO 8601. The server fills in when the step was reported as over."
+        },
+        "computer": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "The computer the step runs on, when that is not the run's own."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "A step to add to a plan, or what changes about the step of that name. What is left out stays as it was."
+    },
+    "RunStepState": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "running",
+        "done",
+        "failed",
+        "skipped"
+      ]
+    },
+    "RunSteps": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RunStep"
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "runId",
+        "steps"
+      ],
+      "description": "The run's whole plan, after each change to it."
+    },
+    "RunStepsInput": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RunStepInput"
+          },
+          "maxItems": 50,
+          "default": []
+        },
+        "replace": {
+          "type": "boolean",
+          "default": false,
+          "description": "The steps are the whole plan, in this order: a step they leave out is dropped, and one they name keeps its state."
+        }
+      }
+    },
     "RunStopRequested": {
       "type": "object",
       "properties": {
@@ -30475,6 +30831,13 @@
             }
           ],
           "description": "Null for a run recorded before usage tracking existed."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RunStep"
+          },
+          "description": "The plan the run declared; absent when it declared none. A run that is over has no running step."
         }
       },
       "required": [
@@ -32967,6 +33330,13 @@
         "kind"
       ]
     },
+    "UpdateAuthor": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "user"
+      ]
+    },
     "UpdateTaskAction": {
       "type": "object",
       "properties": {
@@ -35006,6 +35376,68 @@
       ],
       "description": "Every stage the workstream has, in the order the work passes them."
     },
+    "WorkUpdate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "author": {
+          "$ref": "#/components/schemas/UpdateAuthor"
+        },
+        "text": {
+          "type": "string"
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run it was sent from, or that was the latest when the user sent it."
+        },
+        "sentAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "text",
+        "runId",
+        "sentAt"
+      ],
+      "description": "What the project's PM was told about work that goes on. It ends nothing, and there may be any number of them."
+    },
+    "WorkUpdateSent": {
+      "type": "object",
+      "properties": {
+        "updateId": {
+          "type": "string"
+        },
+        "duplicate": {
+          "type": "boolean",
+          "description": "The PM was told this before; nothing was sent again."
+        },
+        "chat": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ChatPointer"
+            }
+          ],
+          "description": "The chat that hears it."
+        }
+      },
+      "required": [
+        "updateId",
+        "duplicate",
+        "chat"
+      ],
+      "description": "The answer to an update."
+    },
     "WorkerCapabilities": {
       "type": "object",
       "properties": {
@@ -35593,6 +36025,192 @@
       ],
       "description": "Workstreams that finished (merged or archived): a `git` transport runtime removes its worktrees for them."
     },
+    "WorkstreamAgent": {
+      "type": "object",
+      "properties": {
+        "workstreamId": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/components/schemas/WorkstreamKind"
+        },
+        "role": {
+          "type": "string",
+          "description": "\"Engineering\", \"Review\"."
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/components/schemas/WorkstreamStatus"
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its latest run; null for a workflow node's turn and before the first run."
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The workflow node's turn, for a discovery, review or debt workstream."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How that run or turn stands (\"running\")."
+        },
+        "adapter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runtimeId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "computer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The name of the computer it runs or ran on."
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WorkstreamLink"
+          }
+        },
+        "next": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WorkstreamLink"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RunStep"
+          },
+          "description": "The plan of the newest run that declared one."
+        },
+        "refusesMessages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why a message to it is refused; null when it takes one."
+        }
+      },
+      "required": [
+        "workstreamId",
+        "kind",
+        "role",
+        "title",
+        "status",
+        "runId",
+        "turnId",
+        "state",
+        "adapter",
+        "model",
+        "runtimeId",
+        "computer",
+        "startedAt",
+        "finishedAt",
+        "previous",
+        "next",
+        "steps",
+        "refusesMessages"
+      ],
+      "description": "One agent of a workstream's group: every workstream its links reach. The engineer, its reviewer and the discovery before them are one group."
+    },
+    "WorkstreamAgents": {
+      "type": "object",
+      "properties": {
+        "workstreamId": {
+          "type": "string",
+          "description": "The workstream the group was asked for."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WorkstreamAgent"
+          },
+          "description": "Oldest first."
+        }
+      },
+      "required": [
+        "workstreamId",
+        "agents"
+      ]
+    },
     "WorkstreamArchiveChange": {
       "type": "object",
       "properties": {
@@ -35854,6 +36472,12 @@
         "interrupt": {
           "type": "boolean",
           "description": "Deliver now: interrupt the running turn."
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Which agent of the workstream's group gets it: the id of a workstream, a run or a node turn, as listed by `GET /api/workstreams/{id}/agents`. Left out, it is the workstream's own agent."
         }
       },
       "required": [
@@ -35977,6 +36601,31 @@
       "required": [
         "workstreamId"
       ]
+    },
+    "WorkstreamReport": {
+      "type": "object",
+      "properties": {
+        "workstreamId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30000
+        },
+        "requestKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "A repeat with the same key is the same update."
+        }
+      },
+      "required": [
+        "workstreamId",
+        "text"
+      ],
+      "description": "Tell the project's PM how delegated work is going, without ending it."
     },
     "WorkstreamState": {
       "type": "string",
@@ -36658,6 +37307,21 @@
             }
           ],
           "description": "Who handed this work over; absent for work nobody delegated. A review or another step has the parent of the work it judges."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RunStep"
+          },
+          "description": "The plan of the newest run that declared one; absent when none did."
+        },
+        "liveStep": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/RunStep"
+            }
+          ],
+          "description": "The step the latest run is on now; absent when it names none."
         }
       },
       "required": [

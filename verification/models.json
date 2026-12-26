@@ -166,7 +166,9 @@
         "apps/server/src/domain/owed_messages.rs",
         "apps/server/src/domain/owed_steps.rs",
         "apps/server/src/domain/workstream_messages.rs",
-        "apps/server/src/domain/signals.rs"
+        "apps/server/src/domain/signals.rs",
+        "apps/server/src/domain/work_updates.rs",
+        "apps/server/src/domain/step_messages.rs"
       ],
       "files": [
         "verification/delegation/**",

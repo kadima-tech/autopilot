@@ -1609,6 +1609,82 @@
         ],
         "x-generated": "rust"
       },
+      "BreakoutUpdate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "noteIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "actionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sentAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "summary",
+          "noteIds",
+          "actionIds",
+          "sentAt"
+        ],
+        "description": "An update a breakout sent to its PM thread.",
+        "x-generated": "rust"
+      },
+      "BreakoutUpdateInput": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30000
+          },
+          "noteIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "maxItems": 100,
+            "default": []
+          },
+          "actionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "maxItems": 100,
+            "default": []
+          },
+          "requestKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "A repeat with the same key is the same update."
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "description": "Findings for the PM from a breakout that stays open.",
+        "x-generated": "rust"
+      },
       "BriefAttention": {
         "type": "object",
         "properties": {
@@ -6252,6 +6328,13 @@
               "$ref": "#/components/schemas/AgentReport"
             },
             "description": "Newest first."
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkUpdate"
+            },
+            "description": "What was said about it while it went on, newest first."
           }
         },
         "required": [
@@ -16480,6 +16563,13 @@
                 "type": "null"
               }
             ]
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BreakoutUpdate"
+            },
+            "description": "The updates it sent before it returned, newest first."
           }
         },
         "required": [
@@ -17536,7 +17626,8 @@
           "failed",
           "blocked",
           "needs_decision",
-          "cancelled"
+          "cancelled",
+          "update"
         ],
         "x-generated": "rust"
       },
@@ -19755,6 +19846,14 @@
               }
             ],
             "description": "The branch's CI as last observed; null before any read."
+          },
+          "liveStep": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunStep"
+              }
+            ],
+            "description": "The step the latest run is on now; absent when it names none."
           }
         },
         "required": [
@@ -22681,6 +22780,57 @@
         ],
         "x-generated": "rust"
       },
+      "RunStep": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Unique in the plan."
+          },
+          "state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunStepState"
+              }
+            ],
+            "default": "pending"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "What it does, or how it went."
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string"
+          },
+          "computer": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The name of the computer it runs or ran on."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "A step of a run's own plan (\"Restart replica\").",
+        "x-generated": "rust"
+      },
+      "RunStepState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "running",
+          "done",
+          "failed",
+          "skipped"
+        ],
+        "x-generated": "rust"
+      },
       "RunTaskAttachment": {
         "type": "object",
         "properties": {
@@ -23322,6 +23472,13 @@
               }
             ],
             "description": "Null for a run recorded before usage tracking existed."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunStep"
+            },
+            "description": "The plan the run declared; absent when it declared none. A run that is over has no running step."
           }
         },
         "required": [
@@ -25383,6 +25540,14 @@
         ],
         "description": "What one tracker connection did in a sync pass. Each tracker adds its own counters."
       },
+      "UpdateAuthor": {
+        "type": "string",
+        "enum": [
+          "agent",
+          "user"
+        ],
+        "x-generated": "rust"
+      },
       "UpdateTaskAction": {
         "type": "object",
         "properties": {
@@ -27202,6 +27367,194 @@
           "stages"
         ]
       },
+      "WorkstreamAgent": {
+        "type": "object",
+        "properties": {
+          "workstreamId": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WorkstreamKind"
+          },
+          "role": {
+            "type": "string",
+            "description": "\"Engineering\", \"Review\"."
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkstreamStatus"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its latest run; null for a workflow node's turn and before the first run."
+          },
+          "turnId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow node's turn, for a discovery, review or debt workstream."
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How that run or turn stands (\"running\")."
+          },
+          "adapter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runtimeId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "computer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name of the computer it runs or ran on."
+          },
+          "startedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamLink"
+            }
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamLink"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunStep"
+            },
+            "description": "The plan of the newest run that declared one."
+          },
+          "refusesMessages": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a message to it is refused; null when it takes one."
+          }
+        },
+        "required": [
+          "workstreamId",
+          "kind",
+          "role",
+          "title",
+          "status",
+          "runId",
+          "turnId",
+          "state",
+          "adapter",
+          "model",
+          "runtimeId",
+          "computer",
+          "startedAt",
+          "finishedAt",
+          "previous",
+          "next",
+          "steps",
+          "refusesMessages"
+        ],
+        "description": "One agent of a workstream's group: every workstream its links reach. The engineer, its reviewer and the discovery before them are one group.",
+        "x-generated": "rust"
+      },
+      "WorkstreamAgents": {
+        "type": "object",
+        "properties": {
+          "workstreamId": {
+            "type": "string",
+            "description": "The workstream the group was asked for."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamAgent"
+            },
+            "description": "Oldest first."
+          }
+        },
+        "required": [
+          "workstreamId",
+          "agents"
+        ],
+        "x-generated": "rust"
+      },
       "WorkstreamEventPage": {
         "type": "object",
         "properties": {
@@ -28116,6 +28469,21 @@
               }
             ],
             "description": "Who handed this work over; absent for work nobody delegated. A review or another step has the parent of the work it judges."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunStep"
+            },
+            "description": "The plan of the newest run that declared one; absent when none did."
+          },
+          "liveStep": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunStep"
+              }
+            ],
+            "description": "The step the latest run is on now; absent when it names none."
           }
         },
         "required": [
@@ -28139,6 +28507,43 @@
           "attentions",
           "stats"
         ],
+        "x-generated": "rust"
+      },
+      "WorkUpdate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "author": {
+            "$ref": "#/components/schemas/UpdateAuthor"
+          },
+          "text": {
+            "type": "string"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run it was sent from, or that was the latest when the user sent it."
+          },
+          "sentAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "author",
+          "text",
+          "runId",
+          "sentAt"
+        ],
+        "description": "What the project's PM was told about work that goes on. It ends nothing, and there may be any number of them.",
         "x-generated": "rust"
       }
     },
@@ -36773,6 +37178,7 @@
                       "run.message",
                       "workstream.forkTranscript",
                       "workstream.message",
+                      "workstream.report",
                       "approval.resolve",
                       "workstream.integrate",
                       "workstream.verify",
@@ -40497,8 +40903,8 @@
     },
     "/api/planning/breakouts/{id}/return": {
       "post": {
-        "summary": "Return a breakout's findings",
-        "description": "Sends the reviewed `summary` back to the breakout's PM thread, with the\nnotes and new-ticket proposals selected in the return dialog, and marks\nthe breakout returned. Nothing is applied: proposals stay pending for\nan explicit approval, and no ticket or board state changes.\n",
+        "summary": "Return a breakout's findings and close it",
+        "description": "Sends the reviewed `summary` back to the breakout's PM thread, with the\nnotes and new-ticket proposals selected in the return dialog, marks\nthe breakout returned and starts a turn of the PM for it. Nothing is applied: proposals stay pending for\nan explicit approval, and no ticket or board state changes.\n",
         "parameters": [
           {
             "name": "id",
@@ -40523,6 +40929,88 @@
                 "noteIds": [
                   "pnote_a633468e6b"
                 ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/PlanningBreakoutAnswer"
+          },
+          "400": {
+            "description": "The summary is missing, the breakout already returned, a note is not\nin the project, or an action is not a new-ticket proposal from this\nbreakout.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "This breakout has already returned its findings."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No breakout has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Breakout not found"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/planning/breakouts/{id}/updates": {
+      "post": {
+        "summary": "Send an update from a breakout to its PM",
+        "description": "Tells the breakout's PM thread what it found so far, with the notes and\nnew-ticket proposals to go with it. The breakout stays open and may send\nany number. The update shows in both chats and starts a turn of the PM,\nwhich acts on it as far as the project's autonomy lets it. The same\n`requestKey` is the same update; without one, a repeat of the breakout's\nlast update is that update. `return` is the one that closes it.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The breakout's id (`pbreakout_…`).",
+            "schema": {
+              "type": "string"
+            },
+            "example": "pbreakout_47d6a418b7"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakoutUpdateInput"
+              },
+              "example": {
+                "summary": "Sign-in will be email links only.",
+                "requestKey": "sign-in"
               }
             }
           }
@@ -49872,6 +50360,60 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/workstreams.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/workstreams/{id}/agents": {
+      "get": {
+        "summary": "List the agents that work together with this one",
+        "description": "The workstream's group: every workstream its links reach, oldest first.\nThe engineer, the reviewer of its change and the discovery before it are\none group, and any of them names the same one. Each entry has the agent's\nrun or turn, computer, times, the steps it declared and its links, so a\nclient can draw one worker made of several agents. `refusesMessages` says\nwhy a message to that agent is refused; otherwise a `workstream.message`\nwith `to` set to its `workstreamId`, `runId` or `turnId` reaches it.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkstreamsId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkstreamAgents"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No workstream has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown workstream."
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/stages.rs",
         "security": [
           {
             "operatorToken": []

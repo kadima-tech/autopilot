@@ -88,10 +88,18 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await breakout(opened.body.breakout.conversationId, { title: "Nested", problem: "Not allowed" })).status, 400);
   assert.equal((await breakout("pconv_missing", { title: "Login", problem: "Nowhere" })).status, 404);
   assert.equal((await conversation(opened.body.breakout.conversationId)).status, 200);
+  const update = (id: string, body: unknown) => api.call("post", "/api/planning/breakouts/{id}/updates", { params: { id }, body });
+  assert.equal((await update(opened.body.breakout.id, { summary: "" })).status, 400);
+  await update(opened.body.breakout.id, { summary: "Passwords are out.", requestKey: "passwords" });
+  const updated = await update(opened.body.breakout.id, { summary: "Passwords are out.", requestKey: "passwords" });
+  assert.equal(updated.status, 200);
+  assert.deepEqual([updated.body.breakout.status, updated.body.breakout.updates.length], ["open", 1], "a repeated update is one update");
+  assert.equal((await update("pbreakout_missing", { summary: "Lost" })).status, 404);
   const giveBack = (id: string, body: unknown) => api.call("post", "/api/planning/breakouts/{id}/return", { params: { id }, body });
   assert.equal((await giveBack(opened.body.breakout.id, { summary: "" })).status, 400);
   assert.equal((await giveBack(opened.body.breakout.id, { summary: "Sign-in is email links only." })).status, 200);
   assert.equal((await giveBack(opened.body.breakout.id, { summary: "Again" })).status, 400, "a breakout returns once");
+  assert.equal((await update(opened.body.breakout.id, { summary: "Late" })).status, 400, "a returned breakout sends no updates");
   assert.equal((await giveBack("pbreakout_missing", { summary: "Lost" })).status, 404);
 
   const exportNote = await api.run("projectNote.create", { projectId, title: "Export", body: "Users want to export notes as Markdown." });

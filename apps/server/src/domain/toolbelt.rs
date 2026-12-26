@@ -4,6 +4,7 @@ use autopilot_contracts::delegations::{DelegationKind, DelegatorKind};
 use autopilot_contracts::domain::Risk;
 use autopilot_contracts::harness_credentials::CredentialCiphertext;
 use autopilot_contracts::project_vault::{decrypt_project_vault_file, ProjectVaultFileRef};
+use autopilot_contracts::schema::{Contract, PathSegment};
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
@@ -16,7 +17,7 @@ use crate::domain::mcp_access::{self, sha256_hex, Holder, McpClient, McpRefusal}
 use crate::domain::planning_actions::Planning;
 use crate::domain::tasks::{create_task_from, Origin};
 use crate::domain::workstream_lifecycle::{request_change, ChangeRequestInput};
-use crate::domain::{device_holds, devices, env_switch, project_playbook, project_vault, reach, routing};
+use crate::domain::{device_holds, devices, env_switch, project_playbook, project_vault, reach, routing, run_steps, work_updates};
 
 fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
@@ -31,6 +32,16 @@ fn answered(answer: ToolAnswer) -> Result<Value> {
 
 fn changed(answer: Result<Value, String>) -> Result<Value> {
     answer.map_err(|error| McpRefusal(error).into())
+}
+
+fn given<T: Contract>(input: &Value) -> Result<T> {
+    autopilot_contracts::parse::<T>(input).map_err(|error| {
+        let at: Vec<String> = error.issues.first().into_iter().flat_map(|issue| &issue.path).map(|part| match part {
+            PathSegment::Key(key) => key.clone(),
+            PathSegment::Index(index) => index.to_string(),
+        }).collect();
+        McpRefusal(if at.is_empty() { error.to_string() } else { format!("{}: {error}", at.join(".")) }).into()
+    })
 }
 
 async fn project_of(p: &Planning<'_>, client: &McpClient, input: &Value, scope: &str) -> Result<String> {
@@ -56,6 +67,11 @@ pub async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &
             let field = |key: &str| text(input, key).map(str::to_string);
             let image = ImageInput { name: field("name"), mime_type: field("mimeType"), data: field("data"), caption: field("caption"), source: field("source") };
             answered(agent_tools::attach_image(db, p.reach.data_dir, &run_token().await?, &image).await?)
+        }
+        "update_steps" => answered(run_steps::update(db, &run_token().await?, &given(input)?).await?),
+        "report_update" => {
+            let words = work_updates::text_of(text(input, "text").unwrap_or_default()).map_err(McpRefusal)?;
+            answered(work_updates::from_run(db, &run_token().await?, &words, text(input, "requestKey")).await?)
         }
         "delegate" => delegate(p, client, input).await,
         "list_reports" => list_reports(p, client, input).await,

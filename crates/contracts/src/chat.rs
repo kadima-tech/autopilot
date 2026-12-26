@@ -1162,6 +1162,7 @@ pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     "memory.created",
     "memory.corrected",
     "breakout.opened",
+    "breakout.updated",
     "breakout.returned",
     "approval.requested",
     "approval.resolved",
@@ -1319,14 +1320,14 @@ impl ChatProjection for PlanningProjection {
                 }
                 vec![widget_entry(row, ChatRole::System, WidgetKind::PlanningMemory, Value::Object(data), None)]
             }
-            "breakout.opened" | "breakout.returned" => {
+            "breakout.opened" | "breakout.updated" | "breakout.returned" => {
                 let breakout_id = p.get("breakoutId");
                 let matches = |item: &PlanningBreakout| breakout_id == Some(&Value::String(item.id.clone()));
                 let linked = context.breakouts.iter().find(|item| matches(item)).or(context.breakout.as_ref().filter(|item| matches(item)));
                 if row.kind == "breakout.opened" && linked.is_some_and(|item| item.status == PlanningBreakoutStatus::Returned) {
                     return vec![];
                 }
-                if row.kind == "breakout.returned" && context.breakout.is_some() {
+                if row.kind != "breakout.opened" && context.breakout.is_some() {
                     return vec![];
                 }
                 vec![widget_entry(
