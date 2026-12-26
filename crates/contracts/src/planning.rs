@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::delegations::MAX_UPDATE_TEXT;
 use crate::discovery::DiscoveryPackageInput;
 use crate::domain::{InitialTaskStatus, ProjectNoteStatus, ProjectTaskStatus, Risk};
 use crate::events::DiscoveryDecisionKind;
@@ -551,6 +552,30 @@ pub struct BreakoutReturnInput {
     pub action_ids: Vec<String>,
 }
 
+/// Findings for the PM from a breakout that stays open.
+#[contract]
+pub struct BreakoutUpdateInput {
+    #[contract(trim, min(1, "Write the update"), max = MAX_UPDATE_TEXT)]
+    pub summary: String,
+    #[contract(max = 100, items(min = 1, max = 120), default)]
+    pub note_ids: Vec<String>,
+    #[contract(max = 100, items(min = 1, max = 120), default)]
+    pub action_ids: Vec<String>,
+    /// A repeat with the same key is the same update.
+    #[contract(trim, min = 1, max = 200)]
+    pub request_key: Option<String>,
+}
+
+/// An update a breakout sent to its PM thread.
+#[view]
+pub struct BreakoutUpdate {
+    pub id: String,
+    pub summary: String,
+    pub note_ids: Vec<String>,
+    pub action_ids: Vec<String>,
+    pub sent_at: String,
+}
+
 /// A second conversation inside the same project, opened from a PM thread.
 #[view]
 pub struct PlanningBreakout {
@@ -571,6 +596,9 @@ pub struct PlanningBreakout {
     pub created_at: String,
     pub updated_at: String,
     pub returned_at: Option<String>,
+    /// The updates it sent before it returned, newest first.
+    #[contract(default)]
+    pub updates: Vec<BreakoutUpdate>,
 }
 
 #[view]

@@ -1,10 +1,12 @@
 use super::{missing, AppWindow, ImportProjects, OpenView, ShowView, KEY_CONTEXT};
 use crate::capture::ToggleCapture;
 use crate::{bug_report, capture, palette, updates};
-use autopilot_plugin::{Host, HostRequest, Intent, Plugin, Registry, View, ViewContext};
+use autopilot_plugin::{intents, Host, HostRequest, Intent, Plugin, Registry, View, ViewContext};
 use autopilot_shared::layout::{LayoutView, WorkspaceConfig};
 use autopilot_shared::navigation;
 use autopilot_shared::present::ProjectScope;
+use autopilot_shared::shell::ShellKind;
+use autopilot_shared::terminal_drawer;
 use gpui::{App, Context, KeyBinding, Menu, MenuItem, Window};
 use serde_json::Value;
 
@@ -42,6 +44,8 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     cx.bind_keys(autopilot_kit::kept_desktop_panel::bindings());
     cx.bind_keys(plugins.iter().cloned());
     cx.bind_keys(super::overlay_bindings());
+    cx.bind_keys(super::tree::bindings());
+    cx.bind_keys(super::terminal::bindings());
     cx.bind_keys(palette::bindings());
     cx.bind_keys(super::switcher::bindings());
     cx.bind_keys(capture::bindings());
@@ -65,7 +69,7 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     }));
 }
 
-fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
+fn menus(config: &WorkspaceConfig, shell: ShellKind) -> Vec<Menu> {
     use crate::{CloseWindow, OpenPreferences, Quit};
 
     vec![
@@ -104,6 +108,12 @@ fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
                         },
                     )
                 })
+                .chain([
+                    MenuItem::separator(),
+                    MenuItem::action("Next Request", super::tree::NextRequest),
+                    MenuItem::action(terminal_drawer::TITLE, super::terminal::ToggleTerminal),
+                    MenuItem::action(shell.switch_label(), super::tree::SwitchShell),
+                ])
                 .collect(),
         },
         Menu {
@@ -121,7 +131,9 @@ impl AppWindow {
     pub(super) fn apply_layout(&mut self, cx: &mut Context<Self>) {
         let config = self.config(cx).clone();
         rebind_keys(&config, &self.plugin_bindings, cx);
-        cx.set_menus(menus(&config));
+        let wide = self.is_tree();
+        self.switcher.update(cx, |switcher, cx| switcher.set_wide(wide, cx));
+        cx.set_menus(menus(&config, self.saved.shell.kind));
         let stale: Vec<String> = self
             .views
             .iter()
@@ -214,7 +226,7 @@ impl AppWindow {
         })
     }
 
-    fn ensure_view(&mut self, entry: &LayoutView, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ensure_view(&mut self, entry: &LayoutView, window: &mut Window, cx: &mut Context<Self>) {
         if self.views.contains_key(&entry.id) {
             return;
         }
@@ -261,6 +273,7 @@ impl AppWindow {
             return;
         }
         self.ensure_view(&entry, window, cx);
+        self.ensure_manager(window, cx);
         self.pending_start = None;
         if self.active == entry.id {
             self.remember_view(cx);
@@ -305,6 +318,10 @@ impl AppWindow {
         if let Some(scope) = intent.scope.clone() {
             self.set_scope(scope, cx);
         }
+        if intent.name == intents::TERMINAL_OPEN {
+            self.open_terminal(intent.terminal_spot(), cx);
+            return;
+        }
         let routed = {
             let config = self.config(cx);
             let project = self.app(cx).scope.project_id().map(str::to_owned);
@@ -316,7 +333,7 @@ impl AppWindow {
                 if let Some(id) = navigation::intent_target(workflow, config, &intent.name) {
                     return Some(Ok(id));
                 }
-                navigation::is_node_intent(config, &intent.name).then_some(Err(()))
+                (!self.is_tree() && navigation::is_node_intent(config, &intent.name)).then_some(Err(()))
             })
         };
         if let Some(routed) = routed {
@@ -359,7 +376,12 @@ impl AppWindow {
         cx: &mut Context<Self>,
     ) {
         match request {
-            HostRequest::Intent(intent) => self.dispatch(intent, window, cx),
+            HostRequest::Intent(intent) => {
+                if self.preferences.is_some_and(|preferences| preferences.is_active(cx) == Some(true)) {
+                    window.activate_window();
+                }
+                self.dispatch(intent, window, cx)
+            }
             HostRequest::Scope(scope) => self.set_scope(scope, cx),
             HostRequest::Show { handles, project } => {
                 if let Some(id) = project {

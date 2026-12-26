@@ -3728,7 +3728,8 @@
         "status": "open",
         "summary": null,
         "title": "Pricing",
-        "updatedAt": "<time>"
+        "updatedAt": "<time>",
+        "updates": []
       },
       "ok": true
     }
@@ -3796,7 +3797,8 @@
         "status": "returned",
         "summary": "Two plans: free and pro",
         "title": "Pricing",
-        "updatedAt": "<time>"
+        "updatedAt": "<time>",
+        "updates": []
       },
       "ok": true
     }
@@ -3852,7 +3854,8 @@
           "status": "open",
           "summary": null,
           "title": "Refine: Release notes page",
-          "updatedAt": "<time>"
+          "updatedAt": "<time>",
+          "updates": []
         },
         "conventions": "",
         "notes": [
@@ -3962,7 +3965,8 @@
         "status": "open",
         "summary": null,
         "title": "Refine: Release notes page",
-        "updatedAt": "<time>"
+        "updatedAt": "<time>",
+        "updates": []
       },
       "ok": true,
       "session": {
@@ -4028,7 +4032,8 @@
         "status": "open",
         "summary": null,
         "title": "Refine: Release notes page",
-        "updatedAt": "<time>"
+        "updatedAt": "<time>",
+        "updates": []
       },
       "ok": true,
       "session": {

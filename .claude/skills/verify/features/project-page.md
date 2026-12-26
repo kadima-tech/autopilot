@@ -26,4 +26,4 @@ Preconditions:
 ## Gotchas
 
 - A `--screen projects` shot on an instance that has opened a project tab shows that project, not the portfolio. Use a fresh instance for the portfolio view.
-- `0 runtimes online` and `Auto-routing unavailable` in the status bar are expected without `--worker`.
+- `0 computers online` and `Auto-routing unavailable` in the status bar are expected without `--worker`.

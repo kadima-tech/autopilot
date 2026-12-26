@@ -3,15 +3,16 @@ use autopilot_shared::terminal::{
     encode_key, encode_paste, exit_note, follow, grid_for, Frame, KeyPress, Outgoing, Paint,
     Run, Screen, TerminalInfo, TerminalScope, TerminalStream, TerminalUpdate, Writer,
 };
+use autopilot_shared::terminal_drawer::{self, Shell, Shells, Spot};
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
-use autopilot_ui::{Banner, Button, EmptyNote, Segmented};
-use autopilot_ui::choice::ChoiceBuilder;
+use autopilot_ui::{icons, tooltip, Banner, Button, EmptyNote, Select};
 use gpui::{
-    canvas, div, font, prelude::*, px, AnyElement, ClickEvent, ClipboardItem, Context, FocusHandle,
-    FontStyle, FontWeight, HighlightStyle, Hsla, KeyBinding, KeyDownEvent, NoAction,     ScrollWheelEvent, SharedString, StyledText, Task, UnderlineStyle, Window,
+    canvas, div, font, prelude::*, px, AnyElement, ClickEvent, ClipboardItem, Context, EventEmitter,
+    FocusHandle, FontStyle, FontWeight, HighlightStyle, Hsla, KeyBinding, KeyDownEvent, NoAction,
+    ScrollHandle, ScrollWheelEvent, SharedString, StyledText, Task, UnderlineStyle, Window,
 };
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub const CONTEXT: &str = "Terminal";
@@ -24,9 +25,14 @@ const FONT_SIZE: f32 = 12.;
 const LINE_HEIGHT: f32 = 16.;
 const PADDING: f32 = 7.;
 const FIRST_GRID: (u16, u16) = (100, 30);
+const HEADER_HEIGHT: f32 = 40.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalEvent {
+    Hide,
+}
 
 struct Session {
-    scope: TerminalScope,
     info: TerminalInfo,
     screen: Screen,
     writer: Writer,
@@ -38,10 +44,8 @@ struct Session {
 
 pub struct TerminalPanel {
     client: ApiClient,
-    scopes: Vec<(TerminalScope, String)>,
-    scope: usize,
-    sessions: Vec<Session>,
-    active: Option<String>,
+    shells: Shells,
+    sessions: HashMap<String, Session>,
     listed: HashSet<TerminalScope>,
     opening: bool,
     error: Option<String>,
@@ -49,7 +53,10 @@ pub struct TerminalPanel {
     want_focus: bool,
     viewport: Rc<Cell<(f32, f32)>>,
     cell_width: f32,
+    tabs_scroll: ScrollHandle,
 }
+
+impl EventEmitter<TerminalEvent> for TerminalPanel {}
 
 impl TerminalPanel {
     pub fn new(client: ApiClient, cx: &mut Context<Self>) -> Self {
@@ -60,10 +67,8 @@ impl TerminalPanel {
         .detach();
         Self {
             client,
-            scopes: Vec::new(),
-            scope: 0,
-            sessions: Vec::new(),
-            active: None,
+            shells: Shells::default(),
+            sessions: HashMap::new(),
             listed: HashSet::new(),
             opening: false,
             error: None,
@@ -71,71 +76,74 @@ impl TerminalPanel {
             want_focus: false,
             viewport: Rc::default(),
             cell_width: 7.2,
+            tabs_scroll: ScrollHandle::new(),
         }
     }
 
-    pub fn show(&mut self, scopes: Vec<(TerminalScope, String)>, cx: &mut Context<Self>) {
-        if self.scopes == scopes {
-            return;
+    pub fn list(&mut self, spots: Vec<Spot>, cx: &mut Context<Self>) {
+        if self.shells.list(spots) {
+            cx.notify();
         }
-        let current = self.scopes.get(self.scope).map(|(scope, _)| scope.clone());
-        self.scope = current
-            .and_then(|current| scopes.iter().position(|(scope, _)| *scope == current))
-            .unwrap_or(0);
-        self.scopes = scopes;
+    }
+
+    pub fn choose(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        self.shells.choose(spot);
         self.error = None;
-        if let Some((scope, _)) = self.scopes.get(self.scope).cloned() {
-            self.adopt_existing(scope, cx);
-        }
+        self.adopt_existing(cx);
+        self.show_active_tab();
+        self.want_focus = true;
         cx.notify();
+    }
+
+    pub fn resume(&mut self, first: Option<&TerminalScope>, cx: &mut Context<Self>) {
+        let spots = self.shells.spots();
+        let first = spots.iter().find(|spot| Some(&spot.scope) == first).or(spots.first());
+        if let Some(spot) = self.shells.chosen().or(first).cloned() {
+            self.choose(spot, cx);
+        }
+        self.want_focus = true;
+        cx.notify();
+    }
+
+    fn show_active_tab(&self) {
+        let active = self.shells.active();
+        if let Some(ix) = self.shells.open().iter().position(|shell| Some(shell.id.as_str()) == active) {
+            self.tabs_scroll.scroll_to_item(ix);
+        }
+    }
+
+    pub fn running(&self) -> usize {
+        self.sessions.values().filter(|session| session.ended.is_none()).count()
     }
 
     pub fn show_fixture(
         &mut self,
-        scopes: Vec<(TerminalScope, String)>,
-        sessions: Vec<(TerminalScope, TerminalInfo, Screen)>,
+        sessions: Vec<(Spot, TerminalInfo, Screen)>,
         cx: &mut Context<Self>,
     ) {
-        self.listed.extend(scopes.iter().map(|(scope, _)| scope.clone()));
-        self.scopes = scopes;
-        self.scope = 0;
-        self.sessions = sessions
-            .into_iter()
-            .map(|(scope, info, screen)| Session {
-                writer: Writer::start(&self.client, &info.id),
-                scope,
-                info,
-                screen,
-                ended: None,
-                reconnecting: None,
-                _stream: None,
-                _task: Task::ready(()),
-            })
-            .collect();
-        self.active = None;
-        cx.notify();
+        self.shells = Shells::default();
+        self.sessions.clear();
+        for (spot, info, screen) in sessions {
+            self.listed.insert(spot.scope.clone());
+            self.shells.opened(&info.id, spot);
+            self.sessions.insert(
+                info.id.clone(),
+                Session {
+                    writer: Writer::start(&self.client, &info.id),
+                    info,
+                    screen,
+                    ended: None,
+                    reconnecting: None,
+                    _stream: None,
+                    _task: Task::ready(()),
+                },
+            );
+        }
+        self.resume(None, cx);
     }
 
-    fn scope_now(&self) -> Option<&TerminalScope> {
-        self.scopes.get(self.scope).map(|(scope, _)| scope)
-    }
-
-    fn visible(&self) -> Vec<usize> {
-        let Some(scope) = self.scope_now() else {
-            return Vec::new();
-        };
-        (0..self.sessions.len())
-            .filter(|ix| &self.sessions[*ix].scope == scope)
-            .collect()
-    }
-
-    fn current(&self) -> Option<usize> {
-        let visible = self.visible();
-        visible
-            .iter()
-            .copied()
-            .find(|ix| Some(&self.sessions[*ix].info.id) == self.active.as_ref())
-            .or_else(|| visible.first().copied())
+    fn current(&mut self) -> Option<&mut Session> {
+        self.sessions.get_mut(self.shells.active()?)
     }
 
     fn grid(&self) -> (u16, u16) {
@@ -146,22 +154,28 @@ impl TerminalPanel {
         grid_for(width - 2.0 * PADDING, height - 2.0 * PADDING, self.cell_width, LINE_HEIGHT)
     }
 
-    fn adopt_existing(&mut self, scope: TerminalScope, cx: &mut Context<Self>) {
-        if !self.listed.insert(scope.clone()) {
+    fn adopt_existing(&mut self, cx: &mut Context<Self>) {
+        let Some(spot) = self.shells.chosen().cloned() else { return };
+        if !self.listed.insert(spot.scope.clone()) {
             return;
         }
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let listed = {
-                let scope = scope.clone();
+                let scope = spot.scope.clone();
                 cx.background_executor()
                     .spawn(async move { client.terminals(&scope) })
                     .await
             };
             let _ = this.update(cx, |this, cx| {
-                for info in listed.unwrap_or_default() {
-                    if !info.exited() && !this.sessions.iter().any(|s| s.info.id == info.id) {
-                        this.attach(scope.clone(), info, cx);
+                match listed {
+                    Ok(listed) => {
+                        for info in listed.into_iter().filter(|info| !info.exited()) {
+                            this.attach(spot.clone(), info, cx);
+                        }
+                    }
+                    Err(_) => {
+                        this.listed.remove(&spot.scope);
                     }
                 }
                 cx.notify();
@@ -171,7 +185,7 @@ impl TerminalPanel {
     }
 
     fn open(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = self.scope_now().cloned() else {
+        let Some(spot) = self.shells.chosen().cloned() else {
             return;
         };
         if self.opening {
@@ -183,7 +197,7 @@ impl TerminalPanel {
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let opened = {
-                let scope = scope.clone();
+                let scope = spot.scope.clone();
                 cx.background_executor()
                     .spawn(async move { client.open_terminal(&scope, cols, rows) })
                     .await
@@ -192,9 +206,11 @@ impl TerminalPanel {
                 this.opening = false;
                 match opened {
                     Ok(info) => {
-                        this.active = Some(info.id.clone());
+                        let id = info.id.clone();
+                        this.attach(spot, info, cx);
+                        this.shells.show(&id);
+                        this.show_active_tab();
                         this.want_focus = true;
-                        this.attach(scope, info, cx);
                     }
                     Err(error) => {
                         this.error = Some(format!("Could not open a terminal: {error}"));
@@ -206,7 +222,10 @@ impl TerminalPanel {
         .detach();
     }
 
-    fn attach(&mut self, scope: TerminalScope, info: TerminalInfo, cx: &mut Context<Self>) {
+    fn attach(&mut self, spot: Spot, info: TerminalInfo, cx: &mut Context<Self>) {
+        if self.sessions.contains_key(&info.id) {
+            return;
+        }
         let (sender, receiver) = async_channel::unbounded::<TerminalUpdate>();
         let id = info.id.clone();
         let stream = follow(&self.client, &id, move |update| {
@@ -234,23 +253,23 @@ impl TerminalPanel {
                 }
             }
         });
-        self.sessions.push(Session {
-            scope,
-            info,
-            screen: Screen::new(cols, rows),
-            writer,
-            ended: None,
-            reconnecting: None,
-            _stream: Some(stream),
-            _task: task,
-        });
-        if self.active.is_none() {
-            self.active = Some(id);
-        }
+        self.shells.opened(&id, spot);
+        self.sessions.insert(
+            id,
+            Session {
+                info,
+                screen: Screen::new(cols, rows),
+                writer,
+                ended: None,
+                reconnecting: None,
+                _stream: Some(stream),
+                _task: task,
+            },
+        );
     }
 
     fn apply(&mut self, id: &str, update: TerminalUpdate) {
-        let Some(session) = self.sessions.iter_mut().find(|s| s.info.id == id) else {
+        let Some(session) = self.sessions.get_mut(id) else {
             return;
         };
         match update {
@@ -272,39 +291,34 @@ impl TerminalPanel {
 
     fn fit(&mut self) {
         let (cols, rows) = self.grid();
-        let Some(ix) = self.current() else { return };
-        let session = &mut self.sessions[ix];
+        let Some(session) = self.current() else { return };
         if session.ended.is_none() && session.screen.resize(cols, rows) {
             session.writer.send(Outgoing::Resize(cols, rows));
         }
     }
 
     fn close(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(ix) = self.sessions.iter().position(|s| s.info.id == id) else {
+        if self.sessions.remove(id).is_none() {
             return;
-        };
-        let session = self.sessions.remove(ix);
-        if self.active.as_deref() == Some(id) {
-            self.active = None;
         }
-        terminal_close(&self.client, vec![session.info.id.clone()], false);
+        self.shells.closed(id);
+        terminal_close(&self.client, vec![id.to_owned()], false);
         self.want_focus = true;
         cx.notify();
     }
 
     fn close_all(&mut self, wait: bool) {
-        let ids = self.sessions.drain(..).map(|s| s.info.id.clone()).collect();
+        let ids = self.sessions.drain().map(|(id, _)| id).collect();
         terminal_close(&self.client, ids, wait);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
-        let Some(ix) = self.current() else { return };
+        let Some(session) = self.current() else { return };
         if modifiers.platform {
             if keystroke.key == "v" {
                 if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let session = &mut self.sessions[ix];
                     if session.ended.is_none() {
                         let data = encode_paste(&pasted, session.screen.bracketed_paste());
                         session.screen.scroll_to_live();
@@ -314,13 +328,12 @@ impl TerminalPanel {
                     }
                 }
             } else if keystroke.key == "c" {
-                let shown = self.sessions[ix].screen.text();
+                let shown = session.screen.text();
                 cx.write_to_clipboard(ClipboardItem::new_string(shown));
                 cx.stop_propagation();
             }
             return;
         }
-        let session = &mut self.sessions[ix];
         if session.ended.is_some() {
             return;
         }
@@ -341,75 +354,129 @@ impl TerminalPanel {
     }
 
     fn on_scroll(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
-        let Some(ix) = self.current() else { return };
+        let Some(session) = self.current() else { return };
         let lines = f32::from(event.delta.pixel_delta(px(LINE_HEIGHT)).y) / LINE_HEIGHT;
         let lines = lines.round() as isize;
         if lines != 0 {
-            self.sessions[ix].screen.scroll(lines);
+            session.screen.scroll(lines);
             cx.stop_propagation();
             cx.notify();
         }
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tab(&self, shell: &Shell, cx: &mut Context<Self>) -> Option<AnyElement> {
         let base = theme().base;
-        let current = self.current();
-        let tabs = self.visible().into_iter().map(|ix| {
-            let session = &self.sessions[ix];
-            let id = session.info.id.clone();
-            let closing = id.clone();
-            let selected = current == Some(ix);
-            div()
-                .id(SharedString::from(format!("terminal-tab-{id}")))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .pl(px(10.))
-                .pr(px(4.))
-                .py(px(3.))
-                .rounded(px(4.))
-                .cursor_pointer()
-                .text_size(text::mono())
-                .when(selected, |el| {
-                    el.bg(color(base.panel_3)).text_color(color(base.text))
-                })
-                .when(!selected, |el| {
-                    el.text_color(color(base.dim))
-                        .hover(move |el| el.text_color(color(base.text)))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.active = Some(id.clone());
-                    this.want_focus = true;
-                    cx.notify();
-                }))
-                .child(if session.ended.is_some() {
-                    format!("{} (ended)", session.info.name)
-                } else {
-                    session.info.name.clone()
-                })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("terminal-close-{closing}")))
-                        .px(px(5.))
-                        .rounded(px(3.))
-                        .text_color(color(base.faint))
-                        .hover(move |el| el.bg(color(base.line)).text_color(color(base.text)))
-                        .child("×")
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.close(&closing, cx);
-                        })),
-                )
-        });
-        div()
+        let session = self.sessions.get(&shell.id)?;
+        let id = shell.id.clone();
+        let closing = id.clone();
+        let selected = self.shells.active() == Some(id.as_str());
+        let name = match session.ended {
+            Some(_) => format!("{} (ended)", session.info.name),
+            None => session.info.name.clone(),
+        };
+        let tab = div()
+            .id(SharedString::from(format!("terminal-tab-{id}")))
+            .flex_none()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .children(tabs)
+            .gap(px(6.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .text_size(text::small())
+            .map(|el| match selected {
+                true => el.bg(color(base.panel_3)).text_color(color(base.text)),
+                false => el.text_color(color(base.dim)).hover(move |el| el.text_color(color(base.text))),
+            })
+            .tooltip(tooltip(format!("{} · {name}", shell.spot.label)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.shells.show(&id);
+                this.want_focus = true;
+                cx.notify();
+            }))
+            .child(div().max_w(px(170.)).truncate().child(shell.spot.label.clone()))
+            .child(div().text_color(color(base.faint)).child(name))
+            .child(
+                div()
+                    .id(SharedString::from(format!("terminal-close-{closing}")))
+                    .px(px(5.))
+                    .rounded(px(3.))
+                    .text_color(color(base.faint))
+                    .hover(move |el| el.bg(color(base.line)).text_color(color(base.text)))
+                    .tooltip(tooltip("End this shell"))
+                    .child("×")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.close(&closing, cx);
+                    })),
+            );
+        Some(tab.into_any_element())
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let spots = self.shells.spots();
+        let choices = spots.to_vec();
+        let picker = Select::new("terminal-spot")
+            .compact()
+            .upward()
+            .options(spots.iter().map(|spot| spot.label.clone()))
+            .selected(self.shells.chosen_index())
+            .placeholder("Choose an agent or repository")
+            .disabled(spots.is_empty())
+            .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                if let Some(spot) = choices.get(*ix) {
+                    this.choose(spot.clone(), cx);
+                }
+            }));
+        let tabs: Vec<AnyElement> = self.shells.open().iter().filter_map(|shell| self.render_tab(shell, cx)).collect();
+        let active = self.shells.active().and_then(|id| self.sessions.get(id));
+        let place = match active.map(|session| session.info.cwd.as_str()) {
+            Some(cwd) if !cwd.is_empty() => format!("{} · {cwd}", terminal_drawer::WHERE_HINT),
+            _ => terminal_drawer::WHERE_HINT.to_owned(),
+        };
+        div()
+            .h(px(HEADER_HEIGHT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(16.))
+            .child(icons::line("terminal", 15., base.dim))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(terminal_drawer::TITLE))
+            .child(div().flex_none().max_w(px(280.)).child(picker))
+            .child(
+                div()
+                    .id("terminal-tabs")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.tabs_scroll)
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .children(tabs),
+            )
             .child(
                 Button::new("terminal-new", "New terminal")
                     .pending(self.opening)
+                    .disabled(self.shells.chosen().is_none())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open(cx))),
+            )
+            .child(
+                div()
+                    .id("terminal-where")
+                    .flex_none()
+                    .text_size(text::small())
+                    .text_color(color(base.faint))
+                    .tooltip(tooltip(place))
+                    .child(terminal_drawer::WHERE),
+            )
+            .child(
+                Button::new("terminal-hide", "Hide")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TerminalEvent::Hide))),
             )
             .into_any_element()
     }
@@ -434,20 +501,23 @@ impl TerminalPanel {
         .absolute()
         .inset_0();
 
-        let Some(ix) = self.current() else {
+        self.cell_width = measure_cell_width(window);
+        self.fit();
+        let Some(session) = self.shells.active().and_then(|id| self.sessions.get(id)) else {
+            let note = match self.shells.chosen() {
+                Some(spot) => format!("No terminal open in {}. Open one to work in its checkout.", spot.label),
+                None if self.shells.spots().is_empty() => "Open a project to use a terminal in one of its checkouts.".to_owned(),
+                None => "Choose an agent or repository, then open a terminal in its checkout.".to_owned(),
+            };
             return div()
                 .flex_1()
                 .min_h_0()
                 .relative()
+                .track_focus(&self.focus)
                 .child(measure)
-                .child(EmptyNote::new(
-                    "No terminal open here. Open one to work in this checkout.",
-                ))
+                .child(EmptyNote::new(note))
                 .into_any_element();
         };
-        self.cell_width = measure_cell_width(window);
-        self.fit();
-        let session = &self.sessions[ix];
         let frame = session.screen.frame();
         let rows: Vec<AnyElement> = frame.rows.iter().map(|runs| row(runs)).collect();
         let note = match (&session.ended, &session.reconnecting) {
@@ -626,49 +696,15 @@ impl Render for TerminalPanel {
         if std::mem::take(&mut self.want_focus) {
             window.focus(&self.focus);
         }
-        let picker = (self.scopes.len() > 1).then(|| {
-            Segmented::new("terminal-scope")
-                .items(self.scopes.iter().map(|(_, label)| label.clone()))
-                .selected(self.scope)
-                .on_select(cx.listener(|this, ix: &usize, _, cx| {
-                    this.scope = *ix;
-                    this.error = None;
-                    this.want_focus = true;
-                    if let Some((scope, _)) = this.scopes.get(*ix).cloned() {
-                        this.adopt_existing(scope, cx);
-                    }
-                    cx.notify();
-                }))
-        });
-        let place = self
-            .current()
-            .map(|ix| self.sessions[ix].info.cwd.clone())
-            .filter(|cwd| !cwd.is_empty());
-        let body = if self.scopes.is_empty() {
-            EmptyNote::new("There is no checkout to open a terminal in.").into_any_element()
-        } else {
-            self.render_screen(window, cx)
-        };
         div()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .px(px(20.))
-            .py(px(14.))
-            .when_some(picker, |el, picker| el.child(picker))
-            .when(!self.scopes.is_empty(), |el| el.child(self.render_tabs(cx)))
-            .when_some(self.error.clone(), |el, error| el.child(Banner::error(error)))
-            .child(body)
-            .when_some(place, |el, cwd| {
-                el.child(
-                    div()
-                        .text_size(text::small())
-                        .text_color(color(theme().base.faint))
-                        .font_family(MONO_FONT)
-                        .child(cwd),
-                )
-            })
+            .bg(color(theme().base.panel))
+            .border_t_1()
+            .border_color(color(theme().base.line))
+            .child(self.render_header(cx))
+            .when_some(self.error.clone(), |el, error| el.child(div().px(px(16.)).pb(px(8.)).child(Banner::error(error))))
+            .child(div().flex_1().min_h_0().px(px(10.)).pb(px(8.)).flex().flex_col().child(self.render_screen(window, cx)))
     }
 }

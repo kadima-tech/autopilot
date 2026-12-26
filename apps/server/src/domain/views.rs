@@ -9,6 +9,7 @@ use autopilot_contracts::harness::{empty_harness_model_catalog, HarnessModelCata
 use autopilot_contracts::harness_settings::effective_project_configuration;
 use autopilot_contracts::harnesses::{harness_catalog, harness_definition};
 use autopilot_contracts::pending::{ChatPointer, WorkstreamParent};
+use autopilot_contracts::run_steps::{live_step, RunStep};
 use autopilot_contracts::schema::{js_string_to_number, js_to_number, json_number};
 use autopilot_contracts::views::{ImportSource, ProjectRepositoryView, ProjectView, RuntimeStatus, WorkstreamKind};
 use autopilot_contracts::workstream_presentation::{workstream_presentation, CiObservation, PresentationInput, ACTIVE_WORKSTREAM_STATUSES};
@@ -23,9 +24,10 @@ use crate::domain::harness_instances::{
     CredentialReadinessReport, HarnessRef,
 };
 use crate::domain::harness_profiles::{list_profiles, setting_fields};
+use crate::domain::delegations::HANDED_OVER_BY;
 use crate::domain::model_selection::safe_model_catalog;
 use crate::domain::providers::provider_for_remote;
-use crate::domain::{accounts, app_settings, jev_routing, project_activity, project_integrations, project_vault, runtimes};
+use crate::domain::{accounts, app_settings, jev_routing, project_activity, project_integrations, project_vault, run_steps, runtimes};
 
 fn status_rank(status: Option<&Value>) -> u8 {
     match status.and_then(Value::as_str) {
@@ -222,7 +224,8 @@ const WORKSTREAM_SELECT: &str = "
          r.usage_source as latest_run_usage_source, r.usage_detail as latest_run_usage_detail,
          r.usage_recorded_at as latest_run_usage_recorded_at, r.billing_mode as latest_run_billing_mode,
          r.billing_label as latest_run_billing_label, r.billing_source as latest_run_billing_source,
-         r.created_at as latest_run_created_at,
+         r.created_at as latest_run_created_at, r.steps as latest_run_steps,
+         planned.steps as plan_steps, planned.status as plan_status, planned.finished_at as plan_finished_at,
          (select r.remote_url from repos r where r.id = w.repo_id) as repo_remote_url,
          (select r.name from repos r where r.id = w.repo_id) as repo_name,
          (select r.provider from repos r where r.id = w.repo_id) as repo_provider,
@@ -234,6 +237,9 @@ const WORKSTREAM_SELECT: &str = "
     left join lateral (
       select * from runs where workstream_id = w.id order by created_at desc limit 1
     ) r on true
+    left join lateral (
+      select steps, status, finished_at from runs where workstream_id = w.id and steps is not null order by created_at desc limit 1
+    ) planned on true
 ";
 
 type Timestamp = Option<chrono::DateTime<chrono::Utc>>;
@@ -259,6 +265,13 @@ fn run_usage(row: &PgRow, prefix: &str) -> sqlx::Result<Value> {
     }))
 }
 
+fn plan_of(row: &PgRow, prefix: &str) -> sqlx::Result<Vec<RunStep>> {
+    let column = |name: &str| format!("{prefix}{name}");
+    let steps: Option<Value> = row.try_get(column("steps").as_str())?;
+    let status: Option<String> = row.try_get(column("status").as_str())?;
+    Ok(run_steps::plan(steps.as_ref(), status.as_deref(), iso_opt(row.try_get(column("finished_at").as_str())?).as_deref()))
+}
+
 fn run_view(row: &PgRow, prefix: &str, workstream_id: &str) -> sqlx::Result<Value> {
     let column = |name: &str| format!("{prefix}{name}");
     let text = |name: &str| row.try_get::<Option<String>, _>(column(name).as_str());
@@ -276,7 +289,7 @@ fn run_view(row: &PgRow, prefix: &str, workstream_id: &str) -> sqlx::Result<Valu
         _ => Value::Null,
     };
     let created_at: Timestamp = row.try_get(column("created_at").as_str())?;
-    Ok(json!({
+    let mut view = json!({
         "id": text("id")?,
         "taskId": text("task_id")?,
         "workstreamId": workstream_id,
@@ -296,7 +309,12 @@ fn run_view(row: &PgRow, prefix: &str, workstream_id: &str) -> sqlx::Result<Valu
         "createdAt": iso(created_at.unwrap_or_else(chrono::Utc::now)),
         "billing": billing,
         "usage": run_usage(row, prefix)?,
-    }))
+    });
+    let steps = plan_of(row, prefix)?;
+    if !steps.is_empty() {
+        view["steps"] = to_value(&steps);
+    }
+    Ok(view)
 }
 
 fn attention_item(row: &PgRow) -> sqlx::Result<Value> {
@@ -408,18 +426,14 @@ pub fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
 
 /// Who handed over the work of each of these workstreams; a step has the parent of the work it judges, or of its ticket's.
 async fn parents_of(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, WorkstreamParent>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "select w.id, d.id as delegation_id, d.asker_kind, d.asker_id, d.asker_surface, d.asker_chat_id, coalesce(c.title, asker.title) as title
            from workstreams w
-           left join lateral (select workstream_id, project_task_id from node_turns where step_workstream_id = w.id limit 1) step on true
-           join lateral (
-             select * from delegations d
-              where d.workstream_id = coalesce(step.workstream_id, w.id) or (step.workstream_id is null and d.ticket_id = step.project_task_id)
-              order by d.created_at desc, d.id desc limit 1) d on true
+           {HANDED_OVER_BY}
            left join planning_conversations c on d.asker_kind = 'chat' and c.id = d.asker_id
            left join workstreams asker on d.asker_kind = 'workstream' and asker.id = d.asker_id
-          where w.id = any($1)",
-    )
+          where w.id = any($1)"
+    ))
     .bind(ids)
     .fetch_all(db)
     .await?;
@@ -506,6 +520,13 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>, links: (Vec<Value>, Vec<
     }
     if let Some(parent) = parent {
         view["parent"] = to_value(&parent);
+    }
+    let steps = plan_of(row, "plan_")?;
+    if !steps.is_empty() {
+        view["steps"] = to_value(&steps);
+    }
+    if let Some(step) = live_step(&plan_of(row, "latest_run_")?) {
+        view["liveStep"] = to_value(step);
     }
     Ok(view)
 }
