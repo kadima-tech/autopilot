@@ -1214,6 +1214,40 @@ start nothing to the TypeScript engine's recorded answers.
 - **What waits while delegated work goes on**: `follow` also keeps an
   `approval.requested`, and a `change.failed` outside a review, in
   `agent_notices` for the chat that delegated the work.
+- **What waits on the user** (`domain/pending.rs`): `GET /api/pending` reads it
+  from the rows that hold it, each a `Source` with one query for what waits and
+  one for what the user handled: `approvals`, `planning_actions`,
+  `configuration_requests`, `attention_items`, `review_handoffs` whose change
+  is the user's to merge or decide on (`AWAITS_THE_USER`) and the gates of a design review. There is no
+  table of pending items to keep in step. The oldest comes first, then the
+  smallest id, and the voice assistant lists the same items.
+  `GET /api/pending/handled` has only what the user decided, so **a new way to
+  settle one of these must record who did it**: `resolved_by` or `decided_by`
+  holds the actor, `local-user` in the app and `voice` by voice. An attention
+  item that ends is moved to `resolved_attention_items` with the actor of the
+  event that ended it (`projector::Cause`); one that goes on keeps its age. A
+  reviewed change stops waiting through `review_handoffs::release`.
+  A failure is the project manager's first: `wakes::with_the_project_manager`
+  leaves it out until the report of it is handled and it is still there, or no
+  turn comes for it. A workstream's view marks such a failure
+  `withProjectManager`, and the native app leaves it out of the Dock badge, the
+  notifications and what it tells the voice assistant.
+- **What may be merged**: an approval holds for one commit, the
+  `reviewed_head` of its handoff. A `ready_to_merge` offers `merge` only while
+  the forge's head (`pr_status`) is that commit, and `workstream.integrate`
+  passes it to `integrate`, which reads the head again, refuses any other, and
+  pushes nothing the review did not read. The review plugin reads the change
+  again before it records an approval, so a reading from before the last push
+  does not count against it.
+- **Hints about what waits**: triggers on the tables of the feed's sources send
+  the `pending` hint, and others the `activity` hint, so a new write needs no
+  call; a new source needs a trigger. What decides whose a failure is (its report, the
+  turns that take it, `chat_wakes`, the autonomy) has triggers of its own, which
+  send the workstream's view again too.
+- **What a project manager is doing** (`domain/project_activity.rs`): the
+  `activity` of a project's view, the first that holds of its chat's running
+  turn, its open delegations, the oldest thing that waits on the user, and the
+  headline of its open initiative.
 - **Waking a chat** (`domain/wakes.rs`): news is a report in `agent_reports` with
   a chat and no `handled_at` whose episode is still the current one, a notice in
   `agent_notices` that still holds (an approval nobody gave yet), or an

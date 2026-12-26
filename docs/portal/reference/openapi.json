@@ -661,6 +661,39 @@
         "description": "A harness profile plus the credential it runs with.",
         "x-generated": "rust"
       },
+      "Action": {
+        "type": "string",
+        "enum": [
+          "answer",
+          "choose",
+          "review_split",
+          "connect_access",
+          "retry",
+          "view_log",
+          "proceed_anyway",
+          "discard",
+          "approve",
+          "request_changes",
+          "always_allow",
+          "deny",
+          "apply",
+          "dismiss",
+          "set_value",
+          "merge"
+        ],
+        "description": "What the user can do about something that waits on them.",
+        "x-generated": "rust"
+      },
+      "ActivityState": {
+        "type": "string",
+        "enum": [
+          "working",
+          "delegating",
+          "waiting",
+          "tracking"
+        ],
+        "x-generated": "rust"
+      },
       "AddRepositoryAction": {
         "type": "object",
         "properties": {
@@ -1358,6 +1391,10 @@
           "approvalRule": {
             "type": "string",
             "description": "For a tool call, the rule \"Always allow\" would remember."
+          },
+          "withProjectManager": {
+            "type": "boolean",
+            "description": "True while the project manager may still resolve this failure, so it does not wait for the user yet."
           },
           "createdAt": {
             "type": "string"
@@ -4462,6 +4499,23 @@
           "delivering",
           "failed"
         ],
+        "x-generated": "rust"
+      },
+      "ChatPointer": {
+        "type": "object",
+        "properties": {
+          "surface": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "surface",
+          "id"
+        ],
+        "description": "A chat on one of the surfaces of `/api/chat`.",
         "x-generated": "rust"
       },
       "ChatRef": {
@@ -10190,6 +10244,134 @@
           "pushedAt"
         ]
       },
+      "HandledBy": {
+        "type": "string",
+        "enum": [
+          "user",
+          "voice"
+        ],
+        "description": "How the user decided: in the app, or by voice.",
+        "x-generated": "rust"
+      },
+      "HandledDecision": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "denied",
+          "dismissed",
+          "changes_requested",
+          "answered",
+          "provided",
+          "retried",
+          "discarded",
+          "merged",
+          "closed",
+          "archived",
+          "resolved"
+        ],
+        "x-generated": "rust"
+      },
+      "HandledFeed": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HandledItem"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `before` of the next page; null on the last one."
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "x-generated": "rust"
+      },
+      "HandledItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id it had while it waited."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PendingKind"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision": {
+            "$ref": "#/components/schemas/HandledDecision"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "The decision and what came of it, in a few words."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handledBy": {
+            "$ref": "#/components/schemas/HandledBy"
+          },
+          "handledAt": {
+            "type": "string"
+          },
+          "links": {
+            "$ref": "#/components/schemas/PendingLinks"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "projectId",
+          "projectName",
+          "title",
+          "subject",
+          "decision",
+          "outcome",
+          "note",
+          "handledBy",
+          "handledAt",
+          "links"
+        ],
+        "description": "Something the user handled. What the project manager or Autopilot settled is not in the list.",
+        "x-generated": "rust"
+      },
       "HandoffAnswer": {
         "type": "object",
         "properties": {
@@ -15329,6 +15511,279 @@
           "createdAt"
         ]
       },
+      "PendingFeed": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingItem"
+            },
+            "description": "Oldest first; what waits equally long is ordered by id."
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "x-generated": "rust"
+      },
+      "PendingItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The same for as long as the item waits."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PendingKind"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The ticket or workstream it is about."
+          },
+          "detail": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          },
+          "ageSeconds": {
+            "type": "integer"
+          },
+          "links": {
+            "$ref": "#/components/schemas/PendingLinks"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "description": "What the user can do about it, the main answer first."
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DelegationReview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it."
+          },
+          "headMoved": {
+            "type": "boolean",
+            "description": "The forge has the change at another commit than `review.reviewedHead`."
+          },
+          "mergeBlocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a `ready_to_merge` does not offer `merge`; null when it does."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "projectId",
+          "projectName",
+          "title",
+          "subject",
+          "detail",
+          "since",
+          "ageSeconds",
+          "links",
+          "actions",
+          "review",
+          "headMoved",
+          "mergeBlocked"
+        ],
+        "description": "Something that waits on the user.",
+        "x-generated": "rust"
+      },
+      "PendingKind": {
+        "type": "string",
+        "enum": [
+          "approval",
+          "proposal",
+          "refinement",
+          "question",
+          "setting",
+          "review",
+          "ready_to_merge",
+          "design",
+          "failure"
+        ],
+        "x-generated": "rust"
+      },
+      "PendingLinks": {
+        "type": "object",
+        "properties": {
+          "workstreamId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delegationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ticketId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ticketIdentifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The ticket's number in its tracker."
+          },
+          "chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatPointer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chat the item stands in."
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approvalId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "configurationRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "designReviewId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changeUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changeNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "workstreamId",
+          "delegationId",
+          "ticketId",
+          "ticketIdentifier",
+          "chat",
+          "runId",
+          "approvalId",
+          "actionId",
+          "configurationRequestId",
+          "designReviewId",
+          "changeUrl",
+          "changeNumber"
+        ],
+        "description": "What an item is about; null for what it has none of.",
+        "x-generated": "rust"
+      },
       "PermissionDefault": {
         "type": "string",
         "enum": [
@@ -17154,6 +17609,40 @@
           "files",
           "dirs"
         ],
+        "x-generated": "rust"
+      },
+      "ProjectActivity": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/ActivityState"
+          },
+          "text": {
+            "type": "string",
+            "description": "One line."
+          },
+          "since": {
+            "type": "string"
+          },
+          "conversationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The project manager's conversation, when the activity belongs to one."
+          }
+        },
+        "required": [
+          "state",
+          "text",
+          "since",
+          "conversationId"
+        ],
+        "description": "What a project manager is doing or waiting on.",
         "x-generated": "rust"
       },
       "ProjectApplication": {
@@ -19537,6 +20026,14 @@
           },
           "updatedAt": {
             "type": "string"
+          },
+          "activity": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectActivity"
+              }
+            ],
+            "description": "What the project manager is doing or waiting on; absent when there is nothing to say."
           }
         },
         "required": [
@@ -23632,6 +24129,36 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "pending"
+              },
+              "projectId": {}
+            },
+            "required": [
+              "kind",
+              "projectId"
+            ],
+            "description": "What waits on the user in this project changed, or what they handled; clients refetch `GET /api/pending`, `GET /api/pending/handled` and the project's view, whose `activity` can say what waits."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "activity"
+              },
+              "projectId": {}
+            },
+            "required": [
+              "kind",
+              "projectId"
+            ],
+            "description": "What the project manager is doing may have changed; clients refetch the project's view."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "ready"
               }
             },
@@ -26738,6 +27265,52 @@
         "description": "`next` follows the workflow forward; `continue` carries the same step on in a new workstream; `return` hands control back to an earlier step.",
         "x-generated": "rust"
       },
+      "WorkstreamParent": {
+        "type": "object",
+        "properties": {
+          "delegationId": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DelegatorKind"
+          },
+          "id": {
+            "type": "string",
+            "description": "The conversation, workstream or MCP client."
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The conversation's or workstream's title."
+          },
+          "chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatPointer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chat that hears how the work ends; null when none does."
+          }
+        },
+        "required": [
+          "delegationId",
+          "kind",
+          "id",
+          "title",
+          "chat"
+        ],
+        "description": "Who handed a workstream's work over.",
+        "x-generated": "rust"
+      },
       "WorkstreamPresentation": {
         "type": "object",
         "properties": {
@@ -27535,6 +28108,14 @@
               "$ref": "#/components/schemas/WorkstreamLink"
             },
             "description": "The workstreams this one handed control to, oldest first."
+          },
+          "parent": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkstreamParent"
+              }
+            ],
+            "description": "Who handed this work over; absent for work nobody delegated. A review or another step has the parent of the work it judges."
           }
         },
         "required": [
@@ -29020,6 +29601,15 @@
         "in": "path",
         "required": true,
         "description": "The project whose memory is read or changed.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "proj_notes"
+      },
+      "PendingProjectId": {
+        "name": "projectId",
+        "in": "query",
+        "description": "Only the items of this project. Left out, those of every project.",
         "schema": {
           "type": "string"
         },
@@ -39610,6 +40200,197 @@
         ]
       }
     },
+    "/api/pending": {
+      "get": {
+        "summary": "List what waits on the user",
+        "description": "Everything that waits on the user, across the projects of the current\nprofile, oldest first. Items that have waited equally long are ordered\nby `id`, so the order is the same on every read and the next item is\nthe one after the current one.\n\nAn `id` stays the same for as long as the item waits. `kind` says what\nit is and `actions` what the user can do, the main answer first. Each\naction is carried out by the command or route that already exists:\n\n| Action | Carried out by |\n| --- | --- |\n| `approve`, `deny` on an `approval` | `approval.resolve` with `links.approvalId` |\n| `always_allow` | `approval.resolve` with `remember: true` |\n| `connect_access`, `choose` on a `question` with an `approvalId` | `approval.resolve`, for a choice with its `option` |\n| `review_split`, `proceed_anyway` | `projectTask.decideDiscovery` with `links.ticketId` |\n| `apply`, `dismiss` | `POST /api/planning/conversations/{id}/actions/{actionId}` with `links.chat.id` |\n| `set_value` | `POST /api/planning/configuration/{id}` with `links.configurationRequestId` |\n| `request_changes` on a `review` or a `ready_to_merge` | `workstream.message` |\n| `merge` | `workstream.integrate` |\n| `approve`, `choose`, `request_changes` on a `design` | `design.gate.decide` with `links.designReviewId` |\n| `retry` on a `failure` | `task.retry` with `links.runId`; `workstream.unpushed.retry` when commits could not be pushed |\n| `discard` | `workstream.unpushed.discard` |\n| `view_log`, `answer` | open `links.chat` |\n\nA `ready_to_merge` is a change that the review agent approved, and a\n`review` one whose last review ended as `needs_person` or\n`out_of_rounds`. Both wait until the change is merged or closed, in the\napp or on the forge, the workstream is archived, or another run or\nreview starts on it.\n\nA `ready_to_merge` offers `merge` only while the forge has the change\nat the commit that was reviewed, `review.reviewedHead`. Otherwise\n`mergeBlocked` says why not, and `headMoved` is true when the forge has\nit at another commit. `workstream.integrate` reads the change again\nand refuses such a merge itself. A `review` with a moved head keeps\nits `merge`, since there the decision is the user's anyway.\n\nA `failure` of work that a project manager delegated is not listed\nwhile the project manager may still resolve it: its report is not\nhandled yet. It is listed once the turn that had the report completed\nand the failure is still there, once three turns in a row could not\nrun, or when the user stopped the turn. A failure is listed at once\nwhen no project manager can act on it without the user: the work was\nnot delegated, a run or an MCP client delegated it, or the project's\nautonomy is not `delegate`. The same rule holds for a workstream's\n`attentions`, where `withProjectManager` marks such a failure.\n\nWhat the project manager applies by itself, and permissions for\ndevices and computers, which belong to no project, are not listed.\n\nThe stream sends `{ \"kind\": \"pending\", \"projectId\": … }` when the list\nof a project changes.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PendingProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The items, oldest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingFeed"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "review:rhand_4c1f0a77e2",
+                      "kind": "review",
+                      "projectId": "proj_notes",
+                      "projectName": "Notes",
+                      "title": "Review Add sign-in",
+                      "subject": "Add sign-in",
+                      "detail": "The change is high risk, so a person decides. Sessions end after an hour now.",
+                      "since": "2026-12-25T09:41:10.000Z",
+                      "ageSeconds": 1860,
+                      "links": {
+                        "workstreamId": "ws_7e61b0c2aa",
+                        "delegationId": "dlg_5b0c2f9a11",
+                        "ticketId": "ptask_19af3c20d4",
+                        "ticketIdentifier": null,
+                        "chat": {
+                          "surface": "workstream",
+                          "id": "ws_7e61b0c2aa"
+                        },
+                        "runId": "run_c02d9e4f17",
+                        "approvalId": null,
+                        "actionId": null,
+                        "configurationRequestId": null,
+                        "designReviewId": null,
+                        "changeUrl": "https://github.com/acme/notes/pull/12",
+                        "changeNumber": 12
+                      },
+                      "actions": [
+                        "request_changes",
+                        "merge"
+                      ],
+                      "review": {
+                        "stage": "needs_person",
+                        "round": 1,
+                        "maxRounds": 3,
+                        "reviewedHead": "4f1c0de2b7a95e63d8c1f0a4b2e97d5c6a8b3f10",
+                        "summary": "The change is high risk, so a person decides. Sessions end after an hour now.",
+                        "earlierRounds": []
+                      },
+                      "headMoved": false,
+                      "mergeBlocked": null
+                    }
+                  ],
+                  "count": 1
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/pending.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/pending/handled": {
+      "get": {
+        "summary": "List what the user handled",
+        "description": "What the user decided, across the projects of the current profile,\nnewest first: `decision`, what came of it in a few words (`outcome`),\nwhen, and whether it was in the app (`user`) or by voice (`voice`).\nAn item keeps the `id` it had in `GET /api/pending`.\n\nWhat the project manager or Autopilot settled is not listed: a\nproposal applied under the project's autonomy, a failure the project\nmanager retried, or a change that was merged on the forge itself.\nDecisions on proposals, failures and reviews are kept from the version\nthat added this list; answers to approvals go back further.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PendingProjectId"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most items in a page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `nextCursor` of the page before this one.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of handled items, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandledFeed"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "action:paction_60d2b9c1f4",
+                      "kind": "proposal",
+                      "projectId": "proj_notes",
+                      "projectName": "Notes",
+                      "title": "Start a worker on \"Add search\"",
+                      "subject": "Add search",
+                      "decision": "approved",
+                      "outcome": "Agent started",
+                      "note": null,
+                      "handledBy": "user",
+                      "handledAt": "2026-12-25T09:12:00.000Z",
+                      "links": {
+                        "workstreamId": "ws_7e61b0c2aa",
+                        "delegationId": "dlg_5b0c2f9a11",
+                        "ticketId": "ptask_19af3c20d4",
+                        "ticketIdentifier": null,
+                        "chat": {
+                          "surface": "planning",
+                          "id": "pconv_c692105db0"
+                        },
+                        "runId": null,
+                        "approvalId": null,
+                        "actionId": "paction_60d2b9c1f4",
+                        "configurationRequestId": null,
+                        "designReviewId": null,
+                        "changeUrl": null,
+                        "changeNumber": null
+                      }
+                    }
+                  ],
+                  "nextCursor": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`before` is not a cursor, or `limit` is out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          }
+        },
+        "tags": [
+          "Planning, supervisor and voice"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/pending.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
     "/api/placements/{jobId}": {
       "get": {
         "summary": "Get why a run is on its computer",
@@ -46660,7 +47441,7 @@
     "/api/stream": {
       "get": {
         "summary": "Follow changes",
-        "description": "The server-sent event stream the native app holds open to stay\ncurrent. It replays every stored event after the cursor (`cursor`\nor `Last-Event-ID`, whichever is later), then sends a\n`{ \"kind\": \"snapshot\", \"snapshot\": … }` message, then relays live\nmessages. A reconnect with the last `id` it saw loses nothing.\n\nEach message is one `data:` line of JSON (see\n`CoreStreamMessage`). Stored rows (`kind: \"event\"` for\nworkstreams, `kind: \"chat\"` with an `event` for other chats) carry\nan `id:` line, their sequence number. Every other kind is a hint\nthat something changed (`projects`, `board`, `notes`,\n`workspace`, a workstream's new view, a chat's turn, …) and has no\n`id`. The stream starts with `retry: 1000` and sends a `: ping`\ncomment every 20 seconds.\n",
+        "description": "The server-sent event stream the native app holds open to stay\ncurrent. It replays every stored event after the cursor (`cursor`\nor `Last-Event-ID`, whichever is later), then sends a\n`{ \"kind\": \"snapshot\", \"snapshot\": … }` message, then relays live\nmessages. A reconnect with the last `id` it saw loses nothing.\n\nEach message is one `data:` line of JSON (see\n`CoreStreamMessage`). Stored rows (`kind: \"event\"` for\nworkstreams, `kind: \"chat\"` with an `event` for other chats) carry\nan `id:` line, their sequence number. Every other kind is a hint\nthat something changed (`projects`, `board`, `notes`,\n`workspace`, `pending`, `activity`, a workstream's new view, a\nchat's turn, …) and has no `id`. The stream starts with\n`retry: 1000` and sends a `: ping` comment every 20 seconds.\n",
         "parameters": [
           {
             "name": "cursor",

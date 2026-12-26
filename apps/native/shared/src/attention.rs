@@ -45,7 +45,7 @@ pub fn collect<'a>(workstreams: impl IntoIterator<Item = &'a Workstream>) -> Vec
             continue;
         }
         let workstream_title = text(&workstream.title, "Untitled workstream");
-        for item in &workstream.attentions {
+        for item in workstream.attentions.iter().filter(|item| !item.with_project_manager) {
             let identity = match (item.dedupe_key.trim(), item.id.trim()) {
                 ("", "") => continue,
                 ("", id) => id,
@@ -203,6 +203,17 @@ mod tests {
             created_at: created_at.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_failure_counts_once_the_project_manager_leaves_it() {
+        let failed = |held| Attention { with_project_manager: held, kind: "failure".into(), ..item("run-failed:run_1", "normal", "Run failed", "") };
+        let mut tracker = Tracker::default();
+        let held = tracker.update(collect(&[ws("ws_1", "Cart", vec![failed(true)])]));
+        assert_eq!((badge_text(held.active.len()), summary(held.active.len())), (String::new(), summary(0)));
+        let left = tracker.update(collect(&[ws("ws_1", "Cart", vec![failed(false)])]));
+        assert_eq!(badge_text(left.active.len()), "1");
+        assert_eq!(notification_for(&left.added).unwrap().title, "Run failed");
     }
 
     fn ws(id: &str, title: &str, attentions: Vec<Attention>) -> Workstream {

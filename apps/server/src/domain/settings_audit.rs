@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::domain::ids::new_id;
 
-pub const SETTINGS_ACTOR: &str = "local-user";
+pub const SETTINGS_ACTOR: &str = autopilot_contracts::pending::HandledBy::USER_ACTOR;
 
 pub struct AuditInput<'a> {
     pub action: &'a str,

@@ -1,7 +1,10 @@
+use std::time::Duration;
+
 use anyhow::Result;
 use autopilot_contracts::delegations::ReviewStage;
 use autopilot_contracts::events::ReviewAutomationAction as Automation;
 use autopilot_contracts::js;
+use autopilot_contracts::pending::NO_REVIEWED_HEAD;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
@@ -12,6 +15,7 @@ use super::review_route::{
     clip_summary, parse_review_policy, person_decides, route_review, BoardStatus, CiScope, PackageCi, ReviewAction, ReviewDecisionRecord, ReviewPolicy, ReviewSignal, ReviewState, ReviewVerdict, Risk,
     VerdictOutcome, WorkPackage,
 };
+use crate::domain::change_sync::read_change;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
 use crate::domain::node_turns;
@@ -35,6 +39,7 @@ const PENDING: &str = "pending";
 const PATHS: &str = "paths";
 const LOG_LIMIT: usize = 100;
 const DIFF_CHARS: usize = 12_000;
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 const REVIEW_VERDICT_INSTRUCTIONS: [&str; 5] = [
     "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout, run the project's tests and build, read git history, and check the pull request's CI with the forge's commands (`gh pr view`, `gh pr checks`, `gh run view`) when it is installed. Commands run without asking, including test suites, process and port inspection and starting the app or a preview stack. The objective's diff may be truncated; your checkout has all of it.",
@@ -345,7 +350,7 @@ fn left_to_a_person(record: &ReviewDecisionRecord) -> Option<&'static str> {
 }
 
 async fn merge_change(ports: &impl ReviewPorts, project_id: &str, payload: &Value, workstream: Option<&str>, reviewed_head: Option<&str>) -> Result<Option<String>, String> {
-    let Some(head) = reviewed_head else { return Err("The review does not record which commit it approved, so nothing was merged.".into()) };
+    let Some(head) = reviewed_head else { return Err(format!("{NO_REVIEWED_HEAD} Nothing was merged.")) };
     match workstream {
         Some(workstream) => ports.integrate(workstream, head).await,
         None => {
@@ -697,6 +702,15 @@ impl Live<'_> {
         let label = provider.label().to_string();
         (provider, label)
     }
+
+    /// Reads the change again before it is called approved: the last reading can be from before the commit under review.
+    async fn read_reviewed_change(&self, turn_id: &str) -> Result<()> {
+        let Some(workstream) = review_handoffs::reviewed_by(self.reach.db, turn_id).await? else { return Ok(()) };
+        match tokio::time::timeout(READ_TIMEOUT, read_change(self.reach.db, self.reach.host, &workstream)).await {
+            Ok(read) => read?.map(drop).map_err(|failure| anyhow::anyhow!(failure.error)),
+            Err(_) => anyhow::bail!("the forge did not answer in time"),
+        }
+    }
 }
 
 type TicketRow = (Option<String>, Option<String>, Option<String>, Option<String>);
@@ -806,7 +820,15 @@ impl ReviewPorts for Live<'_> {
     }
 
     fn decide<'a>(&'a self, of: Of<'a>, decided: &'a Decided) -> BoxFuture<'a, Result<bool>> {
-        review_handoffs::decide(self.reach.db, of, decided).boxed()
+        async move {
+            if let (Decision::Approved, Of::Turn(turn_id)) = (decided.decision, of) {
+                if let Err(err) = self.read_reviewed_change(turn_id).await {
+                    self.log(&format!("could not read the approved change of {turn_id}: {err:#}"));
+                }
+            }
+            review_handoffs::decide(self.reach.db, of, decided).await
+        }
+        .boxed()
     }
 
     fn not_returned<'a>(&'a self, workstream_id: &'a str, why: &'a str) -> BoxFuture<'a, Result<()>> {

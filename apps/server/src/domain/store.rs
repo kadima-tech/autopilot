@@ -7,7 +7,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::iso;
-use crate::domain::projector::refresh_workstream;
+use crate::domain::projector::{refresh_workstream, Cause};
 use crate::domain::signals;
 use crate::stream::publish;
 
@@ -88,7 +88,8 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
     if projects {
         let recorded: Vec<(&str, &Map<String, Value>)> = events.iter().map(|(kind, payload, _)| (*kind, payload)).collect();
         Box::pin(crate::domain::delegations::follow(tx, workstream_id, &recorded, &seqs)).await?;
-        if let Some(seq) = refresh_workstream(tx, workstream_id).await? {
+        let happened: Vec<&str> = events.iter().map(|(kind, ..)| *kind).collect();
+        if let Some(seq) = refresh_workstream(tx, workstream_id, &Cause { actor_id, happened: &happened }).await? {
             seqs.push(seq);
         }
     }
@@ -157,7 +158,7 @@ pub async fn archive_finished_workstreams(pool: &PgPool) -> Result<u32> {
 
 pub async fn archive_if_finished(pool: &PgPool, id: &str) -> Result<bool> {
     let mut tx = pool.begin().await?;
-    let Some(seq) = refresh_workstream(&mut tx, id).await? else {
+    let Some(seq) = refresh_workstream(&mut tx, id, &Cause { actor_id: "system", happened: &[] }).await? else {
         tx.rollback().await?;
         return Ok(false);
     };

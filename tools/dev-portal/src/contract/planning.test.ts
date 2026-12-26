@@ -56,9 +56,18 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   const workspace = await api.call("get", "/api/projects/{projectId}/planning", { params: { projectId } });
   const external: string = workspace.body.conversations.find((c: { kind: string }) => c.kind === "mcp").id;
   assert.equal((await conversation(external)).body.actions[0].id, first);
+  const waiting = await api.call("get", "/api/pending", { query: { projectId } });
+  assert.equal(waiting.status, 200);
+  assert.deepEqual(waiting.body.items.map((item: { id: string }) => item.id), [`action:${first}`]);
   assert.equal((await decide(external, first, { decision: "later" })).status, 400);
   assert.equal((await decide(external, first, { decision: "dismiss" })).status, 200);
   assert.equal((await decide(external, first, { decision: "dismiss" })).status, 400, "a dismissed proposal is no longer live");
+  const handled = (query: Record<string, string | number>) => api.call("get", "/api/pending/handled", { query });
+  const history = await handled({ projectId, limit: 10 });
+  assert.equal(history.status, 200);
+  assert.equal(history.body.items[0].id, `action:${first}`);
+  assert.equal(history.body.items[0].decision, "dismissed");
+  assert.equal((await handled({ before: "yesterday" })).status, 400);
   assert.equal((await decide(external, "paction_missing", { decision: "apply" })).status, 404);
   const second = await propose("second");
   const applied = await decide(external, second, { decision: "apply" });

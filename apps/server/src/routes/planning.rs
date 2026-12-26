@@ -18,6 +18,7 @@ use crate::domain::chat_engine::{self, Outgoing};
 use crate::domain::delegations::{self, Whose};
 use crate::domain::planning_actions::{self, Planning};
 use crate::domain::planning_turns::{self, MessageInput};
+use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::tool_input::{self, Fields};
 use crate::domain::{planning, planning_projects, planning_refinement, planning_tools};
 use crate::http::{json_response, ok, ApiError, ApiResult, BODY_LIMIT};
@@ -242,7 +243,7 @@ async fn send(State(state): State<AppState>, Path(id): Path<String>, request: Re
             model: message.model,
             profile_id: message.profile_id,
             request_key: Some(message.request_id),
-            actor_id: "local-user".into(),
+            actor_id: SETTINGS_ACTOR.into(),
             ..Default::default()
         };
         let mut sent = chat_engine::send_message(p.hub, surface, &id, outgoing).await?;
@@ -294,8 +295,8 @@ async fn decide_action(State(state): State<AppState>, Path((id, action)): Path<(
             return Err(planning_actions::thrown("Action not found in this conversation"));
         }
         match decision(&body, &["apply", "dismiss"])? {
-            "apply" => planning_actions::apply_action(p, &action).await,
-            _ => planning_actions::dismiss(p, &action).await,
+            "apply" => planning_actions::apply_action(p, &action, SETTINGS_ACTOR).await,
+            _ => planning_actions::dismiss(p, &action, SETTINGS_ACTOR).await,
         }
     })
     .await
@@ -317,7 +318,7 @@ async fn decide_refinement(State(state): State<AppState>, Path((id, session)): P
         if !listed(&detail, "refinements", &session) {
             return Err(planning_actions::thrown("Refinement session not found in this conversation"));
         }
-        planning_refinement::decide_refinement(p, &id, &session, apply, ids.as_deref()).await
+        planning_refinement::decide_refinement(p, &id, &session, apply, ids.as_deref(), SETTINGS_ACTOR).await
     })
     .await
 }

@@ -3,6 +3,7 @@ use std::time::Instant;
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::js;
+use autopilot_contracts::pending::HandledBy;
 use autopilot_contracts::schema::js_string_to_number;
 use autopilot_contracts::voice::{supervisor_chat_tools, VOICE_CHAT_ID};
 use axum::http::StatusCode;
@@ -30,6 +31,7 @@ use crate::domain::{project_tasks, store, supervisor, supervisor_turns, views};
 
 const CONFIRMATION_TTL_MS: f64 = 5.0 * 60.0 * 1000.0;
 const NOT_CONFIRMED: &str = "Not confirmed";
+const VOICE_ACTOR: &str = HandledBy::VOICE_ACTOR;
 const HEAD_OF_PRODUCT_NAME: &str = "Head of Product";
 const STOPPABLE: &str = "('queued','leased','running','recovering','pending_approval')";
 
@@ -434,7 +436,7 @@ async fn start_work(hub: &WorkerHub, turn: &mut ToolTurn, input: Map<String, Val
     }
     let planning = Planning::new(hub)?;
     let overrides = Overrides { repo_id, objective, ..Overrides::default() };
-    let outcome = match board_start::start_project_task(&planning.reach, &task_id, "voice", "voice", overrides).await? {
+    let outcome = match board_start::start_project_task(&planning.reach, &task_id, "voice", VOICE_ACTOR, overrides).await? {
         Ok(result) => result,
         Err(error) => return Err(invalid(if error.is_empty() { "The ticket could not be started.".to_string() } else { error })),
     };
@@ -476,7 +478,7 @@ async fn stop_work(hub: &WorkerHub, turn: &mut ToolTurn, input: Map<String, Valu
         return Ok(waiting);
     }
     let planning = Planning::new(hub)?;
-    command_result(board_start::execute_command(&planning.reach, "run.cancel", json!({ "runId": run_id }), "voice").await?, "The run could not be stopped.")?;
+    command_result(board_start::execute_command(&planning.reach, "run.cancel", json!({ "runId": run_id }), VOICE_ACTOR).await?, "The run could not be stopped.")?;
     Ok(json!({ "status": "done", "stopped": true, "runId": run_id, "target": { "kind": "workstream", "projectId": project_id, "workstreamId": workstream_id } }))
 }
 
@@ -505,10 +507,10 @@ async fn decide(hub: &WorkerHub, turn: &mut ToolTurn, input: Map<String, Value>)
         let confirmation = input.get("confirmation").and_then(Value::as_str).filter(|said| !said.is_empty());
         let note = format!("{} by voice{}", if approve { "Approved" } else { "Denied" }, confirmation.map(|said| format!(": \"{said}\"")).unwrap_or_default());
         let payload = json!({ "approvalId": id, "decision": if approve { "approved" } else { "denied" }, "note": note });
-        let resolved = command_result(board_start::execute_command(&planning.reach, "approval.resolve", payload, "voice").await?, "The approval could not be resolved.")?;
+        let resolved = command_result(board_start::execute_command(&planning.reach, "approval.resolve", payload, VOICE_ACTOR).await?, "The approval could not be resolved.")?;
         return Ok(merged(json!({ "status": "done", "decision": decision, "target": target }), resolved));
     }
-    let outcome = if approve { planning_actions::apply_action(&planning, &id).await? } else { planning_actions::dismiss(&planning, &id).await? };
+    let outcome = if approve { planning_actions::apply_action(&planning, &id, VOICE_ACTOR).await? } else { planning_actions::dismiss(&planning, &id, VOICE_ACTOR).await? };
     Ok(json!({ "status": "done", "decision": decision, "target": target, "outcome": outcome }))
 }
 

@@ -72,6 +72,11 @@ Of `RunLeftovers.tla`:
 | `Open` | `owed_steps.rs` `take` and `sweep`, with `workstream_lifecycle.rs` `auto_open_change` |
 | `Hand`, `Handled`, `HandingFails` | `signals.rs` `hand_to`: a row in `signal_deliveries` for each receiver that handled it. The key of `Act` is the signal's number |
 
+The models leave out who decided and when a person was done with a change:
+`planning_actions.decided_by`, and `resolved_at` and its two columns on
+`review_handoffs`. They are written with the claim, the dismissal, or the event
+that ends the wait, and no step above reads them; the pending feed does.
+
 ## The checks
 
 Results with TLC `2026.12.16` (the pinned jar), on a laptop with 14 cores; all

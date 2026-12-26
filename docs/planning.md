@@ -203,7 +203,7 @@ ended:
 
 | Outcome | What happened | What is left |
 | --- | --- | --- |
-| `approved` | The review agent approved the change, or a person merged it first. | Merging. That is your step. |
+| `approved` | The review agent approved the change, or a person merged it first. | Merging. That is your step; the change waits in `GET /api/pending` as `ready_to_merge`, for the commit that was reviewed. Newer commits have to be reviewed first. |
 | `out_of_rounds` | The last round (3 by default) still asked for changes. | You or the PM decide how to go on. |
 | `needs_person` | The review agent approved a high-risk change, or approved one without running the app. Or it could not decide or kept failing, or the change could not be opened. | You decide, with what the review found and the rounds before it. |
 
@@ -221,6 +221,14 @@ project without the Review node, or without a GitHub or GitLab remote, reports
 
 Two things wake the PM although the work has not ended: an approval the work waits
 for, and a change request that could not be opened or updated outside a review.
+
+A run that failed, stalled or paused is the PM's to resolve first. It shows up in
+what waits on you, in the Dock badge and as a notification when the PM's turn is
+over and nobody retried or closed the work, when three turns in a row could not
+run, or when you stopped the turn. It shows up at once when no PM can act on it
+alone: nobody or an MCP client or another run delegated the work, or the
+project's setting is not `delegate`. The workstream itself always says that it
+failed.
 
 A new project starts with `delegate`, also one imported from Conductor, so work
 an MCP client proposes there starts without a card as well. A project that was

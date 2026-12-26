@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use anyhow::Result;
 use autopilot_contracts::harnesses::harness_short_name;
 use autopilot_contracts::js;
+use autopilot_contracts::pending::PendingKind;
 use autopilot_contracts::voice::{
     supervisor_chat_tools, supervisor_tool_usage, voice_likely_note, voice_objective, voice_screen_problem, voice_screens, voice_sentence, voice_system_notice, VoiceScreen,
     VoiceTarget, VoiceTargetKind,
@@ -12,6 +15,8 @@ use sqlx::{PgPool, Row};
 use crate::db::stored_json;
 use crate::domain::accounts::is_credential_rejection;
 use crate::domain::chat::ChatError;
+use crate::domain::pending::{self, proposed, Found, Source};
+use crate::domain::supervisor::SUPERVISOR_PROFILE;
 use crate::domain::workspace::load_workspace;
 
 fn refused(status: StatusCode, message: impl Into<String>) -> anyhow::Error {
@@ -39,54 +44,28 @@ fn row_json(row: &sqlx::postgres::PgRow) -> Result<Map<String, Value>> {
     Ok(value.as_object().cloned().unwrap_or_default())
 }
 
-fn approval_rows(filter: &str) -> String {
-    format!(
-        "select to_jsonb(x), x.requested_at from (select a.id,a.action,a.scope,a.requested_at,w.id as workstream_id,w.title as workstream_title,w.project_id,p.name as project_name
-  from approvals a join workstreams w on w.id=a.workstream_id join projects p on p.id=w.project_id
-  where {filter}) x"
-    )
-}
-
-fn action_rows(filter: &str) -> String {
-    format!(
-        "select to_jsonb(x), x.created_at from (select a.id,a.conversation_id,a.action,a.reason,a.created_at,c.project_id,p.name as project_name,
-    t.title as task_title,t.external_identifier as task_identifier
-  from planning_actions a join planning_conversations c on c.id=a.conversation_id join projects p on p.id=c.project_id
-  left join project_tasks t on t.id=a.action->>'taskId' and t.project_id=c.project_id
-  where {filter}) x"
-    )
-}
-
-fn approval_description(row: &Map<String, Value>) -> String {
-    let scope = row.get("scope").map(stored_json).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let project = js::to_string(row.get("project_name")).unwrap_or_default();
-    let place = format!("workstream \"{}\" in {project}", clip(row.get("workstream_title"), 100));
-    let action = js::to_string(row.get("action")).unwrap_or_default();
-    match action.as_str() {
+fn approval_description(approval: &Found) -> String {
+    let scope = approval.object("scope");
+    let place = format!("workstream \"{}\" in {}", clip(approval.workstream_title.clone().map(Value::String).as_ref(), 100), approval.project_name);
+    match approval.data.get("action").and_then(Value::as_str).unwrap_or_default() {
         "tool" => {
             let fallback = json!("a tool");
             let what = scope.get("rule").filter(|rule| !rule.is_null()).or_else(|| scope.get("tool").filter(|tool| !tool.is_null())).unwrap_or(&fallback);
             format!("The agent on {place} asks to run {}.", clip(Some(what), 80))
         }
         "execute" => format!("Starting {place} is waiting for approval."),
-        _ => format!("A {action} approval is waiting on {place}."),
+        action => format!("A {action} approval is waiting on {place}."),
     }
 }
 
-fn action_description(row: &Map<String, Value>) -> String {
-    let action = row.get("action").map(stored_json).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let ticket = if js::truthy(row.get("task_title")) { spoken_ticket(row.get("task_identifier"), row.get("task_title")) } else { "a ticket".into() };
-    let what = match action.get("kind").and_then(Value::as_str) {
-        Some("create_task") => format!("create the ticket \"{}\"", clip(action.get("title"), 100)),
-        Some("update_task") => format!("update {ticket}"),
-        Some("delegate") => format!("start a worker on {ticket}"),
-        Some("decide_discovery") => format!("resolve the open discovery on {ticket}"),
-        Some("refine_note") => format!("turn a note into the ticket \"{}\"", clip(action.get("title"), 100)),
-        _ => js::to_string(action.get("kind")).unwrap_or_else(|| "make a change".into()).replace('_', " "),
+fn action_description(proposal: &Found) -> String {
+    let ticket = match &proposal.ticket_title {
+        Some(title) if !title.is_empty() => spoken_ticket(proposal.ticket_identifier.clone().map(Value::String).as_ref(), Some(&json!(title))),
+        _ => "a ticket".into(),
     };
-    let reason = clip(row.get("reason"), 120);
-    let project = js::to_string(row.get("project_name")).unwrap_or_default();
-    format!("The project manager of {project} proposes to {what}{}", if reason.is_empty() { ".".to_string() } else { format!(": {reason}") })
+    let what = proposed(&proposal.object("action"), &ticket);
+    let reason = clip(proposal.data.get("reason"), 120);
+    format!("The project manager of {} proposes to {what}{}", proposal.project_name, if reason.is_empty() { ".".to_string() } else { format!(": {reason}") })
 }
 
 pub async fn load_voice_screens(db: &PgPool) -> Result<Vec<VoiceScreen>> {
@@ -197,14 +176,10 @@ pub async fn describe_voice_target(db: &PgPool, target: &Value) -> Result<String
         let name: Option<String> = sqlx::query_scalar("select name from projects where id=$1").bind(&id).fetch_optional(db).await?;
         Ok(name.unwrap_or_else(|| "a project".into()))
     };
-    let one = |sql: String, id: String| async move {
-        let row = sqlx::query(&sql).bind(id).fetch_optional(db).await?;
-        row.as_ref().map(row_json).transpose()
-    };
     let kind = field("kind");
     Ok(match kind.as_str() {
-        "approval" => one(approval_rows("a.id=$1"), field("approvalId")).await?.map_or_else(|| "An approval.".into(), |row| approval_description(&row)),
-        "decision" => one(action_rows("a.id=$1"), field("actionId")).await?.map_or_else(|| "A proposed decision.".into(), |row| action_description(&row)),
+        "approval" => pending::one(db, Source::Approval, &field("approvalId")).await?.map_or_else(|| "An approval.".into(), |row| approval_description(&row)),
+        "decision" => pending::one(db, Source::Action, &field("actionId")).await?.map_or_else(|| "A proposed decision.".into(), |row| action_description(&row)),
         "task" | "design" => {
             let task = exists(db, "select title,external_identifier,status from project_tasks where id=$1", &[&field("taskId")]).await?.unwrap_or_default();
             let status = js::to_string(task.get("status")).unwrap_or_else(|| "unknown".into()).replace('_', " ");
@@ -331,105 +306,82 @@ impl PendingItem {
     }
 }
 
-type Stamped = (Value, chrono::DateTime<chrono::Utc>);
-
-async fn stamped(db: &PgPool, sql: &str, project_id: Option<&str>) -> Result<Vec<(Map<String, Value>, String)>> {
-    let mut query = sqlx::query_as::<_, Stamped>(sql);
-    if let Some(project) = project_id {
-        query = query.bind(project);
+/// What the project manager was told about each of these waits, by the wait's key.
+async fn reports(db: &PgPool, keys: &[String]) -> Result<HashMap<String, Value>> {
+    if keys.is_empty() {
+        return Ok(HashMap::new());
     }
-    Ok(query.fetch_all(db).await?.into_iter().map(|(row, at)| (row.as_object().cloned().unwrap_or_default(), crate::db::iso(at))).collect())
+    let rows: Vec<(String, Value)> = sqlx::query_as(
+        "select distinct on (a.dedupe_key) a.dedupe_key, e.payload
+           from attention_items a join pm_reports r on r.workstream_id = a.workstream_id
+           join events e on e.chat_surface = 'planning' and e.chat_id = r.conversation_id and e.type = 'pm.report' and e.payload->>'dedupeKey' = r.dedupe_key
+          where a.dedupe_key = any($1) and e.payload->>'attentionKey' = a.dedupe_key
+          order by a.dedupe_key, e.seq desc",
+    )
+    .bind(keys)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(key, payload)| (key, stored_json(&payload))).collect())
 }
 
+fn attention_description(waits: &Found, workstream: &str, report: Option<&Value>) -> String {
+    let detail = [waits.data.get("detail"), waits.data.get("title")].into_iter().flatten().find(|said| js::truthy(Some(said)));
+    if let Some(report) = report.filter(|report| js::truthy(report.get("kind"))) {
+        let kind = js::to_string(report.get("kind")).unwrap_or_default().replace('_', " ");
+        let said = report.get("text").filter(|said| !said.is_null()).or(detail);
+        return format!("Workstream \"{workstream}\" in {} is {kind}: {}", waits.project_name, clip(said, 160));
+    }
+    let kind = js::to_string(waits.data.get("kind")).unwrap_or_default();
+    voice_sentence("attention", &[("workstream", workstream), ("project", &waits.project_name), ("kind", &kind), ("detail", &clip(detail, 160))])
+}
+
+/// Everything that waits on the user and can be pointed at by voice, newest first.
 pub async fn list_voice_pending(db: &PgPool, project_id: Option<&str>) -> Result<Vec<PendingItem>> {
-    let only = |column: &str| if project_id.is_some() { format!(" and {column}=$1") } else { String::new() };
-    let text = |row: &Map<String, Value>, key: &str| js::to_string(row.get(key)).unwrap_or_default();
-    let mut items = Vec::new();
-    for (row, at) in stamped(db, &approval_rows(&format!("a.status='pending' and not w.archived{}", only("w.project_id"))), project_id).await? {
-        items.push(PendingItem {
-            kind: "approval",
-            description: approval_description(&row),
-            target: json!({ "kind": "approval", "projectId": text(&row, "project_id"), "workstreamId": text(&row, "workstream_id"), "approvalId": text(&row, "id") }),
-            project_id: text(&row, "project_id"),
-            project_name: text(&row, "project_name"),
-            created_at: at,
-        });
-    }
-    for (row, at) in stamped(db, &action_rows(&format!("a.status='pending'{}", only("c.project_id"))), project_id).await? {
-        let refine = row.get("action").map(stored_json).and_then(|action| action.get("kind").cloned()) == Some(json!("refine_note"));
-        items.push(PendingItem {
-            kind: if refine { "refinement" } else { "decision" },
-            description: action_description(&row),
-            target: json!({ "kind": "decision", "projectId": text(&row, "project_id"), "conversationId": text(&row, "conversation_id"), "actionId": text(&row, "id") }),
-            project_id: text(&row, "project_id"),
-            project_name: text(&row, "project_name"),
-            created_at: at,
-        });
-    }
-    let configuration = format!(
-        "select to_jsonb(x), x.created_at from (select r.name,r.purpose,r.required,r.created_at,r.project_id,p.name as project_name
-           from configuration_requests r join projects p on p.id=r.project_id where r.status='pending'{}) x",
-        only("r.project_id")
-    );
-    for (row, at) in stamped(db, &configuration, project_id).await? {
-        let purpose = if js::truthy(row.get("purpose")) { format!(" for {}", clip(row.get("purpose"), 100)) } else { String::new() };
-        items.push(PendingItem {
-            kind: "configuration",
-            description: format!(
-                "{} needs the {}setting {}{purpose}. It has to be entered in the app, not spoken.",
-                text(&row, "project_name"),
-                if js::truthy(row.get("required")) { "required " } else { "" },
-                text(&row, "name")
-            ),
-            target: json!({ "kind": "settings", "projectId": text(&row, "project_id") }),
-            project_id: text(&row, "project_id"),
-            project_name: text(&row, "project_name"),
-            created_at: at,
-        });
-    }
-    let attention = format!(
-        "select to_jsonb(x), x.created_at from (select a.kind,a.title,a.detail,a.created_at,w.id as workstream_id,w.title as workstream_title,w.project_id,p.name as project_name,
-            (select e.payload from pm_reports r join events e on e.chat_surface='planning' and e.chat_id=r.conversation_id
-                and e.type='pm.report' and e.payload->>'dedupeKey'=r.dedupe_key
-              where r.workstream_id=w.id and e.payload->>'attentionKey'=a.dedupe_key order by e.seq desc limit 1) as report
-           from attention_items a join workstreams w on w.id=a.workstream_id join projects p on p.id=w.project_id
-          where a.approval_id is null and not w.archived{}) x",
-        only("w.project_id")
-    );
-    for (row, at) in stamped(db, &attention, project_id).await? {
-        let report = row.get("report").map(stored_json).unwrap_or(Value::Null);
-        let detail = if js::truthy(row.get("detail")) { row.get("detail") } else { row.get("title") };
-        let description = if js::truthy(report.get("kind")) {
-            let said = report.get("text").filter(|said| !said.is_null()).or(detail);
-            format!(
-                "Workstream \"{}\" in {} is {}: {}",
-                clip(row.get("workstream_title"), 100),
-                text(&row, "project_name"),
-                js::to_string(report.get("kind")).unwrap_or_default().replace('_', " "),
-                clip(said, 160)
-            )
-        } else {
-            voice_sentence(
-                "attention",
-                &[
-                    ("workstream", &clip(row.get("workstream_title"), 100)),
-                    ("project", &text(&row, "project_name")),
-                    ("kind", &text(&row, "kind")),
-                    ("detail", &clip(detail, 160)),
-                ],
-            )
-        };
-        items.push(PendingItem {
-            kind: "attention",
-            description,
-            target: json!({ "kind": "workstream", "projectId": text(&row, "project_id"), "workstreamId": text(&row, "workstream_id") }),
-            project_id: text(&row, "project_id"),
-            project_name: text(&row, "project_name"),
-            created_at: at,
-        });
-    }
+    let found = pending::waiting(db, Some(SUPERVISOR_PROFILE), project_id).await?;
+    let keys: Vec<String> = found.iter().filter(|waits| waits.source == Source::Attention).map(|waits| waits.id.clone()).collect();
+    let reports = reports(db, &keys).await?;
+    let mut items: Vec<PendingItem> = found.iter().filter_map(|waits| spoken_item(waits, reports.get(&waits.id))).collect();
     items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(items)
+}
+
+fn spoken_item(waits: &Found, report: Option<&Value>) -> Option<PendingItem> {
+    let (project, name) = (&waits.project_id, &waits.project_name);
+    let text = |key: &str| js::to_string(waits.data.get(key)).unwrap_or_default();
+    let title = |title: &Option<String>| clip(title.clone().map(Value::String).as_ref(), 100);
+    let in_workstream = || Some(json!({ "kind": "workstream", "projectId": project, "workstreamId": waits.workstream_id.as_ref()? }));
+    let (kind, description, target) = match waits.source {
+        Source::Approval => {
+            let target = json!({ "kind": "approval", "projectId": project, "workstreamId": waits.workstream_id.as_ref()?, "approvalId": waits.id });
+            ("approval", approval_description(waits), target)
+        }
+        Source::Action => {
+            let refine = waits.object("action").get("kind") == Some(&json!("refine_note"));
+            let target = json!({ "kind": "decision", "projectId": project, "conversationId": text("conversation_id"), "actionId": waits.id });
+            (if refine { "refinement" } else { "decision" }, action_description(waits), target)
+        }
+        Source::Setting => {
+            let purpose = if js::truthy(waits.data.get("purpose")) { format!(" for {}", clip(waits.data.get("purpose"), 100)) } else { String::new() };
+            let required = if js::truthy(waits.data.get("required")) { "required " } else { "" };
+            let description = format!("{name} needs the {required}setting {}{purpose}. It has to be entered in the app, not spoken.", text("name"));
+            ("configuration", description, json!({ "kind": "settings", "projectId": project }))
+        }
+        Source::Attention => ("attention", attention_description(waits, &title(&waits.workstream_title), report), in_workstream()?),
+        Source::Review => {
+            let what = match (waits.kind(), waits.merge_blocked()) {
+                (PendingKind::ReadyToMerge, None) => "was approved in review and is ready for the user to merge.".into(),
+                (PendingKind::ReadyToMerge, Some(blocked)) => format!("was approved in review but cannot be merged as it is. {blocked}"),
+                _ => "went through review and the last word is the user's.".into(),
+            };
+            let description = format!("Workstream \"{}\" in {name} {what}", title(&waits.workstream_title));
+            ("review", description, in_workstream()?)
+        }
+        Source::Design => {
+            let description = format!("The design \"{}\" in {name} is waiting for the user's decision.", clip(waits.data.get("title"), 100));
+            ("design", description, json!({ "kind": "design", "projectId": project, "taskId": waits.ticket_id.as_ref()? }))
+        }
+    };
+    Some(PendingItem { kind, target, description, project_id: project.clone(), project_name: name.clone(), created_at: crate::db::iso(waits.at) })
 }
 
 #[cfg(test)]
