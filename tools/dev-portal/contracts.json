@@ -64,6 +64,13 @@
       }
     },
     {
+      "type": "workstream.review",
+      "description": "Approve a change that review leaves to a person, or send it back to its engineer with comments. Both are also posted as a review on the forge. An approval does not merge: that is `workstream.integrate`.",
+      "payload": {
+        "$ref": "#/components/schemas/WorkstreamReview"
+      }
+    },
+    {
       "type": "workstream.verify",
       "description": "Run one of the project's playbook operations in a workstream's checkout, so a reviewer can run the tests, start the app (`fake` or `real` data) or take a screenshot before approving. `route` names the screen for `capture`.",
       "payload": {
@@ -1362,7 +1369,8 @@
         ],
         "holders": [
           "run",
-          "device"
+          "device",
+          "turn"
         ]
       },
       {
@@ -1403,7 +1411,9 @@
         ],
         "holders": [
           "run",
-          "device"
+          "device",
+          "turn",
+          "breakout"
         ]
       },
       {
@@ -1513,6 +1523,101 @@
         },
         "requiredScopes": [
           "project:read"
+        ]
+      },
+      {
+        "name": "ask_user",
+        "title": "Ask the user a question",
+        "description": "Ask the user something that only they can decide, with options to choose from or for an answer in words. It shows in their list of things that wait, and answers `pending` with the question's id: read the answer with `read_answer`. The same question again is the same question. When nothing is left to do without the answer, end the turn: the answer starts the run's next one. Ask only when a wrong guess would cost real rework; decide everything else yourself.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            },
+            "question": {
+              "type": "string",
+              "description": "The question, in one sentence."
+            },
+            "detail": {
+              "type": "string",
+              "description": "What the user needs to know to answer it, in Markdown."
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "The answer, in a few words."
+                  },
+                  "detail": {
+                    "type": "string",
+                    "description": "What choosing it means."
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Two to 6 answers to choose from. The user can always write another one. Leave it out for a question that needs an answer in words."
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
+      },
+      {
+        "name": "read_answer",
+        "title": "Read the user's answer",
+        "description": "What the user answered to a question of `ask_user`: `pending` while nobody has, `answered` with the option they chose and what they wrote, or `declined` when they leave it to the agent. `message` says it in words.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            },
+            "questionId": {
+              "type": "string",
+              "description": "The id that `ask_user` gave."
+            }
+          },
+          "required": [
+            "questionId"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
         ]
       },
       {
@@ -2625,6 +2730,31 @@
       ],
       "description": "Who takes part in an agent thread."
     },
+    "AgentQuestionInput": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/QuestionOptionInput"
+          },
+          "maxItems": 6
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "description": "A question to the user, as the tool `ask_user` takes it."
+    },
     "AgentReport": {
       "type": "object",
       "properties": {
@@ -2806,6 +2936,10 @@
         "approvalUrl": {
           "type": "string",
           "description": "Where the harness asks before a tool call; present only when the project opted into guardrails, and without it the harness runs with full access."
+        },
+        "mcpUrl": {
+          "type": "string",
+          "description": "Where `ap` calls the platform's MCP tools in a turn that has no `image_url`."
         },
         "token": {
           "type": "string",
@@ -3011,7 +3145,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 6,
-          "description": "A discovery choice (1-based); left out with a `note`, the user chose their own approach."
+          "description": "The number of the option chosen, for a discovery choice or an agent's question; left out with a `note`, the answer is the user's own."
         }
       },
       "required": [
@@ -3404,6 +3538,9 @@
         "id": {
           "type": "string"
         },
+        "author": {
+          "$ref": "#/components/schemas/UpdateAuthor"
+        },
         "summary": {
           "type": "string"
         },
@@ -3425,6 +3562,7 @@
       },
       "required": [
         "id",
+        "author",
         "summary",
         "noteIds",
         "actionIds",
@@ -7543,7 +7681,7 @@
               "type": "null"
             }
           ],
-          "description": "The commit the review read."
+          "description": "The commit the review read, or the one a person approved after it."
         },
         "summary": {
           "anyOf": [
@@ -7554,14 +7692,24 @@
               "type": "null"
             }
           ],
-          "description": "What the review said, or why it did not decide."
+          "description": "What the review agent said, or why it did not decide."
+        },
+        "person": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/PersonReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "earlierRounds": {
           "type": "array",
           "items": {
             "$ref": "#/components/schemas/EarlierRound"
           },
-          "description": "The rounds that sent this work back before, oldest first."
+          "description": "The rounds that sent this work back since a person last decided on it, oldest first."
         }
       },
       "required": [
@@ -7570,6 +7718,7 @@
         "maxRounds",
         "reviewedHead",
         "summary",
+        "person",
         "earlierRounds"
       ],
       "description": "The latest review of delegated work."
@@ -19967,6 +20116,13 @@
           },
           "description": "What the user can do about it, the main answer first."
         },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/QuestionOption"
+          },
+          "description": "For a `question` that offers answers: the `option` of `approval.resolve` is the number of one of them. Any other answer is its `note`."
+        },
         "review": {
           "anyOf": [
             {
@@ -19977,6 +20133,17 @@
             }
           ],
           "description": "For a `review` and a `ready_to_merge`: what the review agent said, and the rounds before it."
+        },
+        "head": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a `review` and a `ready_to_merge`: the commit the forge has the change at. An approval names the one that was read."
         },
         "headMoved": {
           "type": "boolean",
@@ -20006,7 +20173,9 @@
         "ageSeconds",
         "links",
         "actions",
+        "options",
         "review",
+        "head",
         "headMoved",
         "mergeBlocked"
       ],
@@ -20196,6 +20365,53 @@
         "deny"
       ],
       "description": "What an area allows when it has no setting of its own: `allow` is a deny-list, `deny` an allow-list."
+    },
+    "PersonDecision": {
+      "type": "string",
+      "enum": [
+        "approve",
+        "request_changes"
+      ],
+      "description": "A person's word on a change that went through review."
+    },
+    "PersonReview": {
+      "type": "object",
+      "properties": {
+        "decision": {
+          "$ref": "#/components/schemas/PersonDecision"
+        },
+        "head": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit they read; null when they named none."
+        },
+        "comments": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decidedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "head",
+        "comments",
+        "decidedAt"
+      ],
+      "description": "The latest thing a person decided in a review."
     },
     "PhoneAccess": {
       "type": "object",
@@ -22174,6 +22390,7 @@
         "merge",
         "deploy",
         "approve_request",
+        "answer_question",
         "approve_design",
         "retry_run",
         "start_work",
@@ -27411,6 +27628,44 @@
       ],
       "description": "Why a forge refused a push."
     },
+    "QuestionOption": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "description": "What an answer names it by, from 1."
+        },
+        "title": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "detail"
+      ],
+      "description": "One answer an agent offers to its question."
+    },
+    "QuestionOptionInput": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "title"
+      ]
+    },
     "RecoveryWrap": {
       "type": "object",
       "properties": {
@@ -28175,6 +28430,28 @@
         "needs_person"
       ],
       "description": "What the workflow did on its own after a review, shown in the timeline."
+    },
+    "ReviewDecided": {
+      "type": "object",
+      "properties": {
+        "decision": {
+          "$ref": "#/components/schemas/PersonDecision"
+        },
+        "message": {
+          "type": "string",
+          "default": ""
+        },
+        "head": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "description": "A person approved a reviewed change, or asked for changes."
     },
     "ReviewStage": {
       "type": "string",
@@ -36881,6 +37158,33 @@
         "text"
       ],
       "description": "Tell the project's PM how delegated work is going, without ending it."
+    },
+    "WorkstreamReview": {
+      "type": "object",
+      "properties": {
+        "workstreamId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision": {
+          "$ref": "#/components/schemas/PersonDecision"
+        },
+        "head": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The commit the person read, which is the item's `head`. An approval needs it and is refused when the change has moved on."
+        },
+        "comments": {
+          "type": "string",
+          "maxLength": 20000,
+          "description": "What the engineer goes on with. A request for changes needs it."
+        }
+      },
+      "required": [
+        "workstreamId",
+        "decision"
+      ],
+      "description": "A person's review of a change that waits on them."
     },
     "WorkstreamState": {
       "type": "string",

@@ -65,6 +65,7 @@ pub fn rebase_tools(base: &str, tools: Option<AgentToolAccess>) -> Option<AgentT
     rebase(&mut tools.planning_url);
     rebase(&mut tools.memory_url);
     rebase(&mut tools.approval_url);
+    rebase(&mut tools.mcp_url);
     if !tools.image_url.is_empty() {
         tools.image_url = rebase_control_url(base, &tools.image_url);
     }

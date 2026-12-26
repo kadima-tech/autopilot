@@ -852,6 +852,16 @@ a cancelled run, a server restart in the middle and the proposal.
     counts until its lease runs out. When the work goes on in a new workstream, the transaction
     that makes it moves them there, with the chat's queue (`move_to`).
 
+  - an answer to a run's question (`domain/questions.rs`): the question is an
+    approval with the action `agent_question`, and storing its answer sets
+    `answerOwed` in its scope. The run that asked clears it when it reads the
+    answer (`read_answer`). When that run is over, the end of the run or the
+    signal loop makes the answer a message in `owed_messages`, in the transaction
+    that clears it. Both hold the workstream's lock, so the work hears an answer
+    once. A run that ends with an open question is not reported or reviewed: the
+    delegation is handed on until the answer starts the next run. A stop, and
+    closing the work, take the question back.
+
 The steering interrupt flag (a run a steering message stopped keeps its
 partial work) is a row, `run_steering_interrupts`, written by
 `workstream_messages::stop_for_steering` and read and removed by the
@@ -1200,13 +1210,15 @@ start nothing to the TypeScript engine's recorded answers.
   investigation that hands over to engineering and a steer whose message waits
   do; whoever hands on calls `not_handed_on` when the next run does not start.
   `recover` reports at boot what was left without a next run, owes no start
-  (`runs.start_owed`) and has no message that starts one
+  (`runs.start_owed`) and has no message or question that starts one
   (`owed_messages::GOES_ON`).
   `GET /api/projects/{id}/delegations` and the tool `list_reports` read them. The models are in
   [`verification/delegation`](../verification/delegation/README.md).
 - **Updates about work that goes on** (`domain/work_updates.rs`): `ap report
   --update`, the `workstream.report` command and a breakout's `updates` route
-  each write a row in `agent_updates`. The one for a workstream goes to the chat
+  each write a row in `agent_updates`. So does `report_update` from a review or
+  discovery turn (about the work it judges) and from a breakout's own agent
+  (`planning_refinement::update_from_agent`). The one for a workstream goes to the chat
   of its newest delegation (`HANDED_OVER_BY`), or to the project's PM when no
   chat asked for the work, together with its `pm.report` line. It touches
   neither the delegation's episode nor its `ended_at`. `wakes.rs` treats a row
@@ -1228,6 +1240,15 @@ start nothing to the TypeScript engine's recorded answers.
   can decide, so the verdict of a review that was replaced does nothing. Every 3
   seconds `run` takes up a step that no task of this process is on (`Moving`), so
   a restart loses none; a step that keeps failing for 10 minutes goes to a person.
+  After its report the change is the user's (`domain/person_review.rs`,
+  `workstream.review`): an approval of the commit they read, or comments for the
+  engineer. The forge gets the review first
+  (`apps/server/src/plugins/forge_review.rs`; a hidden key in its text makes a
+  repeat find the one that is there), so one it refuses changes nothing. Then one transaction stores the decision (`person_reviews`),
+  the stage, and a new episode of the delegation: an approval ends it as
+  `approved`, comments leave it open and go through `returning` like the review
+  agent's, and the rounds start over. The review log keeps a person's approval
+  when CI reports later, and never merges on it.
   A review turn that fails starts again, at most three times a round, not
   counting restarts, and one that hit a usage limit goes to a person. A delegation in review has no run, so a query for
   delegated work that never started uses `UNSTARTED`, which leaves it out.
@@ -1661,8 +1682,9 @@ breadth.
   names a node turn, so none is cancelled from a chat.
 - **What discovery reads** (`apps/server/src/plugins/discovery.rs`,
   `apps/server/src/plugins/discovery_context.rs`): a review or discovery turn carries its own
-  tool token (`node_turns::decides_each_call`), so each call is decided by the
-  control plane: it runs builds, tests, inspection and local servers, and only
+  tool token (`node_turns::holds_token`). With it the agent names its steps and
+  sends updates (`mcp_access::Holder::Turn`, which reaches no other tool). Under
+  guardrails each call is also decided by the control plane: it runs builds, tests, inspection and local servers, and only
   the restricted operations in `docs/agent-permissions.md` (for a read-only
   run also git and `gh` writes) are refused, each naming its rule. A discovery turn gets every
   repository checked out, the first repository's forge credential in its

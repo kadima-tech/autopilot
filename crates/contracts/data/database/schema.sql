@@ -845,6 +845,8 @@ create table if not exists node_turns (
   -- it was refused: a turn nobody can answer an approval for is told no.
   tool_token       text,
   access_denied    jsonb not null default '[]'::jsonb,
+  -- The plan it declared, from its last run.steps event.
+  steps            jsonb,
   -- A turn's own branch, the commit its checkout started from and the head it
   -- pushed: a review merges only the commit it was given.
   branch           text,
@@ -1671,6 +1673,20 @@ create index if not exists review_handoffs_workstream_idx on review_handoffs (wo
 create index if not exists review_handoffs_turn_idx on review_handoffs (turn_id);
 create index if not exists review_handoffs_waiting_idx on review_handoffs (updated_at) where stage in ('approved','needs_person','out_of_rounds') and resolved_at is null;
 create index if not exists review_handoffs_resolved_idx on review_handoffs (resolved_at desc) where resolved_at is not null;
+-- What a person decided about a change that went through review: head is the
+-- commit they read, and stage what the review had come to until then.
+create table if not exists person_reviews (
+ id text primary key,
+ handoff_id text not null references review_handoffs(id) on delete cascade,
+ decision text not null check (decision in ('approve','request_changes')),
+ stage text not null,
+ head text,
+ comments text,
+ actor_id text not null,
+ created_at timestamptz not null default now()
+);
+create index if not exists person_reviews_handoff_idx on person_reviews (handoff_id, created_at desc);
+create index if not exists person_reviews_created_idx on person_reviews (created_at desc);
 -- What happened to delegated work that is not its ending: its change request
 -- could not be opened, or it waits for an approval. The chat is woken for it
 -- like for a report, for an approval only while that is pending.

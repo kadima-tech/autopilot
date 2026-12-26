@@ -23,6 +23,7 @@ use crate::domain::forge_workspace::FORGE_ACCESS_PATH;
 use crate::domain::harness_credentials::lease_credential_for;
 use crate::domain::harness_resolver::{check_planning_access, harness_availability, resolve_planning_harness, PlanningHarnessRequest};
 use crate::domain::ids::new_id;
+use crate::domain::mcp_access;
 use crate::domain::memory::{get_or_create_injection, select_for_task, InjectionInput};
 use crate::domain::planning_context::{self, brief_lines};
 use crate::domain::project_mcps::{lease_project_mcp, mcp_reports_from, record_project_mcp_report};
@@ -1008,13 +1009,16 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     changed(db, &c.project_id, &c.id).await?;
     let planning_url = format!("{}/api/planning/tools", context.public_url);
     let approval_url = project_tool_approval_url(db, &context.public_url, Some(&c.project_id)).await?;
-    let tools = json!({
+    let mut tools = json!({
         "openChangeUrl": null,
         "imageUrl": "",
         "planningUrl": planning_url,
         "approvalUrl": approval_url,
         "token": claimed.token,
     });
+    if breakout.is_some() {
+        tools["mcpUrl"] = json!(mcp_access::url(&context.public_url));
+    }
     let lease_surface = if breakout.is_some() { ChatSurface::Breakout } else { ChatSurface::Planning };
     let endpoints = planning_endpoints(&planning_url);
     let resolved = tools_for(hub, &c.project_id, if breakout.is_some() { "breakout" } else { "pm" }, lease_surface, endpoints.iter().map(|(key, url)| (key.as_str(), url.clone())).collect()).await?;

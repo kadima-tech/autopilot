@@ -212,8 +212,14 @@ pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, r
                     }
                 }
                 let path = mirror.to_string_lossy().to_string();
-                reach.host.forge_call(&forge.id, "push", json!([path, branch, remote, branch])).await.map_err(|error| error.message)?;
+                let at_the_reviewed_head = reviewed_head.is_some() && settled.get("headSha").and_then(Value::as_str) == reviewed_head;
+                if !at_the_reviewed_head {
+                    reach.host.forge_call(&forge.id, "push", json!([path, branch, remote, branch])).await.map_err(|error| error.message)?;
+                }
                 settled = read_settled_change(reach, &forge.id, &repo_ref, number).await?;
+                if at_the_reviewed_head {
+                    return Ok(settled);
+                }
                 if let Some(head) = settled.get("headBranch").and_then(Value::as_str).filter(|head| !head.is_empty() && *head != branch).map(str::to_string) {
                     reach.host.forge_call(&forge.id, "push", json!([path, branch, remote, head])).await.map_err(|error| error.message)?;
                     settled = read_settled_change(reach, &forge.id, &repo_ref, number).await?;

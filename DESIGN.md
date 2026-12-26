@@ -130,7 +130,9 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   banner, run status, diff, image, file/commit/test lines, PM action proposals,
   refinement sessions, breakout cards, design brief/agent/gate notes and design
   options — is one component per file that renders from its entry data alone.
-  Actions go through a `WidgetCtx` (`decide`, `busy`, `open`) supplied by the
+  A question an agent asks (`autopilot ask`) is the same choice card as a
+  discovery's approaches: the options with their meaning, and an answer in your
+  own words. Actions go through a `WidgetCtx` (`decide`, `busy`, `open`) supplied by the
   surface, never the store. Each surface registers its set in
   `chat/widgets/sets.ts`; an unknown kind or unreadable data renders the
   `--faint` mono fallback line with the event or widget type.

@@ -3,7 +3,7 @@ mod support;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::worker::{admit, wait_for, with, Worker};
+use support::worker::{admit, lease_token, run_tool, tool_names, wait_for, with, Worker};
 use support::{start, Database};
 
 const DISCOVERY: &str = "autopilot.discovery/agent";
@@ -204,6 +204,16 @@ async fn a_discovery_turn_runs_with_full_access_unless_the_project_opted_into_gu
     queue(&db).await;
     let lease = worker.until(Some("lease")).await;
     assert!(lease["tools"]["approvalUrl"].is_null(), "no approval hook by default: {}", lease["tools"]);
+
+    let token = lease_token(&lease);
+    assert_eq!(tool_names(&server, token).await, ["update_steps", "report_update"]);
+    let plan = run_tool(&server, token, "update_steps", json!({ "steps": [{ "name": "Read app", "state": "running" }] })).await.unwrap();
+    let step: String = sqlx::query_scalar("select step_workstream_id from node_turns where id = $1").bind(lease["runId"].as_str()).fetch_one(&db).await.unwrap();
+    let (_, shown) = server.call("GET", &format!("/api/workstreams/{step}"), None).await;
+    assert_eq!((&shown["steps"], &shown["liveStep"]), (&plan["steps"], &plan["steps"][0]), "{shown}");
+    let sent = run_tool(&server, token, "report_update", json!({ "text": "The search index is missing." })).await.unwrap();
+    let heard: (String, Option<String>) = sqlx::query_as("select c.kind, u.run_id from agent_updates u join planning_conversations c on c.id = u.chat_id where u.id = $1").bind(sent["updateId"].as_str()).fetch_one(&db).await.unwrap();
+    assert_eq!(heard, ("pm".to_string(), lease["runId"].as_str().map(str::to_owned)), "the project's PM hears of work nobody delegated");
 
     drop(server);
     db.close().await;

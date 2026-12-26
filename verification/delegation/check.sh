@@ -109,17 +109,24 @@ constants() {
   echo "    MaxAttempts = ${rest%%,*}"
   echo "    MaxEpisodes = ${rest#*,}"
 }
-safety='TypeOK OneReportPerDelegation NoReportBeforeTheVerdict TheVerdictIsReported WorkInReviewIsNotStalled RoundsAreBounded OneReviewAtATime NobodyWorksDuringAReview CommentsReachTheEngineerOnce ApprovalIsOfThisWork HighRiskIsNeverApproved'
+safety='TypeOK OneReportPerDelegation NoReportBeforeTheVerdict TheVerdictIsReported WorkInReviewIsNotStalled RoundsAreBounded OneReviewAtATime NobodyWorksDuringAReview CommentsReachTheEngineerOnce ApprovalIsOfThisWork HighRiskIsAPersonsToApprove APersonApprovesWhatTheyRead'
 liveness='EveryEpisodeIsReported'
 
 checks="
-review-safety|none|safety|3,3,2|5|pass
+review-safety|none|safety|3,3,3|5|pass
 review-liveness|none|live|3,3,2|3|pass
 review-reaches_approval_after_rework|none|only|3,3,1|0|NeverApprovedAfterRework
 review-reaches_out_of_rounds|none|only|3,3,1|0|NeverOutOfRounds
 review-reaches_person_after_rework|none|only|3,3,1|0|NeverLeftToAPersonAfterRework
 review-reaches_out_of_rounds-high_risk|none|only|3,3,1|0|NeverOutOfRoundsAtHighRisk
-approval_is_enough|approval_is_enough|only|3,3,1|0|HighRiskIsNeverApproved
+review-reaches_a_persons_approval|none|only|3,3,2|0|NeverApprovedByAPerson
+review-reaches_a_persons_return|none|only|3,3,2|0|NeverReturnedByAPerson
+approved_unread|approved_unread|only|3,3,2|1|APersonApprovesWhatTheyRead
+decided_after_the_report|decided_after_the_report|only|3,3,2|0|NoReportBeforeTheVerdict
+approved_after_the_report|decided_after_the_report|only|3,3,2|0|OneReportPerDelegation
+person_return_in_memory|person_return_in_memory|live|3,3,2|1|EveryEpisodeIsReported
+person_return_is_a_round|person_return_is_a_round|only|3,3,2|0|RoundsAreBounded
+approval_is_enough|approval_is_enough|only|3,3,1|0|HighRiskIsAPersonsToApprove
 done_before_review|done_before_review|only|3,3,1|0|NoReportBeforeTheVerdict
 handoff_in_memory|handoff_in_memory|live|3,3,1|1|EveryEpisodeIsReported
 report_after_verdict|report_after_verdict|only|3,3,1|0|TheVerdictIsReported
@@ -184,6 +191,28 @@ given_in_steps|given_in_steps|live|m1|1|EveryMessageIsRead
 next_try_forgets|next_try_forgets|only|m1|1|TheAnswerHadEveryMessage
 no_pass_fence|no_pass_fence|only|m1|1|TheAnswerHadEveryMessage
 late_cancel|late_cancel|only|m1|0|AMessageEndsNoTurn
+"
+run_checks "$checks"
+
+# The question of a run and its answer. It has no size.
+module=AgentQuestion
+constants() { :; }
+safety='TypeOK AnAnswerIsHeardOnce OneReport ReportMeansOver AStopHolds'
+liveness='EveryAnswerIsHeard EveryWorkIsReported'
+
+checks="
+question-safety|none|safety||6|pass
+question-liveness|none|live||4|pass
+question-reaches_read|none|only||0|NeverReadByItsRun
+question-reaches_next_run|none|only||0|NeverStartsTheNext
+answer_in_memory|answer_in_memory|live||1|EveryAnswerIsHeard
+message_in_steps|message_in_steps|only||1|AnAnswerIsHeardOnce
+read_keeps_it_owed|read_keeps_it_owed|only||0|AnAnswerIsHeardOnce
+sent_while_working|sent_while_working|only||0|AnAnswerIsHeardOnce
+reported_at_the_end|reported_at_the_end|only||0|ReportMeansOver
+recovery_ends_it|recovery_ends_it|only||1|ReportMeansOver
+stop_keeps_asking|stop_keeps_asking|only||1|AStopHolds
+closed_in_silence|closed_in_silence|live||1|EveryWorkIsReported
 "
 run_checks "$checks"
 tlc_summary

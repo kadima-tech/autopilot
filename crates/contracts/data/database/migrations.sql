@@ -1968,7 +1968,7 @@ create trigger autopilot_pending after insert or update of status or delete on c
 drop trigger if exists autopilot_pending on attention_items;
 create trigger autopilot_pending after insert or update or delete on attention_items for each row execute function autopilot_announce_project('pending');
 drop trigger if exists autopilot_pending on review_handoffs;
-create trigger autopilot_pending after insert or update of stage, resolved_at on review_handoffs for each row execute function autopilot_announce_project('pending');
+create trigger autopilot_pending after insert or update of stage, resolved_at, reviewed_head on review_handoffs for each row execute function autopilot_announce_project('pending');
 drop trigger if exists autopilot_pending on design_versions;
 create trigger autopilot_pending after insert on design_versions for each row execute function autopilot_announce_project('pending');
 drop trigger if exists autopilot_pending on design_gate_decisions;
@@ -2012,4 +2012,5 @@ drop trigger if exists autopilot_activity on delegations;
 create trigger autopilot_activity after insert or update on delegations for each row execute function autopilot_announce_project('activity');
 drop trigger if exists autopilot_activity on project_initiatives;
 create trigger autopilot_activity after insert or update or delete on project_initiatives for each row execute function autopilot_announce_project('activity');
-alter table runs add column if not exists steps jsonb
+alter table runs add column if not exists steps jsonb;
+alter table node_turns add column if not exists steps jsonb

@@ -227,6 +227,16 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/agent/tools/access/write/{id}/authorize", { params: { id }, token, body: {} })).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/access/write/{id}/complete", { params: { id }, token, body: { result: "Added the tags column." } })).status, 200);
 
+  const tool = async (name: string, args: Record<string, unknown>) =>
+    (await api.call("post", "/api/mcp", { token, body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } } })).body.result.structuredContent;
+  const { questionId } = await tool("ask_user", { question: "Test on what?", options: [{ title: "Emulator" }, { title: "Physical device", detail: "Has a camera" }] });
+  assert.equal((await tool("read_answer", { questionId })).status, "pending");
+  const question = (await api.call("get", "/api/pending")).body.items.find((item: { links: { approvalId: string } }) => item.links.approvalId === questionId);
+  assert.deepEqual(question.actions, ["choose", "answer"]);
+  assert.deepEqual(question.options.map((option: { number: number }) => option.number), [1, 2]);
+  await api.run("approval.resolve", { approvalId: questionId, decision: "approved", option: 2 });
+  assert.equal((await tool("read_answer", { questionId })).option, 2);
+
   const configRequest = await api.call("post", "/api/planning/tools", {
     token: pmToken,
     body: { tool: "config", input: { requestKey: "NOTES_TOKEN", name: "Notes token", purpose: "Encrypt into the secrets file", secret: true } },

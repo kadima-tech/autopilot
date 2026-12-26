@@ -23,7 +23,7 @@ use crate::domain::ids::new_id;
 use crate::domain::forge_workspace::{unpushed_after_run, FinishedRunReport};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::lease_fence::Lease;
-use crate::domain::{chat_engine, owed_messages, owed_starts, owed_steps};
+use crate::domain::{chat_engine, owed_messages, owed_starts, owed_steps, questions};
 use crate::domain::project_playbook::project_playbook;
 use crate::domain::projector::lock_workstream;
 use crate::domain::repeat_report::investigation_hands_off;
@@ -426,15 +426,17 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     if let (Some(_), Some(ticket_id)) = (&repo_switch, ticket_id) {
         end_moved_discovery(&mut tx, ticket_id, &workstream_id).await?;
     }
-    if moves_on || steered {
+    let asks = final_status == "completed" && !moves_on && questions::is_open(&mut *tx, &workstream_id).await?;
+    let rounds = rounds.filter(|_| !asks);
+    if moves_on || steered || asks {
         delegations::hand_on(&mut tx, run_id).await?;
     }
     if let Some(rounds) = rounds {
         review_handoffs::begin(&mut tx, &workstream_id, run_id, rounds).await?;
-    } else if opens {
+    } else if opens && !asks {
         owed_steps::owe_change(&mut tx, run_id, changed, !text(&current, "pr_url").is_empty()).await?;
     }
-    if pause.is_none() && ws.as_ref().is_some_and(|ws| ws.get("kind").and_then(Value::as_str) == Some("investigation")) {
+    if pause.is_none() && !asks && ws.as_ref().is_some_and(|ws| ws.get("kind").and_then(Value::as_str) == Some("investigation")) {
         owed_steps::owe_discovery(&mut tx, run_id, &workstream_id).await?;
     }
     sqlx::query("delete from run_steering_interrupts where run_id = $1").bind(run_id).execute(&mut *tx).await?;
@@ -459,6 +461,9 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         }
     }
 
+    let mut tx = db.begin().await?;
+    questions::hand_over(&mut tx, &workstream_id).await?;
+    tx.commit().await?;
     owed_messages::deliver(db, &workstream_id).await?;
     let ended_as = if pause.is_some() { "paused" } else { final_status.as_str() };
     let _ = chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, ended_as).await;

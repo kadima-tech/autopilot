@@ -137,6 +137,7 @@ paths:
                   - workstream.message
                   - workstream.report
                   - approval.resolve
+                  - workstream.review
                   - workstream.integrate
                   - workstream.verify
                   - workstream.markReady

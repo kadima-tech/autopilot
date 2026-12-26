@@ -177,6 +177,9 @@ pub struct ReviewDecisionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<VerdictOutcome>,
     pub verified: bool,
+    /// The verdict is a person's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_person: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -434,15 +437,21 @@ pub fn route_review(project_id: &str, policy: &ReviewPolicy, signal: &ReviewSign
         ReviewSignal::Human { outcome, .. } => (Some(*outcome), false),
         _ => (remembered_verdict, remembered_verified),
     };
+    let by_person = match signal {
+        ReviewSignal::Human { .. } => true,
+        ReviewSignal::Ci { .. } => prior.is_some_and(|prior| prior.by_person),
+        _ => false,
+    };
     let ci = match signal {
         ReviewSignal::Ci { status, .. } => *status,
         _ => package.ci.unwrap_or(PackageCi::None),
     };
     let reviewed_head = match signal {
         ReviewSignal::PackageReady { .. } | ReviewSignal::Verdict { .. } => package.head.clone(),
+        ReviewSignal::Human { .. } if package.head.is_some() => package.head.clone(),
         _ => prior.and_then(|prior| prior.reviewed_head.clone()).or_else(|| package.head.clone()),
     };
-    let decided = decide(signal, policy, &classification, ci, verdict, verified, prior);
+    let decided = decide(signal, policy, &classification, ci, (verdict, verified, by_person), prior);
     ReviewDecisionRecord {
         id: id.to_string(),
         project_id: project_id.to_string(),
@@ -458,12 +467,13 @@ pub fn route_review(project_id: &str, policy: &ReviewPolicy, signal: &ReviewSign
         merge: decided.merge,
         verdict: decided.verdict,
         verified: decided.verified,
+        by_person,
         event: None,
         reviewed_head,
     }
 }
 
-fn decide(signal: &ReviewSignal, policy: &ReviewPolicy, classification: &Classification, ci: PackageCi, verdict: Option<VerdictOutcome>, verified: bool, prior: Option<&ReviewDecisionRecord>) -> Step {
+fn decide(signal: &ReviewSignal, policy: &ReviewPolicy, classification: &Classification, ci: PackageCi, (verdict, verified, by_person): (Option<VerdictOutcome>, bool, bool), prior: Option<&ReviewDecisionRecord>) -> Step {
     use ReviewAction as A;
     use ReviewState as S;
     let first_reason = classification.reasons.first().map(|reason| reason.reason.as_str()).unwrap_or_default();
@@ -473,11 +483,14 @@ fn decide(signal: &ReviewSignal, policy: &ReviewPolicy, classification: &Classif
         return step(S::Merged, A::Hold, "Already merged. Later signals do not merge it again.".into(), verdict, verified);
     }
     if ci == PackageCi::Red {
-        let person = person_decides(classification.risk, verified).filter(|_| verdict == Some(VerdictOutcome::Approve)).map(|why| format!(" {why}")).unwrap_or_default();
+        let person = person_decides(classification.risk, verified).filter(|_| verdict == Some(VerdictOutcome::Approve) && !by_person).map(|why| format!(" {why}")).unwrap_or_default();
         return step(S::WaitingOnCi, A::WaitForCi, format!("{lead} CI is red, so nothing is merged. A green CI signal continues review.{person}"), verdict, verified);
     }
     if let ReviewSignal::Human { outcome, summary, .. } = signal {
         return human(*outcome, summary);
+    }
+    if by_person && verdict == Some(VerdictOutcome::Approve) {
+        return human(VerdictOutcome::Approve, "");
     }
     if !policy.enabled {
         return step(S::HumanReview, A::RouteHuman, format!("{lead} Automatic review is off for this project, so a person reviews it."), None, false);
@@ -527,7 +540,7 @@ fn human(outcome: VerdictOutcome, summary: &str) -> Step {
     match outcome {
         VerdictOutcome::RequestChanges => step(S::ChangesRequested, A::RequestChanges, format!("A person requested changes. {summary}"), Some(outcome), false),
         VerdictOutcome::Comment => step(S::Commented, A::Comment, format!("A person commented. {summary}"), Some(outcome), false),
-        VerdictOutcome::Approve => step(S::Approved, A::Approve, format!("A person approved it. {summary} The review agent does not merge a person's decision."), Some(outcome), false),
+        VerdictOutcome::Approve => step(S::Approved, A::Approve, js::trim(&format!("A person approved it, and merging it is theirs. {summary}")).to_string(), Some(outcome), false),
     }
 }
 
@@ -726,6 +739,20 @@ mod tests {
         assert_eq!((approved.state, approved.merge, approved.verified), (ReviewState::Approved, false, false));
         let changes = route(&ReviewSignal::Human { package: package(&["README.md"], None), outcome: VerdictOutcome::RequestChanges, summary: "Reword the title.".into() }, &defaults(), None);
         assert_eq!((changes.state, changes.merge), (ReviewState::ChangesRequested, false));
+    }
+
+    #[test]
+    fn ci_does_not_take_a_persons_approval_back_or_merge_on_it() {
+        let read = WorkPackage { head: Some("b2".into()), ..package(&["src/app.ts"], None) };
+        let agent = ReviewDecisionRecord { reviewed_head: Some("a1".into()), ..route(&verdict(&["src/app.ts"], None, VerdictOutcome::Approve, false, "Fine."), &defaults(), None) };
+        let approved = route(&ReviewSignal::Human { package: read, outcome: VerdictOutcome::Approve, summary: String::new() }, &defaults(), Some(&agent));
+        assert_eq!((approved.by_person, approved.reviewed_head.as_deref()), (true, Some("b2")), "the commit the person read, not the agent's");
+        let red = route(&ci(PackageCi::Red, CiScope::PullRequest, &["src/app.ts"]), &defaults(), Some(&approved));
+        assert_eq!((red.state, red.merge), (ReviewState::WaitingOnCi, false));
+        let green = route(&ci(PackageCi::Green, CiScope::PullRequest, &["src/app.ts"]), &defaults(), Some(&red));
+        assert_eq!((green.state, green.merge), (ReviewState::Approved, false), "{}", green.summary);
+        let pushed = route(&ready(&["src/app.ts"], None), &defaults(), Some(&green));
+        assert_eq!((pushed.state, pushed.by_person), (ReviewState::AgentReview, false));
     }
 
     #[test]

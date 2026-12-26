@@ -2,7 +2,7 @@
 
 # MCP tool reference
 
-What `tools/list` returns from `POST /api/mcp`, tool by tool. Each tool states the scope it needs in `_meta.autopilot.requiredScopes`; a call without that scope on the project is refused with a readable reason (`isError: true`), not a protocol error. **Tokens** says who may call it: `client` is an MCP client token, `run` a run's own token and `device` a connected worker's device token. How they work is in [External MCP clients](../../mcp.md).
+What `tools/list` returns from `POST /api/mcp`, tool by tool. Each tool states the scope it needs in `_meta.autopilot.requiredScopes`; a call without that scope on the project is refused with a readable reason (`isError: true`), not a protocol error. **Tokens** says who may call it: `client` is an MCP client token, `run` a run's own token, `device` a connected worker's device token, `turn` the token of a review or discovery turn and `breakout` that of a breakout's own agent. How they work is in [External MCP clients](../../mcp.md).
 
 ## Scopes
 
@@ -418,7 +418,7 @@ Takes no arguments.
 
 | Scope | Tokens | Read-only | Idempotent | Destructive |
 | --- | --- | --- | --- | --- |
-| `project:read` | `run`, `device` | no | yes | no |
+| `project:read` | `run`, `device`, `turn` | no | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -450,7 +450,7 @@ Takes no arguments.
 
 | Scope | Tokens | Read-only | Idempotent | Destructive |
 | --- | --- | --- | --- | --- |
-| `project:read` | `run`, `device` | no | yes | no |
+| `project:read` | `run`, `device`, `turn`, `breakout` | no | yes | no |
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -568,6 +568,64 @@ Takes no arguments.
   "params": {
     "name": "list_devices",
     "arguments": {}
+  }
+}
+```
+
+## ask_user
+
+**Ask the user a question.** Ask the user something that only they can decide, with options to choose from or for an answer in words. It shows in their list of things that wait, and answers `pending` with the question's id: read the answer with `read_answer`. The same question again is the same question. When nothing is left to do without the answer, end the turn: the answer starts the run's next one. Ask only when a wrong guess would cost real rework; decide everything else yourself.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `question` | string | yes | The question, in one sentence. |
+| `detail` | string |  | What the user needs to know to answer it, in Markdown. |
+| `options` | array of object |  | Two to 6 answers to choose from. The user can always write another one. Leave it out for a question that needs an answer in words. |
+| `options[].title` | string | yes | The answer, in a few words. |
+| `options[].detail` | string |  | What choosing it means. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "ask_user",
+    "arguments": {
+      "question": "<question>"
+    }
+  }
+}
+```
+
+## read_answer
+
+**Read the user's answer.** What the user answered to a question of `ask_user`: `pending` while nobody has, `answered` with the option they chose and what they wrote, or `declined` when they leave it to the agent. `message` says it in words.
+
+| Scope | Tokens | Read-only | Idempotent | Destructive |
+| --- | --- | --- | --- | --- |
+| `work:propose` | `run`, `device` | no | yes | no |
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runId` | string |  | The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds. |
+| `questionId` | string | yes | The id that `ask_user` gave. |
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "read_answer",
+    "arguments": {
+      "questionId": "<questionId>"
+    }
   }
 }
 ```
