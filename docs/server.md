@@ -402,7 +402,9 @@ A pass (`domain/dispatch.rs`, as `WorkerHub.dispatch` did it):
    when its reason changes, and what the user has to do something about is
    also the job's `waiting` text. `GET /api/placements/{jobId}` reads the
    latest one; `ap status` prints it, and the app shows it on the run's Run
-   tab ("Why this computer", or "Why it waits").
+   tab ("Why this computer", or "Why it waits"). `GET /api/placements`
+   (`domain/open_work.rs`) lists the open runs with theirs and the computer
+   an agent moved a run from; Settings → Computers shows that list.
 
 6. **When.** The hub listens on the stream for `run.queued` and the `board`,
    `planning` and `design` hints (`WorkerHub::run_bridge`), and dispatches

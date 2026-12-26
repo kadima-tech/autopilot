@@ -369,7 +369,12 @@ impl AppWindow {
         cx: &mut Context<Self>,
     ) {
         match request {
-            HostRequest::Intent(intent) => self.dispatch(intent, window, cx),
+            HostRequest::Intent(intent) => {
+                if self.preferences.is_some_and(|preferences| preferences.is_active(cx) == Some(true)) {
+                    window.activate_window();
+                }
+                self.dispatch(intent, window, cx)
+            }
             HostRequest::Scope(scope) => self.set_scope(scope, cx),
             HostRequest::Show { handles, project } => {
                 if let Some(id) = project {

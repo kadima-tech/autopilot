@@ -118,7 +118,8 @@ impl Connection {
 #[derive(IntoElement)]
 pub struct StatusBar {
     pub connection: Connection,
-    pub runtimes: String,
+    pub computers: String,
+    pub on_computers: OnPress,
     pub origin: SharedString,
     pub note: Option<SharedString>,
     pub harness: Option<HarnessSegment>,
@@ -135,7 +136,8 @@ impl RenderOnce for StatusBar {
         let base = theme().base;
         let StatusBar {
             connection,
-            runtimes,
+            computers,
+            on_computers,
             origin,
             note,
             harness,
@@ -328,7 +330,18 @@ impl RenderOnce for StatusBar {
                         )
                     }),
             )
-            .child(div().flex_none().child(runtimes))
+            .child(
+                div()
+                    .id("status-computers")
+                    .flex_none()
+                    .px(px(4.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(color(base.panel_3)).text_color(color(base.text)))
+                    .tooltip(tooltip("Your computers, what runs on them and what waits for one"))
+                    .on_click(move |_, window, cx| on_computers(window, cx))
+                    .child(computers),
+            )
             .children(report)
     }
 }

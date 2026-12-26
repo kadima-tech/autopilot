@@ -11,8 +11,9 @@ use serde_json::{json, Value};
 
 use crate::domain::device_holds::{self, Reset};
 use crate::domain::devices::{self, Declared};
-use crate::domain::{made_devices, phones, placement};
+use crate::domain::{made_devices, open_work, phones, placement};
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
+use crate::profile_scope;
 use crate::state::AppState;
 
 async fn listed(state: &AppState) -> ApiResult {
@@ -29,6 +30,10 @@ async fn placement(State(state): State<AppState>, Path(job_id): Path<String>) ->
         Some(placement) => Ok(ok(&json!({ "placement": placement }))),
         None => Err(ApiError::not_found("No placement is recorded for that run or turn")),
     }
+}
+
+async fn placements(State(state): State<AppState>) -> ApiResult {
+    Ok(ok(&json!({ "work": open_work::list(&state.db, &profile_scope::current()).await? })))
 }
 
 async fn declare(State(state): State<AppState>, Path(id): Path<String>, JsonBody(body): JsonBody) -> ApiResult {
@@ -73,7 +78,7 @@ async fn reset(State(state): State<AppState>, Path(id): Path<String>) -> ApiResu
 }
 
 async fn templates(State(state): State<AppState>) -> ApiResult {
-    Ok(ok(&json!({ "templates": made_devices::templates(&state.db).await? })))
+    Ok(ok(&json!({ "templates": made_devices::templates(&state.db).await?, "builtIn": made_devices::BUILT_IN })))
 }
 
 async fn save_template(State(state): State<AppState>, JsonBody(body): JsonBody) -> ApiResult {
@@ -98,6 +103,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/devices", get(list))
         .route("/api/device-templates", get(templates).post(save_template))
         .route("/api/device-templates/{id}", delete(delete_template))
+        .route("/api/placements", get(placements))
         .route("/api/placements/{jobId}", get(placement))
         .route("/api/devices/{id}/facts", post(declare))
         .route("/api/devices/{id}/facts/{key}", delete(retract))

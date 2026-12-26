@@ -5,7 +5,7 @@ The maintained source for verifying Autopilot's user-facing behaviour in the nat
 ## Baseline preconditions
 
 - An instance started by this run: `node $V up <name>` (background), ready line seen, `node $V doctor <name>` exits 0.
-- The seed: one project, `Notes API` (`proj_notes`), with one repository `notes-api`, no tickets, no workstreams, no notes, `0 runtimes online` (no `--worker`).
+- The seed: one project, `Notes API` (`proj_notes`), with one repository `notes-api`, no tickets, no workstreams, no notes, `0 computers online` (no `--worker`).
 - Never drive an instance this run did not start, or the user's stack on port 3001.
 
 ## Driving conventions

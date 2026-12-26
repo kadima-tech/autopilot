@@ -285,6 +285,49 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { ok: false, error: Unknown template }
 
+  /api/placements:
+    get:
+      summary: List the work on your computers
+      description: |
+        Every workstream run that has not ended, oldest first, with its latest
+        placement. When `waits` is true the run has no computer, and the
+        placement's reason says what it waits for. `moved` says which computer
+        an agent moved the run from, and when.
+      responses:
+        "200":
+          description: The open runs of your projects.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  work:
+                    type: array
+                    items: { $ref: "#/components/schemas/OpenWorkView" }
+                required: [work]
+              example:
+                work:
+                  - runId: run_c54549f17c
+                    workstreamId: ws_5f0c1b7a2e
+                    projectId: proj_notes
+                    title: Fix the empty cart on iPhone
+                    harnessId: codex
+                    waits: true
+                    placement:
+                      jobId: run_c54549f17c
+                      jobKind: workstream
+                      deviceId: null
+                      deviceName: null
+                      epoch: null
+                      reason: "Waiting for a computer with macOS and Xcode 16 or later: Mac Studio has it but is offline."
+                      preferred: null
+                      needs:
+                        - { need: "toolchain.xcode>=16", strength: must, origin: user, because: null }
+                      dropped: []
+                      considered: []
+                      createdAt: "2026-12-26T09:12:00.000Z"
+                    moved: null
+
   /api/placements/{jobId}:
     get:
       summary: Get why a run is on its computer
@@ -729,8 +772,13 @@ components:
             type: object
             properties:
               templates: { type: array, items: { $ref: "#/components/schemas/MadeTemplateView" } }
-            required: [templates]
+              builtIn:
+                type: array
+                description: The ids of the templates that come with Autopilot and cannot be deleted.
+                items: { type: string }
+            required: [templates, builtIn]
           example:
+            builtIn: [template_linux, template_linux_micro, template_macos, template_macos_xcode]
             templates:
               - id: template_linux
                 projectId: null
