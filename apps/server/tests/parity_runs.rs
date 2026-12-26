@@ -261,8 +261,10 @@ async fn full_run_transcript() -> Vec<Value> {
         wait_for(&db, &format!("select exists (select 1 from events where workstream_id = 'ws_full' and type = '{kind}')")).await;
     }
     sqlx::query(
-        "insert into events (workstream_id, type, payload, actor_id, chat_surface, chat_id)
-         values ('ws_full', 'user.message', '{\"text\":\"Also mention it in the README\"}', 'user', 'workstream', 'ws_full')",
+        "with message as (
+           insert into events (workstream_id, type, payload, actor_id, chat_surface, chat_id)
+           values ('ws_full', 'user.message', '{\"text\":\"Also mention it in the README\"}', 'user', 'workstream', 'ws_full') returning seq)
+         insert into owed_messages (event_seq, workstream_id) select seq, 'ws_full' from message",
     )
     .execute(&db)
     .await

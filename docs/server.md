@@ -285,6 +285,23 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   `activeRuns` from a worker that sends no lease ids), and at boot they are rebuilt (`recover`, before any worker is
   admitted). Chat, design, node and supervisor turns are fenced on their own
   rows the same way.
+- **How a turn ends.** A worker keeps a turn's `complete` until the server
+  confirms it (`apps/worker/src/completions.rs`): it sends it at once, after
+  each `hello.ok`, and every five seconds, and its hello lists the lease in
+  `activeLeases` meanwhile, so it is adopted and not interrupted. The server
+  answers `complete.ok` with the `runId`, `leaseId` and `epoch` once the
+  ending is stored (a run's on its lease, another turn's on its row), and
+  again for a repeat of one it has (`domain/completions.rs` `has_ended`). A
+  stale error for that lease settles it too, which is what an older server
+  answers to a repeat. The worker keeps completions in memory: when its
+  process ends first, or it stays away for longer than the lease lives, the
+  run is recovered and runs again.
+- **Ending a run.** The hub ends the run of a stored completion in a task of
+  its own. Every ten seconds, and at boot, it looks for a stored completion
+  whose run has not ended (`finish_taken`) and tries again, one attempt at a
+  time, waiting longer after each failure (5 s up to 5 min). When the eighth
+  attempt fails, after about a quarter of an hour, the run ends as failed with
+  the reason.
 - **Dispatch** ("Dispatch", below) decides which connection has a free slot,
   which source's turn it gets and which queued run, and the hub sends the
   grant.
@@ -767,7 +784,7 @@ a cancelled run, a server restart in the middle and the proposal.
   discovery prompts, the memory injection, the context snapshot
   (`run_context_snapshot.rs`), the `leases` row, the checkpoint, and
   `run.leased` (and `run.resumed` for a recovered run). A failure fails the
-  run as `fail_unleased_run` did (a missing design keeps its code).
+  run as `fail_run` did (a missing design keeps its code).
 - **Preparing a `mirror` workstream's repository** (`prepare_workstream`:
   the mirror, a fresh base and the branch with its fork point) runs in the
   background (`domain/workstream_prepare.rs`), once per workstream at a
@@ -803,16 +820,43 @@ a cancelled run, a server restart in the middle and the proposal.
    start it, and its approval is stored before the start, which
    `start_owed_handoffs` repeats if it was cut short); the
   change request opened, or the open one pushed, on the forge
-  (`workstream_lifecycle::auto_open_change`); and the chat's next pending
-  message delivered (`chat_engine::turn_ended`). Afterwards the `runtime`
-  hint, and dispatch wakes.
+  (`workstream_lifecycle::auto_open_change`); the messages that waited for
+  the run; and the chat's next pending message delivered
+  (`chat_engine::turn_ended`). Afterwards the `runtime` hint, and dispatch
+  wakes. The card that asks to commit past the file limit is stored with the
+  ending itself.
+- **What an ended run leaves.** Each step after a run's ending is a row that is
+  stored with the ending and goes when the step is done, so a crash in between
+  repeats the step instead of losing it. The signal loop looks for them at boot
+  and every five seconds (`AUTOPILOT_SIGNAL_POLL_MS`), and leaves a workstream
+  alone while this process is ending its run (`review_handoffs::Moving`):
+  - `runs.start_owed`: the next workstream (`domain/owed_starts.rs`).
+  - `review_handoffs`: a change that goes to a review agent.
+  - `owed_steps` (`domain/owed_steps.rs`): opening or updating the change
+    request of a run that goes to no review agent, and giving an
+    investigation's findings to the discovery that waits for them. A step that
+    fails waits 5 s, then twice as long each time, up to 5 min. A forge returns
+    the change request it has for the branch, so opening it twice makes one.
+    After eight failures discovery's ticket goes to a person.
+  - `owed_messages` (`domain/owed_messages.rs`): messages that came while a run
+    worked. Whether a message starts a run or waits is decided and stored
+    under the workstream's lock (`workstream_messages::message_workstream`), so
+    it cannot fall between a run's end and the next one, and two at once start
+    one run. The next run takes all that wait, in the transaction that deletes
+    the rows. A stop, and closing the work, holds them (`held`) until someone
+    writes again. After a message that stops a run, nothing starts until the
+    ending has kept that run's work (`lease_fence::STOPPING_RUNS`): its
+    completion is taken up again after a restart, and a computer that is gone
+    counts until its lease runs out. When the work goes on in a new workstream, the transaction
+    that makes it moves them there, with the chat's queue (`move_to`).
 
 The steering interrupt flag (a run a steering message stopped keeps its
 partial work) is a row, `run_steering_interrupts`, written by
 `workstream_messages::stop_for_steering` and read and removed by the
 completion. The hub reads it for the worker's `keepWork` when it relays the
 `cancel-run` the stop sends (`WorkerHub::cancel_run`). While the row is
-there the stopped run still holds its chat (`turn_store::active_turn`), so
+there, and the worker or the server still keeps that work, the stopped run
+holds its chat (`turn_store::active_turn`), so
 the steer waits as a pending message and the run's end delivers it, on top
 of the work the run kept, once.
 
@@ -830,7 +874,7 @@ A message to a workstream's agent (`domain/workstream_messages.rs`:
 `message_workstream` and `stop_for_steering`)
 stores its images and the `user.message` (with an agent thread's `from` and
 `agentThread`), then queues the message behind the active run, stops the run
-for it, or starts the follow-up run (`tasks::start_continuation`). The
+for it, or starts the follow-up run (`tasks::prepare_continuation`). The
 workstream chat's writes run in the chat engine (`chat_engine.rs`, with the
 workstream handler): `chat.send`, `chat.stop` (a steer keeps the run's work,
 a stop is `run.cancel`), `chat.pending.deliver`, a steering
@@ -1000,8 +1044,8 @@ captures a grounding pack through a scripted worker.
 ### The lease table
 
 A workstream run's lease is its `leases` row and nothing else; the server
-keeps no copy in memory. Each step is one statement, so the row lock decides
-every race:
+keeps no copy in memory. Each step is one statement, or one transaction where
+the table says so, and the row lock decides every race:
 
 | Step | Statement | Where |
 |---|---|---|
@@ -1009,7 +1053,7 @@ every race:
 | Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | `lease_fence.rs` |
 | Complete | the same fence, also setting `completed`, before the pushed ref is read | `fence_lease_ending` |
 | Move | in one transaction, `update … set status = 'moved' where id matches and it is active and unexpired`, then insert the next epoch's row on the other computer; no row updated means the run stays | `lease_fence::move_lease` |
-| Expire | `update … set status = 'expired' where active and expired returning …`; a run that finished or has a newer lease is left alone | `lease_fence.rs` |
+| Expire | per lapsed lease one transaction, holding the workstream's lock: `update … set status = 'expired' where active and expired`, then the run's interruption. When that fails the lease stays `active` for the next round, and the other lapsed leases still end. A run that finished or has a newer lease is left alone | `lease_fence.rs` |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it: `update … set status = 'expired' where id matches and it is active`, and only the caller whose update moved the row interrupts the run | `lease_fence.rs` |
 | Slots | count `active` rows per runtime | dispatch |
 | Holder | read `active` rows | `WorkerHub::cancel_run` |
@@ -1139,9 +1183,11 @@ start nothing to the TypeScript engine's recorded answers.
   delegation and episode) and the `pm.report` line in the delegator's chat, in
   the transaction that records the ending. **An ending that must not be reported
   calls `hand_on` in that same transaction**, as a switch of repository, an
-  investigation that hands over to engineering and a steer do; whoever hands on
-  calls `not_handed_on` when the next run does not start. `recover` reports at
-  boot what was left without a next run and owes no start (`runs.start_owed`).
+  investigation that hands over to engineering and a steer whose message waits
+  do; whoever hands on calls `not_handed_on` when the next run does not start.
+  `recover` reports at boot what was left without a next run, owes no start
+  (`runs.start_owed`) and has no message that starts one
+  (`owed_messages::GOES_ON`).
   `GET /api/projects/{id}/delegations` and the tool `list_reports` read them. The models are in
   [`verification/delegation`](../verification/delegation/README.md).
 - **The review of finished work** (`domain/review_handoffs.rs`): when the
@@ -1672,6 +1718,8 @@ Where an answer deliberately differs from what the TypeScript API gave:
 - **Leases** expire 60 s after their last fenced message, not 30 s, and a
   lapsed lease whose run had already finished is marked `expired` instead of
   left `active`.
+- **Work whose next run waits** is not archived: a message that stopped a run
+  without a change request archived the work it went on with.
 
 ## Settings
 

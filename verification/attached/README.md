@@ -131,3 +131,6 @@ up its phones as before, so no step here changed.
 
 At `2b72ac05`, the query for a run's last progress in `lease_fence.rs` moved into a
 function that review turns share. It reads the same, so no step here changed.
+
+At `e805779e`, `lease_fence.rs` ends a lapsed lease in the transaction that interrupts
+its run. `move_lease` is unchanged, so no step here changed.

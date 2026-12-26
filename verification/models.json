@@ -7,12 +7,14 @@
       "kind": "tla+",
       "covers": [
         "apps/worker/src/lease.rs",
+        "apps/worker/src/completions.rs",
         "apps/worker/src/control.rs",
         "apps/worker/src/main.rs",
         "apps/worker/src/state.rs",
         "apps/server/src/domain/lease_fence.rs",
         "apps/server/src/domain/workstream_grant.rs",
         "apps/server/src/domain/worker_hub.rs",
+        "apps/server/src/domain/completions.rs",
         "apps/server/src/domain/run_completion.rs",
         "apps/server/src/domain/run_checkpoint.rs",
         "apps/server/src/domain/dispatch.rs",
@@ -26,7 +28,7 @@
       "check": "verification/leases/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). The exhaustive check takes several minutes on 16 cores; CI runs it in its own job.",
       "assumptions": "verification/leases/README.md",
-      "pin": "2b72ac05dcb480100cc3b80a9bbb9de6e3917925"
+      "pin": "35e5e26459579b96b1dd8bc79e972ffeeacea54c"
     },
     {
       "id": "run-lifecycle",
@@ -46,7 +48,7 @@
       "check": "verification/runs/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes a few minutes.",
       "assumptions": "verification/runs/README.md",
-      "pin": "2b72ac05dcb480100cc3b80a9bbb9de6e3917925"
+      "pin": "35e5e26459579b96b1dd8bc79e972ffeeacea54c"
     },
     {
       "id": "job-routing",
@@ -91,7 +93,7 @@
       "check": "verification/switch/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes a few minutes.",
       "assumptions": "verification/switch/README.md",
-      "pin": "2b72ac05dcb480100cc3b80a9bbb9de6e3917925"
+      "pin": "35e5e26459579b96b1dd8bc79e972ffeeacea54c"
     },
     {
       "id": "attached-devices",
@@ -117,7 +119,7 @@
       "check": "verification/attached/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes about fifteen minutes.",
       "assumptions": "verification/attached/README.md",
-      "pin": "2b72ac05dcb480100cc3b80a9bbb9de6e3917925"
+      "pin": "35e5e26459579b96b1dd8bc79e972ffeeacea54c"
     },
     {
       "id": "reach",
@@ -160,16 +162,20 @@
         "apps/server/src/domain/store.rs",
         "apps/server/src/domain/tasks.rs",
         "crates/contracts/src/delegations.rs",
-        "apps/server/src/domain/owed_starts.rs"
+        "apps/server/src/domain/owed_starts.rs",
+        "apps/server/src/domain/owed_messages.rs",
+        "apps/server/src/domain/owed_steps.rs",
+        "apps/server/src/domain/workstream_messages.rs",
+        "apps/server/src/domain/signals.rs"
       ],
       "files": [
         "verification/delegation/**",
         "verification/tlc.sh"
       ],
       "check": "verification/delegation/check.sh",
-      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
+      "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under two minutes.",
       "assumptions": "verification/delegation/README.md",
-      "pin": "134faf831df6d7d125cf3751c1d05864de29b1f0"
+      "pin": "35e5e26459579b96b1dd8bc79e972ffeeacea54c"
     }
   ]
 }

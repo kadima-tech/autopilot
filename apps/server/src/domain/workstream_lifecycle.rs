@@ -14,14 +14,20 @@ use crate::domain::commands::cancel_run;
 use crate::domain::forge_workspace::{unpushed_work_of, UnpushedWork};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::providers::parse_repo_slug;
+use crate::domain::owed_messages;
+use crate::domain::owed_steps::{self, Step};
+use crate::domain::projector::lock_workstream;
 use crate::domain::repo_manager::{check_merge, commits_ahead, mirror_path, release_workstream, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::store::append_workstream;
+use crate::domain::tasks::prepare_continuation;
 use crate::domain::views::parse_stored_change;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
 use crate::plugin_host::{PluginHost, Provider};
 use crate::stream;
 
 pub type Row = Map<String, Value>;
+
+const CONFLICTS_WAIT: &str = "This workstream already has a run in progress. Wait for it to finish before resolving conflicts.";
 
 pub const COMMANDS: &[&str] = &[
     "workstream.archive",
@@ -367,10 +373,25 @@ pub(crate) async fn engineering_node_id(db: &PgPool, project_id: &str) -> sqlx::
 }
 
 pub async fn record_change_failure(db: &PgPool, run_id: &str, workstream_id: &str, error: &str, automatic: bool) -> anyhow::Result<()> {
-    append(db, workstream_id, &[("change.failed", json!({ "runId": run_id, "error": error, "automatic": automatic }))], "worker").await
+    let mut tx = db.begin().await?;
+    owed_steps::settle(&mut *tx, run_id, Step::OpenChange).await?;
+    append_workstream(&mut tx, workstream_id, &[("change.failed", json!({ "runId": run_id, "error": error, "automatic": automatic }))], "worker").await?;
+    Ok(tx.commit().await?)
 }
 
-pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, changed: bool) -> anyhow::Result<()> {
+/// Whether the workflow has been given the change since it was opened.
+async fn opening_delivered(db: &PgPool, workstream_id: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "select exists (select 1 from events where workstream_id = $1 and type = 'workflow.delivered'
+                           and seq > (select max(seq) from events where workstream_id = $1 and type = 'change.opened'))",
+    )
+    .bind(workstream_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Opens the run's change request, or updates the one that was open already when the run ended (`had_change`).
+pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, changed: bool, had_change: bool) -> anyhow::Result<()> {
     let db = reach.db;
     let Some(repo_id) = present(ws, "repo_id") else { return Ok(()) };
     let Some(repo) = row(db, "repos", repo_id).await? else { return Ok(()) };
@@ -381,6 +402,14 @@ pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, changed: b
     let pr_url = ws.get("pr_url").filter(|url| js::truthy(Some(url))).and_then(|url| js::to_string(Some(url)));
     if !changed && pr_url.is_none() {
         return Ok(());
+    }
+    let base = present(ws, "base_branch");
+    let number = change_request_number(ws.get("pr_number").and_then(Value::as_f64), pr_url.as_deref());
+    if let (Some(pr_url), false) = (&pr_url, had_change) {
+        if opening_delivered(db, &workstream_id).await? {
+            return Ok(());
+        }
+        return publish_change_event(reach, "pr.opened", run, ws, &repo, number, pr_url, base, None).await;
     }
     let provider = provider_of(reach.host, ws, &repo, None);
     let Provider::Forge(forge) = &provider else { return Ok(()) };
@@ -401,9 +430,7 @@ pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, changed: b
                 return Ok(());
             }
         }
-        let number = change_request_number(ws.get("pr_number").and_then(Value::as_f64), Some(&pr_url));
-        let base = present(ws, "base_branch").map(str::to_string);
-        return publish_change_event(reach, "pr.updated", run, ws, &repo, number, &pr_url, base.as_deref(), None).await;
+        return publish_change_event(reach, "pr.updated", run, ws, &repo, number, &pr_url, base, None).await;
     }
     let automatic = requested.is_none();
     match open_change_for(reach, ws, run, requested.unwrap_or_default(), None, "worker").await? {
@@ -488,7 +515,11 @@ async fn archive_closing(reach: &Reach<'_>, workstream_id: &str, actor_id: &str,
         cancel_run(db, &run_id, actor_id, &format!("the workstream was {reason}")).await?;
     }
     release_checkouts(reach, &ws).await?;
-    append(db, workstream_id, &[("workstream.archived", json!({ "reason": reason }))], actor_id).await?;
+    let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, workstream_id).await?;
+    owed_messages::hold(&mut tx, workstream_id).await?;
+    append_workstream(&mut tx, workstream_id, &[("workstream.archived", json!({ "reason": reason }))], actor_id).await?;
+    tx.commit().await?;
     let closed = match close {
         Some(close_comment) => {
             let title = present(&ws, "title").unwrap_or(workstream_id).to_string();
@@ -511,6 +542,8 @@ async fn archive_closing(reach: &Reach<'_>, workstream_id: &str, actor_id: &str,
 }
 
 pub async fn restore_in(tx: &mut PgConnection, workstream_id: &str, actor_id: &str) -> anyhow::Result<()> {
+    lock_workstream(tx, workstream_id).await?;
+    owed_messages::release(tx, workstream_id).await?;
     append_workstream(tx, workstream_id, &[("workstream.unarchived", json!({ "reason": "restored by user" }))], actor_id).await.map(drop)
 }
 
@@ -616,7 +649,7 @@ pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &st
     let latest: Option<(String, Option<String>)> =
         sqlx::query_as("select id, status from runs where workstream_id = $1 order by created_at desc limit 1").bind(workstream_id).fetch_optional(db).await?;
     if latest.as_ref().is_some_and(|(_, status)| matches!(status.as_deref(), Some("pending_approval" | "queued" | "leased" | "running"))) {
-        return Ok(Err("This workstream already has a run in progress. Wait for it to finish before resolving conflicts.".into()));
+        return Ok(Err(CONFLICTS_WAIT.into()));
     }
     let base = present(&ws, "base_branch").unwrap_or("main").to_string();
     let number = linked.number;
@@ -641,11 +674,18 @@ pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &st
     if let Some(previous) = previous {
         message["runId"] = json!(previous);
     }
-    append(db, workstream_id, &[("user.message", message)], actor_id).await?;
-    let mut result = match crate::domain::tasks::start_continuation(db, workstream_id, &prompt, actor_id, &[], "conflict_fix").await? {
-        Ok(started) => started,
+    let next = match prepare_continuation(db, workstream_id, &prompt, 0, "conflict_fix").await? {
+        Ok(next) => next,
         Err(error) => return Ok(Err(error)),
     };
+    let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, workstream_id).await?;
+    if owed_messages::ahead(&mut tx, workstream_id).await?.running.is_some() {
+        return Ok(Err(CONFLICTS_WAIT.into()));
+    }
+    append_workstream(&mut tx, workstream_id, &[("user.message", message)], actor_id).await?;
+    let mut result = next.start(&mut tx, actor_id, &[]).await?;
+    tx.commit().await?;
     if let Some(fields) = result.as_object_mut() {
         fields.insert("attachments".into(), json!([]));
         fields.insert("queued".into(), json!(false));

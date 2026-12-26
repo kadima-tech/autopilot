@@ -9,6 +9,8 @@ use sqlx::PgPool;
 use super::formal_verification::{FormalSource, FormalStore, STATEGRAPH_AGENT};
 use super::node_kit::{self, refused, text, NodeTurn};
 use crate::domain::formal_models::{CandidateFinding, REGISTRY_PATH};
+use crate::domain::ids::new_id;
+use crate::domain::node_turns::TURN_ID;
 
 const OUTPUT: &str = concat!(
     "Write stategraph.json and no other file in the working directory. Its JSON is ",
@@ -179,6 +181,7 @@ pub async fn queue_run(db: &PgPool, project_id: &str, task: String, source: Form
     objective.push(format!("Registry file to reuse: {REGISTRY_PATH}."));
     objective.push(task.clone());
     let turn = NodeTurn {
+        id: new_id(TURN_ID),
         agent: STATEGRAPH_AGENT,
         project_id: project_id.to_string(),
         workstream_id: source.workstream_id.clone(),

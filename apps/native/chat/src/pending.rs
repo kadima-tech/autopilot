@@ -234,9 +234,8 @@ impl RenderOnce for PendingTray {
             .enumerate()
             .map(|(ix, message)| self.row(ix, message))
             .collect();
-        let blocked = self.messages.first().is_some_and(PendingMessage::failed);
         let deliver = PendingAction::Deliver { id: None };
-        let deliver_button = (self.held.is_some() && !blocked).then(|| {
+        let deliver_button = self.held.is_some().then(|| {
             let act = self.on_act.clone();
             let action = deliver.clone();
             Button::new("pending-deliver", "Deliver now")

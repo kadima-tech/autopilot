@@ -101,6 +101,19 @@ async fn technical_debt_is_queued_recorded_and_acted_on_only_after_asking() {
     let read = queue_merged(&db, "proj_merge", &payload, Some(Ok(json!({ "patch": "+retries = 3" }))), Some(&harness_node(json!({ "adapter": "scripted" })))).await.unwrap().unwrap();
     assert!(turn(&db, &read).await["instructions"].to_string().contains("+retries = 3"));
 
+    let mut signalled = payload.clone();
+    signalled["signalSeq"] = json!(41);
+    let node = harness_node(json!({ "adapter": "scripted" }));
+    let once = queue_merged(&db, "proj_merge", &signalled, None, Some(&node)).await.unwrap().unwrap();
+    let again = queue_merged(&db, "proj_merge", &signalled, None, Some(&node)).await.unwrap().unwrap();
+    assert_eq!(once, again, "a signal that comes twice queues one turn");
+    signalled["signalSeq"] = json!(42);
+    assert_ne!(once, queue_merged(&db, "proj_merge", &signalled, None, Some(&node)).await.unwrap().unwrap());
+    sqlx::query("alter table node_turns add constraint refused check (title <> 'Technical debt after Add the queue') not valid").execute(&db).await.unwrap();
+    signalled["signalSeq"] = json!(43);
+    queue_merged(&db, "proj_merge", &signalled, None, Some(&node)).await.expect_err("a database that refuses is no refusal of the check");
+    sqlx::query("alter table node_turns drop constraint refused").execute(&db).await.unwrap();
+
     let before: i64 = sqlx::query_scalar("select count(*) from node_turns").fetch_one(&db).await.unwrap();
     let refused = queue_merged(&db, "proj_merge", &json!({ "workstreamId": "proj_merge_ws" }), None, Some(&harness_node(json!({ "adapter": "claude", "model": "opus" })))).await.unwrap();
     assert!(refused.is_err());

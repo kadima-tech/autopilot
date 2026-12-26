@@ -1,13 +1,16 @@
+use std::future::Future;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::Result;
 use autopilot_contracts::views::WorkstreamKind;
 use serde_json::{json, Map, Value};
+use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::Notify;
 
 use crate::domain::hosted_commands::{Core, Reach};
+use crate::domain::retry;
 use crate::domain::store::archive_if_finished;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +77,11 @@ fn wake() -> &'static Notify {
     WAKE.get_or_init(Notify::new)
 }
 
+/// Has the dispatch loop look for work now instead of at its next turn.
+pub fn look_again() {
+    wake().notify_one();
+}
+
 pub async fn record(tx: &mut PgConnection, signal: &Signal) -> sqlx::Result<i64> {
     let seq: i64 = sqlx::query_scalar(
         "insert into signals (kind, project_id, workstream_id, task_id, payload, actor_id)
@@ -90,7 +98,7 @@ pub async fn record(tx: &mut PgConnection, signal: &Signal) -> sqlx::Result<i64>
     .bind(&signal.actor_id)
     .fetch_one(&mut *tx)
     .await?;
-    wake().notify_one();
+    look_again();
     Ok(seq)
 }
 
@@ -118,11 +126,19 @@ pub fn change_signal(before: Option<&Value>, after: Option<&Value>) -> Option<Si
     }
 }
 
-async fn pending(db: &PgPool, limit: i64) -> sqlx::Result<Vec<(i64, String, Option<String>, Option<String>, Option<String>, Value, String)>> {
-    sqlx::query_as("select seq, kind, project_id, workstream_id, task_id, payload, actor_id from signals where delivered_at is null order by seq asc limit $1")
-        .bind(limit)
-        .fetch_all(db)
-        .await
+/// How often a signal is delivered before it is given up, which takes about twenty minutes.
+const ATTEMPTS: i32 = 10;
+
+struct Due {
+    seq: i64,
+    kind: String,
+    attempts: i32,
+    row: PgRow,
+}
+
+async fn due(db: &PgPool, after: i64) -> sqlx::Result<Option<Due>> {
+    let row = sqlx::query("select * from signals where delivered_at is null and failed_at is null and next_at <= now() and seq > $1 order by seq limit 1").bind(after).fetch_optional(db).await?;
+    row.map(|row| Ok(Due { seq: row.try_get("seq")?, kind: row.try_get("kind")?, attempts: row.try_get("attempts")?, row })).transpose()
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -133,38 +149,64 @@ pub struct Delivery {
     pub plugins: Vec<String>,
 }
 
+/// Delivers every signal that is due. One that fails is delivered again later, to the receivers that did not handle it.
 pub async fn deliver_pending(reach: &Reach<'_>) -> Result<Vec<Delivery>> {
+    let db = reach.db;
     let mut done = Vec::new();
-    loop {
-        let batch = pending(reach.db, 50).await?;
-        if batch.is_empty() {
-            return Ok(done);
-        }
-        for (seq, kind, project_id, workstream_id, task_id, payload, actor_id) in batch {
-            let claimed = sqlx::query("update signals set delivered_at = now() where seq = $1 and delivered_at is null").bind(seq).execute(reach.db).await?.rows_affected();
-            if claimed == 0 {
-                continue;
+    let mut after = 0;
+    while let Some(due) = due(db, after).await? {
+        after = due.seq;
+        let Some(kind) = SignalKind::from_wire(&due.kind) else {
+            delivered(db, due.seq).await?;
+            continue;
+        };
+        let signal = Signal {
+            kind,
+            project_id: due.row.try_get("project_id")?,
+            workstream_id: due.row.try_get("workstream_id")?,
+            task_id: due.row.try_get("task_id")?,
+            payload: due.row.try_get("payload")?,
+            actor_id: due.row.try_get("actor_id")?,
+        };
+        let about = signal.workstream_id.clone().or_else(|| signal.project_id.clone()).unwrap_or_default();
+        match crate::profile_scope::for_owner(db, &about, Box::pin(deliver(reach, due.seq, &signal))).await.map_err(anyhow::Error::from).and_then(|delivered| delivered) {
+            Ok(delivery) => {
+                delivered(db, due.seq).await?;
+                done.push(delivery);
             }
-            let Some(kind) = SignalKind::from_wire(&kind) else { continue };
-            let signal = Signal { kind, project_id, workstream_id, task_id, payload, actor_id };
-            let about = signal.workstream_id.clone().or_else(|| signal.project_id.clone()).unwrap_or_default();
-            match crate::profile_scope::for_owner(reach.db, &about, deliver(reach, &signal)).await.map_err(anyhow::Error::from).and_then(|delivered| delivered) {
-                Ok(delivery) => done.push(delivery),
-                Err(err) => eprintln!("[server] signal {} #{seq} could not be delivered: {err:#}", kind.as_str()),
+            Err(err) => {
+                let attempts = due.attempts + 1;
+                eprintln!("[server] signal {} #{} could not be delivered ({attempts} of {ATTEMPTS}): {err:#}", kind.as_str(), due.seq);
+                sqlx::query("update signals set attempts = $2, error = $3, next_at = now() + make_interval(secs => $4), failed_at = case when $2 >= $5 then now() end where seq = $1")
+                    .bind(due.seq)
+                    .bind(attempts)
+                    .bind(format!("{err:#}"))
+                    .bind(retry::after(attempts as u32).as_secs_f64())
+                    .bind(ATTEMPTS)
+                    .execute(db)
+                    .await?;
             }
         }
     }
+    Ok(done)
 }
 
-async fn deliver(reach: &Reach<'_>, signal: &Signal) -> Result<Delivery> {
-    let mut delivery = match &signal.workstream_id {
-        Some(subject) => react(reach, subject, signal.kind).await?,
-        None => Delivery::default(),
+/// Every receiver handled the signal, so who did needs no remembering.
+async fn delivered(db: &PgPool, seq: i64) -> sqlx::Result<()> {
+    sqlx::query("with handled as (delete from signal_deliveries where signal_seq = $1) update signals set delivered_at = now(), error = null where seq = $1").bind(seq).execute(db).await?;
+    Ok(())
+}
+
+async fn deliver(reach: &Reach<'_>, seq: i64, signal: &Signal) -> Result<Delivery> {
+    let reacted = match &signal.workstream_id {
+        Some(subject) => react(reach, subject, signal.kind).await,
+        None => Ok(Delivery::default()),
     };
-    if let Some(project_id) = &signal.project_id {
-        delivery.plugins = deliver_to_plugins(reach, project_id, signal).await;
-    }
-    Ok(delivery)
+    let plugins = match &signal.project_id {
+        Some(project_id) => deliver_to_plugins(reach, project_id, seq, signal).await,
+        None => Ok(Vec::new()),
+    };
+    Ok(Delivery { plugins: plugins?, ..reacted? })
 }
 
 async fn react(reach: &Reach<'_>, subject: &str, signal: SignalKind) -> Result<Delivery> {
@@ -236,17 +278,14 @@ async fn touched(db: &PgPool, subject: &str) -> sqlx::Result<Vec<(String, Workst
     Ok(found)
 }
 
-async fn deliver_to_plugins(reach: &Reach<'_>, project_id: &str, signal: &Signal) -> Vec<String> {
+async fn deliver_to_plugins(reach: &Reach<'_>, project_id: &str, seq: i64, signal: &Signal) -> Result<Vec<String>> {
     let event = signal.kind.as_str();
-    let agents = reach.host.subscribed_agents(event);
-    if agents.is_empty() {
-        return Vec::new();
-    }
     let mut payload = match &signal.payload {
         Value::Object(map) => map.clone(),
         _ => Map::new(),
     };
     payload.insert("signal".into(), json!(event));
+    payload.insert("signalSeq".into(), json!(seq));
     payload.insert("projectId".into(), json!(project_id));
     if let Some(id) = &signal.workstream_id {
         payload.entry("workstreamId").or_insert_with(|| json!(id));
@@ -255,25 +294,38 @@ async fn deliver_to_plugins(reach: &Reach<'_>, project_id: &str, signal: &Signal
         payload.entry("taskId").or_insert_with(|| json!(id));
     }
     payload.insert("actorId".into(), json!(signal.actor_id));
-    let payload = Value::Object(payload);
-    let mut delivered = Vec::new();
-    for agent in agents {
-        let node = match crate::plugins::native::project_node(reach.db, project_id, &agent).await {
-            Ok(Some(node)) => node,
-            Ok(None) => continue,
-            Err(err) => {
-                eprintln!("[server] could not read the workflow of {project_id} for {event}: {err:#}");
-                continue;
-            }
-        };
-        let to = serde_json::to_value(&node).unwrap_or(Value::Null);
+    let payload = &Value::Object(payload);
+    let agents = reach.host.subscribed_agents(event);
+    hand_to(reach.db, seq, &agents, |agent| async move {
+        let Some(node) = crate::plugins::native::project_node(reach.db, project_id, &agent).await? else { return Ok(false) };
+        let to = serde_json::to_value(&node)?;
         let delivery = json!({ "trigger": event, "signal": true, "from": null, "to": to, "agent": agent, "config": to.get("config").cloned().unwrap_or_else(|| json!({})) });
-        match reach.host.workflow_event(&agent, event, project_id, &payload, &delivery).await {
-            Ok(_) => delivered.push(agent),
-            Err(err) => eprintln!("[server] {agent} failed on {event}: {}", err.message),
+        reach.host.workflow_event(&agent, event, project_id, payload, &delivery).await.map_err(|err| anyhow::anyhow!("{agent}: {}", err.message))?;
+        Ok(true)
+    })
+    .await
+}
+
+/// Hands a signal to each receiver that has not handled it, and remembers who did. `hand` answers whether it was theirs.
+/// Fails when any receiver failed, after handing it to the rest.
+pub async fn hand_to<F: Future<Output = Result<bool>>>(db: &PgPool, seq: i64, receivers: &[String], hand: impl Fn(String) -> F) -> Result<Vec<String>> {
+    let mut handled: Vec<String> = sqlx::query_scalar("select receiver from signal_deliveries where signal_seq = $1").bind(seq).fetch_all(db).await?;
+    let mut failed = Vec::new();
+    for receiver in receivers {
+        if handled.contains(receiver) {
+            continue;
+        }
+        match hand(receiver.clone()).await {
+            Ok(false) => {}
+            Ok(true) => {
+                sqlx::query("insert into signal_deliveries (signal_seq, receiver) values ($1, $2) on conflict do nothing").bind(seq).bind(receiver).execute(db).await?;
+                handled.push(receiver.clone());
+            }
+            Err(err) => failed.push(format!("{err:#}")),
         }
     }
-    delivered
+    anyhow::ensure!(failed.is_empty(), "{}", failed.join("; "));
+    Ok(handled)
 }
 
 fn dispatch_interval() -> Duration {
@@ -292,6 +344,12 @@ pub fn start_dispatch(core: Core) {
             }
             if let Err(err) = crate::domain::run_completion::start_owed_runs(&core.reach()).await {
                 eprintln!("[server] could not look for runs that still owe a start: {err:#}");
+            }
+            if let Err(err) = crate::domain::owed_steps::sweep(&core.reach()).await {
+                eprintln!("[server] could not take the steps that ended runs owe: {err:#}");
+            }
+            if let Err(err) = crate::domain::owed_messages::sweep(&core.reach()).await {
+                eprintln!("[server] could not look for messages that wait: {err:#}");
             }
             let _ = tokio::time::timeout(dispatch_interval(), wake().notified()).await;
         }

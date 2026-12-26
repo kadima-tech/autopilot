@@ -146,26 +146,22 @@ impl PendingMessage {
     }
 }
 
+/// Why the messages that can go are not going. One that could not be delivered says so itself and holds up no other.
 pub fn held_line(
     pending: &[PendingMessage],
     running: bool,
     last_status: Option<&str>,
 ) -> Option<String> {
-    if running || pending.is_empty() {
+    if running || pending.iter().all(PendingMessage::failed) {
         return None;
     }
-    if pending.first().is_some_and(PendingMessage::failed) {
-        return Some(
-            "Held behind a message that could not be delivered. Retry, edit or remove it."
-                .to_owned(),
-        );
-    }
     match last_status {
-        Some("failed") => {
-            Some("Held because the last turn failed. Deliver them when you are ready.".to_owned())
-        }
         Some("cancelled") => Some(
             "Held because the last turn was stopped. Deliver them when you are ready.".to_owned(),
+        ),
+        Some("paused") => Some(
+            "Held because the last turn reached its usage limit. Deliver them when you are ready."
+                .to_owned(),
         ),
         _ => Some("Waiting to be delivered.".to_owned()),
     }
@@ -334,19 +330,28 @@ mod tests {
         let queued = [message(DeliveryMode::Queue, "pending")];
         assert_eq!(held_line(&queued, true, Some("running")), None);
         assert_eq!(held_line(&[], false, Some("failed")), None);
-        assert!(held_line(&queued, false, Some("failed"))
+        assert_eq!(
+            held_line(&queued, false, Some("failed")).as_deref(),
+            Some("Waiting to be delivered.")
+        );
+        assert!(held_line(&queued, false, Some("paused"))
             .unwrap()
-            .contains("failed"));
+            .contains("usage limit"));
         assert!(held_line(&queued, false, Some("cancelled"))
             .unwrap()
             .contains("stopped"));
-        let blocked = [
+        let behind_a_failed_one = [
             message(DeliveryMode::Queue, "failed"),
             message(DeliveryMode::Queue, "pending"),
         ];
-        assert!(held_line(&blocked, false, Some("completed"))
-            .unwrap()
-            .contains("could not be delivered"));
+        assert_eq!(
+            held_line(&behind_a_failed_one, false, Some("completed")).as_deref(),
+            Some("Waiting to be delivered.")
+        );
+        assert_eq!(
+            held_line(&behind_a_failed_one[..1], false, Some("cancelled")),
+            None
+        );
     }
 
     #[test]

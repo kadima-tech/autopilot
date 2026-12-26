@@ -86,6 +86,14 @@ impl LeaseSink {
         }
     }
 
+    fn complete(&self, fields: Value) {
+        self.shared.completions.keep(&self.lease_id, &self.run_id, self.message(LeaseMessageKind::Complete, fields));
+        self.shared.completions.send_new(&self.shared);
+        if !self.shared.connected() {
+            self.log(&format!("not connected: how {} ended is kept until the control plane confirms it", self.run_id));
+        }
+    }
+
     fn note_quiet(&self, logged: &mut Option<Instant>) {
         let (at, kind) = self.last_event.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let quiet = at.elapsed();
@@ -389,7 +397,7 @@ async fn run_lease_with(
                 fields[key] = redactor.value(value);
             }
             report_fields(&mut fields, report, &git);
-            sink.send(LeaseMessageKind::Complete, fields);
+            sink.complete(fields);
             sink.log(&format!("completed {}", lease.run_id));
         }
         Err(failure) => {
@@ -428,7 +436,7 @@ async fn run_lease_with(
             message = redactor.text(&message);
             let mut fields = json!({ "status": if aborted { "cancelled" } else { "failed" }, "error": message, "usage": usage() });
             report_fields(&mut fields, report, &git);
-            sink.send(LeaseMessageKind::Complete, fields);
+            sink.complete(fields);
             sink.log(&format!("failed {}: {message}", lease.run_id));
         }
     }

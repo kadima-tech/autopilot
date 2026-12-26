@@ -2,6 +2,7 @@ mod ap_setup;
 mod attachments;
 mod catalog;
 mod checkout;
+mod completions;
 mod config;
 mod control;
 mod credential_files;

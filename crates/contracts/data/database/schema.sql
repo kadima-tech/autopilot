@@ -756,6 +756,29 @@ create table if not exists runs (
 );
 create index if not exists runs_start_owed_idx on runs (id) where start_owed;
 
+-- A step that follows a run's ending, kept until it is done.
+create table if not exists owed_steps (
+  run_id         text not null references runs(id) on delete cascade,
+  step           text not null check (step in ('open_change','continue_discovery')),
+  workstream_id  text not null references workstreams(id) on delete cascade,
+  detail         jsonb not null default '{}'::jsonb,
+  attempts       integer not null default 0,
+  next_at        timestamptz not null default now(),
+  error          text,
+  primary key (run_id, step)
+);
+create index if not exists owed_steps_workstream_idx on owed_steps (workstream_id);
+
+-- A `user.message` event that no run has been given yet.
+create table if not exists owed_messages (
+  event_seq      bigint primary key,
+  workstream_id  text not null references workstreams(id) on delete cascade,
+  -- Set by a stop and by closing the work, until someone writes again.
+  held           boolean not null default false,
+  created_at     timestamptz not null default now()
+);
+create index if not exists owed_messages_workstream_idx on owed_messages (workstream_id);
+
 -- Images attached to a task or a steering message.
 --
 -- The bytes live on disk in a content-addressed store (<dataDir>/attachments),
@@ -860,9 +883,22 @@ create table if not exists signals (
   payload        jsonb not null default '{}'::jsonb,
   actor_id       text not null default 'system',
   created_at     timestamptz not null default now(),
-  delivered_at   timestamptz
+  -- Set once every receiver handled it, or it was given up.
+  delivered_at   timestamptz,
+  failed_at      timestamptz,
+  attempts       integer not null default 0,
+  next_at        timestamptz not null default now(),
+  error          text
 );
 create index if not exists signals_pending_idx on signals (seq) where delivered_at is null;
+
+-- Which receivers have handled a signal that is not delivered to all yet.
+create table if not exists signal_deliveries (
+  signal_seq    bigint not null references signals(seq) on delete cascade,
+  receiver      text not null,
+  delivered_at  timestamptz not null default now(),
+  primary key (signal_seq, receiver)
+);
 
 create table if not exists sessions (
   id                  text primary key,

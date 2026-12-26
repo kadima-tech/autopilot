@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use super::git::{commit, git};
-use super::worker::{admit, answer_probe, execute, fence, next_lease, seed_claude_account, share_claude_account, wait_for, with, Worker, KEY, RUNTIME};
+use super::worker::{admit, answer_probe, execute, fence, next_lease, seed_claude_account, share_claude_account, wait_for, with, HeldBack, Worker, KEY, RUNTIME};
 use super::{seed, start_with, Database, Server};
 
 pub const PM_TOKEN: &str = "pm-turn-token-0123456789";
@@ -172,6 +172,20 @@ impl Stage {
         if !while_down.is_empty() {
             execute(&db, while_down).await;
         }
+        Stage::again(database, db, envs).await
+    }
+
+    /// Kills the server in the middle of the write that is held back and starts it again. The write is undone.
+    pub async fn killed_at(self, held: HeldBack) -> Stage {
+        held.reached(&self.db).await;
+        let Stage { database, server, db, mut worker, envs } = self;
+        drop(server);
+        worker.until(None).await;
+        held.undo(&db).await;
+        Stage::again(database, db, envs).await
+    }
+
+    async fn again(database: Database, db: PgPool, envs: Vec<(String, String)>) -> Stage {
         let server = start_on(&database, &envs).await;
         let mut worker = connect(&server).await;
         worker.hello_listing("inc_dispatch", Some(&[]), Some(&[])).await;

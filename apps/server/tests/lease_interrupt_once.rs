@@ -12,6 +12,7 @@ use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgConnection, PgPool};
 
+use support::worker::{accept_events, refuse_events};
 use support::Database;
 
 const RUN: &str = "run_interrupted";
@@ -133,6 +134,34 @@ async fn adopt_and_expire_racing_on_one_lapsed_lease_interrupt_the_run_once() {
 
     expiring.close().await;
     adopting.close().await;
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lapsed_lease_whose_run_cannot_be_interrupted_yet_stays_until_it_can() {
+    let Some(database) = Database::open().await else { return };
+    let db = queued_run(&database).await;
+    assert_eq!(dispatch(&db, "rt_w1").await, Some(1));
+    for statement in [
+        "insert into leases (id, run_id, runtime_id, epoch, expires_at) values ('lease_deleted_run', 'run_deleted', 'rt_w1', 1, now())",
+        "update leases set expires_at = now() - interval '1 second'",
+    ] {
+        sqlx::query(statement).execute(&db).await.unwrap();
+    }
+
+    refuse_events(&db, "run.interrupted").await;
+    let ended = expire(&db).await.map_or(0, |ended| ended.len());
+    assert_eq!((ended, run_status(&db).await.as_str()), (0, "leased"));
+    assert_eq!(active_epochs(&db).await, [1], "the lease ends together with its run's interruption, or not at all");
+    let deleted: String = sqlx::query_scalar("select status from leases where id = 'lease_deleted_run'").fetch_one(&db).await.unwrap();
+    assert_eq!(deleted, "expired", "one lease that cannot end does not hold back the others");
+
+    accept_events(&db).await;
+    assert_eq!(expire(&db).await.unwrap().len(), 1);
+    assert_eq!((run_status(&db).await.as_str(), interruptions(&db).await), ("recovering", 1));
+    assert_eq!(active_epochs(&db).await, Vec::<i32>::new());
+
     db.close().await;
     database.close().await;
 }

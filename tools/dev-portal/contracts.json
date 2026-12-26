@@ -6033,6 +6033,26 @@
       ],
       "description": "What a command answered (`POST /api/commands`)."
     },
+    "CompleteOk": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "leaseId": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "runId",
+        "leaseId",
+        "epoch"
+      ],
+      "description": "The control plane has how this lease's turn ended, so the worker can forget it. Until then the worker repeats its completion."
+    },
     "ComposedPrompt": {
       "type": "object",
       "properties": {

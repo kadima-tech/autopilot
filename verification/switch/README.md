@@ -125,3 +125,10 @@ so no step here changed.
 
 At `2b72ac05`, the query for a run's last progress in `lease_fence.rs` moved into a
 function that review turns share. It reads the same, so no step here changed.
+
+At `e805779e`, `lease_fence.rs` ends a lapsed lease in the transaction that interrupts
+its run, and leaves a run whose completion was taken to the sweep that ends it.
+`lease.rs` hands a completion to `completions.rs`, which repeats it until it is
+confirmed. `move_lease` is unchanged, a moved lease is still refused like any other
+that is not active, and that answer makes the old computer drop what it kept, so no
+step here changed.

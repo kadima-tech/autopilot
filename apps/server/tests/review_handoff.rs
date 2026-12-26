@@ -3,7 +3,8 @@ mod support;
 use serde_json::{json, Value};
 
 use support::delegation::{act, command, delegate, end_turn, kinds, next_turn, prompt, stage, told, Stage};
-use support::review::{crash, engineer, hand_over, judged, noted, reported, reports, review_lease, reviewed, run_lease, ticket_to_review, to_review, verdict, OPEN};
+use support::forge::{engineer, reviewed};
+use support::review::{crash, hand_over, judged, noted, reported, reports, review_lease, run_lease, ticket_to_review, to_review, verdict, OPEN};
 use support::worker::{execute, wait_for, SETTLE};
 
 /// The one turn the project manager is woken for, and that nothing follows it.

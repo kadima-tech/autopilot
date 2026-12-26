@@ -178,8 +178,15 @@ A user action is recorded as a *signal* where it happens
 `signal.pr.closed` when a forge reading first says so (in the event store,
 whoever merged or closed it), `signal.ticket.moved` when a ticket changes
 column, and `signal.design.approved` when a proposal is handed to engineering.
-Signals are rows in `signals`, so each is delivered once and survives a
-restart. The dispatcher hands each one to two kinds of subscriber:
+Signals are rows in `signals`, marked delivered once every subscriber has
+handled them. A subscriber that fails gets the signal again after 5 seconds,
+then after twice as long each time (five minutes at most), and holds up no
+other signal or subscriber; `signal_deliveries` remembers who handled it
+meanwhile. After ten attempts, about twenty minutes, the signal is given up:
+`failed_at` and `error` say when and why. A server that stops after a
+subscriber handled a signal and before that is stored delivers it again, so
+**a subscriber must do nothing for a `signalSeq` it has seen**. The dispatcher
+hands each signal to two kinds of subscriber:
 
 - **Workstream types.** The workstream the action happened to (the subject)
   and the step workstreams whose node turns judge it (attached) each react as
@@ -195,7 +202,8 @@ restart. The dispatcher hands each one to two kinds of subscriber:
 - **Plugins.** A plugin subscribes to a signal the way it subscribes to a
   workflow event: a handler for the signal's name on one of its node
   containers (`Registrar::workflow`, `NativePlugin::workflow`). It is called for every project whose workflow
-  has that node, with no link needed, and with `delivery.signal` set.
+  has that node, with no link needed, and with `delivery.signal` set. The
+  payload's `signalSeq` is the signal's number, the same each time.
 
 At boot, finished work an older server left in the live list (a merge it
 observed but did not archive, and a review still waiting on it) is archived

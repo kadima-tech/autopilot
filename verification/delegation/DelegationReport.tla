@@ -172,13 +172,13 @@ Move(d) ==
     /\ UNCHANGED <<call, live, work, episode, linked, ended, chat, pm, mem, up>>
 
 (* The run ends and its work goes on in a next one: another repository, a  *)
-(* fix after an investigation, a steer. That is not the end of the work.   *)
-(* `stored`: the ending says that the next start is owed. A steer does not, *)
-(* because the message to go on with is what starts the next run.          *)
-HandOn(d, stored) ==
+(* fix after an investigation, a steer. That is not the end of the work,   *)
+(* and the next start is stored as owed with the ending. After a steer it   *)
+(* is the message to go on with that says so (RunLeftovers.tla).           *)
+HandOn(d) ==
     /\ up /\ work[d] = "working"
     /\ Fault
-    /\ work' = [work EXCEPT ![d] = IF stored THEN "owed" ELSE "waiting"]
+    /\ work' = [work EXCEPT ![d] = "owed"]
     /\ live' = [live EXCEPT ![d] = 0]
     /\ starting' = starting \cup {d}
     /\ stale' = [stale EXCEPT ![d] = "run"]
@@ -318,7 +318,7 @@ Next ==
     \/ \E d \in Delegations :
           \/ Ask(d) \/ Create(d, TRUE) \/ Create(d, FALSE) \/ Link(d) \/ Start(d)
           \/ End(d, "done") \/ End(d, "stalled") \/ EndAgain(d)
-          \/ Move(d) \/ HandOn(d, TRUE) \/ HandOn(d, FALSE) \/ CannotStart(d) \/ StaleEnd(d) \/ Resume(d)
+          \/ Move(d) \/ HandOn(d) \/ CannotStart(d) \/ StaleEnd(d) \/ Resume(d)
           \/ Pause(d) \/ Continue(d)
     \/ \E k \in Keys : ReportLater(k)
     \/ Wake \/ Message \/ StartTurn \/ FinishTurn \/ TurnFails \/ Stop
