@@ -40,7 +40,7 @@ Three ways in, from most to least stable. Prefer the first that reaches the feat
 
 1. **Flags, one capture.** The app opens on a screen and writes a PNG of its own rendered frame (works with the screen locked, no Screen Recording permission, window never shown):
    ```sh
-   node $V shot <name> <file.png> [--screen projects|planning|engineering|design|settings] [--workstream ws_…] [--tab activity|changes] [--open-new-task] [--open-task ptask_…] [--open-settings SECTION] [--open-usage] [--window-size 1320x861]
+   node $V shot <name> <file.png> [--screen projects|planning|engineering|design|settings] [--workstream ws_…] [--tab activity|changes] [--open-new-task] [--open-task ptask_…] [--open-settings SECTION] [--open-usage] [--window-size 1320x861] [--shell classic|tree]
    ```
 2. **API.** Create the state a screen needs, and read back what a user action stored:
    ```sh

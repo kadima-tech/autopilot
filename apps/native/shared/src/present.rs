@@ -4,6 +4,7 @@ use std::ops::Range;
 mod credentials;
 mod machines;
 mod open_projects;
+pub mod project_tree;
 pub mod palette;
 mod projects;
 mod settings;

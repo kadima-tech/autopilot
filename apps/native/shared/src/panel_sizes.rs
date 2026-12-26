@@ -7,6 +7,8 @@ pub struct PanelSpec {
     pub default: f32,
     pub min: f32,
     pub max: f32,
+    /// One width for the whole app and not one for each project.
+    pub shared: bool,
 }
 
 impl PanelSpec {
@@ -26,12 +28,18 @@ const fn panel(id: &'static str, default: f32, min: f32, max: f32) -> PanelSpec 
         default,
         min,
         max,
+        shared: false,
     }
 }
 
-pub mod panels {
-    use super::{panel, PanelSpec};
+const fn shared(spec: PanelSpec) -> PanelSpec {
+    PanelSpec { shared: true, ..spec }
+}
 
+pub mod panels {
+    use super::{panel, shared, PanelSpec};
+
+    pub const SHELL_SIDEBAR: PanelSpec = shared(panel("shell.sidebar", 310., 240., 480.));
     pub const ENGINEERING_SIDEBAR: PanelSpec = panel("engineering.sidebar", 320., 220., 560.);
     pub const ENGINEERING_FILES: PanelSpec = panel("engineering.files", 260., 160., 520.);
     pub const DESIGN_LIST: PanelSpec = panel("design.list", 320., 220., 560.);
@@ -45,7 +53,8 @@ pub mod panels {
     pub const CANVAS_AGENT: PanelSpec = panel("canvas.agent", 258., 220., 520.);
     pub const SETTINGS_NAV: PanelSpec = panel("settings.nav", 190., 150., 360.);
 
-    pub const ALL: [PanelSpec; 12] = [
+    pub const ALL: [PanelSpec; 13] = [
+        SHELL_SIDEBAR,
         ENGINEERING_SIDEBAR,
         ENGINEERING_FILES,
         DESIGN_LIST,
@@ -82,6 +91,10 @@ fn scope_key(project: Option<&str>) -> &str {
     project.unwrap_or(ALL_WORK)
 }
 
+fn key_of<'a>(project: Option<&'a str>, spec: &PanelSpec) -> &'a str {
+    scope_key(project.filter(|_| !spec.shared))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PanelSizes(BTreeMap<String, BTreeMap<String, f32>>);
@@ -93,7 +106,7 @@ impl PanelSizes {
 
     pub fn saved(&self, project: Option<&str>, spec: &PanelSpec) -> Option<f32> {
         self.0
-            .get(scope_key(project))
+            .get(key_of(project, spec))
             .and_then(|sizes| sizes.get(spec.id))
             .map(|width| spec.clamp(*width))
     }
@@ -107,14 +120,14 @@ impl PanelSizes {
             return self.reset(project, spec);
         }
         self.0
-            .entry(scope_key(project).to_owned())
+            .entry(key_of(project, spec).to_owned())
             .or_default()
             .insert(spec.id.to_owned(), width);
         true
     }
 
     pub fn reset(&mut self, project: Option<&str>, spec: &PanelSpec) -> bool {
-        let key = scope_key(project);
+        let key = key_of(project, spec);
         let Some(sizes) = self.0.get_mut(key) else {
             return false;
         };
@@ -126,7 +139,8 @@ impl PanelSizes {
     }
 
     pub fn reset_all(&mut self, project: Option<&str>) -> bool {
-        self.0.remove(scope_key(project)).is_some()
+        let shared = panels::ALL.iter().filter(|spec| spec.shared && self.reset(None, spec)).count();
+        self.0.remove(scope_key(project)).is_some() || shared > 0
     }
 
     pub fn is_customised(&self, project: Option<&str>) -> bool {
@@ -143,7 +157,7 @@ pub const HANDLE_HINT: &str = "Drag to resize · double-click to reset";
 
 #[cfg(test)]
 mod tests {
-    use super::panels::{ENGINEERING_SIDEBAR as SIDEBAR, PLANNING_IN_FLIGHT};
+    use super::panels::{ENGINEERING_SIDEBAR as SIDEBAR, PLANNING_IN_FLIGHT, SHELL_SIDEBAR};
     use super::*;
 
     #[test]
@@ -192,6 +206,16 @@ mod tests {
         assert!(sizes.reset_all(Some("p")));
         assert_eq!(sizes.width(Some("p"), &PLANNING_IN_FLIGHT), 520.);
         assert!(sizes.is_empty());
+    }
+
+    #[test]
+    fn a_shared_panel_has_one_width_in_every_project() {
+        let mut sizes = PanelSizes::default();
+        assert!(sizes.set(Some("p"), &SHELL_SIDEBAR, 400.));
+        assert_eq!(sizes.width(Some("q"), &SHELL_SIDEBAR), 400.);
+        assert_eq!(sizes.width(None, &SHELL_SIDEBAR), 400.);
+        assert!(sizes.reset_all(Some("q")));
+        assert_eq!(sizes.width(Some("p"), &SHELL_SIDEBAR), SHELL_SIDEBAR.default);
     }
 
     #[test]

@@ -5,6 +5,7 @@ use autopilot_plugin::{Host, HostRequest, Intent, Plugin, Registry, View, ViewCo
 use autopilot_shared::layout::{LayoutView, WorkspaceConfig};
 use autopilot_shared::navigation;
 use autopilot_shared::present::ProjectScope;
+use autopilot_shared::shell::ShellKind;
 use gpui::{App, Context, KeyBinding, Menu, MenuItem, Window};
 use serde_json::Value;
 
@@ -42,6 +43,7 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     cx.bind_keys(autopilot_kit::kept_desktop_panel::bindings());
     cx.bind_keys(plugins.iter().cloned());
     cx.bind_keys(super::overlay_bindings());
+    cx.bind_keys(super::tree::bindings());
     cx.bind_keys(palette::bindings());
     cx.bind_keys(super::switcher::bindings());
     cx.bind_keys(capture::bindings());
@@ -65,7 +67,7 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     }));
 }
 
-fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
+fn menus(config: &WorkspaceConfig, shell: ShellKind) -> Vec<Menu> {
     use crate::{CloseWindow, OpenPreferences, Quit};
 
     vec![
@@ -104,6 +106,11 @@ fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
                         },
                     )
                 })
+                .chain([
+                    MenuItem::separator(),
+                    MenuItem::action("Next Request", super::tree::NextRequest),
+                    MenuItem::action(shell.switch_label(), super::tree::SwitchShell),
+                ])
                 .collect(),
         },
         Menu {
@@ -121,7 +128,9 @@ impl AppWindow {
     pub(super) fn apply_layout(&mut self, cx: &mut Context<Self>) {
         let config = self.config(cx).clone();
         rebind_keys(&config, &self.plugin_bindings, cx);
-        cx.set_menus(menus(&config));
+        let wide = self.is_tree();
+        self.switcher.update(cx, |switcher, cx| switcher.set_wide(wide, cx));
+        cx.set_menus(menus(&config, self.saved.shell.kind));
         let stale: Vec<String> = self
             .views
             .iter()
@@ -214,7 +223,7 @@ impl AppWindow {
         })
     }
 
-    fn ensure_view(&mut self, entry: &LayoutView, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ensure_view(&mut self, entry: &LayoutView, window: &mut Window, cx: &mut Context<Self>) {
         if self.views.contains_key(&entry.id) {
             return;
         }
@@ -261,6 +270,7 @@ impl AppWindow {
             return;
         }
         self.ensure_view(&entry, window, cx);
+        self.ensure_manager(window, cx);
         self.pending_start = None;
         if self.active == entry.id {
             self.remember_view(cx);
@@ -316,7 +326,7 @@ impl AppWindow {
                 if let Some(id) = navigation::intent_target(workflow, config, &intent.name) {
                     return Some(Ok(id));
                 }
-                navigation::is_node_intent(config, &intent.name).then_some(Err(()))
+                (!self.is_tree() && navigation::is_node_intent(config, &intent.name)).then_some(Err(()))
             })
         };
         if let Some(routed) = routed {

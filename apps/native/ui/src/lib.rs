@@ -21,7 +21,7 @@ pub mod images;
 pub mod keyed_list;
 mod clamped;
 mod tooltip;
-pub use clamped::clamped;
+pub use clamped::{clamped, one_line};
 pub use tooltip::tooltip;
 pub mod list;
 pub mod locale;

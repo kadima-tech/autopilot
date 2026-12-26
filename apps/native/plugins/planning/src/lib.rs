@@ -35,6 +35,7 @@ use autopilot_shared::planning::{
     AUTONOMY_HINT,
 };
 use autopilot_shared::project_mcps::is_mcps_hint;
+use autopilot_shared::shell::{self, AgentRef, Page, Place, ShellKind};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::terminal::TerminalScope;
 use autopilot_ui::markdown::LinkHandler;
@@ -88,6 +89,7 @@ pub struct PlanningScreen {
     thread: Option<(PlanningConversation, Chat)>,
     _thread_subs: Vec<Subscription>,
     creating: bool,
+    shell: ShellKind,
     tab: PlanningTab,
     tabs: Vec<PlanningTab>,
     tab_focus: Vec<gpui::FocusHandle>,
@@ -250,6 +252,7 @@ impl PlanningScreen {
             thread: None,
             _thread_subs: Vec::new(),
             creating: false,
+            shell: ShellKind::default(),
             tab,
             tabs,
             tab_focus,
@@ -303,6 +306,28 @@ impl PlanningScreen {
 
     pub fn tab(&self) -> PlanningTab {
         self.tab
+    }
+
+    pub fn set_shell(&mut self, shell: ShellKind, cx: &mut Context<Self>) {
+        if self.shell != shell {
+            self.shell = shell;
+            cx.notify();
+        }
+    }
+
+    pub fn place(&self) -> Place {
+        let own = self.tabs.iter().filter(|tab| ![shell::CONVERSATION, shell::BOARD].contains(&tab.key()));
+        let breakout = self
+            .thread
+            .as_ref()
+            .filter(|_| self.tab == PlanningTab::Breakouts && self.others.page().is_none())
+            .map(|(conversation, _)| conversation);
+        Place {
+            pages: own.map(|tab| Page { key: tab.key().to_owned(), title: tab.label().to_owned() }).chain(self.others.pages()).collect(),
+            page: Some(self.others.page().unwrap_or(self.tab.key()).to_owned()),
+            agent: breakout.map(|conversation| AgentRef::Breakout(conversation.id.clone())),
+            title: breakout.map(|conversation| conversation.title.clone()),
+        }
     }
 
     pub fn set_tabs(&mut self, tabs: Vec<PlanningTab>, cx: &mut Context<Self>) {
@@ -449,6 +474,7 @@ impl PlanningScreen {
                     this.loading = false;
                 }
                 if this.project.as_deref() != Some(project.as_str()) {
+                    this.load(cx);
                     return;
                 }
                 match result {
@@ -472,10 +498,12 @@ impl PlanningScreen {
                             .or_else(|| this.remembered.get(&project).cloned())
                             .filter(|id| this.conversation(id).is_some())
                             .or_else(|| this.default_conversation());
-                        if wanted.is_some() && wanted == this.want {
+                        let asked = wanted.is_some() && wanted == this.want;
+                        if asked {
                             this.want = None;
                         }
                         match wanted {
+                            Some(id) if asked => this.open_conversation(id, cx),
                             Some(id) => this.select(id, cx),
                             None => {
                                 this.chat = None;
@@ -816,7 +844,7 @@ impl PlanningScreen {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.render_header(cx))
+            .children(self.render_header(cx))
             .when_some(error, |el, error| {
                 el.child(div().px(px(20.)).pt(px(8.)).child(Banner::error(error)))
             })
