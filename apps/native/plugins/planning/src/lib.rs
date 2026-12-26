@@ -21,7 +21,6 @@ use autopilot_chat::{
     ApiChatSource, ChatSource, ChatView, PolicyControl, Transcript, WidgetRegistry,
 };
 use autopilot_kit::screen::{self, ScreenEvent};
-use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
@@ -35,8 +34,9 @@ use autopilot_shared::planning::{
     AUTONOMY_HINT,
 };
 use autopilot_shared::project_mcps::is_mcps_hint;
+use autopilot_shared::shell::{self, AgentRef, Page, Place, ShellKind};
 use autopilot_shared::stream::StreamMessage;
-use autopilot_shared::terminal::TerminalScope;
+use autopilot_shared::terminal_drawer;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::{Banner, InputEvent, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
@@ -88,6 +88,7 @@ pub struct PlanningScreen {
     thread: Option<(PlanningConversation, Chat)>,
     _thread_subs: Vec<Subscription>,
     creating: bool,
+    shell: ShellKind,
     tab: PlanningTab,
     tabs: Vec<PlanningTab>,
     tab_focus: Vec<gpui::FocusHandle>,
@@ -134,7 +135,6 @@ pub struct PlanningScreen {
     refined_note: usize,
     project_record: Option<Project>,
     verify: Entity<VerifyPanel>,
-    terminal: Entity<TerminalPanel>,
     in_flight: Entity<InFlightPanel>,
     deployments: deployments::Deployments,
 }
@@ -208,7 +208,6 @@ impl PlanningScreen {
         let tab_focus = tabs.iter().map(|_| cx.focus_handle()).collect();
         let tabs_scroll = gpui::ScrollHandle::new();
         let verify = cx.new(|_| VerifyPanel::new(client.clone()));
-        let terminal = cx.new(|cx| TerminalPanel::new(client.clone(), cx));
         let in_flight = cx.new(|_| InFlightPanel::new());
         let screen = cx.entity().downgrade();
         in_flight.update(cx, |panel, _| {
@@ -234,7 +233,6 @@ impl PlanningScreen {
             deployments: deployments::Deployments::default(),
             project_record: None,
             verify,
-            terminal,
             client,
             links,
             registry,
@@ -250,6 +248,7 @@ impl PlanningScreen {
             thread: None,
             _thread_subs: Vec::new(),
             creating: false,
+            shell: ShellKind::default(),
             tab,
             tabs,
             tab_focus,
@@ -305,6 +304,28 @@ impl PlanningScreen {
         self.tab
     }
 
+    pub fn set_shell(&mut self, shell: ShellKind, cx: &mut Context<Self>) {
+        if self.shell != shell {
+            self.shell = shell;
+            cx.notify();
+        }
+    }
+
+    pub fn place(&self) -> Place {
+        let own = self.tabs.iter().filter(|tab| ![shell::CONVERSATION, shell::BOARD].contains(&tab.key()));
+        let breakout = self
+            .thread
+            .as_ref()
+            .filter(|_| self.tab == PlanningTab::Breakouts && self.others.page().is_none())
+            .map(|(conversation, _)| conversation);
+        Place {
+            pages: own.map(|tab| Page { key: tab.key().to_owned(), title: tab.label().to_owned() }).chain(self.others.pages()).collect(),
+            page: Some(self.others.page().unwrap_or(self.tab.key()).to_owned()),
+            agent: breakout.map(|conversation| AgentRef::Breakout(conversation.id.clone())),
+            title: breakout.map(|conversation| conversation.title.clone()),
+        }
+    }
+
     pub fn set_tabs(&mut self, tabs: Vec<PlanningTab>, cx: &mut Context<Self>) {
         if tabs == self.tabs || tabs.is_empty() {
             return;
@@ -313,7 +334,8 @@ impl PlanningScreen {
         self.tabs = tabs;
         self.refocus(cx);
         if dropped {
-            self.set_tab(self.tabs[0], cx);
+            let first = self.tabs.iter().copied().find(|tab| tab.is_page()).unwrap_or_default();
+            self.set_tab(first, cx);
         }
         cx.notify();
     }
@@ -449,6 +471,7 @@ impl PlanningScreen {
                     this.loading = false;
                 }
                 if this.project.as_deref() != Some(project.as_str()) {
+                    this.load(cx);
                     return;
                 }
                 match result {
@@ -472,10 +495,12 @@ impl PlanningScreen {
                             .or_else(|| this.remembered.get(&project).cloned())
                             .filter(|id| this.conversation(id).is_some())
                             .or_else(|| this.default_conversation());
-                        if wanted.is_some() && wanted == this.want {
+                        let asked = wanted.is_some() && wanted == this.want;
+                        if asked {
                             this.want = None;
                         }
                         match wanted {
+                            Some(id) if asked => this.open_conversation(id, cx),
                             Some(id) => this.select(id, cx),
                             None => {
                                 this.chat = None;
@@ -701,6 +726,11 @@ impl PlanningScreen {
     }
 
     fn set_tab(&mut self, tab: PlanningTab, cx: &mut Context<Self>) {
+        if tab == PlanningTab::Terminal {
+            let spot = self.project_record.as_ref().and_then(|project| terminal_drawer::repositories(project).next());
+            cx.emit(ScreenEvent::OpenTerminal(spot));
+            return;
+        }
         self.others.close();
         if tab != self.tab {
             self.tab = tab;
@@ -764,22 +794,6 @@ impl PlanningScreen {
             .unwrap_or_default()
     }
 
-    fn render_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
-        let scopes = self
-            .project_record
-            .iter()
-            .flat_map(|project| &project.repositories)
-            .map(|repository| {
-                (
-                    TerminalScope::Repository(repository.id.clone()),
-                    repository.name.clone(),
-                )
-            })
-            .collect();
-        self.terminal.update(cx, |panel, cx| panel.show(scopes, cx));
-        self.terminal.clone().into_any_element()
-    }
-
     fn render_main(&self, cx: &mut Context<Self>) -> AnyElement {
         let chat = self.shown().map(|(_, chat)| chat.clone());
         let other = self.others.element();
@@ -787,7 +801,7 @@ impl PlanningScreen {
         let on_own_tab = other.is_none();
         let body: Option<AnyElement> = match self.tab {
             _ if !on_own_tab => other.map(IntoElement::into_any_element),
-            PlanningTab::Conversation | PlanningTab::Decisions => {
+            PlanningTab::Conversation | PlanningTab::Decisions | PlanningTab::Terminal => {
                 chat.is_none().then(|| self.render_no_conversation(cx))
             }
             PlanningTab::History => Some(self.render_history(cx)),
@@ -796,7 +810,6 @@ impl PlanningScreen {
             PlanningTab::Notes => Some(self.render_notes(cx)),
             PlanningTab::Memory => Some(self.render_memory(cx)),
             PlanningTab::Mcps => Some(self.render_mcps(cx)),
-            PlanningTab::Terminal => Some(self.render_terminal(cx)),
             PlanningTab::Board => Some(self.render_board(cx)),
             PlanningTab::Plan => Some(self.render_plan(cx)),
         };
@@ -816,7 +829,7 @@ impl PlanningScreen {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.render_header(cx))
+            .children(self.render_header(cx))
             .when_some(error, |el, error| {
                 el.child(div().px(px(20.)).pt(px(8.)).child(Banner::error(error)))
             })

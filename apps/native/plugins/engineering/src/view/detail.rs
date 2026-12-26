@@ -12,6 +12,7 @@ use autopilot_shared::memory::WorkerMemoryContext;
 use autopilot_shared::usage::{workstream_usage, workstream_usage_line, workstream_usage_measured};
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::terminal::TerminalScope;
+use autopilot_shared::terminal_drawer::Spot;
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, DeviceVerdict, PlacementView, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
@@ -312,6 +313,13 @@ impl EngineeringScreen {
     }
 
     pub(super) fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if tab == Tab::Terminal {
+            if let Some(ws) = self.selected_workstream() {
+                let scope = TerminalScope::Workstream(ws.id.clone());
+                self.host.intent(Intent::terminal(&Spot { scope, label: ws.title.clone() }));
+            }
+            return;
+        }
         self.others.close();
         self.tab = tab;
         self.host.changed();
@@ -2131,7 +2139,7 @@ impl EngineeringScreen {
         let ws = ws.clone();
         let body = match (self.others.element(), self.current_tab()) {
             (Some(other), _) => other.into_any_element(),
-            (None, Tab::Activity) => detail.chat.clone().into_any_element(),
+            (None, Tab::Activity | Tab::Terminal) => detail.chat.clone().into_any_element(),
             (None, Tab::Task) => self.render_task(detail, &ws, cx),
             (None, Tab::Changes) => self.render_changes(detail, cx),
             (None, Tab::Memory) => self.render_memory(detail),
@@ -2145,12 +2153,6 @@ impl EngineeringScreen {
             (None, Tab::Ci) => {
                 self.ci.update(cx, |ci, cx| ci.visit(cx));
                 self.ci.clone().into_any_element()
-            }
-            (None, Tab::Terminal) => {
-                let scope = TerminalScope::Workstream(ws.id.clone());
-                self.terminal
-                    .update(cx, |panel, cx| panel.show(vec![(scope, "Workstream".to_owned())], cx));
-                self.terminal.clone().into_any_element()
             }
             (None, Tab::Desktop) => {
                 self.desktop.update(cx, |desktop, cx| desktop.visit(&ws.id, cx));

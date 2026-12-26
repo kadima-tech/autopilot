@@ -6,10 +6,11 @@ use autopilot_shared::bug_report::Shown;
 use autopilot_shared::layout::contribution_ref;
 use autopilot_shared::planning::PlanningTab;
 use autopilot_shared::present::{self, ProjectFilters};
+use autopilot_shared::shell::Place;
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_shared::view_state::PlanningState;
-use gpui::{AnyView, App, Context, Entity, Window};
+use gpui::{AnyElement, AnyView, App, Context, Entity, Window};
 use serde_json::Value;
 
 pub const PLUGIN: &str = "autopilot.planning";
@@ -56,6 +57,7 @@ fn sync(screen: &mut PlanningScreen, app: &Workspace, cx: &mut Context<PlanningS
             .iter()
             .map(|project| (project.id.clone(), project.name.clone()))
             .collect();
+    screen.set_shell(app.shell, cx);
     screen.set_tabs(
         app.config
             .resolved
@@ -124,8 +126,10 @@ impl View for PlanningView {
                     screen.show_other(intents::PROJECT_SETTINGS_TAB, window, cx)
                 }
                 intents::TAB_SHOW => {
-                    if let Some(tab) = intent.tab(&screen.tabs, PlanningTab::key) {
-                        screen.set_tab(tab, cx);
+                    match (intent.tab(&screen.tabs, PlanningTab::key), intent.text("tab")) {
+                        (Some(tab), _) => screen.set_tab(tab, cx),
+                        (None, Some(other)) => screen.show_other(other, window, cx),
+                        (None, None) => {}
                     }
                 }
                 intents::NEW_ITEM => {
@@ -145,5 +149,13 @@ impl View for PlanningView {
 
     fn shown(&self, cx: &App) -> Option<Shown> {
         Some(Shown::planning(self.screen.read(cx).tab().key()))
+    }
+
+    fn place(&self, cx: &App) -> Place {
+        self.screen.read(cx).place()
+    }
+
+    fn actions(&self, cx: &mut App) -> Vec<AnyElement> {
+        self.screen.update(cx, |screen, cx| screen.header_actions(cx))
     }
 }
