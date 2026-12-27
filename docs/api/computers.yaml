@@ -335,8 +335,8 @@ paths:
         Why a run or turn runs where it runs, or why it still waits: the
         reason, what it needs, the guessed needs that were dropped, and what
         came of every other device. `preferred` names the device that ranking
-        would have picked, when that is another one. The answer is about its
-        latest placement.
+        would have picked, when that is another one, and `standing` what it saw
+        of each device. The answer is about its latest placement.
       parameters:
         - name: jobId
           in: path
@@ -367,8 +367,16 @@ paths:
                     - { need: "toolchain.xcode>=16", strength: must, origin: user, because: null }
                   dropped: []
                   considered:
-                    - { deviceId: rt_mac_studio, name: Mac Studio, verdict: chosen, reason: null }
-                    - { deviceId: rt_box, name: Box, verdict: unfit, reason: it has no Xcode }
+                    - deviceId: rt_mac_studio
+                      name: Mac Studio
+                      verdict: chosen
+                      reason: null
+                      standing: { inUse: 1, free: 3, kept: null, hasCheckout: false, made: false, guesses: 0, special: 2 }
+                    - deviceId: rt_box
+                      name: Box
+                      verdict: unfit
+                      reason: it has no Xcode
+                      standing: { inUse: 0, free: 4, kept: null, hasCheckout: false, made: false, guesses: 0, special: 1 }
                   createdAt: "2026-12-23T10:00:00.000Z"
         "404":
           description: Nothing is recorded for that id; a job is recorded when dispatch first looks at it.

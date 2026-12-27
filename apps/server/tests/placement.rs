@@ -317,30 +317,126 @@ async fn a_busy_computer_does_not_hold_back_work_that_only_might_need_it() {
     database.close().await;
 }
 
-async fn two_free_computers(envs: &[(&str, &str)]) -> Option<Value> {
+fn standing<'a>(placement: &'a Value, device: &str) -> &'a Value {
+    &placement["considered"].as_array().unwrap().iter().find(|considered| considered["deviceId"] == device).unwrap_or_else(|| panic!("{device} is not in {placement}"))["standing"]
+}
+
+/// A real server with a Mac and a Linux box connected, and where the run `plain` went after the scene was set.
+async fn placed_among_two(envs: &[(&str, &str)], slots: i64, scene: impl AsyncFnOnce(&PgPool, &mut Worker, &mut Worker)) -> Option<Value> {
     let database = Database::open().await?;
     let server = start_with(&database.data_dir(), &database.url, envs).await;
     let db = database.pool().await;
     execute(&db, PROJECT).await;
-    let _mac = connect_mac(&server, 1).await;
-    let _linux = connect_box(&server, 1).await;
-    queue_run_since(&db, "plain", 5, None).await;
+    let mut mac = connect_mac(&server, slots).await;
+    let mut linux = connect_box(&server, slots).await;
+    scene(&db, &mut mac, &mut linux).await;
     wake(&db).await;
     wait_for(&db, "select exists (select 1 from placements where job_id = 'plain' and device_id is not null)").await;
     let why = placement(&server, "plain").await;
+    eprintln!("{envs:?}: {why:#}");
     drop(server);
     db.close().await;
     database.close().await;
     Some(why)
 }
 
+async fn queue_plain(db: &PgPool, _: &mut Worker, _: &mut Worker) {
+    queue_run_since(db, "plain", 5, None).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ranking_is_only_recorded_until_it_is_turned_on() {
-    let (Some(observed), Some(ranked)) = tokio::join!(two_free_computers(&[]), two_free_computers(RANKED)) else { return };
+    let (Some(observed), Some(ranked)) = tokio::join!(placed_among_two(&[], 1, queue_plain), placed_among_two(RANKED, 1, queue_plain)) else { return };
     assert_eq!(observed["deviceId"], MAC, "the computer that connected first takes it, as before: {observed}");
     assert_eq!(observed["preferred"]["deviceId"], RUNTIME, "{observed}");
     assert!(observed["preferred"]["reason"].as_str().unwrap().contains("least specialised"), "{observed}");
-    assert_eq!((&ranked["deviceId"], &ranked["preferred"]), (&json!(RUNTIME), &Value::Null), "the Mac stays free for work that needs it: {ranked}");
+    assert_eq!((&ranked["deviceId"], &ranked["preferred"]), (&json!(RUNTIME), &Value::Null), "both are idle, so the Mac stays free for work that needs it: {ranked}");
+}
+
+async fn queue_plain_beside_a_busy_box(db: &PgPool, _: &mut Worker, linux: &mut Worker) {
+    queue_run_since(db, "busy", 9, Some(RUNTIME)).await;
+    wake(db).await;
+    assert_eq!(next_lease(linux).await["runId"], "busy");
+    queue_run_since(db, "plain", 5, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_mac_is_ranked_before_a_busy_box_and_the_record_shows_their_load() {
+    let scene = queue_plain_beside_a_busy_box;
+    let (Some(observed), Some(ranked)) = tokio::join!(placed_among_two(&[], 2, scene), placed_among_two(RANKED, 2, scene)) else { return };
+    for why in [&observed, &ranked] {
+        assert_eq!((&why["deviceId"], &why["preferred"]), (&json!(MAC), &Value::Null), "{why}");
+        let load = |device: &str| (standing(why, device)["inUse"].as_i64(), standing(why, device)["free"].as_i64());
+        assert_eq!((load(MAC), load(RUNTIME)), ((Some(0), Some(2)), (Some(1), Some(1))), "{why}");
+    }
+}
+
+async fn queue_plain_with_its_checkout_on_the_box(db: &PgPool, _: &mut Worker, linux: &mut Worker) {
+    queue_plain_and(db, linux, &[]).await;
+}
+
+/// The box ran this workstream before, and is now due a chat turn, so only the Mac asks for the workstream's next run.
+async fn queue_plain_and(db: &PgPool, linux: &mut Worker, more: &[&str]) {
+    queue_run_since(db, "earlier", 9, Some(RUNTIME)).await;
+    wake(db).await;
+    let lease = next_lease(linux).await;
+    complete(linux, &lease).await;
+    wait_for(db, "select exists (select 1 from runs where id = 'earlier' and status = 'completed')").await;
+    let mut tx = db.begin().await.unwrap();
+    let scene = [
+        "update workstreams set required_runtime_id = null where id = 'ws_earlier'",
+        "insert into runs (id, task_id, workstream_id, adapter, status, created_at) values ('plain', 'task_earlier', 'ws_earlier', 'scripted', 'queued', now() - interval '5 minutes')",
+        "insert into chat_turns (id, surface, chat_id, request_key, status, adapter, created_at) values ('chat', 'supervisor', 'chat', 'chat', 'queued', 'scripted', now() - interval '1 minute')",
+    ];
+    for statement in scene.iter().chain(more) {
+        sqlx::query(statement).execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_goes_to_the_computer_with_its_checkout_also_when_that_one_is_due_other_work() {
+    let scene = queue_plain_with_its_checkout_on_the_box;
+    let (Some(observed), Some(ranked)) = tokio::join!(placed_among_two(&[], 1, scene), placed_among_two(RANKED, 1, scene)) else { return };
+    assert_eq!((&ranked["deviceId"], &ranked["preferred"]), (&json!(RUNTIME), &Value::Null), "{ranked}");
+    assert!(ranked["reason"].as_str().unwrap().contains("checkout"), "{ranked}");
+    assert_eq!(observed["deviceId"], MAC, "it goes to the computer that asked, as before: {observed}");
+    assert_eq!(observed["preferred"]["deviceId"], RUNTIME, "an empty `preferred` would say that ranking agrees: {observed}");
+    assert_eq!(verdict(&observed, RUNTIME).0, "fits", "{observed}");
+    for why in [&observed, &ranked] {
+        assert_eq!((&standing(why, RUNTIME)["hasCheckout"], &standing(why, MAC)["hasCheckout"]), (&json!(true), &json!(false)), "{why}");
+    }
+}
+
+const OLDER_WORKSTREAM: &str = "insert into workstreams (id, project_id, title, branch) values ('ws_older', 'proj_parity', 'older', 'older')";
+const OLDER_TASK: &str = "insert into tasks (id, workstream_id, title) values ('task_older', 'ws_older', 'Task')";
+const OLDER_RUN: &str = "insert into runs (id, task_id, workstream_id, adapter, status, created_at) values ('older', 'task_older', 'ws_older', 'scripted', 'queued', now() - interval '7 minutes')";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_does_not_go_out_of_turn_to_a_computer_that_older_work_waits_for() {
+    let scene = async |db: &PgPool, _: &mut Worker, linux: &mut Worker| {
+        queue_plain_and(db, linux, &[OLDER_WORKSTREAM, OLDER_TASK, OLDER_RUN, "update workstreams set required_runtime_id = 'rt_parity' where id = 'ws_older'"]).await;
+    };
+    let Some(ranked) = placed_among_two(RANKED, 1, scene).await else { return };
+    assert_eq!((&ranked["deviceId"], &ranked["preferred"]), (&json!(MAC), &Value::Null), "{ranked}");
+    assert_eq!(verdict(&ranked, RUNTIME), ("unfit", Some("its free slots are for older work that waits")), "{ranked}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slot_is_left_to_waiting_work_whose_checkout_is_there() {
+    let older = std::sync::Mutex::new(Value::Null);
+    let scene = async |db: &PgPool, _: &mut Worker, linux: &mut Worker| {
+        queue_plain_and(db, linux, &[OLDER_WORKSTREAM, OLDER_TASK, OLDER_RUN, "delete from chat_turns where id = 'chat'"]).await;
+        wake(db).await;
+        wait_for(db, "select exists (select 1 from placements where job_id = 'older' and device_id is not null)").await;
+        let (device, considered): (String, Value) = sqlx::query_as("select device_id, considered from placements where job_id = 'older'").fetch_one(db).await.unwrap();
+        *older.lock().unwrap() = json!({ "deviceId": device, "considered": considered });
+    };
+    let Some(ranked) = placed_among_two(RANKED, 1, scene).await else { return };
+    let older = older.into_inner().unwrap();
+    assert_eq!(older["deviceId"], MAC, "both are idle, and the box is wanted: {older}");
+    assert_eq!((&standing(&older, RUNTIME)["kept"], &standing(&older, MAC)["kept"]), (&json!(1), &json!(0)), "{older}");
+    assert_eq!(ranked["deviceId"], RUNTIME, "{ranked}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

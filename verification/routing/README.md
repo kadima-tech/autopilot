@@ -16,6 +16,7 @@ verification/routing/check.sh --list          # the checks and what each must gi
 |---|---|
 | Static devices, needs (`Has`, `Place`) | yes: `placement.rs` `Fleet::mismatch`, `workstream_grant.rs` `refusal` and `clear` |
 | Oldest first within a kind, kinds in turn on each device (`Overtakes`, `ItsTurn`, `NextTurn`) | yes: `dispatch.rs` `claimant`, `worker_hub.rs` `turn` |
+| With ranking on, a job goes to another free device than the one whose turn it was (`PlaceElsewhere`, `Ranked`) | yes: `dispatch.rs` `grant_one` and `is_for_older` |
 | Guesses are dropped when no free device meets them (`DropGuess`) | yes: `Fleet::settle_guesses` |
 | A job nothing can run is told so (`Tell`) | yes: `Fleet::waits_for`, `dispatch.rs` `explain` |
 | Made devices: quota, warm reuse, eviction (`Create`, `Evict`, `Destroyed`, `OwedRoom`) | yes: `made_devices.rs` `share_out` decides, `create` checks the quota again under a lock, `give_way` and `gone` are `Evict` and `Destroyed`; `dispatch.rs` `provide` and `is_owed` |
@@ -40,9 +41,11 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores:
 | `safety-phone`, `liveness-phone` | nothing: an iPhone on the Mac, unplugged up to twice | pass: 45,648 and 5,856 states |
 | `safety-turns`, `liveness-turns` | nothing: runs and chat turns share two devices | pass: 1,334 and 152 states |
 | `safety-guests`, `liveness-guests` | nothing: a host with room for two devices, of which one may run macOS | pass: 37,296 and 7,146 states |
+| `safety-ranked-turns`, `liveness-ranked-turns`, `liveness-ranked-turns-made` | nothing: the same with ranking on; and with a device that is made | pass: 1,380, 158 and 2,124 states |
 | `one_turn` | the kinds take turns over all devices together, as dispatch did | breaks `SatisfiableIsPlaced` in 10 steps |
 | `fleet_check` | needs are checked against any device, not the one that gets the job | breaks `NeedsMet` in 3 steps |
 | `phone_anywhere` | a job that needs the iPhone goes to a device with no link to it | breaks `NeedsMet` in 3 steps |
+| `ranked_past_older` | ranking gives a job a device out of turn while an older job that fits it waits | breaks `SatisfiableIsPlaced` in 11 steps |
 | `newest_first` | no priority by age on a scarce device | breaks `SatisfiableIsPlaced` in 7 steps |
 | `younger_takes_room` | a younger job keeps reusing the warm device whose room an older job needs | breaks `SatisfiableIsPlaced` in 7 steps |
 | `warm_blocks` | an idle warm device is never evicted | breaks `SatisfiableIsPlaced` in 10 steps |
@@ -55,6 +58,15 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores:
 `one_turn` is why the turn is kept per device. With one shared turn, grants on
 the box can keep moving it so that the Mac is always asked for a chat turn
 when it comes free, and the run that only the Mac can take waits for ever.
+
+`ranked_past_older` is the same hunger with ranking on, and TLC found it in the
+first draft of the rule. The Mac is due a run, and the oldest one can only run
+there. The box, due a chat turn, asks for one, and ranking gives it to the Mac.
+Meanwhile the box takes a run and is due a chat turn again, so the same happens
+each time both are free. Had the Mac been due a chat turn, its turn would never
+have come round either, as the box's is the one that is spent. Out of its turn
+a device therefore takes no job while an older one that fits it waits. The rule
+looks at older work of every kind, so it does not lean on there being two here.
 
 ## The rules
 
@@ -77,8 +89,16 @@ when it comes free, and the run that only the Mac can take waits for ever.
   five kinds; they take turns the same way.
 - **A guess stays dropped.** The code decides afresh on every pass, so a guess
   counts again when a computer that meets it connects or has a free slot.
-- **Which device among several that fit** is left open: the model allows any,
-  so it holds whether ranking decides (`AUTOPILOT_PLACEMENT=ranked`) or not.
+- **Which device among several that fit** is left open. Without ranking a device
+  gets only what it asks for in its turn. With it (`Ranked`,
+  `AUTOPILOT_PLACEMENT=ranked`) a job may go to any free device it fits, under
+  the rule above, so the checks hold for every order of preference: load,
+  checkout and spare slots are not in the model.
+- **With ranking on the code allows less than the model**: it places the oldest
+  job that any free device asks for, where the model lets any such job go first.
+- **A device with several free slots** may take a job out of turn while fewer
+  older jobs that fit wait than it has free slots. With one slot, as here, that
+  is none.
 - **A run that is moving to a device** ([`../switch`](../switch/README.md))
   holds a slot there from the moment it is picked. Here that is a placed job.
 - **An Android phone may be used from another computer** when none with such a

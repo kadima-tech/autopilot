@@ -441,14 +441,62 @@ A workstream's follow-ups and retries keep its needs, with what the ticket says
 now in place of what it said then; a question about the work does not.
 `GET /api/project-tasks/{id}/needs` answers what a ticket's next run would need.
 
-**Ranking.** When several free computers fit, `Fleet::best` prefers the one
-that has the workstream's checkout and session, then the most guesses met,
-then the one with the fewest abilities no other connected computer has, then
-the least busy, then the one connected longest. By default this is only
-**recorded**: free computers are served in the order they connected, one job
-each per round, as before, and a placement says in `preferred` which computer
-ranking would have taken. Set `AUTOPILOT_PLACEMENT=ranked` on the server to
-let ranking decide; the oldest job then chooses first.
+**Ranking.** `Fleet::best` compares every computer with a free slot that fits a
+job, whatever kind of work each is due next. The first difference decides:
+
+| Order | A computer comes first when | Why there |
+|---|---|---|
+| 1 | it last worked on the same workstream or chat | It has the checkout and the session, which costs more to give up than a busier computer. |
+| 2 | it is the user's own, not one Autopilot made | |
+| 3 | it has more of the guessed needs | |
+| 4 | it has a slot to spare | A slot is **kept** for each other waiting job whose checkout is there or that no other free computer can take, and so is the last one of a computer that is at work and has something no other has. |
+| 5 | a smaller share of its slots is in use | |
+| 6 | it has fewer abilities no other connected computer has | At equal load plain work leaves the Mac alone. |
+| 7 | it has more free slots, then: it connected first | |
+
+So plain work never passes an idle Mac for a busy box only because the Mac can
+do more: it does only when a job that waits now is about to take the Mac's
+slots. Load is slots in use. Workers do not report CPU or memory, so a
+computer's number of slots stands for its size.
+
+By default ranking is only **recorded**: free computers are served in the order
+they connected, one job each per round, and each takes the oldest job it fits
+of the kind it is due. Set `AUTOPILOT_PLACEMENT=ranked` on the server to let
+ranking decide:
+
+- The oldest job that a free computer would take is placed first, on the best
+  of all free computers that fit it, also one that is due other work.
+- That computer takes a job **out of turn** only when no older job that fits
+  waits for its free slots. Otherwise work only that computer can do could wait
+  for ever (`ranked_past_older` in the [routing model](../verification/routing/README.md)).
+- The turn is spent on the computer that would have taken the job. The one that
+  got it is still due what it was due.
+- A chat turn can wait one run longer than it does by default, when an older run
+  goes back to its checkout on the only computer that fits the chat.
+
+A run that moves (`ap env switch`) always picks the best computer. It uses the
+order above when ranking decides; until then it looks at special abilities
+before load, as it did, and does not see what other work waits for.
+
+**The record.** A placement says in `preferred` which computer ranking wanted
+when the job went to another one. An empty `preferred` means ranking compared
+every free computer that fits and wanted the same one. `considered` has each
+computer's verdict, where one whose free slots older work waits for is `unfit`,
+and its `standing`, taken just before the job got its slot: `inUse` and
+`free` slots, `kept` ones (null when there was nothing to compare), and
+`hasCheckout`, `made`, `guesses` and `special`. A placement without `standing`
+is from before this was recorded and compared only the computers that asked for
+the same job, so its empty `preferred` proves nothing; leave those out. To see
+how often ranking disagrees, and with what load:
+
+```sql
+select p.created_at, p.job_kind, p.device_id, p.preferred->>'deviceId' as wanted,
+       p.preferred->>'reason' as why, jsonb_path_query_array(p.considered, '$[*] ? (@.standing != null)') as saw
+  from placements p
+ where p.device_id is not null
+   and jsonb_array_length(jsonb_path_query_array(p.considered, '$[*] ? (@.standing.kept != null)')) > 1
+ order by p.created_at desc;
+```
 
 A second transcript in `tests/parity_runs.rs` (`live/runs-dispatch`) holds
 dispatch: two computers of different capacity, a design turn holding the
