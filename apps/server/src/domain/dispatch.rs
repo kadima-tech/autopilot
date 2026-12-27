@@ -173,6 +173,7 @@ fn job(kind: &'static str, id: String, chat: String, adapter: String, queued_at:
         queued_at,
         waiting,
         run: None,
+        unprepared: false,
     }
 }
 
@@ -199,6 +200,7 @@ async fn run_jobs(db: &PgPool, rows: Vec<Value>, seen_as: impl Fn(QueuedRun) -> 
             job.tie = run.tie(&names);
             job.require(&run.needs);
             job.run = Some(run);
+            job.unprepared = row.get("repo_ready") != Some(&Value::Bool(true));
             job
         })
         .collect())
@@ -543,11 +545,18 @@ impl Pass<'_> {
         found
     }
 
+    fn is_same_work(&self, a: usize, b: usize) -> bool {
+        let (a, b) = (&self.jobs[a], &self.jobs[b]);
+        !a.chat.is_empty() && a.kind == b.kind && a.chat == b.chat
+    }
+
     /// Whether a job of this kind is already being worked on for the same workstream.
     fn overlaps(&self, job: usize) -> bool {
-        let wanted = &self.jobs[job];
-        let shared = matches!(wanted.kind, WORKSTREAM | NODE) && !wanted.chat.is_empty();
-        shared && self.placed.iter().any(|other| self.jobs[*other].kind == wanted.kind && self.jobs[*other].chat == wanted.chat)
+        matches!(self.jobs[job].kind, WORKSTREAM | NODE) && self.placed.iter().any(|other| self.is_same_work(job, *other))
+    }
+
+    fn still_waits(&self, job: usize) -> bool {
+        !self.placed.contains(&job) && !self.overlaps(job)
     }
 
     /// The job a computer's next slot is for: the oldest it fits, of the first kind in its turn that has one.
@@ -556,7 +565,7 @@ impl Pass<'_> {
         for offset in 0..SOURCES.len() {
             let kind = SOURCES[(turn + offset) % SOURCES.len()];
             for job in 0..self.jobs.len() {
-                if self.jobs[job].kind == kind && !self.placed.contains(&job) && !self.overlaps(job) && self.unfit(job, computer).await.is_none() {
+                if self.jobs[job].kind == kind && self.still_waits(job) && self.unfit(job, computer).await.is_none() {
                     return Some(job);
                 }
             }
@@ -573,7 +582,7 @@ impl Pass<'_> {
     async fn is_for_older(&mut self, job: usize, computer: usize) -> bool {
         let mut free = self.fleet.computers[computer].free();
         for other in 0..self.jobs.len() {
-            if self.by_age(other, job).is_lt() && !self.placed.contains(&other) && !self.overlaps(other) && self.unfit(other, computer).await.is_none() {
+            if self.by_age(other, job).is_lt() && self.still_waits(other) && self.unfit(other, computer).await.is_none() {
                 free -= 1;
                 if free <= 0 {
                     return true;
@@ -581,6 +590,11 @@ impl Pass<'_> {
             }
         }
         false
+    }
+
+    /// Whether this computer fits the job and only the last try to start it there did not go through.
+    fn did_not_start(&self, job: usize, computer: usize) -> bool {
+        matches!(self.checked.get(&(job, computer)), Some(Some(unfit)) if unfit.stage == Stage::Claim && unfit.waiting.is_none())
     }
 
     async fn homes(&mut self) -> Result<&[Option<String>]> {
@@ -596,8 +610,7 @@ impl Pass<'_> {
         let mut wanted: HashMap<usize, i64> = among.iter().map(|computer| (*computer, 0)).collect();
         let free: Vec<usize> = (0..self.fleet.computers.len()).filter(|computer| self.fleet.computers[*computer].has_room()).collect();
         for other in 0..self.jobs.len() {
-            let same_work = self.jobs[other].kind == self.jobs[job].kind && self.jobs[other].chat == self.jobs[job].chat && !self.jobs[job].chat.is_empty();
-            if other == job || same_work || self.placed.contains(&other) || self.overlaps(other) {
+            if other == job || self.is_same_work(other, job) || !self.still_waits(other) {
                 continue;
             }
             let mut fits = Vec::new();
@@ -629,7 +642,7 @@ impl Pass<'_> {
             claims.iter().min_by_key(|(computer, _)| (self.granted[*computer], *computer))
         };
         let Some((claimant, job)) = next.copied() else { return Ok(None) };
-        let (mut takers, mut unfit) = (Vec::new(), Vec::with_capacity(self.fleet.computers.len()));
+        let (mut takers, mut compared, mut unfit) = (Vec::new(), Vec::new(), Vec::with_capacity(self.fleet.computers.len()));
         for computer in 0..self.fleet.computers.len() {
             let mut found = if self.fleet.computers[computer].has_room() { self.unfit(job, computer).await } else { self.known(job, computer, &self.guesses(job).0) };
             if claims.contains(&(computer, job)) {
@@ -641,15 +654,22 @@ impl Pass<'_> {
                     takers.push(computer);
                 }
             }
+            if takers.contains(&computer) || self.did_not_start(job, computer) {
+                compared.push(computer);
+            }
             unfit.push(found);
         }
         let home = self.homes().await?[job].clone();
-        let wanted = if takers.len() > 1 { self.wanted(job, &takers).await? } else { HashMap::new() };
+        let wanted = if compared.len() > 1 { self.wanted(job, &compared).await? } else { HashMap::new() };
         let standings = self.fleet.standings(&self.jobs[job], home.as_deref(), &wanted);
-        let (best, why) = self.fleet.best(&self.jobs[job], &takers, &standings, RANKING);
-        let chosen = if ranked { best } else { claimant };
+        let (best, why) = self.fleet.best(&self.jobs[job], &compared, &standings, RANKING);
+        let chosen = if ranked { self.fleet.best(&self.jobs[job], &takers, &standings, RANKING).0 } else { claimant };
         let preferred = self.fleet.preferred(best, chosen, &why);
-        let reason = if best == chosen { why } else { format!("It was the next of the {} that fit to have a free slot.", takers.len()) };
+        let reason = match (best == chosen, ranked) {
+            (true, _) => why,
+            (false, true) => format!("{} fits better but could not start it yet.", self.fleet.computers[best].name),
+            (false, false) => format!("It was the next of the {} that fit to have a free slot.", compared.len()),
+        };
         let considered = self.fleet.considered(&self.jobs[job], &unfit, Some((chosen, &standings)));
         let (_, dropped) = self.guesses(job);
 
@@ -664,7 +684,11 @@ impl Pass<'_> {
             };
             self.jobs[job].waiting = waiting.clone();
             let waiting = waiting.filter(|_| self.jobs[job].run.is_none());
-            self.checked.insert((job, chosen), Some(Unfit::new(Stage::Claim, "it could not start it yet", waiting)));
+            let not_yet = Unfit::new(Stage::Claim, "it could not start it yet", waiting);
+            if ranked && self.jobs[job].unprepared {
+                self.checked.extend((0..self.fleet.computers.len()).map(|computer| ((job, computer), Some(not_yet.clone()))));
+            }
+            self.checked.insert((job, chosen), Some(not_yet));
             return Ok(Some(false));
         };
         self.hub.send_text(self.fleet.computers[chosen].conn, lease.to_string());
@@ -692,7 +716,7 @@ impl Pass<'_> {
     async fn explain(&mut self) -> Result<()> {
         let mut rows = Vec::new();
         for ix in 0..self.jobs.len() {
-            if self.placed.contains(&ix) || self.overlaps(ix) {
+            if !self.still_waits(ix) {
                 continue;
             }
             let (guesses, dropped) = self.guesses(ix);

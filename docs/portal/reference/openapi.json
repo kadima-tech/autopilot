@@ -5956,13 +5956,25 @@
               }
             ],
             "description": "Why it does not fit; null when it does."
+          },
+          "standing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceStanding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What ranking saw of it when the job was placed; null while the job waits, for a device that is offline, and in placements from before this was recorded, whose empty `preferred` does not show that ranking agreed."
           }
         },
         "required": [
           "deviceId",
           "name",
           "verdict",
-          "reason"
+          "reason",
+          "standing"
         ],
         "description": "One device placement looked at for a job.",
         "x-generated": "rust"
@@ -9384,6 +9396,57 @@
           "missing"
         ],
         "description": "How one device compares with the needs a caller asked about.",
+        "x-generated": "rust"
+      },
+      "DeviceStanding": {
+        "type": "object",
+        "properties": {
+          "inUse": {
+            "type": "integer",
+            "description": "Slots with work in them."
+          },
+          "free": {
+            "type": "integer",
+            "description": "Slots without work."
+          },
+          "kept": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free slots ranking would rather keep: one for each other waiting job whose checkout is there or that no other device with a free slot can take, and the last one of a device that is at work and has something no other device has. Null when the device was not compared with another."
+          },
+          "hasCheckout": {
+            "type": "boolean",
+            "description": "It last worked on the same workstream or chat."
+          },
+          "made": {
+            "type": "boolean",
+            "description": "Autopilot made it."
+          },
+          "guesses": {
+            "type": "integer",
+            "description": "How many of the guessed needs it meets."
+          },
+          "special": {
+            "type": "integer",
+            "description": "How many things it has that no other connected device has."
+          }
+        },
+        "required": [
+          "inUse",
+          "free",
+          "kept",
+          "hasCheckout",
+          "made",
+          "guesses",
+          "special"
+        ],
+        "description": "What ranking looks at on one connected device for one job, as it was just before the job got its slot.",
         "x-generated": "rust"
       },
       "DeviceTemplate": {
@@ -41320,7 +41383,7 @@
     "/api/placements/{jobId}": {
       "get": {
         "summary": "Get why a run is on its computer",
-        "description": "Why a run or turn runs where it runs, or why it still waits: the\nreason, what it needs, the guessed needs that were dropped, and what\ncame of every other device. `preferred` names the device that ranking\nwould have picked, when that is another one. The answer is about its\nlatest placement.\n",
+        "description": "Why a run or turn runs where it runs, or why it still waits: the\nreason, what it needs, the guessed needs that were dropped, and what\ncame of every other device. `preferred` names the device that ranking\nwould have picked, when that is another one, and `standing` what it saw\nof each device. The answer is about its latest placement.\n",
         "parameters": [
           {
             "name": "jobId",
@@ -41372,13 +41435,31 @@
                         "deviceId": "rt_mac_studio",
                         "name": "Mac Studio",
                         "verdict": "chosen",
-                        "reason": null
+                        "reason": null,
+                        "standing": {
+                          "inUse": 1,
+                          "free": 3,
+                          "kept": null,
+                          "hasCheckout": false,
+                          "made": false,
+                          "guesses": 0,
+                          "special": 2
+                        }
                       },
                       {
                         "deviceId": "rt_box",
                         "name": "Box",
                         "verdict": "unfit",
-                        "reason": "it has no Xcode"
+                        "reason": "it has no Xcode",
+                        "standing": {
+                          "inUse": 0,
+                          "free": 4,
+                          "kept": null,
+                          "hasCheckout": false,
+                          "made": false,
+                          "guesses": 0,
+                          "special": 1
+                        }
                       }
                     ],
                     "createdAt": "2026-12-23T10:00:00.000Z"

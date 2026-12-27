@@ -156,6 +156,8 @@ pub struct Job {
     pub queued_at: f64,
     pub waiting: Option<String>,
     pub run: Option<QueuedRun>,
+    /// Its workspace was not prepared yet when the pass began, so a first claim can do no more than have it prepared.
+    pub unprepared: bool,
 }
 
 impl Job {
@@ -625,6 +627,7 @@ mod tests {
             queued_at: 0.,
             waiting: None,
             run: None,
+            unprepared: false,
         };
         job.require(&stated);
         job

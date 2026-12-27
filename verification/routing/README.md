@@ -102,6 +102,10 @@ looks at older work of every kind, so it does not lean on there being two here.
   checkout and spare slots are not in the model.
 - **With ranking on the code allows less than the model**: it places the oldest
   job that any free device asks for, where the model lets any such job go first.
+- **A claim always goes through here.** In the code one may not, and dispatch
+  leaves that computer out for the rest of the pass. With ranking on, a run whose
+  workspace is still being prepared is left out everywhere until the next pass,
+  which starts when that is done or five seconds later. No turn is spent.
 - **A device with several free slots** may take a job out of turn while fewer
   older jobs that fit wait than it has free slots. With one slot, as here, that
   is none.

@@ -471,9 +471,12 @@ ranking decide:
   of all free computers that fit it, also one that is due other work.
 - That computer takes a job **out of turn** only when no older job that fits
   waits for its free slots. Otherwise work only that computer can do could wait
-  for ever (`ranked_past_older` in the [routing model](../verification/routing/README.md)).
+  for ever, as the [routing model](../verification/routing/README.md) shows.
 - The turn is spent on the computer that would have taken the job. The one that
   got it is still due what it was due.
+- The first claim of a new workstream only has its workspace prepared, which
+  wakes dispatch when it is done. Until then the run is not offered to the next
+  best computer.
 - A chat turn can wait one run longer than it does by default, when an older run
   goes back to its checkout on the only computer that fits the chat.
 
@@ -482,11 +485,12 @@ order above when ranking decides; until then it looks at special abilities
 before load, as it did, and does not see what other work waits for.
 
 **The record.** A placement says in `preferred` which computer ranking wanted
-when the job went to another one. An empty `preferred` means ranking compared
-every free computer that fits and wanted the same one. `considered` has each
-computer's verdict, where one whose free slots older work waits for is `unfit`,
-and its `standing`, taken just before the job got its slot: `inUse` and
-`free` slots, `kept` ones (null when there was nothing to compare), and
+when the job went to another one, also when that computer fitted but a try to
+start the job there did not go through. An empty `preferred` means ranking
+compared every free computer that fits and wanted the same one. `considered`
+has each computer's verdict, where one whose free slots older work waits for is
+`unfit`, and its `standing`, taken just before the job got its slot: `inUse`
+and `free` slots, `kept` ones (null when there was nothing to compare), and
 `hasCheckout`, `made`, `guesses` and `special`. A placement without `standing`
 is from before this was recorded and compared only the computers that asked for
 the same job, so its empty `preferred` proves nothing; leave those out. To see

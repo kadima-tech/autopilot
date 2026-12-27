@@ -439,6 +439,49 @@ async fn a_slot_is_left_to_waiting_work_whose_checkout_is_there() {
     assert_eq!(ranked["deviceId"], RUNTIME, "{ranked}");
 }
 
+/// The first claim of a new workstream only has its workspace prepared.
+async fn new_work_beside_a_busy_box(envs: &[(&str, &str)]) -> Option<Vec<Value>> {
+    let database = Database::open().await?;
+    let server = start_with(&database.data_dir(), &database.url, envs).await;
+    let db = database.pool().await;
+    execute(&db, PROJECT).await;
+    seed_repository(&database.data_dir(), &db).await;
+    let mut mac = connect_mac(&server, 2).await;
+    let mut linux = connect_box(&server, 2).await;
+    queue_run_since(&db, "busy", 9, Some(RUNTIME)).await;
+    wake(&db).await;
+    assert_eq!(next_lease(&mut linux).await["runId"], "busy");
+    let mut placed = Vec::new();
+    for title in ["One", "Two", "Three"] {
+        let start = json!({ "projectId": "proj_parity", "title": title, "objective": title, "investigation": true, "adapter": "scripted" });
+        let run = command(&server, "task.create", start).await["runId"].as_str().unwrap().to_string();
+        wait_for(&db, &format!("select exists (select 1 from placements where job_id = '{run}' and device_id is not null)")).await;
+        let why = placement(&server, &run).await;
+        let on = if why["deviceId"] == MAC { &mut mac } else { &mut linux };
+        on.listen(support::worker::SETTLE).await;
+        let lease = on.received.iter().rfind(|frame| frame["type"] == "lease" && frame["runId"] == json!(run)).cloned().unwrap();
+        complete(on, &lease).await;
+        wait_for(&db, &format!("select exists (select 1 from runs where id = '{run}' and status = 'completed')")).await;
+        placed.push(why);
+    }
+    drop(server);
+    db.close().await;
+    database.close().await;
+    Some(placed)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_work_gets_the_best_computer_although_its_workspace_is_prepared_first() {
+    let (Some(observed), Some(ranked)) = tokio::join!(new_work_beside_a_busy_box(&[]), new_work_beside_a_busy_box(RANKED)) else { return };
+    for why in ranked {
+        assert_eq!((&why["deviceId"], &why["preferred"]), (&json!(MAC), &Value::Null), "{why}");
+    }
+    for why in observed {
+        let wanted = if why["deviceId"] == MAC { &Value::Null } else { &json!(MAC) };
+        assert_eq!(&why["preferred"]["deviceId"], wanted, "{why}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn open_work_says_where_it_runs_what_it_waits_for_and_where_it_came_from() {
     let Some(database) = Database::open().await else { return };
