@@ -84,6 +84,9 @@ finished without a restart, or ends as failed after eight attempts
 (`run_completion.rs` `give_up`). Both are steps this design already has: an
 interruption, and an ending of a run whose lease is over.
 
+At `8e8b6c42`, `lease_fence.rs` has a function that locks the
+workstreams with a run on a device. It writes nothing, so no step changed.
+
 At `4d88df43`, since the pin before it, a run that completes while the user
 still has to answer its question goes to no review and opens no change. Its
 ending is still the one transaction it was, and the answer starts another run

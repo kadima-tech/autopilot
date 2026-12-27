@@ -172,6 +172,13 @@ async fn a_run_moves_with_its_work_to_the_computer_that_has_what_it_needs() {
     assert_eq!(bench.send(&request, token(&old), &sealed).await.1["moved"], true, "asking again gives the same answer");
     assert_eq!(bench.leases("run_a").await.len(), 2);
 
+    wait_for(&bench.db, "select exists (select 1 from placements where job_id = 'run_a' and epoch = 2)").await;
+    let (_, moved) = bench.server.call("GET", "/api/placements/run_a", None).await;
+    let moved = &moved["placement"];
+    let mac_stood = moved["considered"].as_array().unwrap().iter().find(|considered| considered["deviceId"] == MAC).unwrap();
+    assert_eq!((&moved["preferred"], &mac_stood["verdict"]), (&Value::Null, &json!("chosen")), "{moved}");
+    assert_eq!((&mac_stood["standing"]["inUse"], &mac_stood["standing"]["free"]), (&json!(0), &json!(2)), "the slot kept for the move is not counted: {moved}");
+
     linux.received.clear();
     linux.send(with(&fence(&old), json!({ "type": "complete", "status": "completed", "summary": "Mine" }))).await;
     let refused = linux.until(Some("error")).await;
