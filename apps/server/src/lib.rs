@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod deadlocks;
 pub mod domain;
 pub mod env;
 pub mod http;

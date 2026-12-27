@@ -3,6 +3,7 @@ mod support;
 use serde_json::{json, Value};
 
 use support::parity::{rows_json, Check};
+use support::worker::Rival;
 use support::{start, Database};
 
 const LIVE: &str = "tok-disc-live";
@@ -212,4 +213,23 @@ async fn discovery_records_answer_as_recorded() {
     db.close().await;
     database.close().await;
     assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_discovery_can_be_recorded_while_its_run_ends() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed(&db).await;
+    discovering(&db, json!({})).await;
+
+    let ending = Rival::of_workstream(&db, "ws_disc").await;
+    let found = json!({ "recommendation": "proceed", "inspected": INSPECTED });
+    let recording = server.http.post(format!("{}{PATH}", server.base)).bearer_auth(LIVE).json(&found).send();
+    let (recorded, ()) = tokio::join!(recording, ending.goes_on_to(&db, "project_tasks", "id = 'ptask_disc'"));
+    assert_eq!(recorded.unwrap().status(), 200);
+
+    drop(server);
+    db.close().await;
+    database.close().await;
 }

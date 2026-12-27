@@ -242,6 +242,12 @@ impl HeldBack {
         wait_for(db, &format!("select exists (select 1 {WAITS_TO_WRITE})")).await;
     }
 
+    /// Whether the transaction that is held back has this advisory lock.
+    pub async fn holder_has(&self, db: &PgPool, lock: &str) -> bool {
+        let has = format!("select exists (select 1 from pg_locks where locktype = 'advisory' and granted and (classid::bigint << 32) + objid::bigint = hashtextextended($1, 0) and pid in (select pid {WAITS_TO_WRITE}))");
+        sqlx::query_scalar(&has).bind(lock).fetch_one(db).await.unwrap()
+    }
+
     /// Undoes the write, as when the connection it came from is gone.
     pub async fn undo(self, db: &PgPool) {
         sqlx::query(&format!("select pg_terminate_backend(pid) {WAITS_TO_WRITE}")).execute(db).await.unwrap();
@@ -252,6 +258,33 @@ impl HeldBack {
     pub async fn release(mut self, db: &PgPool) {
         sqlx::query("select pg_advisory_unlock($1)").bind(HELD_BACK).execute(&mut *self.0).await.unwrap();
         sqlx::raw_sql("drop function hold_back() cascade").execute(db).await.unwrap();
+    }
+}
+
+/// Plays another transaction of the server, one lock at a time, to show in which order the server takes the same locks.
+pub struct Rival(sqlx::Transaction<'static, sqlx::Postgres>);
+
+impl Rival {
+    pub async fn holding(db: &PgPool, lock: &str) -> Rival {
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query(lock).execute(&mut *tx).await.unwrap();
+        Rival(tx)
+    }
+
+    pub async fn of_workstream(db: &PgPool, id: &str) -> Rival {
+        let mut tx = db.begin().await.unwrap();
+        autopilot_server::domain::projector::lock_workstream(&mut tx, id).await.unwrap();
+        Rival(tx)
+    }
+
+    /// Waits until the server waits for this transaction, then takes the row it goes on to. That fails when the server
+    /// already has the row, since each would wait for the other.
+    pub async fn goes_on_to(mut self, db: &PgPool, table: &str, row: &str) {
+        let pid: i32 = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *self.0).await.unwrap();
+        wait_for(db, &format!("select exists (select 1 from pg_stat_activity where {pid} = any(pg_blocking_pids(pid)))")).await;
+        let taken = sqlx::query(&format!("select 1 from {table} where {row} for update nowait")).execute(&mut *self.0).await;
+        self.0.rollback().await.unwrap();
+        assert_eq!(taken.expect("the server holds the row and waits for the lock before it").rows_affected(), 1);
     }
 }
 

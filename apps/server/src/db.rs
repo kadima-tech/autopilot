@@ -22,6 +22,7 @@ pub struct Database {
 
 struct Embedded {
     engine: PGlite,
+    deadlocks: tokio::task::JoinHandle<()>,
     _lock: DataDirLock,
 }
 
@@ -61,7 +62,7 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     crate::pglite_runtime::repair();
     let mut options = MultiProcessOptions {
         max_connections: 1,
-        extra_connections: POOL_SIZE as usize + 10 + 3 + 6,
+        extra_connections: POOL_SIZE as usize + 10 + 3 + 6 + 1,
         ..MultiProcessOptions::default()
     };
     if std::env::var("AUTOPILOT_DB_RECOVERY").as_deref() == Ok("1") {
@@ -93,7 +94,8 @@ async fn open_embedded(config: &Config) -> Result<Database> {
         .connect(&url)
         .await
         .context("connecting to the embedded database")?;
-    Ok(Database { pool, url, embedded: Some(Embedded { engine, _lock: lock }) })
+    let deadlocks = crate::deadlocks::watch(url.clone());
+    Ok(Database { pool, url, embedded: Some(Embedded { engine, deadlocks, _lock: lock }) })
 }
 
 async fn open_url(url: &str) -> Result<Database> {
@@ -121,6 +123,7 @@ impl Database {
     pub async fn close(self) {
         self.pool.close().await;
         if let Some(embedded) = self.embedded {
+            embedded.deadlocks.abort();
             if let Err(err) = embedded.engine.close().await {
                 eprintln!("[server] closing the embedded database failed: {err}");
             }
