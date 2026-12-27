@@ -133,7 +133,7 @@ confirmed. `move_lease` is unchanged, a moved lease is still refused like any ot
 that is not active, and that answer makes the old computer drop what it kept, so no
 step here changed.
 
-At `6284bb28`, `choose` picks by load before special tools when ranking decides, and
+At `0a5c1c3c`, `choose` picks by load before special tools when ranking decides, and
 the record of a move says what ranking would have picked. The model lets the switch
 pick any computer that fits, and the slot, the claim and the commit are as they
 were, so no step here changed.

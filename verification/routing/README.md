@@ -45,7 +45,7 @@ Results with TLC `2026.12.16` (the pinned jar), 14 cores:
 | `one_turn` | the kinds take turns over all devices together, as dispatch did | breaks `SatisfiableIsPlaced` in 10 steps |
 | `fleet_check` | needs are checked against any device, not the one that gets the job | breaks `NeedsMet` in 3 steps |
 | `phone_anywhere` | a job that needs the iPhone goes to a device with no link to it | breaks `NeedsMet` in 3 steps |
-| `ranked_past_older` | ranking gives a job a device out of turn while an older job that fits it waits | breaks `SatisfiableIsPlaced` in 11 steps |
+| `ranked_past_older` | ranking gives a job a device out of turn while an older job that fits it waits | breaks `SatisfiableIsPlaced` in 11 to 17 steps |
 | `newest_first` | no priority by age on a scarce device | breaks `SatisfiableIsPlaced` in 7 steps |
 | `younger_takes_room` | a younger job keeps reusing the warm device whose room an older job needs | breaks `SatisfiableIsPlaced` in 7 steps |
 | `warm_blocks` | an idle warm device is never evicted | breaks `SatisfiableIsPlaced` in 10 steps |
