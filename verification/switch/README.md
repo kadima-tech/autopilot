@@ -132,3 +132,8 @@ its run, and leaves a run whose completion was taken to the sweep that ends it.
 confirmed. `move_lease` is unchanged, a moved lease is still refused like any other
 that is not active, and that answer makes the old computer drop what it kept, so no
 step here changed.
+
+At `8e8b6c42`, `gone` and `drain_failed` take the lock on held devices and those of the
+workstreams with a run on the device before they write its row, the order
+`move_lease` has. Without that the two could wait for each other. Each is still one
+transaction that ends the lease with the device, so no step here changed.
