@@ -77,9 +77,9 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn render_layout(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.is_tree() {
-            return vec![self.render_tree_layout(cx)];
+            return vec![self.render_tree_layout(window, cx)];
         }
         let body = div()
             .flex_1()

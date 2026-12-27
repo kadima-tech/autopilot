@@ -28,6 +28,7 @@ pub struct SupervisorScreen {
     overview: Option<Overview>,
     tab: usize,
     tab_focus: [gpui::FocusHandle; supervisor::TABS.len()],
+    tab_scroll: gpui::ScrollHandle,
     selected: Option<String>,
     loading: bool,
     error: Option<String>,
@@ -88,6 +89,7 @@ impl SupervisorScreen {
             overview: None,
             tab: 0,
             tab_focus: std::array::from_fn(|_| cx.focus_handle()),
+            tab_scroll: gpui::ScrollHandle::new(),
             selected: None,
             loading: false,
             error: None,
@@ -473,7 +475,7 @@ impl Render for SupervisorScreen {
         };
         div().flex_1().min_h_0().min_w_0().h_full().flex().flex_col()
             .child(screen::toolbar(
-                Some(Tabs::new("supervisor-tabs").items(supervisor::TABS).keyboard_focus(self.tab_focus.to_vec()).selected(self.tab).on_select(cx.listener(|this, ix: &usize, _, cx| this.set_tab(*ix, cx))).into_any_element()),
+                Some(Tabs::new("supervisor-tabs").items(supervisor::TABS).keyboard_focus(self.tab_focus.to_vec()).selected(self.tab).scrollable(self.tab_scroll.clone()).on_select(cx.listener(|this, ix: &usize, _, cx| this.set_tab(*ix, cx))).into_any_element()),
                 vec![Button::new("supervisor-refresh", "Refresh").pending(self.loading).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))).into_any_element()]))
             .when_some(self.error.clone(), |el, error| el.child(Banner::error(error)))
             .child(div().px(px(screen::PAGE_MARGIN)).py(px(10.)).child(hint(self.overview.as_ref().map(|o| o.limits.clone()).unwrap_or_else(|| "I summarize reports and route instructions. Project permissions still apply.".into()))))

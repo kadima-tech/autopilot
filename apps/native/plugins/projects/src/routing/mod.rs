@@ -76,8 +76,8 @@ pub struct RoutingPanel {
 impl EventEmitter<RoutingEvent> for RoutingPanel {}
 
 impl Render for RoutingPanel {
-    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        RoutingPanel::render(self, cx)
+    fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        RoutingPanel::render(self, window, cx)
     }
 }
 
@@ -659,7 +659,7 @@ impl RoutingPanel {
         banners
     }
 
-    pub(super) fn render(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         if self.loading {
             return panel("Model routing", None, Vec::new())
                 .child(EmptyNote::new("Loading routing policies…").compact())
@@ -699,7 +699,7 @@ impl RoutingPanel {
             Some(policy) => {
                 body = body.child(self.render_policy_head(&policy, cx));
                 match self.mode {
-                    EditMode::Canvas => body = body.child(self.render_canvas(cx)),
+                    EditMode::Canvas => body = body.child(self.render_canvas(window, cx)),
                     EditMode::Form => body = body.child(self.render_form(cx)),
                 }
                 body = body.child(self.render_dry_run(cx));
@@ -1063,7 +1063,6 @@ impl ProjectsScreen {
         project: &autopilot_shared::api::Project,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let panel = self.routing_panel(project, cx);
-        panel.update(cx, |panel, cx| panel.render(cx))
+        self.routing_panel(project, cx).into_any_element()
     }
 }

@@ -7,6 +7,7 @@ impl AppWindow {
     pub fn open_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         cx.activate(true);
+        self.close_drawer(cx);
         self.capture
             .update(cx, |capture, cx| capture.open(window, cx));
     }
@@ -17,6 +18,7 @@ impl AppWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_drawer(cx);
         self.capture
             .update(cx, |capture, cx| capture.toggle(window, cx));
     }

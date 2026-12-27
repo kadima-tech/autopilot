@@ -3,31 +3,16 @@ use crate::popover;
 use crate::theme::{color, text, theme, translucent};
 use crate::tooltip;
 use gpui::{
-    div, prelude::*, px, App, ClickEvent, ElementId, Entity, FocusHandle, Global, KeyDownEvent,
-    SharedString, WeakEntity, Window,
+    div, prelude::*, px, App, ClickEvent, ElementId, Entity, FocusHandle, KeyDownEvent,
+    SharedString, Window,
 };
 use std::rc::Rc;
 
-/// The menu that was opened last.
-struct LastMenu(WeakEntity<bool>);
-
-impl Global for LastMenu {}
-
 fn toggle_menu(open: &Entity<bool>, cx: &mut App) {
-    cx.set_global(LastMenu(open.downgrade()));
     open.update(cx, |open, cx| {
         *open = !*open;
         cx.notify();
     });
-}
-
-/// Closes the open menu and says whether there was one.
-pub(crate) fn close_menu(cx: &mut App) -> bool {
-    let Some(menu) = cx.try_global::<LastMenu>().and_then(|last| last.0.upgrade()) else { return false };
-    menu.update(cx, |open, cx| {
-        cx.notify();
-        std::mem::take(open)
-    })
 }
 
 #[derive(IntoElement)]
@@ -211,15 +196,7 @@ impl RenderOnce for Select {
                     .focus(|style| style.border_color(color(base.accent)))
                     .on_key_down(move |event: &KeyDownEvent, _, cx| {
                         let key = event.keystroke.key.as_str();
-                        if key == "escape" {
-                            toggle.update(cx, |o, cx| {
-                                if *o {
-                                    *o = false;
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }
-                            });
-                        } else if !disabled && (key == "enter" || key == "space") {
+                        if !disabled && (key == "enter" || key == "space") {
                             cx.stop_propagation();
                             toggle_menu(&toggle, cx);
                         }
@@ -288,9 +265,9 @@ impl RenderOnce for Select {
                 })
             };
             if self.upward {
-                popover::popover_above(self.id.clone(), window, dismiss, menu)
+                popover::popover_above(self.id.clone(), window, cx, dismiss, menu)
             } else {
-                popover::popover(self.id.clone(), window, dismiss, menu)
+                popover::popover(self.id.clone(), window, cx, dismiss, menu)
             }
         });
 
