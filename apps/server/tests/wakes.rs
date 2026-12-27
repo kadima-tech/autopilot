@@ -3,7 +3,7 @@ mod support;
 use serde_json::{json, Value};
 
 use support::delegation::{act_as, command, delegate, end_turn, finish, free, investigate, kinds, next_turn, park, prompt, say, stage, told};
-use support::worker::{complete, execute, fence, gets_no_lease, next_lease, wait_for, with, SETTLE};
+use support::worker::{complete, execute, fence, gets_no_lease, leases, next_lease, wait_for, with, SETTLE};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reports_that_land_together_start_one_turn_that_reads_them_all() {
@@ -268,10 +268,7 @@ async fn a_run_that_works_on_without_progress_ends_as_stalled() {
     delegate(&stage.server, &stage.db, "ptask_a").await;
     delegate(&stage.server, &stage.db, "ptask_b").await;
     delegate(&stage.server, &stage.db, "ptask_c").await;
-    stage.worker.until(Some("lease")).await;
-    wait_for(&stage.db, "select count(*) = 3 from leases where status = 'active'").await;
-    stage.worker.listen(SETTLE).await;
-    let leases: Vec<Value> = stage.worker.received.iter().filter(|frame| frame["type"] == "lease").cloned().collect();
+    let leases = leases(&mut stage.worker, 3).await;
     let progress = |message: &str| json!({ "type": "event", "event": { "type": "run.progress", "payload": { "message": message } } });
     for lease in &leases {
         stage.worker.send(with(&fence(lease), progress("Running the tests"))).await;
