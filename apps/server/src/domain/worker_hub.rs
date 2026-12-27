@@ -1156,6 +1156,8 @@ impl WorkerHub {
         let capabilities = preserve_last_known_catalogs(&reported, message.get("capabilities").unwrap_or(&Value::Null));
         let machine_id = message.get("machineId").and_then(Value::as_str).map(js::trim).filter(|value| !value.is_empty()).map(|value| js::truncate(value, 80));
         let raw = |key: &str| js::to_string(message.get(key));
+        let report = device_report(message);
+        let mut tx = self.db.begin().await?;
         sqlx::query(
             "update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6,
                machine_id=coalesce($7, machine_id) where id=$1",
@@ -1167,12 +1169,12 @@ impl WorkerHub {
         .bind(&capabilities)
         .bind(raw("name"))
         .bind(machine_id)
-        .execute(&self.db)
+        .execute(&mut *tx)
         .await?;
-        let report = device_report(message);
-        if let Err(err) = devices::record_report(&self.db, id, &report).await {
+        if let Err(err) = devices::record_report(&mut tx, id, &report).await {
             eprintln!("[server] could not record what runtime {id} has: {err}");
         }
+        tx.commit().await?;
         if made.is_some() {
             made_devices::connected(self, id, &report).await?;
         }
