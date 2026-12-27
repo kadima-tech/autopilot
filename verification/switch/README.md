@@ -133,6 +133,11 @@ confirmed. `move_lease` is unchanged, a moved lease is still refused like any ot
 that is not active, and that answer makes the old computer drop what it kept, so no
 step here changed.
 
+At `8e8b6c42`, `gone` and `drain_failed` take the lock on held devices and those of the
+workstreams with a run on the device before they write its row, the order
+`move_lease` has. Without that the two could wait for each other. Each is still one
+transaction that ends the lease with the device, so no step here changed.
+
 At `0a5c1c3c`, `choose` picks by load before special tools when ranking decides, and
 the record of a move says what ranking would have picked. The model lets the switch
 pick any computer that fits, and the slot, the claim and the commit are as they
