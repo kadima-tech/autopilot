@@ -71,6 +71,12 @@ when it comes free, and the run that only the Mac can take waits for ever.
 ## Assumptions and what it leaves out
 
 - **Jobs finish.** One that never does holds its device.
+- **What a device has is one fact.** `Has` never changes half way. In the code
+  a computer's capabilities and drivers are two rows, so its hello writes them
+  in one transaction and `fleet` reads them in one snapshot. Before, a pass
+  could combine two hellos and make a device on a host that never said it
+  could. `no_device_is_made_from_half_of_what_a_computer_says`
+  (`apps/server/tests/made_devices.rs`) holds the code to this.
 - **No free device is passed over for ever**: a dispatch pass ends only when
   no computer with a free slot has a job it fits.
 - **One slot per device, two kinds of work.** The code has several slots and
