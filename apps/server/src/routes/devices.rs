@@ -17,11 +17,11 @@ use crate::profile_scope;
 use crate::state::AppState;
 
 async fn listed(state: &AppState) -> ApiResult {
-    Ok(ok(&json!({ "ok": true, "devices": devices::list(&state.db).await? })))
+    Ok(ok(&json!({ "ok": true, "devices": devices::list(&mut *state.db.acquire().await?).await? })))
 }
 
 async fn list(State(state): State<AppState>, Query(query): Query<HashMap<String, String>>) -> ApiResult {
-    let devices = devices::list(&state.db).await?;
+    let devices = devices::list(&mut *state.db.acquire().await?).await?;
     Ok(ok(&devices::against(&devices, query.get("needs").map(String::as_str)).map_err(ApiError::bad_request)?))
 }
 
