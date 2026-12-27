@@ -316,6 +316,20 @@ pub(crate) async fn park_run(tx: &mut PgConnection, run: &RunIdentity, parked: &
     Ok(())
 }
 
+/// Locks the workstreams that have a run on a device. What ends the device does so before it writes the device's row,
+/// since a run that moves away has its workstream locked when it comes to that row.
+pub async fn lock_workstreams_on(tx: &mut PgConnection, runtime_id: &str) -> sqlx::Result<()> {
+    let working: Vec<String> =
+        sqlx::query_scalar("select distinct r.workstream_id from leases l join runs r on r.id = l.run_id where l.runtime_id = $1 and l.status = 'active' order by 1")
+            .bind(runtime_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for workstream_id in working {
+        lock_workstream(&mut *tx, &workstream_id).await?;
+    }
+    Ok(())
+}
+
 /// Ends the leases of a device that is gone, as part of the transaction that says it is.
 pub async fn end_with_device(tx: &mut PgConnection, runtime_id: &str, reason: &str) -> Result<()> {
     let rows = sqlx::query(&format!("select {RUN_COLUMNS}, l.id as lease_id from leases l join runs r on r.id = l.run_id where l.runtime_id = $1 and l.status = 'active'"))

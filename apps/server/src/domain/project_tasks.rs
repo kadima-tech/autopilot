@@ -643,6 +643,11 @@ const UNKNOWN_TASK: &str = "Unknown planning task";
 
 pub async fn delete_ticket(db: &PgPool, task_id: &str) -> anyhow::Result<Result<Value, String>> {
     let mut tx = db.begin().await?;
+    // Whatever changes a note and its ticket together takes the note first.
+    sqlx::query("select 1 from project_notes where promoted_task_id = $1 or id in (select note_id from project_note_tickets where task_id = $1) order by id for update")
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await?;
     let exists: Option<String> = sqlx::query_scalar("select id from project_tasks where id = $1 for update").bind(task_id).fetch_optional(&mut *tx).await?;
     if exists.is_none() {
         return Ok(Err(UNKNOWN_TASK.into()));

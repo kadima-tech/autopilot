@@ -25,7 +25,7 @@ use crate::db::stored_json;
 use crate::domain::device_holds;
 use crate::domain::env_switch;
 use crate::domain::ids::{new_id, random_uuid};
-use crate::domain::lease_fence::end_with_device;
+use crate::domain::lease_fence::{end_with_device, lock_workstreams_on};
 use crate::domain::store::append_workstream;
 use crate::domain::worker_hub::WorkerHub;
 use crate::stream::publish_hint;
@@ -507,7 +507,7 @@ fn broken_promise(promised: &[DeviceFactView], measured: &[DeviceFact]) -> Optio
 
 /// The worker inside a device said hello. The device is ready, unless its template promised something it lacks.
 pub async fn connected(hub: &WorkerHub, id: &str, report: &DeviceReport) -> Result<()> {
-    let mut tx = hub.pool().begin().await?;
+    let mut tx = device_holds::alone(hub.pool()).await?;
     let ready: Option<String> = sqlx::query_scalar("update made_devices set state = 'ready', detail = null, used_at = now() where device_id = $1 and state = 'creating' returning template_id")
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -536,8 +536,10 @@ pub async fn connected(hub: &WorkerHub, id: &str, report: &DeviceReport) -> Resu
     Ok(())
 }
 
-/// A device that never held work, or that is lost: there is nothing to save.
+/// A device that never held work, or that is lost: there is nothing to save. The caller is
+/// [`device_holds::alone`], as the upkeep that ends claims is.
 async fn drain_failed(tx: &mut PgConnection, id: &str, problem: &str) -> Result<()> {
+    lock_workstreams_on(&mut *tx, id).await?;
     let failed = sqlx::query("update made_devices set state = 'draining', drained_at = coalesce(drained_at, now()), saved = true, problem = $2 where device_id = $1 and state <> 'gone' and not saved")
         .bind(id)
         .bind(problem)
@@ -554,6 +556,7 @@ async fn drain_failed(tx: &mut PgConnection, id: &str, problem: &str) -> Result<
 /// Says that a device is gone, which ends the lease on it in the same step.
 async fn gone(hub: &WorkerHub, id: &str) -> Result<()> {
     let mut tx = device_holds::alone(hub.pool()).await?;
+    lock_workstreams_on(&mut tx, id).await?;
     let ended: Option<Option<String>> =
         sqlx::query_scalar("update made_devices set state = 'gone', gone_at = now(), awake = false, ticket = null where device_id = $1 and state <> 'gone' returning problem").bind(id).fetch_optional(&mut *tx).await?;
     if ended.is_none() {
@@ -587,7 +590,7 @@ pub async fn reported(hub: &WorkerHub, host: &str, conn: u64, report: DevicesRep
         match found {
             Some(found) if found.state == FoundState::Failed => {
                 let problem = found.detail.as_deref().unwrap_or("it does not start");
-                let mut tx = db.begin().await?;
+                let mut tx = device_holds::alone(db).await?;
                 drain_failed(&mut tx, &id, problem).await?;
                 tx.commit().await?;
                 hub.making.wanted.notify_one();

@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use crate::db::node_row;
 use crate::domain::agent_tools::{AgentRun, Refusal, ToolAnswer};
 use crate::domain::ids::new_id;
+use crate::domain::projector::lock_workstream;
 use crate::domain::store::append_workstream;
 use crate::stream;
 use serde_json::{json, Map, Value};
@@ -220,6 +221,7 @@ pub async fn record_discovery(db: &PgPool, run: &AgentRun, raw: &Value, can_ask:
     let request = discovery_request(&project_task_id, &discovery);
     let approval_id = request.as_ref().map(|_| new_id("apv"));
     let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, &run.workstream_id).await?;
     sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1")
         .bind(js_text(task.get("id")))
         .bind(discovery.stored())

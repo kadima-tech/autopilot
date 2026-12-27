@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::parity::command;
+use support::worker::Rival;
 use support::{seed, start_with, Database, Server};
 
 const NO_POLLING: &[(&str, &str)] = &[("CI_RESPONDER_POLL_MS", "0")];
@@ -102,5 +103,24 @@ async fn a_refinement_deciding_design_not_required_lets_a_worker_start() {
 
     let started = start(&server).await;
     assert_eq!(started["started"], json!(true), "{started}");
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_can_be_deleted_while_its_note_refines_it() {
+    let Some(database) = Database::open().await else { return };
+    let server = start_with(&database.data_dir(), &database.url, NO_POLLING).await;
+    let db = database.pool().await;
+    seed_gated_ticket(&db).await;
+    seed(&db, &[
+        "insert into project_notes (id, project_id, title, body, status) values ('pnote_gate', 'proj_gate', 'Retries', 'Retries keep failing', 'archived')",
+        "insert into project_note_tickets (id, project_id, note_id, task_id) values ('pnt_gate', 'proj_gate', 'pnote_gate', 'ptask_gate')",
+    ])
+    .await;
+    let refining = Rival::holding(&db, "select 1 from project_notes where id = 'pnote_gate' for update").await;
+    let delete = command("projectTask.delete", json!({ "taskId": "ptask_gate" }));
+    let ((status, answer), ()) = tokio::join!(server.call("POST", "/api/commands", Some(&delete)), refining.goes_on_to(&db, "project_tasks", "id = 'ptask_gate'"));
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["result"]["revertedNoteId"], "pnote_gate", "{answer}");
     database.close().await;
 }

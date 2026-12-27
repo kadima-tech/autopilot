@@ -41,6 +41,27 @@ Without it, it runs embedded PGlite (the `pglite-rs` crate) in
 multi-process mode: real Postgres sessions on a private unix socket. The files are in
 `DATA_DIR/pgdata-native`.
 
+**The embedded Postgres has no timers.** `pglite-rs` builds it without them, so
+the timeouts Postgres has for a statement or a lock do nothing there, and
+Postgres does not end a deadlock: both transactions would wait until the
+server stops. The server therefore looks itself, once a second on a connection
+of its own (`src/deadlocks.rs`). When statements wait for each other in a
+circle it cancels the one whose transaction began last, which fails with
+"canceling statement due to user request" (57014), and logs
+`database statements waited for each other`. A statement that merely waits long
+is left alone. A Postgres in `DATABASE_URL` ends deadlocks itself, so the
+server does not look there. The server tests run without the watch unless they
+start the whole server, so that a deadlock shows up as a test that hangs.
+
+**What writes runs, leases, devices and tickets takes its locks in one
+order**, so that this stays a safety net:
+
+1. `device_holds::alone`, for whatever changes which device is held or made.
+2. The workstream's advisory lock (`projector::lock_workstream`), before any
+   row of its runs, leases or ticket. A transaction that ends a device takes
+   those of all its runs first (`lease_fence::lock_workstreams_on`).
+3. Rows: a note before its ticket.
+
 The server tests (`apps/server/tests/support`, `Database::open`) do the same
 per test: an embedded engine in a temporary directory, or, with
 `DATABASE_URL` set, a schema of their own in that database (every connection's

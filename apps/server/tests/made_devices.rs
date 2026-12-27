@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::git::{commit, git};
-use support::worker::{admit_with, answer_probe, complete, execute, gets_no_lease, lease_token, next_lease, run_tool, wait_for, wake, with, Worker, RUNTIME, SETTLE};
+use support::worker::{admit_with, answer_probe, complete, execute, gets_no_lease, lease_token, next_lease, run_tool, wait_for, wake, with, HeldBack, Rival, Worker, RUNTIME, SETTLE};
 use support::{start, Database, Server};
 
 const DEVICE_TOKEN: &str = "a-token-the-worker-in-the-container-chose-0123456789";
@@ -93,6 +93,23 @@ impl Bench {
     async fn report_without(&mut self, devices: Value, silent: Value) -> Vec<Value> {
         self.host.received.clear();
         self.host.send(json!({ "type": "devices.report", "devices": devices, "silent": silent })).await;
+        self.answered().await
+    }
+
+    /// Queues `run_a` and has it work on a device that is made for it.
+    async fn works_on_a_device(&mut self) -> (String, Worker) {
+        self.queue("run_a", &["isolated"]).await;
+        let (id, mut device) = self.start_device("run_a").await;
+        device.until(Some("lease")).await;
+        (id, device)
+    }
+
+    async fn says_it_failed(&mut self, id: &str) {
+        self.host.received.clear();
+        self.host.send(json!({ "type": "devices.report", "devices": [{ "deviceId": id, "state": "failed", "detail": "its container is no longer there" }], "silent": [] })).await;
+    }
+
+    async fn answered(&mut self) -> Vec<Value> {
         self.host.until(Some("devices.made")).await;
         let last = self.host.received.iter().rfind(|frame| frame["type"] == "devices.made").unwrap();
         last["devices"].as_array().unwrap().clone()
@@ -245,10 +262,9 @@ async fn a_run_that_no_computer_can_take_gets_a_device_that_lives_as_long_as_its
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_device_ends_its_lease_and_a_failed_one_says_why() {
     let Some(mut bench) = Bench::open().await else { return };
-    bench.queue("run_a", &["isolated"]).await;
-    let (id, mut device) = bench.start_device("run_a").await;
-    device.until(Some("lease")).await;
-    bench.report(json!([{ "deviceId": id, "state": "failed", "detail": "its container is no longer there" }])).await;
+    let (id, _device) = bench.works_on_a_device().await;
+    bench.says_it_failed(&id).await;
+    bench.answered().await;
     let (state, lease, run): (String, String, String) = sqlx::query_as(
         "select m.state, l.status, r.status from made_devices m join leases l on l.runtime_id = m.device_id join runs r on r.id = l.run_id where m.device_id = $1",
     )
@@ -259,6 +275,34 @@ async fn a_lost_device_ends_its_lease_and_a_failed_one_says_why() {
     assert_eq!((state.as_str(), lease.as_str(), run.as_str()), ("draining", "expired", "recovering"));
     let said = "select exists (select 1 from placements where job_id = 'run_a' and device_id is null and reason like 'Could not make a Linux container on Studio: its container is no longer there.%')";
     wait_for(&bench.db, said).await;
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_can_fail_while_its_run_moves_to_another() {
+    let Some(mut bench) = Bench::open().await else { return };
+    let (id, _device) = bench.works_on_a_device().await;
+    let moving = Rival::of_workstream(&bench.db, "ws_run_a").await;
+    bench.says_it_failed(&id).await;
+    moving.goes_on_to(&bench.db, "made_devices", &format!("device_id = '{id}'")).await;
+    bench.answered().await;
+    let lease: String = sqlx::query_scalar("select status from leases where runtime_id = $1").bind(&id).fetch_one(&bench.db).await.unwrap();
+    assert_eq!(lease, "expired");
+    bench.close().await;
+}
+
+/// The upkeep of the devices takes a claim before its device, and a failure the other way around.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_device_is_taken_down_apart_from_the_upkeep() {
+    let Some(mut bench) = Bench::open().await else { return };
+    let (id, _device) = bench.works_on_a_device().await;
+    let held = HeldBack::writes(&bench.db, "made_devices", "new.problem is not null").await;
+    bench.says_it_failed(&id).await;
+    held.reached(&bench.db).await;
+    let alone = held.holder_has(&bench.db, "device_holds").await;
+    held.release(&bench.db).await;
+    bench.answered().await;
+    assert!(alone);
     bench.close().await;
 }
 
