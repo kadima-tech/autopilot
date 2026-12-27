@@ -592,9 +592,9 @@ impl Pass<'_> {
         false
     }
 
-    /// Whether this computer fits the job and only the last try to start it there did not go through.
+    /// Whether this computer fits the job and has a free slot, and only the last try to start it there did not go through.
     fn did_not_start(&self, job: usize, computer: usize) -> bool {
-        matches!(self.checked.get(&(job, computer)), Some(Some(unfit)) if unfit.stage == Stage::Claim && unfit.waiting.is_none())
+        self.fleet.computers[computer].has_room() && matches!(self.checked.get(&(job, computer)), Some(Some(unfit)) if unfit.stage == Stage::Claim && unfit.waiting.is_none())
     }
 
     async fn homes(&mut self) -> Result<&[Option<String>]> {
