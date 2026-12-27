@@ -278,10 +278,11 @@ async fn a_run_that_works_on_without_progress_ends_as_stalled() {
     let (stuck, busy, waited) = (&leases[0], &leases[1], leases[2]["runId"].as_str().unwrap());
     let approved = "insert into approvals (id, workstream_id, run_id, action, status, resolved_at) select 'apr_late', workstream_id, id, 'permission', 'approved', now() from runs where id";
     execute(&stage.db, &format!("{approved} = '{waited}'")).await;
-    stage.worker.send(with(&fence(stuck), progress("Running the tests"))).await;
-    wait_for(&stage.db, "select count(*) = 4 from events where type = 'run.progress'").await;
-    execute(&stage.db, "update events set created_at = now() - interval '90 minutes' where seq < (select max(seq) from events where type = 'run.progress')").await;
     stage.worker.send(with(&fence(busy), progress("Fixing the last test"))).await;
+    wait_for(&stage.db, "select count(*) = 4 from events where type = 'run.progress'").await;
+    stage.worker.send(with(&fence(stuck), progress("Running the tests"))).await;
+    wait_for(&stage.db, "select count(*) = 5 from events where type = 'run.progress'").await;
+    execute(&stage.db, "update events set created_at = now() - interval '90 minutes' where seq < (select seq from events where type = 'run.progress' order by seq desc offset 1 limit 1)").await;
 
     let run = stuck["runId"].as_str().unwrap();
     wait_for(&stage.db, &format!("select exists (select 1 from agent_reports where run_id = '{run}' and outcome = 'stalled')")).await;
