@@ -905,6 +905,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -1224,6 +1225,13 @@
                     "kind": "tab",
                     "slot": "autopilot.planning/tabs",
                     "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "History"
                   },
                   {
                     "handles": [],
@@ -2150,6 +2158,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -2452,6 +2461,7 @@
             "autopilot.planning/board",
             "autopilot.planning/notes",
             "autopilot.planning/memory",
+            "autopilot.planning/history",
             "autopilot.planning/mcps",
             "autopilot.planning/terminal",
             "autopilot.projects/settings"
@@ -2771,6 +2781,13 @@
                 "kind": "tab",
                 "slot": "autopilot.planning/tabs",
                 "title": "Memory"
+              },
+              {
+                "handles": [],
+                "id": "history",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "History"
               },
               {
                 "handles": [],
@@ -3761,6 +3778,7 @@
             "autopilot.planning/board",
             "autopilot.planning/notes",
             "autopilot.planning/memory",
+            "autopilot.planning/history",
             "autopilot.planning/mcps",
             "autopilot.planning/terminal",
             "autopilot.projects/settings"
@@ -3882,6 +3900,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -4201,6 +4220,13 @@
                     "kind": "tab",
                     "slot": "autopilot.planning/tabs",
                     "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "History"
                   },
                   {
                     "handles": [],
@@ -5127,6 +5153,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -5651,6 +5678,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -5970,6 +5998,13 @@
                     "kind": "tab",
                     "slot": "autopilot.planning/tabs",
                     "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "History"
                   },
                   {
                     "handles": [],
@@ -6922,6 +6957,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -7210,6 +7246,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -7529,6 +7566,13 @@
                     "kind": "tab",
                     "slot": "autopilot.planning/tabs",
                     "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "History"
                   },
                   {
                     "handles": [],
@@ -8519,6 +8563,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -9437,6 +9482,7 @@
             "autopilot.planning/board",
             "autopilot.planning/notes",
             "autopilot.planning/memory",
+            "autopilot.planning/history",
             "autopilot.planning/mcps",
             "autopilot.planning/terminal",
             "autopilot.projects/settings"
@@ -9756,6 +9802,13 @@
                 "kind": "tab",
                 "slot": "autopilot.planning/tabs",
                 "title": "Memory"
+              },
+              {
+                "handles": [],
+                "id": "history",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "History"
               },
               {
                 "handles": [],
@@ -10813,6 +10866,7 @@
             "autopilot.planning/board",
             "autopilot.planning/notes",
             "autopilot.planning/memory",
+            "autopilot.planning/history",
             "autopilot.planning/mcps",
             "autopilot.planning/terminal",
             "autopilot.projects/settings"
@@ -10934,6 +10988,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -11253,6 +11308,13 @@
                     "kind": "tab",
                     "slot": "autopilot.planning/tabs",
                     "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "History"
                   },
                   {
                     "handles": [],
@@ -12243,6 +12305,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -12533,6 +12596,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -12852,6 +12916,13 @@
                     "kind": "tab",
                     "slot": "autopilot.planning/tabs",
                     "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "History"
                   },
                   {
                     "handles": [],
@@ -13804,6 +13875,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -14729,6 +14801,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"
@@ -15048,6 +15121,13 @@
                     "kind": "tab",
                     "slot": "autopilot.planning/tabs",
                     "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "History"
                   },
                   {
                     "handles": [],
@@ -15974,6 +16054,7 @@
                 "autopilot.planning/board",
                 "autopilot.planning/notes",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings"

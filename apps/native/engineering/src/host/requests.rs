@@ -87,11 +87,7 @@ impl AppWindow {
 
     pub(super) fn open_request(&mut self, request: &Request, window: &mut Window, cx: &mut Context<Self>) {
         self.requests.opened = Some(request.place());
-        if self.is_tree() {
-            self.show_requests(Intent::new(intents::REQUEST_OPEN).with("id", request.id.clone()), window, cx);
-        } else {
-            self.dispatch(Intent::from(request.destination()).in_project(&request.project_id), window, cx);
-        }
+        self.show_requests(Intent::new(intents::REQUEST_OPEN).with("id", request.id.clone()), window, cx);
     }
 
     pub(super) fn next_request(&mut self, _: &NextRequest, window: &mut Window, cx: &mut Context<Self>) {
@@ -103,10 +99,8 @@ impl AppWindow {
     }
 
     pub(super) fn show_handled(&mut self, _: &ShowHandled, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_tree() {
-            self.requests.opened = None;
-            self.show_requests(Intent::new(intents::REQUESTS_HANDLED), window, cx);
-        }
+        self.requests.opened = None;
+        self.show_requests(Intent::new(intents::REQUESTS_HANDLED), window, cx);
     }
 
     /// Handles what the page asks of the window; `false` for any other intent.

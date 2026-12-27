@@ -57,7 +57,7 @@ impl View for EngineeringView {
                 }
                 true
             }
-            intents::SELECT_NEXT | intents::SELECT_PREVIOUS if screen.is_tree() => false,
+            intents::SELECT_NEXT | intents::SELECT_PREVIOUS if screen.in_project() => false,
             intents::SELECT_NEXT => {
                 screen.move_selection(1, cx);
                 true

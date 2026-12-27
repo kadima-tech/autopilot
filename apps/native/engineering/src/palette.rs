@@ -4,7 +4,6 @@ use autopilot_shared::present::palette::{
     NO_MATCHES,
     PALETTE_PLACEHOLDER,
 };
-use autopilot_shared::shell::ShellKind;
 use autopilot_ui::text_input::{Down, Up};
 use autopilot_ui::{InputEvent, Palette, PaletteRow, TextInput};
 use gpui::{
@@ -37,7 +36,6 @@ impl EventEmitter<PaletteEvent> for CommandPalette {}
 
 impl CommandPalette {
     pub fn new(
-        shell: ShellKind,
         commands: &[PaletteCommand],
         projects: &[Project],
         workstreams: &[Workstream],
@@ -60,7 +58,7 @@ impl CommandPalette {
             }
         });
         Self {
-            items: palette_items(shell, commands, projects, workstreams),
+            items: palette_items(commands, projects, workstreams),
             query,
             last_query: String::new(),
             active: 0,

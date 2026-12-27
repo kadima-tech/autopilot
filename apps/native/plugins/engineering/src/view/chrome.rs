@@ -4,7 +4,7 @@ use autopilot_kit::sidebar::Sidebar;
 use autopilot_kit::sidebar::{Group, Row};
 use autopilot_plugin::HostRequest;
 use autopilot_shared::api::Workstream;
-use autopilot_shared::present::{project_filter, sidebar_groups, GroupKey, ProjectFilters, SidebarGroup};
+use autopilot_shared::present::{project_filter, sidebar_groups, GroupKey, ProjectFilters};
 use autopilot_ui::list;
 use gpui::Context;
 use std::rc::Rc;
@@ -19,25 +19,16 @@ impl EngineeringScreen {
             &self.workstreams,
             &self.app.projects,
             &ProjectFilters::default(),
-            &self.app.scope,
         )
         .into_iter()
         .cloned()
         .collect()
     }
 
-    fn sidebar_groups<'a>(
-        &self,
-        visible: &'a [Workstream],
-        archived: &'a [Workstream],
-    ) -> Vec<SidebarGroup<'a>> {
-        sidebar_groups(visible, archived, self.app.scope.project_id())
-    }
-
     fn navigable_rows(&self) -> Vec<RowRef> {
         let visible = self.visible();
         let archived = self.archived.clone().unwrap_or_default();
-        let groups = self.sidebar_groups(&visible, &archived);
+        let groups = sidebar_groups(&visible, &archived);
         nav::navigable(&groups, |key| self.group_open(key.key()))
     }
 
@@ -101,7 +92,7 @@ impl EngineeringScreen {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> Sidebar {
         let visible = self.visible();
         let archived = self.archived.clone().unwrap_or_default();
-        let groups = self.sidebar_groups(&visible, &archived);
+        let groups = sidebar_groups(&visible, &archived);
         let rows = nav::navigable(&groups, |key| self.group_open(key.key()));
         let current = nav::current_row(&rows, self.row_cursor, self.selected.as_deref());
         let project_name = |id: &str| {

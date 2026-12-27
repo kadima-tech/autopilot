@@ -30,12 +30,12 @@ use autopilot_shared::design::ProjectTask;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
-    list_should_reload, open_decisions, BreakoutFilter, NoteFilter, PlanningConversation,
+    list_should_reload, BreakoutFilter, NoteFilter, PlanningConversation,
     PlanningDetail, PlanningOverview, PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY,
     AUTONOMY_HINT,
 };
 use autopilot_shared::project_mcps::is_mcps_hint;
-use autopilot_shared::shell::{self, AgentRef, Page, Place, ShellKind};
+use autopilot_shared::shell::{self, AgentRef, Page, Place};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::terminal_drawer;
 use autopilot_ui::markdown::LinkHandler;
@@ -93,12 +93,9 @@ pub struct PlanningScreen {
     _thread_subs: Vec<Subscription>,
     creating: bool,
     work_due: bool,
-    shell: ShellKind,
     tab: PlanningTab,
     tabs: Vec<PlanningTab>,
-    tab_focus: Vec<gpui::FocusHandle>,
     others: OtherTabs,
-    tabs_scroll: gpui::ScrollHandle,
     workstreams: Vec<Workstream>,
     tasks: Loaded<Vec<ProjectTask>>,
     tasks_read: screen::Coalesced,
@@ -210,9 +207,6 @@ impl PlanningScreen {
         })
         .detach();
         let board = board::BoardState::new(cx);
-        let tabs = PlanningTab::PRIMARY.to_vec();
-        let tab_focus = tabs.iter().map(|_| cx.focus_handle()).collect();
-        let tabs_scroll = gpui::ScrollHandle::new();
         let verify = cx.new(|_| VerifyPanel::new(client.clone()));
         let in_flight = cx.new(|_| InFlightPanel::new());
         let screen = cx.entity().downgrade();
@@ -262,12 +256,9 @@ impl PlanningScreen {
             _thread_subs: Vec::new(),
             creating: false,
             work_due: false,
-            shell: ShellKind::default(),
             tab,
-            tabs,
-            tab_focus,
+            tabs: PlanningTab::ALL.to_vec(),
             others: OtherTabs::default(),
-            tabs_scroll,
             workstreams: Vec::new(),
             tasks: Loaded::default(),
             tasks_read: screen::Coalesced::default(),
@@ -319,13 +310,6 @@ impl PlanningScreen {
         self.tab
     }
 
-    pub fn set_shell(&mut self, shell: ShellKind, cx: &mut Context<Self>) {
-        if self.shell != shell {
-            self.shell = shell;
-            cx.notify();
-        }
-    }
-
     pub fn place(&self) -> Place {
         let own = self.tabs.iter().filter(|tab| ![shell::CONVERSATION, shell::BOARD].contains(&tab.key()));
         let breakout = self
@@ -347,7 +331,6 @@ impl PlanningScreen {
         }
         let dropped = self.tabs.contains(&self.tab) && !tabs.contains(&self.tab);
         self.tabs = tabs;
-        self.refocus(cx);
         if dropped {
             let first = self.tabs.iter().copied().find(|tab| tab.is_page()).unwrap_or_default();
             self.set_tab(first, cx);
@@ -362,15 +345,8 @@ impl PlanningScreen {
 
     pub fn sync_other_tabs(&mut self, config: &WorkspaceConfig, cx: &mut Context<Self>) {
         if self.others.sync(config) {
-            self.refocus(cx);
             cx.notify();
         }
-    }
-
-    fn refocus(&mut self, cx: &mut Context<Self>) {
-        self.tab_focus = (0..self.tabs.len() + self.others.len())
-            .map(|_| cx.focus_handle())
-            .collect();
     }
 
     pub fn set_projects(
@@ -763,11 +739,6 @@ impl PlanningScreen {
         };
         let transcript = match self.tab {
             PlanningTab::Conversation => Transcript::Full,
-            PlanningTab::Decisions => Transcript::Only {
-                keep: Rc::new(|entry| !open_decisions(std::slice::from_ref(entry)).is_empty()),
-                empty: "No proposed changes yet. Ask your project manager to prepare a plan."
-                    .into(),
-            },
             _ => Transcript::Hidden,
         };
         let policy = self.autonomy_control(cx);
@@ -816,7 +787,7 @@ impl PlanningScreen {
         let on_own_tab = other.is_none();
         let body: Option<AnyElement> = match self.tab {
             _ if !on_own_tab => other.map(IntoElement::into_any_element),
-            PlanningTab::Conversation | PlanningTab::Decisions | PlanningTab::Terminal => {
+            PlanningTab::Conversation | PlanningTab::Terminal => {
                 chat.is_none().then(|| self.render_no_conversation(cx))
             }
             PlanningTab::History => Some(self.render_history(cx)),
@@ -826,7 +797,6 @@ impl PlanningScreen {
             PlanningTab::Memory => Some(self.render_memory(cx)),
             PlanningTab::Mcps => Some(self.render_mcps(cx)),
             PlanningTab::Board => Some(self.render_board(cx)),
-            PlanningTab::Plan => Some(self.render_plan(cx)),
         };
         let error = self
             .write_error

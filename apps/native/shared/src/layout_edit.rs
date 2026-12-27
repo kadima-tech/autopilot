@@ -485,6 +485,7 @@ mod tests {
                 ("Board", true),
                 ("Notes", true),
                 ("Memory", true),
+                ("History", true),
                 ("MCPs", true),
                 ("Terminal", true),
                 ("Project settings", true),
@@ -521,6 +522,7 @@ mod tests {
                 "autopilot.planning/board",
                 "autopilot.planning/breakouts",
                 "autopilot.planning/memory",
+                "autopilot.planning/history",
                 "autopilot.planning/mcps",
                 "autopilot.planning/terminal",
                 "autopilot.projects/settings",
@@ -578,6 +580,7 @@ mod tests {
                 "Board",
                 "Notes",
                 "Memory",
+                "History",
                 "MCPs",
                 "Terminal",
                 "Cards"

@@ -661,7 +661,7 @@ impl DesignScreen {
 
     fn render_tools(&self, cx: &mut Context<Self>) -> AnyElement {
         tools(
-            Some(SearchField::new("design-search").field(self.query.clone())),
+            Some(SearchField::new("design-search", self.query.clone())),
             Button::new("design-new", format!("+ {NEW_DESIGN}")).on_click(cx.listener(
                 |this, _: &gpui::ClickEvent, window, cx| this.show_new_design(window, cx),
             )),

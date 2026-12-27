@@ -10,7 +10,6 @@ use autopilot_shared::ci;
 use autopilot_shared::live_work::{self, RunStep, RunStepState, WorkstreamAgent, WorkstreamAgents};
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::present::{self, awaiting_review, count_noun, status_label, workstream_tone};
-use autopilot_shared::shell::ShellKind;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{icons, Banner, Button, ButtonVariant, Disclosure, Resizable, StatusDot};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div, Entity, SharedString, Stateful, Subscription, Window};
@@ -45,17 +44,17 @@ impl Workflow {
 }
 
 impl EngineeringScreen {
-    pub(super) fn is_tree(&self) -> bool {
-        self.app.shell == ShellKind::Tree && self.app.scope.project_id().is_some()
+    pub(super) fn in_project(&self) -> bool {
+        self.app.scope.project_id().is_some()
     }
 
-    /// In the tree the conversation has the page to itself, and the rest is behind the run details.
+    /// In a project the conversation has the page to itself, and the rest is behind the run details.
     pub(super) fn on_conversation(&self) -> bool {
-        self.is_tree() && self.current_tab() == Tab::Activity && self.others.element().is_none()
+        self.in_project() && self.current_tab() == Tab::Activity && self.others.element().is_none()
     }
 
     pub(super) fn load_workflow(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.selected.clone().filter(|_| self.is_tree()) else { return };
+        let Some(id) = self.selected.clone().filter(|_| self.in_project()) else { return };
         if self.workflow.workstream_id != id {
             self.workflow = Workflow { workstream_id: id.clone(), hidden: self.workflow.hidden, reads: std::mem::take(&mut self.workflow.reads), due: self.workflow.due, ..Workflow::default() };
         }
@@ -80,7 +79,7 @@ impl EngineeringScreen {
 
     pub(super) fn work_changed(&mut self, id: &str, cx: &mut Context<Self>) {
         let ours = self.workflow.workstream_id == id || self.workflow.agents().iter().any(|agent| agent.workstream_id == id);
-        if ours && self.is_tree() {
+        if ours && self.in_project() {
             screen::within_a_second(self, |this| &mut this.workflow.due, cx, |this, cx| this.load_workflow(cx));
         }
     }

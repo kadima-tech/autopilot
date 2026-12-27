@@ -95,13 +95,11 @@ pub fn project_filter<'a>(
     workstreams: &'a [Workstream],
     projects: &[Project],
     filters: &ProjectFilters,
-    scope: &ProjectScope,
 ) -> Vec<&'a Workstream> {
     let visible = filter_projects(projects, filters, workstreams);
     workstreams
         .iter()
         .filter(|ws| visible.iter().any(|p| p.id == ws.project_id))
-        .filter(|ws| scope.project_id().is_none_or(|id| ws.project_id == id))
         .collect()
 }
 
@@ -229,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn workstreams_follow_visible_projects_and_the_selected_tab() {
+    fn workstreams_follow_visible_projects() {
         let projects = catalog();
         let work = [
             ws("1", "api", "running"),
@@ -242,17 +240,16 @@ mod tests {
         };
         let ids = |list: Vec<&Workstream>| list.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
         assert_eq!(
-            ids(project_filter(&work, &projects, &local, &ProjectScope::All)),
+            ids(project_filter(&work, &projects, &local)),
             ["1", "2"]
         );
         assert_eq!(
             ids(project_filter(
                 &work,
                 &projects,
-                &ProjectFilters::default(),
-                &ProjectScope::Project("notes".into())
+                &ProjectFilters::default()
             )),
-            ["3"]
+            ["1", "2", "3"]
         );
     }
 

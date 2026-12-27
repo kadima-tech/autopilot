@@ -208,21 +208,8 @@ pub struct PlanningOverview {
     #[serde(deserialize_with = "de::vec")]
     pub breakouts: Vec<PlanningBreakout>,
     pub settings: Value,
-    #[serde(deserialize_with = "de::opt")]
-    pub plan: Option<PlanningPlan>,
     #[serde(deserialize_with = "de::vec")]
     pub initiatives: Vec<crate::initiatives::Initiative>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PlanningPlan {
-    #[serde(deserialize_with = "de::string")]
-    pub body: String,
-    #[serde(deserialize_with = "de::number")]
-    pub revision: i64,
-    #[serde(deserialize_with = "de::string")]
-    pub updated_at: String,
 }
 
 impl PlanningOverview {
@@ -252,51 +239,30 @@ pub fn autonomy_settings(settings: &Value, autonomy: &str) -> Value {
 pub enum PlanningTab {
     #[default]
     Conversation,
-    Decisions,
-    History,
     Breakouts,
-    Notes,
     Board,
-    Plan,
+    Notes,
     Memory,
+    History,
     Mcps,
     Terminal,
 }
 
 impl PlanningTab {
-    pub const PRIMARY: [PlanningTab; 7] = [
+    pub const ALL: [PlanningTab; 8] = [
         PlanningTab::Conversation,
         PlanningTab::Breakouts,
         PlanningTab::Board,
         PlanningTab::Notes,
         PlanningTab::Memory,
+        PlanningTab::History,
         PlanningTab::Mcps,
         PlanningTab::Terminal,
-    ];
-
-    pub const HIDDEN: [PlanningTab; 3] = [
-        PlanningTab::Decisions,
-        PlanningTab::History,
-        PlanningTab::Plan,
-    ];
-
-    pub const ALL: [PlanningTab; 10] = [
-        PlanningTab::Conversation,
-        PlanningTab::Breakouts,
-        PlanningTab::Board,
-        PlanningTab::Notes,
-        PlanningTab::Memory,
-        PlanningTab::Mcps,
-        PlanningTab::Terminal,
-        PlanningTab::Decisions,
-        PlanningTab::History,
-        PlanningTab::Plan,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             PlanningTab::Conversation => "Conversation",
-            PlanningTab::Decisions => "Decisions",
             PlanningTab::History => "History",
             PlanningTab::Breakouts => "Breakouts",
             PlanningTab::Notes => "Notes",
@@ -304,14 +270,12 @@ impl PlanningTab {
             PlanningTab::Mcps => "MCPs",
             PlanningTab::Terminal => "Terminal",
             PlanningTab::Board => "Board",
-            PlanningTab::Plan => "Plan",
         }
     }
 
     pub fn key(self) -> &'static str {
         match self {
             PlanningTab::Conversation => "conversation",
-            PlanningTab::Decisions => "decisions",
             PlanningTab::History => "history",
             PlanningTab::Breakouts => "breakouts",
             PlanningTab::Notes => "notes",
@@ -319,12 +283,11 @@ impl PlanningTab {
             PlanningTab::Mcps => "mcps",
             PlanningTab::Terminal => "terminal",
             PlanningTab::Board => "board",
-            PlanningTab::Plan => "plan",
         }
     }
 
     pub fn parse(key: Option<&str>) -> Self {
-        Self::PRIMARY
+        Self::ALL
             .into_iter()
             .find(|tab| Some(tab.key()) == key && tab.is_page())
             .unwrap_or_default()
@@ -333,10 +296,6 @@ impl PlanningTab {
     /// The terminal opens in the app's drawer and not on a page of its own.
     pub fn is_page(self) -> bool {
         self != PlanningTab::Terminal
-    }
-
-    pub fn row_index(self) -> Option<usize> {
-        Self::PRIMARY.iter().position(|tab| *tab == self)
     }
 
     pub fn keeps_composer(self) -> bool {
@@ -1927,43 +1886,20 @@ mod tests {
 
     #[test]
     fn tabs_round_trip_through_the_state_file_and_default_to_the_conversation() {
-        for tab in PlanningTab::PRIMARY {
+        for tab in PlanningTab::ALL {
             let shown = if tab.is_page() { tab } else { PlanningTab::Conversation };
             assert_eq!(PlanningTab::parse(Some(tab.key())), shown);
-            assert_eq!(
-                tab.row_index().map(|ix| PlanningTab::PRIMARY[ix]),
-                Some(tab)
-            );
         }
-        for tab in PlanningTab::HIDDEN {
-            assert!(PlanningTab::ALL.contains(&tab));
-            assert_eq!(
-                PlanningTab::parse(Some(tab.key())),
-                PlanningTab::Conversation
-            );
-            assert_eq!(tab.row_index(), None);
+        for gone in [None, Some("bogus"), Some("decisions"), Some("plan")] {
+            assert_eq!(PlanningTab::parse(gone), PlanningTab::Conversation);
         }
-        assert_eq!(PlanningTab::parse(None), PlanningTab::Conversation);
-        assert_eq!(PlanningTab::parse(Some("bogus")), PlanningTab::Conversation);
-        assert_eq!(PlanningTab::Conversation.row_index(), Some(0));
-        let labels: Vec<_> = PlanningTab::PRIMARY.iter().map(|t| t.label()).collect();
-        assert_eq!(
-            labels,
-            [
-                "Conversation",
-                "Breakouts",
-                "Board",
-                "Notes",
-                "Memory",
-                "MCPs",
-                "Terminal"
-            ]
-        );
-        let hidden: Vec<_> = PlanningTab::HIDDEN.iter().map(|t| t.label()).collect();
-        assert_eq!(hidden, ["Decisions", "History", "Plan"]);
+        let labels: Vec<_> = PlanningTab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(labels, ["Conversation", "Breakouts", "Board", "Notes", "Memory", "History", "MCPs", "Terminal"]);
+        let layout = crate::layout::WorkspaceConfig::default().resolved;
+        assert_eq!(layout.slot_tabs("autopilot.planning", "tabs", &PlanningTab::ALL, PlanningTab::key), PlanningTab::ALL, "the default layout lists every one");
         assert!(!PlanningTab::Notes.keeps_composer() && !PlanningTab::Memory.keeps_composer());
         assert!(!PlanningTab::Mcps.keeps_composer() && !PlanningTab::Terminal.keeps_composer());
-        assert!(PlanningTab::Board.keeps_composer() && PlanningTab::Plan.keeps_composer());
+        assert!(PlanningTab::Board.keeps_composer() && PlanningTab::History.keeps_composer());
     }
 
     #[test]

@@ -1904,7 +1904,7 @@
               "choice": "answer:pending",
               "confidence": 0.9,
               "ms": "<generated>",
-              "offered": 50.0,
+              "offered": 51.0,
               "trimmed": false
             },
             "projectIds": [
@@ -2395,7 +2395,7 @@
               "choice": "answer:pending",
               "confidence": 0.9,
               "ms": "<generated>",
-              "offered": 50.0,
+              "offered": 51.0,
               "trimmed": false
             },
             "projectIds": [
@@ -2461,6 +2461,7 @@
               "show:view:planning:board": "Open the Board tab of the Planning view.",
               "show:view:planning:breakouts": "Open the Breakouts tab of the Planning view.",
               "show:view:planning:conversation": "Open the Conversation tab of the Planning view.",
+              "show:view:planning:history": "Open the History tab of the Planning view.",
               "show:view:planning:mcps": "Open the MCPs tab of the Planning view.",
               "show:view:planning:memory": "Open the Memory tab of the Planning view.",
               "show:view:planning:notes": "Open the Notes tab of the Planning view.",
@@ -2548,6 +2549,7 @@
               "show:view:planning:board": "Open the Board tab of the Planning view.",
               "show:view:planning:breakouts": "Open the Breakouts tab of the Planning view.",
               "show:view:planning:conversation": "Open the Conversation tab of the Planning view.",
+              "show:view:planning:history": "Open the History tab of the Planning view.",
               "show:view:planning:mcps": "Open the MCPs tab of the Planning view.",
               "show:view:planning:memory": "Open the Memory tab of the Planning view.",
               "show:view:planning:notes": "Open the Notes tab of the Planning view.",
@@ -2620,7 +2622,7 @@
             "choice": "answer:pending",
             "confidence": 0.9,
             "ms": "<generated>",
-            "offered": 50.0,
+            "offered": 51.0,
             "trimmed": false
           },
           "origin": "user",
@@ -2727,7 +2729,7 @@
             "choice": "answer:pending",
             "confidence": 0.9,
             "ms": "<generated>",
-            "offered": 50.0,
+            "offered": 51.0,
             "trimmed": false
           },
           "origin": "user",
@@ -2781,7 +2783,7 @@
             "choice": "answer:pending",
             "confidence": 0.9,
             "ms": "<generated>",
-            "offered": 50.0,
+            "offered": 51.0,
             "trimmed": false
           },
           "origin": "user",
@@ -2888,7 +2890,7 @@
             "choice": "answer:pending",
             "confidence": 0.9,
             "ms": "<generated>",
-            "offered": 50.0,
+            "offered": 51.0,
             "trimmed": false
           },
           "origin": "user",

@@ -123,11 +123,6 @@ pub fn find<'a>(views: &'a [NavView], id: &str) -> Option<&'a NavView> {
         .or_else(|| views.iter().find(|view| view.node.as_deref() == Some(id)))
 }
 
-pub fn toggle(views: Vec<NavView>, active: Option<NavView>) -> (Vec<NavView>, Option<usize>) {
-    let selected = active.as_ref().and_then(|active| views.iter().position(|view| view.id() == active.id()));
-    (views, selected)
-}
-
 fn node_handles(config: &WorkspaceConfig, node: &ProjectWorkflowNode) -> Vec<String> {
     let mut handles = Vec::new();
     for plugin in config.plugins.iter().filter(|plugin| plugin.manifest.id == node.plugin) {
@@ -151,12 +146,6 @@ pub fn intent_target(workflow: &ProjectWorkflow, config: &WorkspaceConfig, inten
         let Some(node) = workflow.nodes.iter().find(|node| node.id == node_id) else { return false };
         node_handles(config, node).iter().any(|handle| handle == intent)
     }).map(|view| view.id().to_owned())
-}
-
-pub fn is_node_intent(config: &WorkspaceConfig, intent: &str) -> bool {
-    config.plugins.iter().any(|plugin| {
-        plugin.manifest.contributes.iter().any(|contribution| contribution.kind == KIND_NODE && contribution.handles.iter().any(|handle| handle == intent))
-    })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -345,22 +334,9 @@ mod tests {
     }
 
     #[test]
-    fn the_toggle_does_not_add_a_view_the_workflow_left_out() {
+    fn an_intent_goes_to_the_step_that_handles_it() {
         let config = WorkspaceConfig::default();
         let lean = workflow(json!([node("planning", 0, true)]));
-        let views = project_views(&lean, &config);
-        let engineering = NavView {
-            entry: LayoutView::main("engineering", "autopilot.engineering/view"),
-            title: "Engineering".into(),
-            node: None,
-            lead: false,
-        };
-        let (shown, selected) = toggle(views.clone(), Some(engineering));
-        assert_eq!(ids(&shown), ["planning", "workflow"]);
-        assert_eq!(selected, None);
-        let (shown, selected) = toggle(views.clone(), Some(views[0].clone()));
-        assert_eq!((ids(&shown), selected), (vec!["planning", "workflow"], Some(0)));
-        assert_eq!(toggle(views, None).1, None);
         assert_eq!(intent_target(&lean, &config, "task.open").as_deref(), Some("planning"));
         assert_eq!(intent_target(&lean, &config, "workstream.open"), None);
     }

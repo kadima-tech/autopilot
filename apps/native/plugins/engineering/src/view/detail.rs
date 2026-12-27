@@ -2187,7 +2187,7 @@ impl EngineeringScreen {
         };
         self.ci.update(cx, |ci, cx| ci.show(&ws, cx));
         let beside = verify::shows_steps(&ws.status)
-            && self.current_tab() == if self.is_tree() { Tab::Changes } else { Tab::Activity }
+            && self.current_tab() == if self.in_project() { Tab::Changes } else { Tab::Activity }
             && self.others.element().is_none();
         let body = if beside {
             self.inspector

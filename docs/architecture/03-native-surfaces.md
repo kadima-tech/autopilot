@@ -104,7 +104,7 @@ migration step.
 | `autopilot-plugin-linear`, `autopilot-plugin-github` | `plugins/linear/`, `plugins/github/` | yes | The client halves of the Linear and GitHub plugins: each tracker's connection panel in a project's Integrations tab |
 | `autopilot-plugin-settings` | `plugins/settings/` | yes | The Settings view, which the layout places in the Preferences window |
 | `autopilot-plugin-workspace` | `plugins/workspace/` | yes | Settings → Layout and Settings → Plugins, contributed into the Settings view's section slot. The rules behind them are in `shared/src/layout_edit.rs` |
-| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point (`main.rs`), the test control channel (`control.rs`), the host window (`host.rs`, `host/`: the snapshot, live stream, control channel and state file in `host/data.rs`; views, intents, menus and shortcuts from the layout in `host/views.rs`, which also lists the plugins compiled into the build; the project tabs, top bar and status bar in `host/chrome.rs`; the palette and New task in `host/overlays.rs`) drawn with its chrome components (`shell/`), global note capture (`capture.rs`), the bug reporter, the harness/usage popover and the Preferences window |
+| `autopilot-engineering` | `engineering/` | yes | The app binary: entry point (`main.rs`), the test control channel (`control.rs`), the host window (`host.rs`, `host/`: the snapshot, live stream, control channel and state file in `host/data.rs`; views, intents, menus and shortcuts from the layout in `host/views.rs`, which also lists the plugins compiled into the build; the frame around the views and closing a project in `host/chrome.rs`; the sidebar tree, project tabs and breadcrumb in `host/tree.rs`; the palette and New task in `host/overlays.rs`) drawn with its chrome components (`shell/`), global note capture (`capture.rs`), the bug reporter, the harness/usage popover and the Preferences window |
 
 Dependencies point one way: `engineering → plugins/* → kit → plugin → ui →
 shared`, with `kit → chat → ui` and `engineering → voice → shared`. No plugin crate depends on another; what two
@@ -117,7 +117,7 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | Module | What it shares |
 |---|---|
 | `chat` | The unified chat model, mirrored from `crates/contracts/src/chat.rs` with its field names: `ChatSpec`, `ComposerSpec`, `ChatEntry`, `ChatActivity`, `ChatView`, `WidgetKind` (unknown kinds kept as `Other`). There is no projector: the control plane projects every chat. Plus `workstream_composer` (the contracts' `WORKSTREAM_COMPOSER`), `turn_status` (the state of the latest turn, from its status and entries), and `transcript_items`, which folds consecutive PM reports that need a decision into one expandable stack |
-| `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy, plan), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`); `planning::board`, the board's filters and scopes (`filterProjectTasks`, `taskAssignedTo`, `isTaskReadyToPickUp`), counts and wording, `assignee_initials`, and its moves (`reorderProjectTaskIds`, drop position and trigger, the `projectTask.reorder` / `.assign` / `.ignore` payloads, and `move_error` for a move that did not save) |
+| `planning` | `/api/projects/:id/planning` (conversations, breakouts, autonomy), `/api/planning/conversations/:id` (events and actions for History), `/api/projects/:id/notes`, creating a PM conversation, and the web's planning writes (`messages` with a request key and optional harness, `stop`, `actions/:id`, `refinements/:id/decisions`, `breakouts`, `PUT …/planning/settings` via `autonomy_settings`); the web's planning/breakout composer specs; `PlanningTab`; the active-work filter (`active_work`); the card targets (`PlanningTarget`), `open_decisions`, card wording (`action_title`, `apply_label`, `outcome_title`) and `history_entry` (a port of `planningHistoryEntry`); `planning::board`, the board's filters and scopes (`filterProjectTasks`, `taskAssignedTo`, `isTaskReadyToPickUp`), counts and wording, `assignee_initials`, and its moves (`reorderProjectTaskIds`, drop position and trigger, the `projectTask.reorder` / `.assign` / `.ignore` payloads, and `move_error` for a move that did not save) |
 | `design` | `/api/project-tasks` and `/api/design/reviews/:id` (versions with their artifacts, options, grounding, current state, gates, pinned spec); the design list's grouping and row wording (`design_tasks`, `design_groups`, `row_meta`, ports of `DesignWorkspace`); the planning board's columns and card wording (`board_columns`, `column_status`, `source_label`, `progress_label`, `stats_label`, ports of `ProjectTaskBoard`); `DesignTab`; `visual_options` (a port of the canvas's `visualOptions`), `pick_command` (`design.design.pick`), `reference_draft`, the grounding tag and warning; the review's `next_step` and its `/api/commands` call (`step_command`), `message_payload` and `design_composer`; `design::preview`: the viewer's `Proposal` (a port of `DesignProposal` with `from_option` / `from_version` and the format labels and hints), `preview_document` (the web's content security policy in front of the agent's HTML), the preview navigation policy, image artifact sources (`images::image_bytes` reads `/api/attachments/…` with the token) and gallery stepping |
 | `api` | Typed, lenient client for `/api/chat/:surface/:id` (`chat_view`, entries already projected by the server), `/api/snapshot` (projects, workstreams, runtimes), `/api/workstreams[/:id]`, `/api/workstreams/:id/events`, `/api/workstreams/:id/diff`, `/api/runtimes`, `/api/harnesses` (with imported profiles) and `/api/providers`. `Project` carries the full `ProjectView` (stage, description, repositories with remote and default branch, counts, configuration, integrations, activity). Types mirror `crates/contracts`, but only the rendered fields. Malformed rows are dropped, not fatal. Every `/api/commands` call a screen shows the outcome of goes through `run_command` / `command_outcome` (the result, else the server's refusal, else the caller's fallback), and a settings panel words a failed request with `ApiError::panel_message` |
 | `de` | The lenient field readers every type uses (`string`, `opt_string`, `number`, `float`, `flag`, `vec`, `opt`, `object`) and `text` / `text_at`, JavaScript's `String(value)` for a scalar JSON field |
@@ -134,7 +134,7 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | `device_templates` | What computers make devices from (`/api/device-templates`): each row's line, which can be deleted, and the dialog's fields checked with the server's own rule |
 | `pending` | What waits for the user: `GET /api/pending` read leniently (`Request`), where each request opens (`Destination`), `next` (the oldest after the one last opened, wrapping, and still right when that one was handled) the count's wording, and `Handled`, one page of `GET /api/pending/handled` |
 | `request_page` | What a request's page says and offers: `Request::offers` (the buttons of each kind, with the write each sends and why it is held back), `form_write` (feedback and answers), the badge, the lines about an approval that newer commits made stale, `condensed` (the diff preview) and `question` (the options behind an approval, for the workstream header) |
-| `shell` | The new layout's rules: `ShellKind`, the top-bar tabs from the project's workflow (`tabs`: four fixed, one more per step with its own view), which tab a `Place` belongs to, and the breadcrumb. The sidebar's rows, their order, folding and keyboard steps are in `present::project_tree` |
+| `shell` | The window frame's rules: the top-bar tabs from the project's workflow (`tabs`: four fixed, one more per step with its own view), which tab a `Place` belongs to, and the breadcrumb. The sidebar's rows, their order, folding and keyboard steps are in `present::project_tree` |
 | `terminal_drawer` | The terminal drawer's rules: where a shell can open (`spots`), and the open shells, the chosen spot and the shell on screen (`Shells`), which no view, project or layout change ends. |
 | `theme` | The `:root` tokens, `.pill.<status>` and `.board-column-dot.<status>` colours. A test parses `theme.tokens.css` and fails on drift |
 | `present` | Status labels and `workstream_tone` (the web's `statusTone`), `harness_tone` (a harness's dot from its install status), `short` (the one rule for a label cut to one line: whitespace collapsed, at most `max` characters ending in "…"), `plural` / `count_noun`, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the harness login command and runtime status (`login_command`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
@@ -279,9 +279,8 @@ things; the chat owns everything else:
 - **A view.** `ChatView<S>` composes the timeline (local clocks, Load older,
   stick-to-bottom), the pinned items (attention cards, actionable only there)
   and the `Composer`, and tracks the one write in flight (`WriteState`).
-  `set_transcript(Transcript::{Full, Only{keep, empty}, Hidden})` lets a
-  surface tab filter the transcript (Planning's Decisions) or replace it
-  with its own body (History, Board, the design canvas tabs) while the same
+  `set_transcript(Transcript::{Full, Hidden})` lets a surface tab replace the
+  transcript with its own body (History, Board, the design canvas tabs) while the same
   composer, draft and pending write stay put; `set_draft` starts a reply
   (the design canvas's Reference).
 
@@ -372,58 +371,64 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
 
 ## What the native engineering view does today
 
-- **Shell**, mirroring the former workbench (`shell/top_bar.rs`, `shell/sidebar.rs`,
-  `shell/status_bar.rs`; their data and actions in `view/chrome.rs`):
-  - Top bar: All Projects plus the projects the user explicitly opened, in the
-    persisted open order. The strip is not the catalog: a project appears
-    only after it is opened from the switcher (or another explicit project
-    navigation), each tab has a close control, and the close only edits
-    workspace state. Running or unknown work is guarded by a warning, and
-    projects beyond the strip's width move behind a predictable `+N`
-    overflow menu rather than being clipped. The anchored, searchable
-    project switcher beside the tabs lists every catalog project and marks
-    the open ones; with no open projects the strip shows a direct open
-    action. The selected project still filters the sidebar through
-    `project_filter` / `ProjectScope`. Navigation is flipped
-    (`autopilot_shared::navigation`, `host/navigation.rs`): the views toggle
-    lists the selected tab's views and marks the one on show. On a project
-    tab they are the Project view's sub-views, read from that project's
-    stored workflow (`GET /api/projects/:id/workflow`) in the workflow's
-    order: Planning (the Project Lead, never missing) plus whatever else the
-    workflow has, by default Engineering, Design and Canvas. Until the
-    workflow is read, or when the read fails, the project has the default.
-    A node whose plugin is switched off is left out, except the lead. A node's
-    view is the layout's view for its contribution when there is one, else
-    one keyed by the contribution (Canvas, off the default layout), shared by
-    every project. Each project tab reopens on the sub-view it showed last
-    (`projectViews` in the state file), Planning at first. On All Projects
-    the toggle offers the portfolio and All Work (the views the layout
-    routes `project.close` and `workstream.open` to). A view an intent
-    shows that the tab does not list is added at the end of the toggle
-    while it is on show. Every view switches inside this window (⌘1
-    Engineering, ⌘2 Planning, ⌘3 Projects, and the View menu). A
-    `--screen` argument or a control `show {route}` opens that screen, and
-    the state file remembers the screen,
-    each project's open conversation, the design ticket, the open project
-    tabs and their order, and the open project page and its tab.
-  - Sidebar head: the web's search box and "+ New task". The search box
-    (and ⌘K, which toggles it, and File → Search…) opens the command
-    palette (`palette.rs`): New task, Capture a note, All Work, Projects overview, every
-    project and every workstream, filtered as the web filters them; a
-    workstream switches to Engineering on its project tab and selects it, a
-    project sets the project tab (and opens its page on Projects). The web's
-    "Capture a note" action is left out until quick capture is native.
-    "+ New task", ⌘N and File → New Task open the native New task dialog
-    (`projects/new_task.rs`, hosted by `view/search.rs`) on the project tab's
-    project; a created task re-reads the snapshot and selects the new
-    workstream. ⌘N opens New design on Design, the board's ticket dialog on
-    Planning's Board, and this dialog everywhere else.
-  - Sidebar: the web's status groups from `sidebar_groups` (labels, counts,
-    default open state, empty notes, one Needs Action row per attention item,
-    Archived loaded the first time it opens). j/k (↓/↑) walk the rows of the
-    open groups. Harness and runtime status and management live in
-    Preferences (Accounts, Computers and Harness defaults) and the status
-    bar's Harness & usage popover, not in this sidebar.
+- **Shell** (`shell/sidebar.rs`, `shell/tree_bar.rs`, `shell/status_bar.rs`;
+  their data and actions in `host/tree.rs`, `host/chrome.rs` and
+  `host/navigation.rs`):
+  - Sidebar: the host's, not a view's. It lists the projects the user
+    explicitly opened, in the persisted open order, with their manager's
+    activity, the requests that wait on the user, and their engineers and
+    breakouts. It is not the catalog: "Open project" is the searchable
+    switcher that lists every catalog project and marks the open ones. A
+    project's row has a close control, and the close only edits workspace
+    state. Running or unknown work is guarded by a warning. The tree reads
+    `/api/pending` again on every `pending` hint, and the project itself on
+    `pending` and `activity`; hints that arrive during a read lead to one more
+    read. j and k step through it, and folds are saved in the state file.
+    Harness and runtime status and management live in Preferences (Accounts,
+    Computers and Harness defaults) and the status bar's Harness & usage
+    popover, not here.
+  - Sidebar head: New task and search. Search (and ⌘K, which toggles it, and
+    File → Search…) opens the command palette (`palette.rs`): New task,
+    Capture a note, All Work, Projects overview, every project and every
+    workstream. A workstream switches to Engineering in its project and
+    selects it; a project opens that project. New task, ⌘N and File → New Task
+    open the native New task dialog (`projects/new_task.rs`, hosted by
+    `host/overlays.rs`) on the project on show; a created task re-reads the
+    snapshot and selects the new workstream. ⌘N opens New design on Design,
+    the board's ticket dialog on Planning's Board, and this dialog everywhere
+    else.
+  - Top bar: the project's name, its tabs (`shell::tabs`), Capture and
+    Settings. The tabs come from the project's stored workflow
+    (`GET /api/projects/:id/workflow`): four fixed ones, and one more per step
+    with a view of its own. Until the workflow is read, or when the read
+    fails, the project has the default. A node whose plugin is switched off is
+    left out, except the lead. A node's view is the layout's view for its
+    contribution when there is one, else one keyed by the contribution
+    (Canvas, off the default layout), shared by every project.
+  - Breadcrumb: the "Project manager" dropdown lists the pages the view on
+    show reports (`View::place`; Planning's Conversation, Notes, Memory and
+    History among them) and the workflow's views that have no tab (Engineering
+    and Design). The page's `View::actions` are at its right.
+  - Under All Projects the views are the portfolio and All Work (the views the
+    layout routes `project.close` and `workstream.open` to). Only All Work
+    shows Engineering's own list, with the status groups from `sidebar_groups`
+    (labels, counts, default open state, empty notes, one Needs Action row per
+    attention item, Archived loaded the first time it opens), because the tree
+    lists open projects only.
+  - Requests: a request opens on a page of its own (`host/requests.rs`), which
+    covers the active view and leaves it open beneath. Showing any view closes
+    the page. The host hands every view the feed (`Workspace.pending`); the
+    page asks for the rest with the `request.*` intents. Next (⌘⇧N) opens the
+    oldest request, then the one after it, across projects, and Handled when
+    none is left. Requests of projects that are not open are counted and
+    offered as one line that opens the oldest.
+  - Every view switches inside this window (⌘1 Engineering, ⌘2 Planning,
+    ⌘3 Projects, and the View menu), and each project reopens on the view it
+    showed last (`projectViews` in the state file), Planning at first. A
+    `--screen` argument or a control `show {route}` opens that screen, and the
+    state file remembers the screen, each project's open conversation, the
+    design ticket, the open projects and their order, and the open project
+    page and its tab.
   - Status bar: connection word only while connecting/reconnecting/offline
     (with the control plane's origin in its tooltip), one combined harness and
     allowance control, and "N computers online", which opens Settings on
@@ -546,7 +551,7 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
 - **Capture** (`engineering/src/capture.rs`, glue in `host/capture.rs`;
   ports of `CaptureWorkspace`, `CapturePrompt`, `CaptureResolve` and
   `CaptureNotice`). ⌘⇧M (toggle), File → Capture a Note…, the menu-bar
-  item and the top bar's Capture button (with the count of notes awaiting a
+  item and the Capture button at the top bar's right (with the count of notes awaiting a
   project) open the quick capture on any screen: one field, Return posts
   `note.capture` (Shift+Return adds a line, `#project` is the server's to
   route), Escape closes. The list is read from `/api/note-captures` when the
@@ -557,14 +562,14 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
   filed shows a 12 s toast whose "Open note" switches to that project's
   Planning → Notes, and whose ✕ sends `note.capture.ack`.
 
-Not yet in the native app: the Plan and Details tabs, the project filter menu,
+Not yet in the native app: the Details tab, the project filter menu,
 and the harness detail panel.
 
 ### The terminal
 
 The host owns the one terminal of the app (`host/terminal.rs`), a
 `TerminalPanel` from `autopilot_kit` that it draws as a drawer above the
-status bar in both layouts. ⌃`, View → Terminal and the status bar open and
+status bar. ⌃`, View → Terminal and the status bar open and
 hide it. Its rules are in `autopilot_shared::terminal_drawer`: `spots` lists
 the agents and repositories a shell can open in, and `Shells` holds the open
 shells, the chosen spot and the shell on screen.
@@ -580,47 +585,14 @@ shells, the chosen spot and the shell on screen.
   a repository (`/api/workstreams/{id}/terminals`,
   `/api/repositories/{id}/terminals`), not on the computer an agent runs on.
 
-### The new layout
-
-The default. It draws the same views as the classic layout in another frame.
-"Use the Classic Layout" in the View menu and the ⌘K palette (or `--shell
-classic`) opts out, and "Use the New Layout" in the same places goes back; the
-classic one stays until the redesign is complete. The state file holds a
-layout only when the user picked one (`shell.chosen`), so everyone else
-follows the default.
-`host/tree.rs` holds its data and actions, `shell/sidebar.rs` and
-`shell/tree_bar.rs` draw it, and the rules are in `autopilot_shared::shell` and
-`present::project_tree`.
-
-- The sidebar is the host's, not a view's. It lists the open projects with
-  their manager's activity, the requests that wait on the user, and their
-  engineers and breakouts. It reads `/api/pending` again on every `pending`
-  hint, and the project itself on `pending` and `activity`; hints that arrive
-  during a read lead to one more read.
-- A request opens on a page of its own (`host/requests.rs`), which covers the
-  active view and leaves it open beneath. Showing any view closes the page.
-  The host hands every view the feed (`Workspace.pending`); the page asks for
-  the rest with the `request.*` intents. In the classic layout a request opens
-  the place it came from instead.
-- Next (⌘⇧N) opens the oldest request, then the one after it, across
-  projects, and Handled when none is left. Requests of projects that are not open are counted and offered as
-  one line that opens the oldest.
-- `Workspace.shell` tells views which layout is on. In a project,
-  Engineering hides its own list and Planning its header and tab strip. Under
-  All Projects (⌘K → All Work) Engineering keeps its list and header, because
-  the tree lists open projects only. Both still answer `View::place` (the page
-  and agent on show), which the tabs, breadcrumb and selection are drawn from,
-  and `View::actions` (what the breadcrumb row shows at its right).
-- j and k step through the tree. Folds are saved in the state file.
-
 ## What the native Planning and Design screens do today
 
 - **Planning**: under All Work, the web's project picker. With a project,
-  there is no list column: one main panel with a header and the five-tab row
-  Conversation, Breakouts, Board, Notes and Memory, and a hideable right
-  panel of active work. The row scrolls sideways and reveals the selected tab
-  when the window is narrow. The newest PM thread opens first, or the one
-  last open in that project.
+  there is no list column: one main panel and a hideable right panel of active
+  work. Its pages are Conversation, Breakouts, Board, Notes, Memory, History,
+  MCPs and Terminal (`PlanningTab::ALL`), which the top bar and the breadcrumb
+  offer. The newest PM thread opens first, or the one last open in that
+  project.
   - Conversation is the chat (see the chat module); Breakouts lists the PM
     threads (+ New conversation) and the project's breakouts, and opens a new
     breakout from the PM thread (`POST …/:id/breakouts`, then opens it);
@@ -630,15 +602,11 @@ follows the default.
     (writing and refining stay in web); Memory is the project-memory page
     (`planning/memory.rs`). Every tab but Notes and Memory keeps the composer
     and its draft, as the web's Chat body slot does.
-  - Decisions, History and Plan are no longer in the primary row. Their
-    records and view code stay: Decisions is the Conversation transcript
-    filtered to pending proposals and refinement sessions, History reads
-    `/api/planning/conversations/:id` and renders `history_entry` lines
-    (Earlier history / Back to latest), and Plan renders the overview's plan
-    body. Only Conversation is still reachable from the row, so a state file
-    that selected one of the three restores Conversation instead of a blank
-    pane. The current plan body and the History event lines have no other
-    native surface; their records are untouched.
+  - History reads `/api/planning/conversations/:id` and renders
+    `history_entry` lines (Earlier history / Back to latest). It is a page in
+    the Project manager dropdown. Open decisions are in the sidebar's Pending
+    list and on the cards in the conversation. A state file that names a page
+    that does not exist opens Conversation.
   - An open breakout is a subview of the Breakouts tab: its conversation and
     composer replace the list there, and its header has "← All breakouts".
     Every other tab, Conversation included, keeps the PM thread's header and
@@ -750,7 +718,7 @@ screen loads `/api/project-tasks` itself.
   their own stage group, because the order inside a group is the global order
   filtered by stage; a cross-stage drop would move nothing visible. Nothing
   moves until the refreshed snapshot; a refusal shows under the filters.
-  Like the web, the portfolio lists every project; the top bar's project tabs are not a filter here. "Import from Conductor" in the header opens the import
+  Like the web, the portfolio lists every project; which projects are open is not a filter here. "Import from Conductor" in the header opens the import
   dialog.
 - **Project page** (`ProjectDetail`): the hero (stage, organisation, imported
   tag, description, metrics) and the web's eight tabs:

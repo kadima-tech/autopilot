@@ -61,7 +61,7 @@ impl Render for Root {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
         let list = &self.0;
-        let groups = sidebar_groups(list, &[], None);
+        let groups = sidebar_groups(list, &[]);
         let saved: BTreeMap<String, bool> = groups.iter().map(|group| (group.key.key().to_owned(), true)).collect();
         let project = |_: &str| "Render pipeline".to_owned();
         let mut offset = 0;

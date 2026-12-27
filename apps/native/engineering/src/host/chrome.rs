@@ -1,6 +1,6 @@
 use super::terminal::ToggleTerminal;
 use super::{AppWindow, PendingClose};
-use crate::shell::{ProjectRail, RailActions, RailProject, StatusBar, TopBar, TopBarActions};
+use crate::shell::StatusBar;
 use crate::usage::{UsageEvent, UsagePanel};
 use autopilot_shared::present::{close_guard, computers_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
@@ -14,7 +14,7 @@ use std::rc::Rc;
 impl AppWindow {
     pub(super) fn set_scope(&mut self, scope: ProjectScope, cx: &mut Context<Self>) {
         if let ProjectScope::Project(id) = &scope {
-            if self.app(cx).project(id).is_some() && self.open.open(id.clone()) && self.is_tree() {
+            if self.app(cx).project(id).is_some() && self.open.open(id.clone()) {
                 self.load_breakouts(id.clone(), cx);
             }
             self.load_workflow(id, cx);
@@ -77,79 +77,6 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn render_layout(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.is_tree() {
-            return vec![self.render_tree_layout(cx)];
-        }
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .child(self.render_rail(cx))
-            .child(crate::shell::content_frame(self.active_view().map(|view| view.element().into_any_element())));
-        vec![self.render_top_bar(cx).into_any_element(), body.into_any_element()]
-    }
-
-    fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
-        let (entries, selected_view) = match self.app(cx).scope.project_id() {
-            Some(_) => self.nav_toggle(cx),
-            None => (Vec::new(), None),
-        };
-        let views: Vec<(SharedString, String)> = entries
-            .into_iter()
-            .map(|view| (view.title.into(), view.entry.id))
-            .collect();
-        let view = cx.entity().downgrade();
-        let search = cx.entity().downgrade();
-        TopBar::new(
-            views,
-            selected_view,
-            TopBarActions {
-                on_view: Rc::new(move |id, window, cx| {
-                    let _ = view.update(cx, |this, cx| this.show_view(&id, window, cx));
-                }),
-                on_search: Rc::new(move |window, cx| {
-                    let _ = search.update(cx, |this, cx| this.open_palette(window, cx));
-                }),
-            },
-        )
-        .trailing(self.capture_trigger(cx))
-    }
-
-    fn render_rail(&self, cx: &mut Context<Self>) -> ProjectRail {
-        let app = self.app(cx);
-        let open: Vec<RailProject> = self
-            .open
-            .projects(&app.projects)
-            .into_iter()
-            .map(|project| RailProject {
-                id: project.id.clone().into(),
-                label: project.name.clone().into(),
-                running: close_guard(project, &app.workstreams).blocks(),
-            })
-            .collect();
-        let selected = app
-            .scope
-            .project_id()
-            .map(|id| SharedString::from(id.to_owned()));
-        let this = cx.entity().downgrade();
-        let close = cx.entity().downgrade();
-        ProjectRail::new(
-            open,
-            selected,
-            RailActions {
-                on_project: Rc::new(move |id, window, cx| {
-                    let scope = id.map(ProjectScope::Project).unwrap_or(ProjectScope::All);
-                    let _ = this.update(cx, |this, cx| this.select_scope(scope, window, cx));
-                }),
-                on_close: Rc::new(move |id, _, cx| {
-                    let _ = close.update(cx, |this, cx| this.request_close(id, cx));
-                }),
-            },
-        )
-        .switcher(self.switcher.clone())
-    }
-
     pub(super) fn request_close(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.open.contains(&id) {
             return;
@@ -192,20 +119,20 @@ impl AppWindow {
     pub(super) fn render_close_guard(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pending = self.pending_close.as_ref()?;
         let message = pending.guard.message(&pending.project_name);
-        let keep = Button::new("close-tab-keep", "Keep tab open").on_click(cx.listener(
+        let keep = Button::new("close-project-keep", "Keep it open").on_click(cx.listener(
             |this, _: &gpui::ClickEvent, _, cx| {
                 this.pending_close = None;
                 cx.notify();
             },
         ));
-        let close = Button::new("close-tab-anyway", "Close tab anyway")
+        let close = Button::new("close-project-anyway", "Close anyway")
             .danger()
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                 if let Some(id) = this.pending_close.as_ref().map(|p| p.project_id.clone()) {
                     this.close_project(&id, cx);
                 }
             }));
-        let dialog = Dialog::new("close-project-tab", "Close this project tab?")
+        let dialog = Dialog::new("close-project", "Close this project?")
             .width(520.)
             .on_close(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                 this.pending_close = None;

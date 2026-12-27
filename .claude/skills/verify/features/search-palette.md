@@ -12,7 +12,7 @@ The search palette finds anything by name: New task, Capture a note, All Work, P
 ## How to get to it (user POV)
 
 - Press ⌘K on any screen (⌘K again closes it).
-- Choose the magnifier at the top of the sidebar (in the classic layout, `Find anything…` in the top bar).
+- Choose the magnifier at the top of the sidebar.
 - Choose File → Search….
 
 ## Driving it with verify.mjs

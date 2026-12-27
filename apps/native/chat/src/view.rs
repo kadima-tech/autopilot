@@ -20,10 +20,10 @@ use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::prelude::*;
 use autopilot_ui::selection::TranscriptSelection;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, EmptyNote, ImageViewer, InputEvent, Segmented, TextInput};
+use autopilot_ui::{Button, ImageViewer, InputEvent, Segmented, TextInput};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, ScrollHandle, SharedString, Task, WeakEntity, Window,
+    KeyDownEvent, ScrollHandle, Task, WeakEntity, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -35,10 +35,6 @@ const COMPOSER_ROWS: usize = 8;
 pub enum Transcript {
     #[default]
     Full,
-    Only {
-        keep: Rc<dyn Fn(&ChatEntry) -> bool>,
-        empty: SharedString,
-    },
     Hidden,
 }
 
@@ -77,7 +73,6 @@ pub struct ChatView<S: ChatSource> {
     expanded: HashSet<String>,
     answering: Option<String>,
     scroll: ScrollHandle,
-    filtered_scroll: ScrollHandle,
     pinned_scroll: ScrollHandle,
     focused: Option<String>,
     scroll_to_focused: bool,
@@ -205,7 +200,6 @@ impl<S: ChatSource> ChatView<S> {
             expanded: HashSet::new(),
             answering: None,
             scroll: ScrollHandle::new(),
-            filtered_scroll: ScrollHandle::new(),
             pinned_scroll: ScrollHandle::new(),
             focused: None,
             scroll_to_focused: false,
@@ -1233,38 +1227,24 @@ impl<S: ChatSource> Render for ChatView<S> {
         );
         let viewer = self.render_viewer(window, cx);
         let config_open = self.config.is_some();
-        let (keep, empty) = match &self.transcript {
-            Transcript::Hidden => {
-                let bottom = if config_open {
-                    self.render_config(window, cx)
-                } else {
-                    composer.into_any_element()
-                };
-                return div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .child(bottom)
-                    .children(viewer);
-            }
-            Transcript::Full => (None, SharedString::default()),
-            Transcript::Only { keep, empty } => (Some(keep.clone()), empty.clone()),
-        };
+        if matches!(self.transcript, Transcript::Hidden) {
+            let bottom = if config_open {
+                self.render_config(window, cx)
+            } else {
+                composer.into_any_element()
+            };
+            return div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(bottom)
+                .children(viewer);
+        }
 
         let mut model = self.source.read(cx).view().clone();
         if let Some(outgoing) = self.outgoing.as_ref().filter(|o| !o.elsewhere && !o.arrived(&model)) {
             model.entries.push(outgoing.entry.clone());
         }
-        let scroll = match &keep {
-            Some(keep) => {
-                model.entries.retain(|entry| keep(entry));
-                model.pinned.clear();
-                model.status = None;
-                model.turn_error = None;
-                &self.filtered_scroll
-            }
-            None => &self.scroll,
-        };
         let labels = RoleLabels::of(&model.entries);
         let selection = self.selection.clone();
         let ctx = WidgetCx {
@@ -1280,27 +1260,19 @@ impl<S: ChatSource> Render for ChatView<S> {
             labels: &labels,
             selection: Some(&selection),
         };
-        let timeline = if keep.is_some() && model.entries.is_empty() && !model.loading {
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(EmptyNote::new(empty))
-                .into_any_element()
-        } else {
-            timeline::render(
-                &model,
-                &ctx,
-                scroll,
-                self.status.as_ref(),
-                &self.arrivals,
-                timeline::Reads {
-                    older: load_older,
-                    newest: reload,
-                },
-                window,
-                cx,
-            )
-        };
+        let timeline = timeline::render(
+            &model,
+            &ctx,
+            &self.scroll,
+            self.status.as_ref(),
+            &self.arrivals,
+            timeline::Reads {
+                older: load_older,
+                newest: reload,
+            },
+            window,
+            cx,
+        );
         if self
             .pending_edit
             .as_ref()
@@ -1308,7 +1280,7 @@ impl<S: ChatSource> Render for ChatView<S> {
         {
             self.pending_edit = None;
         }
-        let tray = (keep.is_none() && !model.pending.is_empty()).then(|| {
+        let tray = (!model.pending.is_empty()).then(|| {
             let (act, edit, save) = (
                 cx.entity().downgrade(),
                 cx.entity().downgrade(),
@@ -1361,8 +1333,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             composer.into_any_element()
         };
 
-        let behind = keep.is_none()
-            && !model.entries.is_empty()
+        let behind = !model.entries.is_empty()
             && !timeline::at_bottom(self.scroll.offset(), self.scroll.max_offset());
         let jump = behind.then(|| {
             let this = cx.entity().downgrade();
