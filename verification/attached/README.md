@@ -135,6 +135,6 @@ function that review turns share. It reads the same, so no step here changed.
 At `e805779e`, `lease_fence.rs` ends a lapsed lease in the transaction that interrupts
 its run. `move_lease` is unchanged, so no step here changed.
 
-At `PINSHORT`, `env_switch.rs` picks a computer in another order when ranking decides
+At `6284bb28`, `env_switch.rs` picks a computer in another order when ranking decides
 and records more about it. What it does with a phone is unchanged, so no step here
 changed.
