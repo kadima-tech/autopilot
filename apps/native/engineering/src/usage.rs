@@ -222,7 +222,11 @@ impl UsagePanel {
 }
 
 impl UsagePanel {
-    pub fn popover(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<[AnyElement; 2]> {
+    pub fn popover(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<[AnyElement; 2]> {
         if !self.open {
             return None;
         }
@@ -301,6 +305,7 @@ impl UsagePanel {
         Some(popover::popover_above(
             "usage-inspector",
             window,
+            cx,
             move |_, cx| {
                 let _ = dismiss.update(cx, |this, cx| this.close(cx));
             },

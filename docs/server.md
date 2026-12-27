@@ -260,6 +260,9 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   its system, Docker and harnesses, which every worker reports, and the
   results of the probes in `crates/contracts/data/device-probes.json`, which
   the worker runs at hello and every ten minutes (`apps/worker/kit/src/probes.rs`).
+  The capabilities, drivers and facts of one hello are stored in one
+  transaction, and a dispatch pass reads them in one snapshot (`dispatch.rs`
+  `fleet`), so it never decides with halves of two hellos.
   A person **declares** what cannot be measured (Settings → Computers, or
   `POST /api/devices/{id}/facts`). When both name a key, the measured one
   counts. Facts say what exists and never hold a secret. `GET /api/devices`

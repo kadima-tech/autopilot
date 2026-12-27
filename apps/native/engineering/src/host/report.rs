@@ -10,6 +10,7 @@ impl AppWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_drawer(cx);
         let app = self.app(cx).clone();
         let shown = self
             .active_view()

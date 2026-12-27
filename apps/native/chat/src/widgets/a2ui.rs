@@ -682,6 +682,7 @@ impl SurfaceView {
             layers.extend(popover::popover(
                 SharedString::from(format!("a2ui-picker-{}-{node_key}", self.id)),
                 window,
+                cx,
                 move |_, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.pickers.remove(&close_key);
@@ -1173,9 +1174,9 @@ mod tests {
         let reply: Reply = Rc::new(|_, _, _| {});
         let links = LinkHandler::new(|_, _| {});
         let (view, cx) = cx.add_window_view(|_, _| SurfaceView::new("m", store.clone(), reply, links));
-        view.update_in(cx, |view, window, cx| {
+        view.update(cx, |view, cx| {
             view.open_picker("d", cx);
-            let _ = view.render(window, cx);
+            cx.notify();
         });
         cx.run_until_parked();
         view.update(cx, |view, _| {

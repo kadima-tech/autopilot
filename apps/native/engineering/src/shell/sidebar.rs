@@ -6,7 +6,7 @@ use autopilot_shared::present::project_tree::{RowKind, Section, TreeRow};
 use autopilot_shared::present::{count_noun, initials, Tone};
 use autopilot_shared::shell::AgentRef;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{icons, one_line, tooltip, Count, Keycap, Resizable, StatusDot};
+use autopilot_ui::{icons, one_line, resizable, tooltip, Count, Keycap, Resizable, StatusDot};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, ScrollHandle,
     SharedString, Stateful, Window,
@@ -14,8 +14,9 @@ use gpui::{
 use std::rc::Rc;
 
 pub const HEAD_HEIGHT: f32 = 50.;
-const TRAFFIC_LIGHTS: f32 = 84.;
+pub const TRAFFIC_LIGHTS: f32 = 84.;
 const EDGE: f32 = 12.;
+const NAME_ROOM: f32 = 290.;
 const AVATAR: f32 = 32.;
 const LEAD: f32 = 36.;
 const ICON: f32 = 14.;
@@ -36,6 +37,13 @@ pub enum SidebarAction {
     Fold(String, bool),
 }
 
+impl SidebarAction {
+    /// It changes the sidebar itself, so one that is open over the page stays.
+    pub fn stays(&self) -> bool {
+        matches!(self, Self::Fold(..) | Self::CollapseAll)
+    }
+}
+
 pub type OnAction = Rc<dyn Fn(SidebarAction, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -49,6 +57,8 @@ pub struct Sidebar {
     pub all_projects: bool,
     pub scroll: ScrollHandle,
     pub open_project: AnyElement,
+    /// The most points it may take of the window.
+    pub room: f32,
     pub on: OnAction,
 }
 
@@ -107,7 +117,7 @@ impl Sidebar {
             .on_click(self.press(action))
     }
 
-    fn head(&self) -> AnyElement {
+    fn head(&self, width: f32) -> AnyElement {
         let base = theme().base;
         div()
             .flex_none()
@@ -120,7 +130,15 @@ impl Sidebar {
             .border_b_1()
             .border_color(color(base.line_soft))
             .child(icons::line("layers", 16., base.accent))
-            .child(div().flex_1().min_w_0().truncate().text_size(text::body()).font_weight(FontWeight::SEMIBOLD).child("Autopilot"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(text::body())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(width >= NAME_ROOM, |el| el.child("Autopilot")),
+            )
             .child(
                 div()
                     .id("tree-new-task")
@@ -430,8 +448,9 @@ impl Sidebar {
 }
 
 impl RenderOnce for Sidebar {
-    fn render(mut self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let base = theme().base;
+        let width = resizable::width(&panels::SHELL_SIDEBAR, cx).min(self.room);
         let open_project = std::mem::replace(&mut self.open_project, gpui::Empty.into_any_element());
         let rows: Vec<AnyElement> = self.rows.iter().map(|row| self.render_row(row)).collect();
         let elsewhere = (self.elsewhere > 0).then(|| {
@@ -448,7 +467,7 @@ impl RenderOnce for Sidebar {
             .bg(color(base.panel))
             .border_r_1()
             .border_color(color(base.line_soft))
-            .child(self.head())
+            .child(self.head(width))
             .child(self.all_projects())
             .child(self.summary())
             .child(
@@ -465,6 +484,6 @@ impl RenderOnce for Sidebar {
                     .children(elsewhere)
                     .child(open_project),
             );
-        Resizable::new(panels::SHELL_SIDEBAR, Edge::Right, panel)
+        Resizable::new(panels::SHELL_SIDEBAR, Edge::Right, panel).at_most(self.room)
     }
 }

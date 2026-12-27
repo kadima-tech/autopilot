@@ -239,6 +239,9 @@ the steps within those bounds.
   until it finishes), `adopt`'s read and decision, and the grant (its epoch
   read, lease insert and `run.leased`; one claim per run at a time, by
   `IN_FLIGHT`).
+- **What a hello says about its computer** is left out. Storing it is one
+  transaction of its own, before the hello adopts any lease, and it touches no
+  lease or run.
 - **Kept completions live in the worker's memory.** A worker process that dies
   with one loses it, and the run is recovered and done again (`Restart`). A
   worker that shuts down does not send what it still keeps.

@@ -62,15 +62,18 @@ fn chat_surfaces() -> Vec<&'static str> {
 async fn fleet(hub: &WorkerHub) -> Result<Fleet> {
     let connections = hub.leasing_connections();
     let db = hub.db();
-    let (mut made, mut devices): (Vec<DeviceView>, Vec<DeviceView>) = devices::approved(db).await?.into_iter().partition(|device| device.made.is_some());
+    let ids: Vec<&str> = connections.iter().map(|(_, id, ..)| id.as_str()).collect();
+    let mut snapshot = db.begin_with("begin isolation level repeatable read read only").await?;
+    let approved = devices::approved(&mut snapshot).await?;
+    let rows = sqlx::query("select id, max_concurrent, capabilities from runtimes where id = any($1)").bind(&ids).fetch_all(&mut *snapshot).await?;
+    snapshot.commit().await?;
+    let (mut made, mut devices): (Vec<DeviceView>, Vec<DeviceView>) = approved.into_iter().partition(|device| device.made.is_some());
     let asks: HashMap<String, AskFirst> = devices.iter().filter_map(|device| Some((device.id.clone(), AskFirst::of(device)?))).collect();
     if connections.is_empty() {
         return Ok(Fleet { computers: Vec::new(), away: devices, stock: Stock::default() });
     }
     let stock = made_devices::stock(db).await?;
     crate::plugins::refresh_harness_registry(db).await?;
-    let ids: Vec<&str> = connections.iter().map(|(_, id, ..)| id.as_str()).collect();
-    let rows = sqlx::query("select id, max_concurrent, capabilities from runtimes where id = any($1)").bind(&ids).fetch_all(db).await?;
     let mut runtimes: HashMap<String, (Option<i32>, Value)> = HashMap::new();
     for row in rows {
         runtimes.insert(row.try_get("id")?, (row.try_get("max_concurrent")?, row.try_get::<Option<Value>, _>("capabilities")?.unwrap_or(Value::Null)));

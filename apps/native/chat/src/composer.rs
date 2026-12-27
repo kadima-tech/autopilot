@@ -26,6 +26,11 @@ type TakePaste = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 const DROP_GROUP: &str = "chat-composer-drop";
 const NARROW: Pixels = px(700.);
+/// The pickers keep this many points; buttons that do not fit beside them go below.
+const PICKERS_MIN: f32 = 200.;
+pub(crate) const PICKERS: &str = "chat-composer-pickers";
+pub(crate) const ACTIONS: &str = "chat-composer-actions";
+pub(crate) const HINTS: &str = "chat-composer-hints";
 
 pub struct ComposerImages {
     pub strip: Option<AnyElement>,
@@ -302,6 +307,7 @@ impl RenderOnce for Composer {
                 .on_click(move |_: &ClickEvent, window, cx| submit(false, window, cx))
         });
         let actions = div()
+            .debug_selector(|| ACTIONS.to_owned())
             .flex_none()
             .flex()
             .items_center()
@@ -409,33 +415,27 @@ impl RenderOnce for Composer {
                 })
             })
             .children(strip)
-            .when_some(
-                resting_hints(&plan.hints, input_focused, self.has_text, narrow),
-                |el, hints| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top(px(4.))
-                            .right(px(8.))
-                            .max_w(px(420.))
-                            .flex()
-                            .flex_wrap()
-                            .justify_end()
-                            .gap(px(8.))
-                            .px(px(4.))
-                            .text_size(text::small())
-                            .text_color(color(base.faint))
-                            .child(hints.to_owned()),
-                    )
-                },
-            )
             .child(
                 div()
                     .w_full()
                     .min_h(px(if narrow { 38. } else { 44. }))
                     .px(px(6.))
                     .py(px(4.))
-                    .child(field),
+                    .flex()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(field))
+                    .children(
+                        resting_hints(&plan.hints, input_focused, self.has_text, narrow).map(
+                            |hints| {
+                                div()
+                                    .debug_selector(|| HINTS.to_owned())
+                                    .flex_none()
+                                    .text_size(text::small())
+                                    .text_color(color(base.faint))
+                                    .child(hints.to_owned())
+                            },
+                        ),
+                    ),
             )
             .when(
                 status.is_some() || drop_hint.is_some() || image_error.is_some(),
@@ -460,13 +460,16 @@ impl RenderOnce for Composer {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_end()
+                    .justify_end()
                     .gap(px(8.))
                     .min_w_0()
                     .child(
                         div()
+                            .debug_selector(|| PICKERS.to_owned())
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(PICKERS_MIN))
                             .flex()
                             .items_center()
                             .flex_wrap()
