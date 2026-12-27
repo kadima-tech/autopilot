@@ -2,7 +2,7 @@ use super::{EngineeringScreen, Tab, PLUGIN};
 use autopilot_plugin::{intents, HostRequest, Intent, Plugin, Registrar, View};
 use autopilot_shared::bug_report::Shown;
 use autopilot_shared::present::ProjectScope;
-use autopilot_shared::shell::{AgentRef, Place, ShellKind};
+use autopilot_shared::shell::{AgentRef, Place};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::usage::ActiveHarness;
 use gpui::{AnyElement, AnyView, App, AppContext, Entity, Window};
@@ -57,7 +57,7 @@ impl View for EngineeringView {
                 }
                 true
             }
-            intents::SELECT_NEXT | intents::SELECT_PREVIOUS if screen.app.shell == ShellKind::Tree => false,
+            intents::SELECT_NEXT | intents::SELECT_PREVIOUS if screen.is_tree() => false,
             intents::SELECT_NEXT => {
                 screen.move_selection(1, cx);
                 true

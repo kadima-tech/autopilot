@@ -19,7 +19,7 @@ impl EngineeringScreen {
     }
 
     pub(super) fn sync(&mut self, app: Workspace, cx: &mut Context<Self>) {
-        let shell_changed = app.shell != self.app.shell;
+        let was_tree = self.is_tree();
         let providers_changed = app.providers.len() != self.app.providers.len();
         if app.scope != self.app.scope {
             self.row_cursor = None;
@@ -29,7 +29,7 @@ impl EngineeringScreen {
         if providers_changed {
             self.load_change(cx);
         }
-        if shell_changed {
+        if self.is_tree() != was_tree {
             self.load_workflow(cx);
         }
         cx.notify();

@@ -416,9 +416,8 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     "+ New task", ⌘N and File → New Task open the native New task dialog
     (`projects/new_task.rs`, hosted by `view/search.rs`) on the project tab's
     project; a created task re-reads the snapshot and selects the new
-    workstream. ⌘N opens it on Engineering and Projects, opens New design on
-    Design, and does nothing on Planning (the web opens the board's ticket
-    dialog there).
+    workstream. ⌘N opens New design on Design, the board's ticket dialog on
+    Planning's Board, and this dialog everywhere else.
   - Sidebar: the web's status groups from `sidebar_groups` (labels, counts,
     default open state, empty notes, one Needs Action row per attention item,
     Archived loaded the first time it opens). j/k (↓/↑) walk the rows of the
@@ -583,8 +582,12 @@ shells, the chosen spot and the shell on screen.
 
 ### The new layout
 
-`--shell tree` (View → Use the New Layout) draws the same views in another
-frame; the classic one is the default until the redesign is complete.
+The default. It draws the same views as the classic layout in another frame.
+"Use the Classic Layout" in the View menu and the ⌘K palette (or `--shell
+classic`) opts out, and "Use the New Layout" in the same places goes back; the
+classic one stays until the redesign is complete. The state file holds a
+layout only when the user picked one (`shell.chosen`), so everyone else
+follows the default.
 `host/tree.rs` holds its data and actions, `shell/sidebar.rs` and
 `shell/tree_bar.rs` draw it, and the rules are in `autopilot_shared::shell` and
 `present::project_tree`.
@@ -602,10 +605,12 @@ frame; the classic one is the default until the redesign is complete.
 - Next (⌘⇧N) opens the oldest request, then the one after it, across
   projects, and Handled when none is left. Requests of projects that are not open are counted and offered as
   one line that opens the oldest.
-- `Workspace.shell` tells views which layout is on. Engineering hides its own
-  list, Planning its header and tab strip; both still answer `View::place`
-  (the page and agent on show), which the tabs, breadcrumb and selection are
-  drawn from, and `View::actions` (what the breadcrumb row shows at its right).
+- `Workspace.shell` tells views which layout is on. In a project,
+  Engineering hides its own list and Planning its header and tab strip. Under
+  All Projects (⌘K → All Work) Engineering keeps its list and header, because
+  the tree lists open projects only. Both still answer `View::place` (the page
+  and agent on show), which the tabs, breadcrumb and selection are drawn from,
+  and `View::actions` (what the breadcrumb row shows at its right).
 - j and k step through the tree. Folds are saved in the state file.
 
 ## What the native Planning and Design screens do today

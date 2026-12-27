@@ -34,15 +34,15 @@ pub(super) struct TreeState {
 
 impl AppWindow {
     pub(super) fn is_tree(&self) -> bool {
-        self.saved.shell.kind == ShellKind::Tree
+        self.saved.shell.kind() == ShellKind::Tree
     }
 
     pub(super) fn switch_shell(&mut self, _: &SwitchShell, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_shell(self.saved.shell.kind.other(), cx);
+        self.set_shell(self.saved.shell.kind().other(), cx);
     }
 
     pub(super) fn set_shell(&mut self, kind: ShellKind, cx: &mut Context<Self>) {
-        self.saved.shell.kind = kind;
+        self.saved.shell.chosen = Some(kind);
         self.leave_requests();
         self.workspace.update(cx, |app, cx| {
             app.shell = kind;
@@ -224,6 +224,7 @@ impl AppWindow {
         match action {
             SidebarAction::AllProjects => self.select_scope(ProjectScope::All, window, cx),
             SidebarAction::Search => self.open_palette(window, cx),
+            SidebarAction::NewTask => self.open_new_task(window, cx),
             SidebarAction::Next => self.next_request(&NextRequest, window, cx),
             SidebarAction::CollapseAll => {
                 project_tree::collapse_all(&mut self.saved.shell.folds, self.open.ids());

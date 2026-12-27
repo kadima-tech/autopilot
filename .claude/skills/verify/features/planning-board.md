@@ -10,7 +10,7 @@ The planning board shows a project's tickets (planning tasks) in Backlog, Planne
 
 ## How to get to it (user POV)
 
-- On a project tab, open Planning, then its `Board` tab.
+- Open a project, then the `Board` tab in the top bar (in the classic layout, Planning's own `Board` tab).
 - Choose `Board` or `Open board` on a project page.
 
 ## Driving it with verify.mjs
@@ -18,13 +18,13 @@ The planning board shows a project's tickets (planning tasks) in Backlog, Planne
 Preconditions:
 
 - Baseline instance with one ticket: `node $V command <name> projectTask.create '{"projectId":"proj_notes","title":"Verify ticket: add CSV export","status":"planned"}'`.
-- The Notes API project tab is open (run the palette journey first on the same instance, or start the app on that project).
+- The Notes API project is open (run the palette journey first on the same instance, or start the app on that project).
 
 - **Open the board.** Run `node $V drive <name> .claude/skills/verify/journeys/board.jsonl`. `board.png` shows `Planning board`, `1 task across 1 project`, and the ticket card in `Planned 1` with `not started` and `No changes yet`.
 - **Second view.** `node $V api <name> GET "/api/project-tasks?projectId=proj_notes"` lists the ticket with `status: "planned"`.
 
 ## Gotchas
 
-- `--screen planning` opens Planning on its Conversation tab. The Board tab has no route, flag or shortcut, so the journey clicks it at window point (295, 129); if the layout moves, `board.png` shows the wrong tab: find the tab in a fresh capture (pixels ÷ 2) and update the journey.
-- Without an open project tab, Planning has no project to show.
+- `--screen planning` opens Planning on its Conversation tab. The Board tab has no route, flag or shortcut, so the journey clicks it at window point (530, 31); if the layout moves, `board.png` shows the wrong tab: find the tab in a fresh capture (pixels ÷ 2) and update the journey.
+- Without an open project, Planning has no project to show.
 - A task created from New task also adds a ticket (`in_progress`), so after the New task journey the board shows two tickets.

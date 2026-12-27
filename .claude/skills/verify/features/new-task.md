@@ -11,8 +11,8 @@ New task starts work: the user gives a title (and optionally an objective, risk 
 
 ## How to get to it (user POV)
 
-- Press ⌘N on Engineering or Projects (on Design it opens New design; on Planning it does nothing).
-- Choose `+ New task` at the top of Engineering's sidebar, or on a project page.
+- Press ⌘N (on Design it opens New design; on Planning's Board it opens the board's ticket dialog).
+- Choose the plus at the top of the sidebar, or `+ New task` on a project page. In the classic layout, `+ New task` is at the top of Engineering's sidebar.
 - Choose `New task` in the ⌘K palette.
 - Start the app with `--open-new-task`.
 
@@ -30,5 +30,4 @@ Preconditions:
 ## Gotchas
 
 - Plain Return in Title does not create the task; ⌘Return does. Return in Objective adds a line.
-- ⌘N on Planning does nothing; `show` Engineering first, as the journey does.
 - Without `--worker` the workstream stays queued and no agent runs. With `--worker` a real harness may start a coding run.

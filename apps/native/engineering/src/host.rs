@@ -212,8 +212,8 @@ impl AppWindow {
             );
         }
 
-        if let Some(kind) = options.shell {
-            saved.shell.kind = kind;
+        if options.shell.is_some() {
+            saved.shell.chosen = options.shell;
         }
 
         if let Some(dir) = autopilot_shared::local_plugins::support_dir() {
@@ -287,12 +287,15 @@ impl AppWindow {
             .clone()
             .map(ProjectScope::Project)
             .unwrap_or_default();
-        let shell = saved.shell.kind;
+        let shell = saved.shell.kind();
         let workspace = cx.new(|_| Workspace::new(scope, config).with_shell(shell));
         resizable::init(saved.panel_sizes.clone(), saved.project_id.clone(), cx);
         let panel_scope = cx.observe(&workspace, |_, workspace, cx| {
             let project = workspace.read(cx).scope.project_id().map(str::to_owned);
             resizable::set_project(project.as_deref(), cx);
+        });
+        let refocus = cx.on_focus_lost(window, |_, window, cx| {
+            cx.defer_in(window, |this, window, _| window.focus(&this.focus));
         });
         let panel_saves = cx.observe_global::<resizable::PanelLayout>(|this: &mut Self, cx| {
             this.panel_save = Some(cx.spawn(async move |this, cx| {
@@ -344,6 +347,7 @@ impl AppWindow {
             _subscriptions: vec![
                 panel_scope,
                 panel_saves,
+                refocus,
                 updates_redraw,
                 voice_events,
                 voice_redraw,

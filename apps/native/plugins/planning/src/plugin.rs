@@ -135,11 +135,7 @@ impl View for PlanningView {
                         (None, None) => {}
                     }
                 }
-                intents::NEW_ITEM => {
-                    if screen.tab() == PlanningTab::Board {
-                        screen.show_new_task("backlog", window, cx)
-                    }
-                }
+                intents::NEW_ITEM if screen.tab() == PlanningTab::Board => screen.show_new_task("backlog", window, cx),
                 _ => return false,
             }
             true

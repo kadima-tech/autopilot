@@ -1,6 +1,7 @@
 use autopilot_shared::navigation::ALL_PROJECTS;
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::pending::{self, icon as request_icon, PendingKind};
+use autopilot_shared::present::palette::NEW_TASK;
 use autopilot_shared::present::project_tree::{RowKind, Section, TreeRow};
 use autopilot_shared::present::{count_noun, initials, Tone};
 use autopilot_shared::shell::AgentRef;
@@ -23,6 +24,7 @@ const ICON: f32 = 14.;
 pub enum SidebarAction {
     AllProjects,
     Search,
+    NewTask,
     Next,
     CollapseAll,
     Elsewhere,
@@ -119,6 +121,18 @@ impl Sidebar {
             .border_color(color(base.line_soft))
             .child(icons::line("layers", 16., base.accent))
             .child(div().flex_1().min_w_0().truncate().text_size(text::body()).font_weight(FontWeight::SEMIBOLD).child("Autopilot"))
+            .child(
+                div()
+                    .id("tree-new-task")
+                    .flex_none()
+                    .p(px(4.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(color(base.panel_3)))
+                    .tooltip(tooltip(format!("{NEW_TASK} (⌘N)")))
+                    .on_click(self.press(SidebarAction::NewTask))
+                    .child(icons::line("plus", ICON, base.dim)),
+            )
             .child(
                 div()
                     .id("tree-search")

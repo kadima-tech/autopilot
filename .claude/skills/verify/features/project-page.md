@@ -10,7 +10,7 @@ The Projects screen is the portfolio: the Head of Product conversation, All proj
 
 ## How to get to it (user POV)
 
-- The home icon in the left rail, or start the app with `--screen projects`.
+- `All Projects` in the sidebar, or start the app with `--screen projects`.
 - Choose a project in the Projects list or the ⌘K palette.
 
 ## Driving it with verify.mjs
@@ -25,5 +25,5 @@ Preconditions:
 
 ## Gotchas
 
-- A `--screen projects` shot on an instance that has opened a project tab shows that project, not the portfolio. Use a fresh instance for the portfolio view.
+- A `--screen projects` shot on an instance that has opened a project shows that project, not the portfolio. Use a fresh instance for the portfolio view.
 - `0 computers online` and `Auto-routing unavailable` in the status bar are expected without `--worker`.

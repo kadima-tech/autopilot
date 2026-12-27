@@ -46,7 +46,7 @@ impl Workflow {
 
 impl EngineeringScreen {
     pub(super) fn is_tree(&self) -> bool {
-        self.app.shell == ShellKind::Tree
+        self.app.shell == ShellKind::Tree && self.app.scope.project_id().is_some()
     }
 
     /// In the tree the conversation has the page to itself, and the rest is behind the run details.

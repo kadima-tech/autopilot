@@ -21,7 +21,6 @@ use autopilot_shared::api::{ApiClient, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::layout::contribution_ref;
 use autopilot_shared::present;
-use autopilot_shared::shell::ShellKind;
 use autopilot_shared::view_state::EngineeringState;
 use autopilot_ui::markdown::LinkHandler;
 use detail::Detail;
@@ -258,7 +257,7 @@ impl Render for EngineeringScreen {
             .flex_1()
             .min_h_0()
             .flex()
-            .children((self.app.shell == ShellKind::Classic).then(|| self.render_sidebar(cx)))
+            .children((!self.is_tree()).then(|| self.render_sidebar(cx)))
             .child(self.render_detail(cx))
             .children(self.update_dialog())
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))

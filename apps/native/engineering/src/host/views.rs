@@ -135,7 +135,7 @@ impl AppWindow {
         rebind_keys(&config, &self.plugin_bindings, cx);
         let wide = self.is_tree();
         self.switcher.update(cx, |switcher, cx| switcher.set_wide(wide, cx));
-        cx.set_menus(menus(&config, self.saved.shell.kind));
+        cx.set_menus(menus(&config, self.saved.shell.kind()));
         let stale: Vec<String> = self
             .views
             .iter()
