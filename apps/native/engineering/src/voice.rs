@@ -511,7 +511,7 @@ impl VoiceService {
         cx.notify();
     }
 
-    pub fn popover(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<[AnyElement; 2]> {
+    pub fn popover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<[AnyElement; 2]> {
         if !self.open {
             return None;
         }
@@ -643,6 +643,7 @@ impl VoiceService {
         Some(popover::popover_above(
             "voice-popover",
             window,
+            cx,
             move |_, cx| {
                 let _ = dismiss.update(cx, |this, cx| this.close(cx));
             },

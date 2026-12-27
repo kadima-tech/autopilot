@@ -7,7 +7,7 @@ use autopilot_shared::routing_canvas::{
 };
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{hint_text, Button, Select};
+use autopilot_ui::{hint_text, popover, Button, Select};
 use gpui::{
     canvas, div, point, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
@@ -359,7 +359,6 @@ impl RoutingPanel {
                 self.delete_selection(cx);
             }
             "escape" => {
-                self.menu = None;
                 self.selected_node = None;
                 self.select_edge(None);
                 cx.notify();
@@ -429,7 +428,7 @@ impl RoutingPanel {
         lines
     }
 
-    pub(super) fn render_canvas(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let Some(policy) = self.draft.clone() else {
             return div().into_any_element();
@@ -606,7 +605,7 @@ impl RoutingPanel {
                 );
             }
         }
-        let menu = self.add_menu(cx);
+        let menu = self.add_menu(window, cx);
 
         let inspector = self.render_inspector(cx);
         div()
@@ -635,10 +634,17 @@ impl RoutingPanel {
             .into_any_element()
     }
 
-    fn add_menu(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn add_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(menu) = self.menu.clone() else {
             return Vec::new();
         };
+        let this = cx.entity().downgrade();
+        popover::closes_on_escape("routing-menu", window, cx, move |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.menu = None;
+                cx.notify();
+            });
+        });
         let base = theme().base;
         let (width, height) = self.view_size();
         let close =

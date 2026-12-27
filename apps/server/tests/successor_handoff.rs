@@ -165,6 +165,18 @@ async fn cut_starts_short(db: &PgPool) {
     .unwrap();
 }
 
+/// Lets starts through again, after a restart or on the server that still runs.
+async fn let_starts_through(database: &Database, db: &PgPool, server: Server, restart: bool) -> Server {
+    if !restart {
+        // The card stays refused: a start that is failing at this moment would store it and be over.
+        execute(db, "drop trigger cut_short on workstreams").await;
+        return server;
+    }
+    drop(server);
+    execute(db, "drop function cut_short() cascade").await;
+    start(&database.data_dir(), &database.url).await
+}
+
 async fn waiting_card(db: &PgPool) -> Option<String> {
     sqlx::query_scalar("select id from approvals where workstream_id = 'ws_web' and action = 'handoff_start' and status = 'pending'").fetch_optional(db).await.unwrap()
 }
@@ -249,17 +261,7 @@ async fn an_approved_start_cut_short(restart: bool) {
     assert_eq!(status_of(&db, &approval_id).await, "approved", "the answer was stored before the start");
     assert!(successor(&db).await.is_none());
 
-    let running = if restart {
-        drop(server);
-        None
-    } else {
-        Some(server)
-    };
-    sqlx::raw_sql("drop function cut_short() cascade").execute(&db).await.unwrap();
-    let server = match running {
-        Some(server) => server,
-        None => start(&database.data_dir(), &database.url).await,
-    };
+    let server = let_starts_through(&database, &db, server, restart).await;
     wait_for(&db, "select exists(select 1 from workstreams where project_task_id = 'ptask_ho' and id <> 'ws_web')").await;
     let (next, repo) = successor(&db).await.unwrap();
     assert_eq!(repo.as_deref(), Some("repo_app"));
@@ -415,18 +417,8 @@ async fn ended_with_its_start_cut_short(database: &Database, db: &PgPool, work: 
     wait_for(db, "select is_called from starts_cut").await;
     assert!(next_workstreams(db).await.is_empty());
 
-    let running = if restart {
-        drop(server);
-        None
-    } else {
-        Some(server)
-    };
     execute(db, before_it_goes_on).await;
-    sqlx::raw_sql("drop function cut_short() cascade").execute(db).await.unwrap();
-    match running {
-        Some(server) => server,
-        None => start(&database.data_dir(), &database.url).await,
-    }
+    let_starts_through(database, db, server, restart).await
 }
 
 async fn next_workstreams(db: &PgPool) -> Vec<(String, Option<String>)> {

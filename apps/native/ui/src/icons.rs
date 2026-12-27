@@ -179,6 +179,7 @@ const LINE: &[(&str, &[u8])] = line_icons![
     "question",
     "search",
     "shield",
+    "sidebar",
     "swatch",
     "terminal",
     "warning",

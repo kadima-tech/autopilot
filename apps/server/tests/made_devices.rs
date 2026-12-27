@@ -21,6 +21,7 @@ struct Bench {
     secret: String,
     key: &'static str,
     host: Worker,
+    drivers: Value,
 }
 
 /// What the worker finds in a device made from the Linux template.
@@ -61,10 +62,10 @@ impl Bench {
         execute(&db, &format!("insert into repos (id, project_id, name, mirror_path) values ('repo_md', 'proj_md', 'app', '{}')", mirror.display())).await;
         let secret = create_vault_key().unwrap();
         let key: &'static str = Box::leak(sealed_box_public_key_for(&secret).unwrap().into_boxed_str());
-        let drivers: Vec<Value> = ready.iter().map(|driver| json!({ "driver": driver, "ready": true, "problem": null })).collect();
+        let drivers: Value = ready.iter().map(|driver| json!({ "driver": driver, "ready": true, "problem": null })).collect();
         let mut host = Worker::connect_as(&server, RUNTIME, key, capabilities(offers)).await;
         admit_with(&server, &mut host, json!({ "name": "Studio", "drivers": drivers })).await;
-        Some(Bench { database, server, db, secret, key, host })
+        Some(Bench { database, server, db, secret, key, host, drivers })
     }
 
     async fn queue(&self, id: &str, needs: &[&str]) {
@@ -167,6 +168,33 @@ impl Bench {
         complete(&mut device, &lease).await;
         wait_for(&self.db, &format!("select status = 'completed' from runs where id = '{run}'")).await;
         (id, device)
+    }
+
+    /// A run that needs a device, of a project with services.
+    async fn queue_with_services(&self) {
+        let data_dir = self.database.data_dir();
+        let (source, mirror) = (data_dir.join("source-svc"), data_dir.join("repos/repo_svc_md.git"));
+        std::fs::create_dir_all(&source).unwrap();
+        git(&source, &["init", "-q", "-b", "main"]);
+        commit(&source, "compose.yaml", "services:\n  db:\n    image: postgres:17-alpine\n    ports: ['5432:5432']\n    x-autopilot: true\n", "Initial commit");
+        git(&data_dir, &["clone", "-q", "--bare", source.to_str().unwrap(), mirror.to_str().unwrap()]);
+        for statement in [
+            "insert into projects (id, name, slug) values ('proj_svc_md', 'Services', 'services')".to_owned(),
+            format!("insert into repos (id, project_id, name, mirror_path, default_branch) values ('repo_svc_md', 'proj_svc_md', 'svc', '{}', 'main')", mirror.display()),
+            "insert into workstreams (id, project_id, repo_id, title, branch, base_branch, repo_ready) values ('ws_svc', 'proj_svc_md', 'repo_svc_md', 'svc', 'work/svc', 'main', true)".to_owned(),
+            "insert into tasks (id, workstream_id, title) values ('task_svc', 'ws_svc', 'Task')".to_owned(),
+        ] {
+            execute(&self.db, &statement).await;
+        }
+        self.again("svc", "svc", &["isolated"]).await;
+        self.waits("svc", "its worker does not run services for the devices it makes").await;
+    }
+
+    /// The host says hello again: now it runs services for its devices, and has these drivers.
+    async fn host_runs_services(&mut self, drivers: Value) {
+        let docker = json!({ "installed": true, "running": true, "loopback": true, "version": "29", "problem": null, "checkedAt": "2026-12-24T00:00:00Z" });
+        self.host.capabilities = with(&self.host.capabilities, json!({ "deviceServices": true, "docker": docker }));
+        self.host.hello_with("inc_dispatch", json!({ "name": "Studio", "drivers": drivers })).await;
     }
 
     async fn nothing_to_save(&self, device: &mut Worker) {
@@ -329,31 +357,29 @@ async fn a_template_is_given_up_only_when_two_devices_in_a_row_lack_the_same() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_projects_services_run_on_the_computer_that_made_its_device() {
     let Some(mut bench) = Bench::open().await else { return };
-    let data_dir = bench.database.data_dir();
-    let (source, mirror) = (data_dir.join("source-svc"), data_dir.join("repos/repo_svc_md.git"));
-    std::fs::create_dir_all(&source).unwrap();
-    git(&source, &["init", "-q", "-b", "main"]);
-    commit(&source, "compose.yaml", "services:\n  db:\n    image: postgres:17-alpine\n    ports: ['5432:5432']\n    x-autopilot: true\n", "Initial commit");
-    git(&data_dir, &["clone", "-q", "--bare", source.to_str().unwrap(), mirror.to_str().unwrap()]);
-    for statement in [
-        "insert into projects (id, name, slug) values ('proj_svc_md', 'Services', 'services')".to_owned(),
-        format!("insert into repos (id, project_id, name, mirror_path, default_branch) values ('repo_svc_md', 'proj_svc_md', 'svc', '{}', 'main')", mirror.display()),
-        "insert into workstreams (id, project_id, repo_id, title, branch, base_branch, repo_ready) values ('ws_svc', 'proj_svc_md', 'repo_svc_md', 'svc', 'work/svc', 'main', true)".to_owned(),
-        "insert into tasks (id, workstream_id, title) values ('task_svc', 'ws_svc', 'Task')".to_owned(),
-    ] {
-        execute(&bench.db, &statement).await;
-    }
-    bench.again("svc", "svc", &["isolated"]).await;
-    bench.waits("svc", "its worker does not run services for the devices it makes").await;
-    let docker = json!({ "installed": true, "running": true, "loopback": true, "version": "29", "problem": null, "checkedAt": "2026-12-24T00:00:00Z" });
-    bench.host.capabilities = with(&bench.host.capabilities, json!({ "deviceServices": true, "docker": docker }));
-    bench.host.hello("inc_dispatch").await;
-    wake(&bench.db).await;
+    bench.queue_with_services().await;
+    bench.host_runs_services(bench.drivers.clone()).await;
     let (id, mut device) = bench.start_device("svc").await;
     let lease = device.until(Some("lease")).await;
     assert_eq!(lease["runId"], "svc");
     let wanted = bench.report(json!([{ "deviceId": id, "state": "running", "detail": null }])).await;
     assert_eq!(wanted[0]["serves"], json!([{ "workstreamId": "ws_svc", "projectId": "proj_svc_md" }]));
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_device_is_made_from_half_of_what_a_computer_says() {
+    let Some(mut bench) = Bench::open().await else { return };
+    bench.queue_with_services().await;
+    let half = HeldBack::writes(&bench.db, "hosts", "true").await;
+    bench.host_runs_services(json!([])).await;
+    half.reached(&bench.db).await;
+    bench.queue("plain", &["isolated"]).await;
+    bench.device_of("plain").await;
+    let made: Vec<String> = sqlx::query_scalar("select holder_id from device_claims").fetch_all(&bench.db).await.unwrap();
+    assert_eq!(made, ["ws_plain"], "the computer never said that it has a driver and runs services");
+    half.release(&bench.db).await;
+    bench.host.until(Some("hello.ok")).await;
     bench.close().await;
 }
 
