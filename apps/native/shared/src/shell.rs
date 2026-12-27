@@ -1,5 +1,6 @@
 use crate::layout::WorkspaceConfig;
 use crate::navigation::{self, NavView};
+use crate::panel_sizes::panels::SHELL_SIDEBAR;
 use crate::projects::workflow::{default_project_workflow, ProjectWorkflow};
 use crate::projects::workflow_editor;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,17 @@ impl ShellState {
     pub fn kind(&self) -> ShellKind {
         self.chosen.unwrap_or_default()
     }
+}
+
+pub const MIN_WINDOW: (f32, f32) = (900., 560.);
+
+/// The points a page keeps before the sidebar beside it gives way.
+pub const PAGE_MIN: f32 = 860.;
+
+/// How wide the sidebar stands beside the page, or `None` when it has to be opened over it.
+pub fn docked_sidebar(window: f32, wanted: f32) -> Option<f32> {
+    let room = window - PAGE_MIN;
+    (room >= SHELL_SIDEBAR.min).then(|| wanted.min(room))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +182,22 @@ mod tests {
 
     fn page(key: &str) -> Place {
         Place { pages: vec![Page { key: "notes".into(), title: "Notes".into() }], page: Some(key.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn the_sidebar_shrinks_and_then_gives_way_so_the_page_keeps_its_width() {
+        let wide = SHELL_SIDEBAR.default;
+        assert_eq!(docked_sidebar(1320., wide), Some(wide));
+        assert_eq!(docked_sidebar(1140., wide), Some(280.));
+        assert_eq!(docked_sidebar(1100., wide), Some(SHELL_SIDEBAR.min));
+        for window in [1099., 1000., MIN_WINDOW.0] {
+            assert_eq!(docked_sidebar(window, wide), None, "{window}");
+        }
+        assert_eq!(docked_sidebar(1320., SHELL_SIDEBAR.max), Some(460.), "a sidebar the user made wide shrinks too");
+        for window in 900..1600 {
+            let sidebar = docked_sidebar(window as f32, SHELL_SIDEBAR.max).unwrap_or(0.);
+            assert!(window as f32 - sidebar >= PAGE_MIN, "{window}");
+        }
     }
 
     #[test]

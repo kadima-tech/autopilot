@@ -147,9 +147,7 @@ impl RenderOnce for Dialog {
                 .id(self.id)
                 .key_context(CONTEXT)
                 .when_some(on_escape, |el, handler| el.on_action(move |_: &CloseDialog, window, cx| {
-                    if !crate::select::close_menu(cx) {
-                        handler(&ClickEvent::default(), window, cx)
-                    }
+                    handler(&ClickEvent::default(), window, cx)
                 }))
                 .occlude()
                 .w(viewport.width)
@@ -183,6 +181,67 @@ mod tests {
                 .child(div().track_focus(&self.focus).child("A field"))
                 .child(div().debug_selector(|| "menu".into()).child(Select::new("menu").options(["One", "Two"])))
         }
+    }
+
+    struct Page {
+        focus: FocusHandle,
+        left: usize,
+        outer: bool,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if self.outer {
+                let this = cx.entity().downgrade();
+                crate::popover::closes_on_escape("outer", window, cx, move |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.outer = false;
+                        cx.notify();
+                    });
+                });
+            }
+            div()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, _| {
+                    this.left += usize::from(event.keystroke.key == "escape");
+                }))
+                .child(div().debug_selector(|| "menu".into()).child(Select::new("menu").options(["One", "Two"])))
+        }
+    }
+
+    fn page(outer: bool, cx: &mut TestAppContext) -> (gpui::Entity<Page>, &mut gpui::VisualTestContext) {
+        cx.update(crate::init);
+        cx.update(crate::init);
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus);
+            Page { focus, left: 0, outer }
+        });
+        cx.run_until_parked();
+        let menu = cx.debug_bounds("menu").expect("the menu was laid out").center();
+        cx.simulate_click(menu, Modifiers::default());
+        (page, cx)
+    }
+
+    #[gpui::test]
+    fn escape_closes_a_menu_on_a_page_before_the_page_hears_it(cx: &mut TestAppContext) {
+        let (page, cx) = page(false, cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(page.read_with(cx, |page, _| page.left), 0, "only the menu closed");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(page.read_with(cx, |page, _| page.left), 1);
+    }
+
+    #[gpui::test]
+    fn escape_closes_one_layer_at_a_time_and_the_last_opened_first(cx: &mut TestAppContext) {
+        let (page, cx) = page(true, cx);
+        let state = |cx: &mut gpui::VisualTestContext| page.read_with(cx, |page, _| (page.outer, page.left));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(state(cx), (true, 0), "the menu opened last");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(state(cx), (false, 0));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(state(cx), (false, 1));
     }
 
     #[gpui::test]

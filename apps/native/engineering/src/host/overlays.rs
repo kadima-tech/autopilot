@@ -52,6 +52,7 @@ impl AppWindow {
         if self.overlays.palette.is_some() || self.overlays.new_task.is_some() {
             return;
         }
+        self.close_drawer(cx);
         let app = self.app(cx).clone();
         let commands = palette_commands(&app.config, |reference| {
             self.registry.command(reference).is_some()
@@ -136,6 +137,7 @@ impl AppWindow {
         if self.overlays.new_task.is_some() {
             return;
         }
+        self.close_drawer(cx);
         self.overlays.palette = None;
         let app = self.app(cx);
         let (client, projects) = (self.client.clone(), app.projects.clone());

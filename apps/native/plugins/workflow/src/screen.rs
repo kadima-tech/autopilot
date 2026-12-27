@@ -18,7 +18,7 @@ use autopilot_shared::workstream_permissions::WorkstreamPermissions;
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::harness_picker;
-use autopilot_ui::{hint_text, section_title, Button, Chip, HarnessPicker};
+use autopilot_ui::{hint_text, popover, section_title, Button, Chip, HarnessPicker};
 use gpui::{
     canvas, div, point, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, FocusHandle, Focusable, FontWeight,
     Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
@@ -426,7 +426,6 @@ impl WorkflowScreen {
                 self.settle(result, cx);
             }
             "escape" => {
-                self.menu = None;
                 self.canvas.select(None);
                 cx.notify();
             }
@@ -572,7 +571,7 @@ impl Focusable for WorkflowScreen {
 }
 
 impl Render for WorkflowScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.maybe_fit();
         let base = theme().base;
         div()
@@ -584,7 +583,7 @@ impl Render for WorkflowScreen {
             .font_family(autopilot_ui::theme::UI_FONT)
             .text_size(text::body())
             .child(self.toolbar(cx))
-            .child(self.stage(cx))
+            .child(self.stage(window, cx))
             .child(div().flex_none().px(px(16.)).pb(px(10.)).child(hint_text(self.status.clone())))
     }
 }
@@ -629,9 +628,9 @@ impl WorkflowScreen {
             .into_any_element()
     }
 
-    fn stage(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let canvas = self.canvas(cx);
-        let menu = self.menu_layer(cx);
+        let menu = self.menu_layer(window, cx);
         let inspector = self.inspector(cx);
         div()
             .flex_1()
@@ -757,10 +756,17 @@ impl WorkflowScreen {
         viewport.into_any_element()
     }
 
-    fn menu_layer(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn menu_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(menu) = self.menu.clone() else {
             return Vec::new();
         };
+        let this = cx.entity().downgrade();
+        popover::closes_on_escape("workflow-menu", window, cx, move |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.menu = None;
+                cx.notify();
+            });
+        });
         let base = theme().base;
         let (width, height) = self.view_size();
         let left = menu.local_x.clamp(8., (width - 280.).max(8.));

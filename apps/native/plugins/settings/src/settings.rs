@@ -3640,7 +3640,7 @@ impl SettingsScreen {
                     .items_center()
                     .gap(px(8.))
                     .child(StatusDot::new(DotTone::Warning))
-                    .child(div().flex_1().child(text.clone()))
+                    .child(div().flex_1().min_w_0().child(text.clone()))
                     .child(
                         Button::new(SharedString::from(format!("attention-{ix}")), format!("Open {}", target.label()))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.show_section(target, cx))),

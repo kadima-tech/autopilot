@@ -612,6 +612,13 @@ follows the default.
   and agent on show), which the tabs, breadcrumb and selection are drawn from,
   and `View::actions` (what the breadcrumb row shows at its right).
 - j and k step through the tree. Folds are saved in the state file.
+- `shell::docked_sidebar` decides from the window's width whether the sidebar
+  sits beside the page. When it does not, the top bar gets a button that opens
+  it as a drawer (`TreeState.drawer`). The widths are in `DESIGN.md`, Narrow
+  windows.
+- Escape closes the layer opened last: `autopilot_ui::popover` keeps the open
+  popovers, menus and the drawer in one list, and a layer joins it with
+  `closes_on_escape` while it is rendered.
 
 ## What the native Planning and Design screens do today
 
