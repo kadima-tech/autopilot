@@ -16,13 +16,16 @@ CONSTANTS Jobs,
           Chats,      \* the jobs that are chat turns; the others are runs
           Ephemeral, Quota,
           GuestLimit, \* how many of the made devices may run macOS
-          MaxCreateFailures, MaxUnplugs, Mutation
+          MaxCreateFailures, MaxUnplugs,
+          Ranked,     \* ranking may give a job to another device than the one whose turn it was
+          Mutation
 
 Mutations == {"none",
               "fleet_check",             \* needs are checked against any device, not the one that gets the job
               "phone_anywhere",          \* a job that needs a phone goes to a device that has no link to it
               "newest_first",            \* a device goes to whichever job asks, not the oldest it fits
               "one_turn",                \* the kinds of work take turns over all devices together, not on each device
+              "ranked_past_older",       \* ranking gives a job a device that an older waiting job fits
               "younger_takes_room",      \* a warm device is reused by a younger job while an older one waits for its room (found by TLC)
               "quota_counts_ready",      \* devices being created or destroyed do not count
               "guests_uncounted",        \* a host makes a macOS device whenever it has room for any device
@@ -30,7 +33,7 @@ Mutations == {"none",
               "warm_blocks",             \* an idle warm device is not evicted for a job that needs the room
               "guesses_block",           \* an inferred need nobody can meet blocks the job
               "silent_wait"}             \* a job nothing can run is not told so
-ASSUME Mutation \in Mutations
+ASSUME Mutation \in Mutations /\ Ranked \in BOOLEAN
 
 (* What each job needs; a guess is a need the platform inferred itself.    *)
 JobNeed == [any1 |-> "any", any2 |-> "any", any3 |-> "any", xcode |-> "xcode", vm |-> "vm", sim |-> "sim", android |-> "android",
@@ -117,16 +120,34 @@ NextTurn(j, d) ==
 (* that only that device can run is never overtaken for it by its own      *)
 (* kind. An older job that waits for room on a full host is owed an        *)
 (* ephemeral device's room the same way.                                   *)
-Place(j, d) ==
-    /\ j \in Waiting /\ ~Busy(d)
-    /\ d \in Ephemeral => slot[d].st = "ready"
+Free(d) == ~Busy(d) /\ (d \in Ephemeral => slot[d].st = "ready")
+RoomIsOwed(j, d) == Mutation # "younger_takes_room" /\ d \in Ephemeral /\ \E k \in Waiting : Older(k, j) /\ OwedRoom(k)
+Claims(j, d) ==
+    /\ j \in Waiting /\ Free(d)
     /\ Has(d, need[j]) \/ (Mutation = "fleet_check" /\ \E x \in Devices : Has(x, need[j]))
     /\ ItsTurn(j, d)
     /\ Mutation = "newest_first" \/ ~\E k \in Waiting : Overtakes(j, k, d)
-    /\ Mutation = "younger_takes_room" \/ d \in Static \/ ~\E k \in Waiting : Older(k, j) /\ OwedRoom(k)
+    /\ ~RoomIsOwed(j, d)
+
+Place(j, d) ==
+    /\ Claims(j, d)
     /\ on' = [on EXCEPT ![j] = d]
     /\ wait' = Without(j)
     /\ turn' = NextTurn(j, d)
+    /\ UNCHANGED <<need, slot, told, failures, plugged, unplugs>>
+
+(* With ranking on, a job that one free device claims may go to another    *)
+(* free device it fits, whatever that one is due. Which one ranking        *)
+(* prefers is left open. No older job that fits there may be waiting, or   *)
+(* work only that device can do could wait for ever. The turn is spent on  *)
+(* the device that claimed the job, not on the one that gets it.           *)
+PlaceElsewhere(j, from, d) ==
+    /\ Ranked /\ Claims(j, from) /\ ~Claims(j, d)
+    /\ Free(d) /\ Has(d, need[j]) /\ ~RoomIsOwed(j, d)
+    /\ Mutation = "ranked_past_older" \/ ~\E k \in Waiting : Older(k, j) /\ Has(d, need[k])
+    /\ on' = [on EXCEPT ![j] = d]
+    /\ wait' = Without(j)
+    /\ turn' = NextTurn(j, from)
     /\ UNCHANGED <<need, slot, told, failures, plugged, unplugs>>
 
 Create(j, e) ==
@@ -190,7 +211,7 @@ PlugIn ==
 
 Next ==
     \/ Unplug \/ PlugIn
-    \/ \E j \in Jobs : Finish(j) \/ DropGuess(j) \/ Tell(j) \/ \E d \in Devices : Place(j, d)
+    \/ \E j \in Jobs : Finish(j) \/ DropGuess(j) \/ Tell(j) \/ \E d \in Devices : Place(j, d) \/ \E from \in Devices : PlaceElsewhere(j, from, d)
     \/ \E e \in Ephemeral : Created(e) \/ CreateFails(e) \/ Destroyed(e) \/ \E j \in Jobs : Create(j, e) \/ Evict(j, e)
 
 (* Jobs are assumed to finish: a job that never does holds its device. A   *)

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use autopilot_contracts::devices::{DeviceFactView, DeviceView};
 use autopilot_contracts::made_devices::Driver;
 use autopilot_contracts::needs::{
-    listed, shortfalls, Condition, ConsideredDevice, DeviceVerdict, Need, NeedOrigin, NeedStrength, Offer, PlacementView, PreferredDevice,
+    listed, shortfalls, Condition, ConsideredDevice, DeviceStanding, DeviceVerdict, Need, NeedOrigin, NeedStrength, Offer, PlacementView, PreferredDevice,
 };
 use autopilot_contracts::phones::{AttachedDeviceView, DeviceTemplate, PhonePermission, PhonePlatform, PhoneState};
 use serde::de::DeserializeOwned;
@@ -66,7 +66,11 @@ impl Computer {
     }
 
     pub fn has_room(&self) -> bool {
-        self.active < self.max
+        self.free() > 0
+    }
+
+    pub fn free(&self) -> i64 {
+        (self.max - self.active).max(0)
     }
 
     fn offers(&self, adapter: &str) -> bool {
@@ -152,6 +156,8 @@ pub struct Job {
     pub queued_at: f64,
     pub waiting: Option<String>,
     pub run: Option<QueuedRun>,
+    /// Its workspace was not prepared yet when the pass began, so a first claim can do no more than have it prepared.
+    pub unprepared: bool,
 }
 
 impl Job {
@@ -308,19 +314,31 @@ impl Fleet {
     }
 
     /// Every device and what came of it, for the record.
-    pub fn considered(&self, job: &Job, unfit: &[Option<Unfit>], chosen: Option<usize>) -> Vec<ConsideredDevice> {
+    pub fn considered(&self, job: &Job, unfit: &[Option<Unfit>], placed: Option<(usize, &[DeviceStanding])>) -> Vec<ConsideredDevice> {
         let connected = self.computers.iter().zip(unfit).enumerate().filter(|(_, (computer, _))| computer.serves(job)).map(|(ix, (computer, unfit))| {
             let verdict = match unfit {
-                _ if chosen == Some(ix) => DeviceVerdict::Chosen,
+                _ if placed.is_some_and(|(chosen, _)| chosen == ix) => DeviceVerdict::Chosen,
                 Some(_) => DeviceVerdict::Unfit,
                 None if computer.has_room() => DeviceVerdict::Fits,
                 None => DeviceVerdict::Busy,
             };
-            ConsideredDevice { device_id: computer.runtime_id.clone(), name: computer.name.clone(), verdict, reason: unfit.as_ref().map(|unfit| unfit.reason.clone()) }
+            ConsideredDevice {
+                device_id: computer.runtime_id.clone(),
+                name: computer.name.clone(),
+                verdict,
+                reason: unfit.as_ref().map(|unfit| unfit.reason.clone()),
+                standing: placed.map(|(_, standings)| standings[ix]),
+            }
         });
         let away = self.away.iter().map(|device| {
             let lacks = shortfalls(&job.musts, device.into());
-            ConsideredDevice { device_id: device.id.clone(), name: device.name.clone(), verdict: DeviceVerdict::Offline, reason: (!lacks.is_empty()).then(|| listed(&lacks)) }
+            ConsideredDevice {
+                device_id: device.id.clone(),
+                name: device.name.clone(),
+                verdict: DeviceVerdict::Offline,
+                reason: (!lacks.is_empty()).then(|| listed(&lacks)),
+                standing: None,
+            }
         });
         connected.chain(away).collect()
     }
@@ -331,27 +349,36 @@ impl Fleet {
         abilities(computer).filter(|ability| !others.contains(ability)).count()
     }
 
+    /// What ranking looks at on each computer. `wanted` has the slots other waiting work wants on it, for those compared.
+    pub fn standings(&self, job: &Job, home: Option<&str>, wanted: &HashMap<usize, i64>) -> Vec<DeviceStanding> {
+        let of = |(ix, computer): (usize, &Computer)| {
+            let special = self.special(computer) as i64;
+            DeviceStanding {
+                in_use: computer.active,
+                free: computer.free(),
+                kept: wanted.get(&ix).map(|wanted| wanted + i64::from(special > 0 && computer.active > 0)),
+                has_checkout: home == Some(computer.runtime_id.as_str()),
+                made: computer.made.is_some(),
+                guesses: job.guesses.iter().filter(|need| need.shortfall(computer.offer()).is_none()).count() as i64,
+                special,
+            }
+        };
+        self.computers.iter().enumerate().map(of).collect()
+    }
+
     /// The best of these computers for the job, and why.
-    pub fn best(&self, job: &Job, among: &[usize], home: Option<&str>) -> (usize, String) {
-        let contenders: Vec<Contender> = among
-            .iter()
-            .map(|ix| {
-                let computer = &self.computers[*ix];
-                Contender {
-                    home: home == Some(computer.runtime_id.as_str()),
-                    made: computer.made.is_some(),
-                    guesses: job.guesses.iter().filter(|need| need.shortfall(computer.offer()).is_none()).count(),
-                    special: self.special(computer),
-                    active: computer.active,
-                    max: computer.max,
-                }
-            })
-            .collect();
-        let (first, mut reason) = rank(&contenders);
+    pub fn best(&self, job: &Job, among: &[usize], standings: &[DeviceStanding], order: &[Rule]) -> (usize, String) {
+        let (best, mut reason) = rank(among, standings, order);
         if self.uses_a_far_phone(job) {
             reason.push_str(" No computer with a fitting phone has the rest of what it needs, so it uses the phone from there with `ap device`.");
         }
-        (among[first], reason)
+        (best, reason)
+    }
+
+    /// The computer ranking wants, for the record, when it is not the one that gets the job.
+    pub fn preferred(&self, best: usize, chosen: usize, why: &str) -> Option<PreferredDevice> {
+        let computer = &self.computers[best];
+        (best != chosen).then(|| PreferredDevice { device_id: computer.runtime_id.clone(), device_name: computer.name.clone(), reason: why.to_owned() })
     }
 }
 
@@ -361,35 +388,61 @@ fn abilities(computer: &Computer) -> impl Iterator<Item = String> + '_ {
     facts.chain(phones)
 }
 
-struct Contender {
-    home: bool,
-    made: bool,
-    guesses: usize,
-    special: usize,
-    active: i64,
-    max: i64,
+/// One thing two computers are compared by.
+#[derive(Clone, Copy)]
+pub enum Rule {
+    Checkout,
+    Own,
+    Guesses,
+    Room,
+    Load,
+    Special,
+    Slots,
 }
 
-fn rank(contenders: &[Contender]) -> (usize, String) {
-    let count = contenders.len();
-    if count == 1 {
-        return (0, "It is the only computer with a free slot that fits.".into());
+/// What ranking compares, the first difference deciding.
+pub const RANKING: &[Rule] = &[Rule::Checkout, Rule::Own, Rule::Guesses, Rule::Room, Rule::Load, Rule::Special, Rule::Slots];
+/// How a run that moves picks its computer while ranking only records.
+pub const MOVING_UNRANKED: &[Rule] = &[Rule::Checkout, Rule::Own, Rule::Guesses, Rule::Special, Rule::Load];
+
+impl Rule {
+    /// Lower is better.
+    fn score(self, on: &DeviceStanding) -> i64 {
+        match self {
+            Rule::Checkout => -i64::from(on.has_checkout),
+            Rule::Own => i64::from(on.made),
+            Rule::Guesses => -on.guesses,
+            Rule::Room => i64::from(on.free <= on.kept.unwrap_or(0)),
+            Rule::Load => on.in_use * 1000 / (on.in_use + on.free).max(1),
+            Rule::Special => on.special,
+            Rule::Slots => -on.free,
+        }
     }
-    let load = |contender: &Contender| contender.active * 1000 / contender.max.max(1);
-    type Score<'a> = Box<dyn Fn(&Contender) -> i64 + 'a>;
-    let rules: [(Score<'_>, String); 5] = [
-        (Box::new(|contender| -i64::from(contender.home)), "It already has this work's checkout and session.".into()),
-        (Box::new(|contender| i64::from(contender.made)), format!("Of the {count} that fit, it is a computer of yours, which comes before one that Autopilot made.")),
-        (Box::new(|contender| -(contender.guesses as i64)), format!("Of the {count} that fit, it has the most of what the work probably needs.")),
-        (Box::new(|contender| contender.special as i64), format!("Of the {count} that fit, it is the least specialised, so the others stay free for work that needs them.")),
-        (Box::new(load), format!("Of the {count} that fit, it is the least busy.")),
-    ];
-    let mut left: Vec<usize> = (0..count).collect();
-    for (score, reason) in rules {
-        let Some(best) = left.iter().map(|ix| score(&contenders[*ix])).min() else { break };
-        left.retain(|ix| score(&contenders[*ix]) == best);
+
+    fn reason(self, count: usize) -> String {
+        let why = match self {
+            Rule::Checkout => return "It already has this work's checkout and session.".into(),
+            Rule::Own => "it is a computer of yours, which comes before one that Autopilot made",
+            Rule::Guesses => "it has the most of what the work probably needs",
+            Rule::Room => "it has a slot to spare, and the others keep theirs for work that waits for them or that only they can do",
+            Rule::Load => "it is the least busy",
+            Rule::Special => "it is the least specialised, so the others stay free for work that needs them",
+            Rule::Slots => "it has the most free slots",
+        };
+        format!("Of the {count} that fit, {why}.")
+    }
+}
+
+fn rank(among: &[usize], standings: &[DeviceStanding], order: &[Rule]) -> (usize, String) {
+    if let [only] = among {
+        return (*only, "It is the only computer with a free slot that fits.".into());
+    }
+    let mut left = among.to_vec();
+    for rule in order {
+        let Some(best) = left.iter().map(|ix| rule.score(&standings[*ix])).min() else { break };
+        left.retain(|ix| rule.score(&standings[*ix]) == best);
         if let [only] = left[..] {
-            return (only, reason);
+            return (only, rule.reason(among.len()));
         }
     }
     (left[0], format!("The {} that fit best are equal, and it connected first.", left.len()))
@@ -574,6 +627,7 @@ mod tests {
             queued_at: 0.,
             waiting: None,
             run: None,
+            unprepared: false,
         };
         job.require(&stated);
         job
@@ -581,6 +635,13 @@ mod tests {
 
     fn unfit(fleet: &Fleet, job: &Job, guesses: &[Condition]) -> Vec<Option<Unfit>> {
         fleet.computers.iter().map(|computer| fleet.mismatch(job, computer, guesses)).collect()
+    }
+
+    fn best(fleet: &Fleet, job: &Job, home: Option<&str>, wanted: &[i64], order: &[Rule]) -> (String, String) {
+        let among: Vec<usize> = (0..fleet.computers.len()).collect();
+        let standings = fleet.standings(job, home, &wanted.iter().copied().enumerate().collect());
+        let (ix, reason) = fleet.best(job, &among, &standings, order);
+        (fleet.computers[ix].name.clone(), reason)
     }
 
     fn with_phone(computer: Computer, phone: AttachedDeviceView) -> Computer {
@@ -598,7 +659,8 @@ mod tests {
         assert_eq!(fits(&["android>=14+physical"]), [false, true]);
         assert_eq!(fits(&["android", "node"]), [false, true]);
         assert_eq!(fits(&["android>=18"]), [false, false]);
-        assert_eq!(fleet.best(&job(&[], &[]), &[0, 1], None).0, 0, "work without a phone leaves the one with a phone free");
+        let idle = Fleet { computers: vec![with_phone(computer("mac", 0, MAC), pixel()), computer("box", 0, BOX)], away: Vec::new(), stock: Stock::default() };
+        assert_eq!(best(&idle, &job(&[], &[]), None, &[0, 0], RANKING).0, "box", "work without a phone leaves the one with a phone free");
         let guessing = job(&[], &["android"]);
         assert_eq!(fleet.settle_guesses(&guessing, |_| false).1, [], "a guessed phone counts while its computer has room");
     }
@@ -608,7 +670,7 @@ mod tests {
         let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 0, MAC), pixel())], away: Vec::new(), stock: Stock::default() };
         let both = job(&["linux", "android"], &[]);
         assert_eq!(unfit(&fleet, &both, &[]).iter().map(Option::is_none).collect::<Vec<_>>(), [true, false]);
-        assert!(fleet.best(&both, &[0], None).1.contains("uses the phone from there"));
+        assert!(fleet.best(&both, &[0], &fleet.standings(&both, None, &HashMap::new()), RANKING).1.contains("uses the phone from there"));
         let iphone = AttachedDeviceView { platform: PhonePlatform::Ios, ..pixel() };
         let fleet = Fleet { computers: vec![computer("box", 0, BOX), with_phone(computer("mac", 0, MAC), iphone)], away: Vec::new(), stock: Stock::default() };
         assert!(unfit(&fleet, &job(&["linux", "ios"], &[]), &[]).iter().all(Option::is_some), "an iPhone is only reached on its own Mac");
@@ -683,21 +745,61 @@ mod tests {
         assert!(tied("rt_box", &["xcode"]).contains("with Xcode"), "the box it is tied to has no Xcode");
     }
 
+    fn slots(active: i64, max: i64, computer: Computer) -> Computer {
+        Computer { active, max, ..computer }
+    }
+
+    fn pair(mac: (i64, i64), linux: (i64, i64)) -> Fleet {
+        let computers = vec![slots(mac.0, mac.1, computer("mac", 0, MAC)), slots(linux.0, linux.1, computer("box", 0, BOX))];
+        Fleet { computers, away: Vec::new(), stock: Stock::default() }
+    }
+
     #[test]
-    fn the_best_computer_has_the_work_then_the_guesses_then_the_least_to_lose() {
+    fn the_best_computer_has_the_work_then_the_guesses_then_the_least_load_then_the_least_to_lose() {
         let fleet = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 1, BOX), computer("twin", 0, BOX)], away: Vec::new(), stock: Stock::default() };
-        let best = |guesses: &[&str], home: Option<&str>| {
-            let (ix, reason) = fleet.best(&job(&[], guesses), &[0, 1, 2], home);
-            (fleet.computers[ix].name.as_str(), reason)
-        };
+        let best = |guesses: &[&str], home: Option<&str>| best(&fleet, &job(&[], guesses), home, &[0, 0, 0], RANKING);
         let (name, reason) = best(&[], Some("rt_box"));
         assert!(name == "box" && reason.contains("checkout"), "{name}: {reason}");
         let (name, reason) = best(&["xcode"], None);
         assert!(name == "mac" && reason.contains("probably needs"), "{name}: {reason}");
         let (name, reason) = best(&[], None);
-        assert!(name == "twin" && reason.contains("least busy"), "a plain job leaves the Mac alone and takes the idle twin: {name}: {reason}");
-        let pair = Fleet { computers: vec![computer("mac", 0, MAC), computer("box", 1, BOX)], away: Vec::new(), stock: Stock::default() };
-        let (ix, reason) = pair.best(&job(&[], &[]), &[0, 1], None);
-        assert!(ix == 1 && reason.contains("least specialised"), "{reason}");
+        assert!(name == "twin" && reason.contains("least specialised"), "of the two idle ones a plain job leaves the Mac alone: {name}: {reason}");
+    }
+
+    #[test]
+    fn plain_work_goes_to_an_idle_mac_before_a_busy_box() {
+        for (mac, linux) in [((0, 2), (1, 2)), ((0, 1), (1, 8)), ((0, 1), (1, 2)), ((0, 4), (3, 4))] {
+            let (name, reason) = best(&pair(mac, linux), &job(&[], &[]), None, &[0, 0], RANKING);
+            assert_eq!(name, "mac", "{mac:?} {linux:?}: {reason}");
+        }
+    }
+
+    #[test]
+    fn a_computer_at_work_keeps_its_last_slot_for_what_only_it_can_do_while_another_has_room() {
+        let plain = |mac, linux| best(&pair(mac, linux), &job(&[], &[]), None, &[0, 0], RANKING);
+        let (name, reason) = plain((1, 2), (5, 8));
+        assert!(name == "box" && reason.contains("a slot to spare"), "the Mac is the less busy one, but has one slot left: {name}: {reason}");
+        assert_eq!(plain((1, 2), (7, 8)).0, "mac", "the box is down to its last slot too, so load decides");
+        assert_eq!(plain((1, 4), (4, 8)).0, "mac", "with more than one slot left load decides");
+    }
+
+    #[test]
+    fn a_slot_that_waiting_work_wants_is_left_to_it() {
+        let (name, reason) = best(&pair((0, 1), (1, 4)), &job(&[], &[]), None, &[1, 0], RANKING);
+        assert!(name == "box" && reason.contains("a slot to spare"), "{name}: {reason}");
+        assert_eq!(best(&pair((0, 1), (1, 4)), &job(&[], &[]), Some("rt_mac"), &[1, 0], RANKING).0, "mac", "its own checkout comes first");
+        assert_eq!(best(&pair((0, 1), (1, 1)), &job(&[], &[]), None, &[1, 1], RANKING).0, "mac", "when nobody has a slot to spare load decides");
+    }
+
+    #[test]
+    fn a_moving_run_picks_as_before_while_ranking_only_records() {
+        let (name, reason) = best(&pair((0, 2), (1, 2)), &job(&[], &[]), None, &[0, 0], MOVING_UNRANKED);
+        assert!(name == "box" && reason.contains("least specialised"), "{name}: {reason}");
+    }
+
+    #[test]
+    fn a_placement_from_before_load_was_recorded_still_reads() {
+        let old = json!({ "deviceId": "rt_box", "name": "box", "verdict": "fits", "reason": null });
+        assert_eq!(serde_json::from_value::<ConsideredDevice>(old).unwrap().standing, None);
     }
 }

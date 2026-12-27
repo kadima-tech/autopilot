@@ -172,7 +172,7 @@ fn musts(needs: &[Need]) -> Vec<Condition> {
 
 fn nowhere(found: &Elsewhere) -> String {
     let each: Vec<String> = found
-        .considered(None)
+        .considered()
         .into_iter()
         .map(|device| format!("{}: {}", device.name, device.reason.unwrap_or_else(|| "it is offline".into())))
         .collect();
@@ -431,7 +431,7 @@ async fn advance(hub: &Arc<WorkerHub>, switch: Switch) -> Result<()> {
 async fn choose(hub: &WorkerHub, switch: &Switch) -> Result<Option<String>> {
     let db = hub.pool();
     let Some(found) = elsewhere(hub, &switch.run_id, &switch.needs, &switch.from).await? else { return Ok(None) };
-    if let Some((chosen, _)) = found.best() {
+    if let Some(chosen) = found.best() {
         let to = found.fleet.computers[chosen].runtime_id.clone();
         let musts: Vec<Condition> = musts(&switch.needs);
         if let Some(waits) = device_holds::claim(hub, &switch.id, &switch.run_id, &switch.lease_id, &to, &musts).await? {
@@ -650,7 +650,7 @@ pub async fn hand_over(hub: &Arc<WorkerHub>, switch_id: &str, token: &str, keys:
 async fn commit(hub: &Arc<WorkerHub>, switch: &Switch) -> Result<Option<String>> {
     let db = hub.pool();
     let to = switch.to.as_deref().unwrap_or_default();
-    let Some(found) = elsewhere(hub, &switch.run_id, &switch.needs, &switch.from).await? else { return Ok(Some("the run ended first".into())) };
+    let Some(mut found) = elsewhere(hub, &switch.run_id, &switch.needs, &switch.from).await? else { return Ok(Some("the run ended first".into())) };
     let place = found.fleet.computers.iter().position(|computer| computer.runtime_id == to && computer.incarnation.is_some() && computer.incarnation == switch.incarnation);
     let Some(place) = place else { return Ok(Some(format!("{} went offline before it could take over", runtime_name(db, to).await?))) };
     let computer = &found.fleet.computers[place];
@@ -681,8 +681,8 @@ async fn commit(hub: &Arc<WorkerHub>, switch: &Switch) -> Result<Option<String>>
             }
             hub.send_text(computer.conn, lease.to_string());
             let reason = format!("The agent moved the run here from {from}: {because}");
-            let considered = found.considered(Some(place));
-            let placed = Placed { device_id: to, epoch: lease["epoch"].as_i64(), reason: &reason, preferred: None, dropped: &[], considered: &considered };
+            let (preferred, considered) = found.moved_to(place);
+            let placed = Placed { device_id: to, epoch: lease["epoch"].as_i64(), reason: &reason, preferred, dropped: &[], considered: &considered };
             if let Err(err) = record_placed(db, &found.job, &placed).await {
                 eprintln!("[server] could not record why {} runs on {to}: {err:#}", switch.run_id);
             }
