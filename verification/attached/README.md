@@ -137,3 +137,7 @@ its run. `move_lease` is unchanged, so no step here changed.
 
 At `8e8b6c42`, `lease_fence.rs` has a function that locks the workstreams with a run on a
 device. It writes nothing, so no step here changed.
+
+At `0a5c1c3c`, `env_switch.rs` picks a computer in another order when ranking decides
+and records more about it. What it does with a phone is unchanged, so no step here
+changed.

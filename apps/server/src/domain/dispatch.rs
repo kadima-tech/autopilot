@@ -1,10 +1,11 @@
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use autopilot_contracts::computers::agents_per_computer;
 use autopilot_contracts::devices::DeviceView;
 use autopilot_contracts::made_devices::{Driver, MadeState, MadeTemplateView};
-use autopilot_contracts::needs::{Condition, ConsideredDevice, Need, PreferredDevice};
+use autopilot_contracts::needs::{Condition, ConsideredDevice, DeviceStanding, Need, PreferredDevice};
 use autopilot_contracts::project_services::docker_readiness;
 use autopilot_contracts::stream::{chat_hint, workstream_pointer};
 use autopilot_contracts::voice::VOICE_CHAT_ID;
@@ -17,7 +18,7 @@ use crate::domain::device_permission::{self, AskFirst};
 use crate::domain::env_switch;
 use crate::domain::made_devices::{self, share_out, For, Made, Share, Stock, Wanting};
 use crate::domain::node_turns;
-use crate::domain::placement::{self, Computer, Fleet, Job, MadeFor, Placed, Stage, Unfit};
+use crate::domain::placement::{self, Computer, Fleet, Job, MadeFor, Placed, Stage, Unfit, MOVING_UNRANKED, RANKING};
 use crate::domain::planning_turns;
 use crate::domain::project_task_start::{self, agent_capacity_refusal};
 use crate::domain::runtime_capabilities::{offered_capabilities, SCRIPTED};
@@ -172,6 +173,7 @@ fn job(kind: &'static str, id: String, chat: String, adapter: String, queued_at:
         queued_at,
         waiting,
         run: None,
+        unprepared: false,
     }
 }
 
@@ -198,6 +200,7 @@ async fn run_jobs(db: &PgPool, rows: Vec<Value>, seen_as: impl Fn(QueuedRun) -> 
             job.tie = run.tie(&names);
             job.require(&run.needs);
             job.run = Some(run);
+            job.unprepared = row.get("repo_ready") != Some(&Value::Bool(true));
             job
         })
         .collect())
@@ -247,10 +250,32 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
-    /// The best computer with a free slot, and why it is the best.
-    pub fn best(&self) -> Option<(usize, String)> {
-        let free: Vec<usize> = (0..self.unfit.len()).filter(|ix| self.unfit[*ix].is_none() && self.fleet.computers[*ix].has_room()).collect();
-        (!free.is_empty()).then(|| self.fleet.best(&self.job, &free, None))
+    fn open(&self) -> Vec<usize> {
+        (0..self.unfit.len()).filter(|ix| self.unfit[*ix].is_none() && self.fleet.computers[*ix].has_room()).collect()
+    }
+
+    fn standings(&self, among: &[usize]) -> Vec<DeviceStanding> {
+        self.fleet.standings(&self.job, None, &among.iter().map(|ix| (*ix, 0)).collect())
+    }
+
+    /// The best computer with a free slot.
+    pub fn best(&self) -> Option<usize> {
+        let open = self.open();
+        let order = if ranking_decides() { RANKING } else { MOVING_UNRANKED };
+        (!open.is_empty()).then(|| self.fleet.best(&self.job, &open, &self.standings(&open), order).0)
+    }
+
+    /// For the record of a run that moved to the computer that kept a slot for it: what ranking prefers, and every device.
+    pub fn moved_to(&mut self, chosen: usize) -> (Option<PreferredDevice>, Vec<ConsideredDevice>) {
+        let kept_for_it = &mut self.fleet.computers[chosen].active;
+        *kept_for_it = (*kept_for_it - 1).max(0);
+        let mut open = self.open();
+        if !open.contains(&chosen) {
+            open.push(chosen);
+        }
+        let standings = self.standings(&open);
+        let (best, why) = self.fleet.best(&self.job, &open, &standings, RANKING);
+        (self.fleet.preferred(best, chosen, &why), self.fleet.considered(&self.job, &self.unfit, Some((chosen, &standings))))
     }
 
     /// How a device can be made for it, when no computer will ever do.
@@ -263,8 +288,8 @@ impl Elsewhere {
         to_ask(&self.fleet, &self.unfit)
     }
 
-    pub fn considered(&self, chosen: Option<usize>) -> Vec<ConsideredDevice> {
-        self.fleet.considered(&self.job, &self.unfit, chosen)
+    pub fn considered(&self) -> Vec<ConsideredDevice> {
+        self.fleet.considered(&self.job, &self.unfit, None)
     }
 }
 
@@ -423,6 +448,8 @@ struct Pass<'a> {
     owed: HashMap<String, usize>,
     /// What a job waits for that gets a device made for it.
     making: HashMap<usize, String>,
+    /// The computer that last worked on each job's workstream or chat, once a job is about to be placed.
+    homes: Option<Vec<Option<String>>>,
 }
 
 impl Pass<'_> {
@@ -518,11 +545,18 @@ impl Pass<'_> {
         found
     }
 
+    fn is_same_work(&self, a: usize, b: usize) -> bool {
+        let (a, b) = (&self.jobs[a], &self.jobs[b]);
+        !a.chat.is_empty() && a.kind == b.kind && a.chat == b.chat
+    }
+
     /// Whether a job of this kind is already being worked on for the same workstream.
     fn overlaps(&self, job: usize) -> bool {
-        let wanted = &self.jobs[job];
-        let shared = matches!(wanted.kind, WORKSTREAM | NODE) && !wanted.chat.is_empty();
-        shared && self.placed.iter().any(|other| self.jobs[*other].kind == wanted.kind && self.jobs[*other].chat == wanted.chat)
+        matches!(self.jobs[job].kind, WORKSTREAM | NODE) && self.placed.iter().any(|other| self.is_same_work(job, *other))
+    }
+
+    fn still_waits(&self, job: usize) -> bool {
+        !self.placed.contains(&job) && !self.overlaps(job)
     }
 
     /// The job a computer's next slot is for: the oldest it fits, of the first kind in its turn that has one.
@@ -531,12 +565,68 @@ impl Pass<'_> {
         for offset in 0..SOURCES.len() {
             let kind = SOURCES[(turn + offset) % SOURCES.len()];
             for job in 0..self.jobs.len() {
-                if self.jobs[job].kind == kind && !self.placed.contains(&job) && !self.overlaps(job) && self.unfit(job, computer).await.is_none() {
+                if self.jobs[job].kind == kind && self.still_waits(job) && self.unfit(job, computer).await.is_none() {
                     return Some(job);
                 }
             }
         }
         None
+    }
+
+    fn by_age(&self, a: usize, b: usize) -> Ordering {
+        self.jobs[a].queued_at.total_cmp(&self.jobs[b].queued_at).then(a.cmp(&b))
+    }
+
+    /// Whether older waiting jobs that fit this computer can use all its free slots. Out of its turn, a job must leave them
+    /// those, or work that only this computer can do could wait for ever.
+    async fn is_for_older(&mut self, job: usize, computer: usize) -> bool {
+        let mut free = self.fleet.computers[computer].free();
+        for other in 0..self.jobs.len() {
+            if self.by_age(other, job).is_lt() && self.still_waits(other) && self.unfit(other, computer).await.is_none() {
+                free -= 1;
+                if free <= 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether this computer fits the job and has a free slot, and only the last try to start it there did not go through.
+    fn did_not_start(&self, job: usize, computer: usize) -> bool {
+        self.fleet.computers[computer].has_room() && matches!(self.checked.get(&(job, computer)), Some(Some(unfit)) if unfit.stage == Stage::Claim && unfit.waiting.is_none())
+    }
+
+    async fn homes(&mut self) -> Result<&[Option<String>]> {
+        if self.homes.is_none() {
+            self.homes = Some(last_computers(self.hub.db(), &self.jobs).await?);
+        }
+        Ok(self.homes.as_deref().unwrap_or_default())
+    }
+
+    /// How many other waiting jobs want a slot on each of these computers: their checkout is there, or no other computer
+    /// with a free slot can take them.
+    async fn wanted(&mut self, job: usize, among: &[usize]) -> Result<HashMap<usize, i64>> {
+        let mut wanted: HashMap<usize, i64> = among.iter().map(|computer| (*computer, 0)).collect();
+        let free: Vec<usize> = (0..self.fleet.computers.len()).filter(|computer| self.fleet.computers[*computer].has_room()).collect();
+        for other in 0..self.jobs.len() {
+            if other == job || self.is_same_work(other, job) || !self.still_waits(other) {
+                continue;
+            }
+            let mut fits = Vec::new();
+            for computer in &free {
+                if self.unfit(other, *computer).await.is_none() {
+                    fits.push(*computer);
+                }
+            }
+            let home = self.homes().await?[other].clone();
+            let at_home = fits.iter().find(|computer| home.as_ref() == Some(&self.fleet.computers[**computer].runtime_id)).copied();
+            let only = if let [only] = fits[..] { Some(only) } else { None };
+            if let Some(count) = at_home.or(only).and_then(|computer| wanted.get_mut(&computer)) {
+                *count += 1;
+            }
+        }
+        Ok(wanted)
     }
 
     async fn grant_one(&mut self, ranked: bool) -> Result<Option<bool>> {
@@ -547,26 +637,40 @@ impl Pass<'_> {
             }
         }
         let next = if ranked {
-            claims.iter().min_by(|(_, a), (_, b)| self.jobs[*a].queued_at.total_cmp(&self.jobs[*b].queued_at))
+            claims.iter().min_by(|(_, a), (_, b)| self.by_age(*a, *b))
         } else {
             claims.iter().min_by_key(|(computer, _)| (self.granted[*computer], *computer))
         };
-        let Some((next_free, job)) = next.copied() else { return Ok(None) };
-        let takers: Vec<usize> = claims.iter().filter(|(_, claimed)| *claimed == job).map(|(computer, _)| *computer).collect();
-        let home = if takers.len() > 1 { last_computer(self.hub.db(), &self.jobs[job]).await? } else { None };
-        let (best, why) = self.fleet.best(&self.jobs[job], &takers, home.as_deref());
-        let chosen = if ranked { best } else { next_free };
-        let preferred = (best != chosen).then(|| PreferredDevice {
-            device_id: self.fleet.computers[best].runtime_id.clone(),
-            device_name: self.fleet.computers[best].name.clone(),
-            reason: why.clone(),
-        });
-        let reason = if best == chosen { why } else { format!("It was the next of the {} that fit to have a free slot.", takers.len()) };
-        let mut unfit = Vec::with_capacity(self.fleet.computers.len());
+        let Some((claimant, job)) = next.copied() else { return Ok(None) };
+        let (mut takers, mut compared, mut unfit) = (Vec::new(), Vec::new(), Vec::with_capacity(self.fleet.computers.len()));
         for computer in 0..self.fleet.computers.len() {
-            unfit.push(if self.fleet.computers[computer].has_room() { self.unfit(job, computer).await } else { self.known(job, computer, &self.guesses(job).0) });
+            let mut found = if self.fleet.computers[computer].has_room() { self.unfit(job, computer).await } else { self.known(job, computer, &self.guesses(job).0) };
+            if claims.contains(&(computer, job)) {
+                takers.push(computer);
+            } else if found.is_none() && self.fleet.computers[computer].has_room() {
+                if self.is_for_older(job, computer).await {
+                    found = Some(Unfit::new(Stage::Owed, "its free slots are for older work that waits", None));
+                } else {
+                    takers.push(computer);
+                }
+            }
+            if takers.contains(&computer) || self.did_not_start(job, computer) {
+                compared.push(computer);
+            }
+            unfit.push(found);
         }
-        let considered = self.fleet.considered(&self.jobs[job], &unfit, Some(chosen));
+        let home = self.homes().await?[job].clone();
+        let wanted = if compared.len() > 1 { self.wanted(job, &compared).await? } else { HashMap::new() };
+        let standings = self.fleet.standings(&self.jobs[job], home.as_deref(), &wanted);
+        let (best, why) = self.fleet.best(&self.jobs[job], &compared, &standings, RANKING);
+        let chosen = if ranked { self.fleet.best(&self.jobs[job], &takers, &standings, RANKING).0 } else { claimant };
+        let preferred = self.fleet.preferred(best, chosen, &why);
+        let reason = match (best == chosen, ranked) {
+            (true, _) => why,
+            (false, true) => format!("{} fits better but could not start it yet.", self.fleet.computers[best].name),
+            (false, false) => format!("It was the next of the {} that fit to have a free slot.", compared.len()),
+        };
+        let considered = self.fleet.considered(&self.jobs[job], &unfit, Some((chosen, &standings)));
         let (_, dropped) = self.guesses(job);
 
         let claimed = claim(self.hub, &self.jobs[job], &self.fleet.computers[chosen]).await.unwrap_or_else(|err| {
@@ -580,7 +684,11 @@ impl Pass<'_> {
             };
             self.jobs[job].waiting = waiting.clone();
             let waiting = waiting.filter(|_| self.jobs[job].run.is_none());
-            self.checked.insert((job, chosen), Some(Unfit::new(Stage::Claim, "it could not start it yet", waiting)));
+            let not_yet = Unfit::new(Stage::Claim, "it could not start it yet", waiting);
+            if ranked && self.jobs[job].unprepared {
+                self.checked.extend((0..self.fleet.computers.len()).map(|computer| ((job, computer), Some(not_yet.clone()))));
+            }
+            self.checked.insert((job, chosen), Some(not_yet));
             return Ok(Some(false));
         };
         self.hub.send_text(self.fleet.computers[chosen].conn, lease.to_string());
@@ -589,7 +697,8 @@ impl Pass<'_> {
         self.fleet.computers[chosen].active += 1;
         let source = SOURCES.iter().position(|source| *source == self.jobs[job].kind).unwrap_or(0);
         let runtime_id = self.fleet.computers[chosen].runtime_id.clone();
-        self.hub.set_turn(&runtime_id, (source + 1) % SOURCES.len());
+        let whose_turn = if claims.contains(&(chosen, job)) { chosen } else { claimant };
+        self.hub.set_turn(&self.fleet.computers[whose_turn].runtime_id, (source + 1) % SOURCES.len());
         let placed = Placed { device_id: &runtime_id, epoch: lease["epoch"].as_i64(), reason: &reason, preferred, dropped: &dropped, considered: &considered };
         if let Err(err) = placement::record_placed(self.hub.db(), &self.jobs[job], &placed).await {
             eprintln!("[server] could not record why {} runs on {runtime_id}: {err:#}", self.jobs[job].id);
@@ -607,7 +716,7 @@ impl Pass<'_> {
     async fn explain(&mut self) -> Result<()> {
         let mut rows = Vec::new();
         for ix in 0..self.jobs.len() {
-            if self.placed.contains(&ix) || self.overlaps(ix) {
+            if !self.still_waits(ix) {
                 continue;
             }
             let (guesses, dropped) = self.guesses(ix);
@@ -633,7 +742,7 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
         jobs.retain(|job| !job.musts.is_empty());
     }
     let granted = vec![0; fleet.computers.len()];
-    let mut pass = Pass { hub, fleet, jobs, checked: HashMap::new(), placed: HashSet::new(), granted, owed: HashMap::new(), making: HashMap::new() };
+    let mut pass = Pass { hub, fleet, jobs, checked: HashMap::new(), placed: HashSet::new(), granted, owed: HashMap::new(), making: HashMap::new(), homes: None };
     pass.provide().await?;
     let ranked = ranking_decides();
     let mut any = false;
@@ -644,14 +753,26 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
     Ok(any)
 }
 
-/// The computer that last worked on the same workstream or chat, which has its checkout and session.
-async fn last_computer(db: &PgPool, job: &Job) -> sqlx::Result<Option<String>> {
-    let last = match job.kind {
-        WORKSTREAM => "select runtime_id from runs where workstream_id = $1 and $2 <> '' and runtime_id is not null order by created_at desc limit 1",
-        NODE => "select runtime_id from node_turns where workstream_id = $1 and $2 <> '' and runtime_id is not null order by created_at desc limit 1",
-        _ => "select runtime_id from chat_turns where chat_id = $1 and surface = $2 and runtime_id is not null order by created_at desc limit 1",
-    };
-    sqlx::query_scalar(last).bind(&job.chat).bind(&job.surface).fetch_optional(db).await
+/// For each job, the computer that last worked on the same workstream or chat, which has its checkout and session.
+async fn last_computers(db: &PgPool, jobs: &[Job]) -> sqlx::Result<Vec<Option<String>>> {
+    let chats: Vec<&str> = jobs.iter().map(|job| job.chat.as_str()).filter(|chat| !chat.is_empty()).collect();
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "(select distinct on (workstream_id) $2, workstream_id, runtime_id from runs
+           where workstream_id = any($1) and runtime_id is not null order by workstream_id, created_at desc)
+         union all
+         (select distinct on (workstream_id) $3, workstream_id, runtime_id from node_turns
+           where workstream_id = any($1) and runtime_id is not null order by workstream_id, created_at desc)
+         union all
+         (select distinct on (surface, chat_id) surface, chat_id, runtime_id from chat_turns
+           where chat_id = any($1) and runtime_id is not null order by surface, chat_id, created_at desc)",
+    )
+    .bind(&chats)
+    .bind(WORKSTREAM)
+    .bind(NODE)
+    .fetch_all(db)
+    .await?;
+    let last: HashMap<(String, String), String> = rows.into_iter().map(|(surface, chat, runtime_id)| ((surface, chat), runtime_id)).collect();
+    Ok(jobs.iter().map(|job| last.get(&(job.surface.clone(), job.chat.clone())).cloned()).collect())
 }
 
 fn table_of(job: &Job) -> &'static str {

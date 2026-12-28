@@ -113,6 +113,30 @@ pub struct ConsideredDevice {
     pub verdict: DeviceVerdict,
     /// Why it does not fit; null when it does.
     pub reason: Option<String>,
+    /// What ranking saw of it when the job was placed; null while the job waits, for a device that is offline, and in
+    /// placements from before this was recorded, whose empty `preferred` does not show that ranking agreed.
+    pub standing: Option<DeviceStanding>,
+}
+
+/// What ranking looks at on one connected device for one job, as it was just before the job got its slot.
+#[view(derive(Eq, Copy))]
+pub struct DeviceStanding {
+    /// Slots with work in them.
+    pub in_use: i64,
+    /// Slots without work.
+    pub free: i64,
+    /// Free slots ranking would rather keep: one for each other waiting job whose checkout is there or that no other device
+    /// with a free slot can take, and the last one of a device that is at work and has something no other device has. Null
+    /// when the device was not compared with another.
+    pub kept: Option<i64>,
+    /// It last worked on the same workstream or chat.
+    pub has_checkout: bool,
+    /// Autopilot made it.
+    pub made: bool,
+    /// How many of the guessed needs it meets.
+    pub guesses: i64,
+    /// How many things it has that no other connected device has.
+    pub special: i64,
 }
 
 /// How one device compares with the needs a caller asked about.
