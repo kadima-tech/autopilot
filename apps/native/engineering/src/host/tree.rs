@@ -1,16 +1,18 @@
 use super::requests::{NextRequest, ShowHandled};
 use super::{AppWindow, KEY_CONTEXT};
 use crate::shell::sidebar::{OnAction, Sidebar, SidebarAction};
-use crate::shell::tree_bar::{CrumbRow, TreeBar};
+use crate::shell::tree_bar::{drawer, CrumbRow, SidebarButton, TreeBar};
 use autopilot_kit::screen::Coalesced;
 use autopilot_plugin::{intents, Intent};
 use autopilot_shared::api::{ApiClient, ApiResult, Workstream};
 use autopilot_shared::navigation::ALL_PROJECTS;
+use autopilot_shared::panel_sizes::panels::SHELL_SIDEBAR;
 use autopilot_shared::planning::PlanningBreakout;
 use autopilot_shared::present::project_tree::{self, RowKind, Section, Selected, Tree, TreeRow};
 use autopilot_shared::present::{now_seconds, ProjectScope};
 use autopilot_shared::shell::{self, AgentRef, Crumb, Page, Place, ShellTab};
 use autopilot_shared::stream::StreamMessage;
+use autopilot_ui::resizable;
 use autopilot_ui::theme::{color, theme};
 use gpui::{div, prelude::*, AnyElement, App, Context, KeyBinding, ScrollHandle, Window};
 use std::collections::HashMap;
@@ -28,6 +30,8 @@ pub(super) struct TreeState {
     archived_read: Coalesced,
     reads: HashMap<(&'static str, String), Coalesced>,
     scroll: ScrollHandle,
+    /// The sidebar is open over the page, because it does not fit beside it.
+    drawer: bool,
 }
 
 impl AppWindow {
@@ -189,7 +193,16 @@ impl AppWindow {
         cx.notify();
     }
 
+    pub(super) fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.tree.drawer) {
+            cx.notify();
+        }
+    }
+
     fn on_sidebar(&mut self, action: SidebarAction, window: &mut Window, cx: &mut Context<Self>) {
+        if !action.stays() {
+            self.close_drawer(cx);
+        }
         match action {
             SidebarAction::AllProjects => self.select_scope(ProjectScope::All, window, cx),
             SidebarAction::Search => self.open_palette(window, cx),
@@ -247,7 +260,7 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn render_tree(&self, cx: &mut Context<Self>) -> Sidebar {
+    fn render_tree(&self, room: f32, cx: &mut Context<Self>) -> Sidebar {
         let rows = self.tree_rows(cx);
         let view = cx.entity().downgrade();
         let on: OnAction = Rc::new(move |action, window, cx| {
@@ -265,17 +278,29 @@ impl AppWindow {
             all_projects: self.app(cx).scope == ProjectScope::All && self.request_page().is_none(),
             scroll: self.tree.scroll.clone(),
             open_project: self.switcher.clone().into_any_element(),
+            room,
             on,
         }
     }
 
-    pub(super) fn render_tree_bar(&self, cx: &mut Context<Self>) -> TreeBar {
+    fn render_tree_bar(&self, docked: bool, cx: &mut Context<Self>) -> TreeBar {
         let tabs = self.shell_tabs(cx);
         let selected = shell::selected_tab(&tabs, &self.active, &self.under(cx));
         let title = self.app(cx).scope_project().map_or(ALL_PROJECTS.to_owned(), |project| project.name.clone());
         let titles = tabs.iter().map(|tab| tab.title.clone().into()).collect();
-        let (view, settings) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (view, settings, open) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
+        let sidebar = (!docked).then(|| SidebarButton {
+            pending: self.app(cx).pending.as_ref().map_or(0, |pending| pending.len()),
+            covered: self.tree.drawer,
+            on_open: Rc::new(move |_, cx| {
+                let _ = open.update(cx, |this, cx| {
+                    this.tree.drawer = true;
+                    cx.notify();
+                });
+            }),
+        });
         TreeBar {
+            sidebar,
             title: title.into(),
             tabs: titles,
             selected,
@@ -329,12 +354,24 @@ impl AppWindow {
         Some(row.into_any_element())
     }
 
-    pub(super) fn render_tree_layout(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_drawer(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let close = Rc::new(move |_: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| this.close_drawer(cx));
+        });
+        drawer(self.render_tree(room, cx).into_any_element(), close, window, cx)
+    }
+
+    pub(super) fn render_tree_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let room = f32::from(window.viewport_size().width);
+        let docked = shell::docked_sidebar(room, resizable::width(&SHELL_SIDEBAR, cx));
+        self.tree.drawer &= docked.is_none();
         div()
             .flex_1()
             .min_h_0()
             .flex()
-            .child(self.render_tree(cx))
+            .relative()
+            .children(docked.map(|width| self.render_tree(width, cx)))
             .child(
                 div()
                     .flex_1()
@@ -343,10 +380,11 @@ impl AppWindow {
                     .flex()
                     .flex_col()
                     .bg(color(theme().base.bg))
-                    .child(self.render_tree_bar(cx))
+                    .child(self.render_tree_bar(docked.is_some(), cx))
                     .children(self.request_page().is_none().then(|| self.render_crumb(cx)).flatten())
                     .child(div().flex_1().min_h_0().flex().flex_col().overflow_hidden().children(self.active_view().map(|view| view.element()))),
             )
+            .children(self.tree.drawer.then(|| self.render_drawer(room, window, cx)))
             .into_any_element()
     }
 

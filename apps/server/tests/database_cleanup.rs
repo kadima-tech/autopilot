@@ -1,5 +1,6 @@
 mod support;
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -38,9 +39,23 @@ fn hold(command: &mut Command, parent: &Path, ready: &Path) -> Child {
         .env(DATABASE_DIR_ENV, parent)
         .env("NEXTEST", "1")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(File::create(said(ready)).unwrap())
         .spawn()
         .unwrap()
+}
+
+fn said(ready: &Path) -> PathBuf {
+    ready.with_extension("said")
+}
+
+/// Waits for what a held test does, and fails with its own words when it ends before that.
+fn while_held(test: &mut Child, ready: &Path, mut holds: impl FnMut() -> bool) {
+    eventually("the database never started", START_LIMIT, || {
+        let ended = test.try_wait().unwrap();
+        let holds = holds();
+        assert!(holds || ended.is_none(), "the test that holds the database ended with {ended:?}: {}", std::fs::read_to_string(said(ready)).unwrap());
+        holds
+    });
 }
 
 fn eventually(what: &str, limit: Duration, mut holds: impl FnMut() -> bool) {
@@ -57,8 +72,8 @@ struct Held {
     folder: PathBuf,
 }
 
-fn held(ready: &Path) -> Held {
-    eventually("the database never started", START_LIMIT, || ready.exists());
+fn held(test: &mut Child, ready: &Path) -> Held {
+    while_held(test, ready, || ready.exists());
     let text = std::fs::read_to_string(ready).unwrap();
     let [postgres, server, folder] = text.lines().collect::<Vec<_>>().try_into().unwrap();
     Held { postgres: postgres.parse().unwrap(), server: server.parse().unwrap(), folder: folder.into() }
@@ -88,8 +103,8 @@ fn a_killed_test_takes_its_database_with_it() {
     }
     let dir = tempfile::tempdir().unwrap();
     let ready = dir.path().join("ready");
-    let test = hold(&mut Command::new(std::env::current_exe().unwrap()), dir.path(), &ready);
-    let held = held(&ready);
+    let mut test = hold(&mut Command::new(std::env::current_exe().unwrap()), dir.path(), &ready);
+    let held = held(&mut test, &ready);
     assert!(is_process_alive(held.postgres) && is_process_alive(held.server));
     kill(test);
     expect_gone(held);
@@ -101,8 +116,9 @@ fn a_test_killed_while_its_database_starts_leaves_nothing() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let test = hold(&mut Command::new(std::env::current_exe().unwrap()), dir.path(), &dir.path().join("ready"));
-    eventually("the database never started", START_LIMIT, || !postgres_folders(dir.path()).is_empty());
+    let ready = dir.path().join("ready");
+    let mut test = hold(&mut Command::new(std::env::current_exe().unwrap()), dir.path(), &ready);
+    while_held(&mut test, &ready, || !postgres_folders(dir.path()).is_empty());
     let folder = postgres_folders(dir.path()).remove(0);
     kill(test);
     let name = folder.file_name().unwrap().to_str().unwrap();
@@ -119,8 +135,8 @@ fn a_killed_nextest_ends_its_tests_and_their_databases() {
     let ready = dir.path().join("ready");
     let mut runner = Command::new("/bin/sh");
     runner.args(["-c", "\"$0\" \"$@\"; exit"]).arg(std::env::current_exe().unwrap());
-    let runner = hold(&mut runner, dir.path(), &ready);
-    let held = held(&ready);
+    let mut runner = hold(&mut runner, dir.path(), &ready);
+    let held = held(&mut runner, &ready);
     kill(runner);
     expect_gone(held);
 }
@@ -137,7 +153,7 @@ fn only_old_folders_without_a_running_server_are_swept() {
             std::fs::write(postgres.join("postmaster.pid"), format!("{pid}\n")).unwrap();
         }
         for path in [&postgres, &folder] {
-            std::fs::File::open(path).unwrap().set_modified(SystemTime::now() - age).unwrap();
+            File::open(path).unwrap().set_modified(SystemTime::now() - age).unwrap();
         }
         folder
     };

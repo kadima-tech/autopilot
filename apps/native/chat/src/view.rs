@@ -1774,4 +1774,35 @@ mod draft_tests {
             stack.size.height
         );
     }
+
+    struct Beside(Entity<ChatView<Conversation>>, f32);
+
+    impl Render for Beside {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(self.1)).h_full().flex().flex_col().child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn the_buttons_of_a_narrow_chat_go_below_its_pickers(cx: &mut TestAppContext) {
+        use crate::composer::{ACTIONS, HINTS, PICKERS};
+        let chat = open("ws_1", cx);
+        cx.update(|cx| {
+            chat.update(cx, |chat, cx| {
+                let labels = vec!["To Engineering".into(), "To Review".into()];
+                chat.set_policy(Some(PolicyControl { labels, tooltip: "Who".into(), selected: Some(0), on_select: Rc::new(|_, _, _| {}) }), cx);
+                chat.source.update(cx, |source, _| source.view.turn = Some(autopilot_shared::chat::ChatTurnState { status: "running".into(), ..Default::default() }));
+            })
+        });
+        for (width, below) in [(340., true), (460., true), (900., false)] {
+            let (_, window) = cx.add_window_view(|_, _| Beside(chat.clone(), width));
+            window.simulate_resize(gpui::size(px(1000.), px(800.)));
+            window.run_until_parked();
+            let mut bounds = |name| window.debug_bounds(name).expect("it was laid out");
+            let (pickers, actions, hints) = (bounds(PICKERS), bounds(ACTIONS), bounds(HINTS));
+            assert_eq!(actions.top() >= pickers.bottom(), below, "{width}: {pickers:?} {actions:?}");
+            assert!(below || actions.left() >= pickers.right(), "{width}: {pickers:?} {actions:?}");
+            assert!(actions.right() <= px(width) && hints.right() <= px(width), "{width}: {actions:?} {hints:?}");
+        }
+    }
 }

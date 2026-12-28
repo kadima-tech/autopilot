@@ -1,10 +1,10 @@
-use super::sidebar::HEAD_HEIGHT;
+use super::sidebar::{HEAD_HEIGHT, TRAFFIC_LIGHTS};
 use crate::shell::status_bar::OnPress;
 use autopilot_shared::shell::{Crumb, Page};
 use autopilot_ui::prelude::*;
-use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{icons, tooltip, Select, Tabs};
-use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString, Window};
+use autopilot_ui::theme::{color, text, theme, translucent};
+use autopilot_ui::{icons, popover, tooltip, web_preview, Count, Select, Tabs};
+use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, MouseButton, SharedString, Window};
 use std::rc::Rc;
 
 type OnIndex = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -26,8 +26,50 @@ fn icon_button(id: &'static str, icon: &str, tip: &'static str, on: OnPress) -> 
         .into_any_element()
 }
 
+/// Opens the sidebar while the window has no room for it beside the page.
+pub struct SidebarButton {
+    pub pending: usize,
+    /// The drawer covers the button, whose tooltip would stay on top.
+    pub covered: bool,
+    pub on_open: OnPress,
+}
+
+impl SidebarButton {
+    fn render(self) -> impl IntoElement {
+        div()
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(match self.covered {
+                true => div().size(px(25.)).into_any_element(),
+                false => icon_button("shell-sidebar", "sidebar", "Show the sidebar", self.on_open),
+            })
+            .when(self.pending > 0, |el| el.child(Count::new(self.pending)))
+    }
+}
+
+/// The sidebar over the page, until the user picks something in it, presses beside it or presses Escape.
+pub fn drawer(sidebar: AnyElement, on_close: OnPress, window: &mut Window, cx: &mut App) -> AnyElement {
+    let escape = on_close.clone();
+    popover::closes_on_escape("shell-drawer", window, cx, move |window, cx| escape(window, cx));
+    div()
+        .id("shell-drawer")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .bg(translucent(theme().backdrop))
+        .child(web_preview::cover())
+        .child(div().h_full().flex_none().occlude().child(sidebar))
+        .child(div().id("shell-drawer-beside").h_full().flex_1().on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx)))
+        .into_any_element()
+}
+
 #[derive(IntoElement)]
 pub struct TreeBar {
+    pub sidebar: Option<SidebarButton>,
     pub title: SharedString,
     pub tabs: Vec<SharedString>,
     pub selected: Option<usize>,
@@ -50,7 +92,7 @@ impl RenderOnce for TreeBar {
         div()
             .h(px(HEAD_HEIGHT))
             .flex_none()
-            .pl(px(18.))
+            .pl(px(if self.sidebar.is_some() { TRAFFIC_LIGHTS } else { 18. }))
             .pr(px(14.))
             .flex()
             .items_end()
@@ -58,6 +100,7 @@ impl RenderOnce for TreeBar {
             .bg(color(base.panel))
             .border_b_1()
             .border_color(color(base.line_soft))
+            .children(self.sidebar.map(SidebarButton::render))
             .child(
                 div()
                     .h_full()

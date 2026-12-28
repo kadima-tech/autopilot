@@ -5,18 +5,12 @@ use autopilot_ui::text_input::{Down, Up};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{popover, tooltip, InputEvent, Tag, TextInput};
 use gpui::{
-    actions, div, prelude::*, px, ClickEvent, Context, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, KeyBinding, SharedString, Subscription, Window,
+    div, prelude::*, px, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, SharedString, Subscription, Window,
 };
-
-actions!(project_switcher, [CloseSwitcher]);
 
 const CONTEXT: &str = "ProjectSwitcher";
 const PLACEHOLDER: &str = "Find a project…";
-
-pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("escape", CloseSwitcher, Some(CONTEXT))]
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitcherEvent {
@@ -221,6 +215,7 @@ impl Render for ProjectSwitcher {
             popover::popover(
                 "project-switcher-panel",
                 window,
+                cx,
                 move |window, cx| {
                     let _ = dismiss.update(cx, |this, cx| this.collapse(window, cx));
                 },
@@ -232,7 +227,6 @@ impl Render for ProjectSwitcher {
             .key_context(CONTEXT)
             .capture_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .capture_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|this, _: &CloseSwitcher, window, cx| this.collapse(window, cx)))
             .child(trigger)
             .children(panel.into_iter().flatten())
     }

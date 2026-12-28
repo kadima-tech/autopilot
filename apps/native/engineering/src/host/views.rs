@@ -47,7 +47,6 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     cx.bind_keys(super::tree::bindings());
     cx.bind_keys(super::terminal::bindings());
     cx.bind_keys(palette::bindings());
-    cx.bind_keys(super::switcher::bindings());
     cx.bind_keys(capture::bindings());
     cx.bind_keys(bug_report::bindings());
     cx.bind_keys(updates::bindings());

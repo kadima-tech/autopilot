@@ -349,11 +349,13 @@ pub fn tab_body(id: &'static str) -> gpui::Stateful<Div> {
 pub fn section_head(label: impl Into<SharedString>, hint: Option<&str>) -> Div {
     let base = theme().base;
     div()
+        .min_w_0()
         .flex()
         .items_center()
         .gap(px(8.))
         .child(
             div()
+                .when(hint.is_some(), |el| el.flex_none())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(base.text))
                 .child(label.into()),
@@ -361,6 +363,7 @@ pub fn section_head(label: impl Into<SharedString>, hint: Option<&str>) -> Div {
         .when_some(hint, |el, hint| {
             el.child(
                 div()
+                    .min_w_0()
                     .text_size(text::small())
                     .text_color(color(base.faint))
                     .child(hint.to_owned()),

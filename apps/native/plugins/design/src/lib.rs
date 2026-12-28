@@ -185,6 +185,7 @@ pub struct DesignScreen {
     tab: DesignTab,
     tabs: Vec<DesignTab>,
     others: OtherTabs,
+    tabs_scroll: gpui::ScrollHandle,
     picking: Option<String>,
     pick_error: Option<String>,
     projects: Vec<Project>,
@@ -247,6 +248,7 @@ impl DesignScreen {
             tab,
             tabs: DesignTab::ALL.to_vec(),
             others: OtherTabs::default(),
+            tabs_scroll: gpui::ScrollHandle::new(),
             picking: None,
             pick_error: None,
             projects: Vec::new(),
@@ -744,6 +746,7 @@ impl DesignScreen {
                 .into_any_element();
         };
         let tabs = Tabs::new("design-tabs")
+            .scrollable(self.tabs_scroll.clone())
             .items(
                 self.tabs
                     .iter()

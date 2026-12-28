@@ -239,6 +239,9 @@ the steps within those bounds.
   until it finishes), `adopt`'s read and decision, and the grant (its epoch
   read, lease insert and `run.leased`; one claim per run at a time, by
   `IN_FLIGHT`).
+- **What a hello says about its computer** is left out. Storing it is one
+  transaction of its own, before the hello adopts any lease, and it touches no
+  lease or run.
 - **Kept completions live in the worker's memory.** A worker process that dies
   with one loses it, and the run is recovered and done again (`Restart`). A
   worker that shuts down does not send what it still keeps.
@@ -322,3 +325,5 @@ Turns that take another pass: the pin moved to `911b70b5`. `worker_hub.rs` hands
 A question to the user: the pin moved to `4d88df43`. A run that completes while the user still has to answer its question goes to no review and opens no change (`run_completion.rs`); the same transaction as before hands its delegation on. What becomes of the answer is modelled in [`../delegation`](../delegation/README.md). No lease, epoch, fence or completion step changed.
 
 Waiting reasons on screen: the pin moved to `e70fc081`. When `dispatch.rs` writes a new reason why a run waits, it now also publishes a stream hint for the run's workstream, in the same transaction, so that clients read it again. Which run a computer gets is decided as before. No epoch, fence, heartbeat, expiry, adoption or recovery step changed.
+
+Locks in one order: the pin moved to `aca4ccbc`. Before `made_devices.rs` says that a device failed or is gone, it takes the lock on held devices and those of the workstreams with a run on it (`lease_fence.rs` `lock_workstreams_on`), so that it cannot deadlock with a run that moves away. The lease still ends in the transaction that ends the device. No epoch, fence, heartbeat, expiry, adoption or recovery step changed.

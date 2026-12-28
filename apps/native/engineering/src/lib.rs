@@ -202,6 +202,7 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
             let (registry, plugin_bindings) = host::plugins(&extra);
             let registry = std::rc::Rc::new(registry);
 
+            let (min_width, min_height) = autopilot_shared::shell::MIN_WINDOW;
             let (width, height) = options.window_size.unwrap_or((1320., 860.));
             let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
             let hidden = options.capture.hide_window();
@@ -215,7 +216,7 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                             appears_transparent: true,
                             traffic_light_position: Some(point(px(14.), px(14.))),
                         }),
-                        window_min_size: Some(size(px(900.), px(560.))),
+                        window_min_size: Some(size(px(min_width), px(min_height))),
                         app_id: Some("tech.kadima.autopilot.native".to_owned()),
                         ..Default::default()
                     },

@@ -259,6 +259,7 @@ impl AppWindow {
             window,
             |this, _, event: &SwitcherEvent, window, cx| {
                 let SwitcherEvent::Open(id) = event;
+                this.close_drawer(cx);
                 this.select_scope(ProjectScope::Project(id.clone()), window, cx);
                 window.focus(&this.focus);
             },
@@ -455,7 +456,7 @@ impl Render for AppWindow {
             .text_color(color(theme().base.text))
             .font_family(UI_FONT)
             .text_size(px(13.))
-            .child(self.render_tree_layout(cx))
+            .child(self.render_tree_layout(window, cx))
             .children(self.render_terminal(cx))
             .child(self.render_status_bar(window, cx))
             .children(self.render_overlays())

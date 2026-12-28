@@ -135,7 +135,7 @@ does not style primitives itself. Each built-in screen is a plugin: its
 | `pending` | What waits for the user: `GET /api/pending` read leniently (`Request`), where each request opens (`Destination`), `next` (the oldest after the one last opened, wrapping, and still right when that one was handled) the count's wording, and `Handled`, one page of `GET /api/pending/handled` |
 | `request_page` | What a request's page says and offers: `Request::offers` (the buttons of each kind, with the write each sends and why it is held back), `form_write` (feedback and answers), the badge, the lines about an approval that newer commits made stale, `condensed` (the diff preview) and `question` (the options behind an approval, for the workstream header) |
 | `shell` | The window frame's rules: the top-bar tabs from the project's workflow (`tabs`: four fixed, one more per step with its own view), which tab a `Place` belongs to, and the breadcrumb. The sidebar's rows, their order, folding and keyboard steps are in `present::project_tree` |
-| `terminal_drawer` | The terminal drawer's rules: where a shell can open (`spots`), and the open shells, the chosen spot and the shell on screen (`Shells`), which no view, project or layout change ends. |
+| `terminal_drawer` | The terminal drawer's rules: where a shell can open (`spots`), and the open shells, the chosen spot and the shell on screen (`Shells`), which no view or project change ends. |
 | `theme` | The `:root` tokens, `.pill.<status>` and `.board-column-dot.<status>` colours. A test parses `theme.tokens.css` and fails on drift |
 | `present` | Status labels and `workstream_tone` (the web's `statusTone`), `harness_tone` (a harness's dot from its install status), `short` (the one rule for a label cut to one line: whitespace collapsed, at most `max` characters ending in "…"), `plural` / `count_noun`, relative and local time, unified-diff parsing, the sidebar's status groups and row subtitles (`sidebar_groups`, `SidebarRow::sub`, ports of `Sidebar.tsx`), the project-tab filter (`filter_projects`, `project_filter`, `ProjectScope`, ports of `store.ts`), the explicit open-project set (`OpenProjects`, persisted tab order, switcher rows and search), the close guard (`close_guard`, `CloseGuard`) and overflow split (`tab_layout`), the harness login command and runtime status (`login_command`, `runtimes_online`) and `palette`: the command palette's items, filter (trimmed, case-insensitive substring, twelve rows) and active row (`palette_items`, `filter_palette`, `step_active`, a port of `CommandPalette.tsx`) |
 | `markdown` | Agent Markdown as a block/span tree for native layout; a `ptask_…` id in prose is its own span carrying the id (never in code or an existing link) |
@@ -422,6 +422,13 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     oldest request, then the one after it, across projects, and Handled when
     none is left. Requests of projects that are not open are counted and
     offered as one line that opens the oldest.
+  - `shell::docked_sidebar` decides from the window's width whether the sidebar
+    sits beside the page. When it does not, the top bar gets a button that opens
+    it as a drawer (`TreeState.drawer`). The widths are in `DESIGN.md`, Narrow
+    windows.
+  - Escape closes the layer opened last: `autopilot_ui::popover` keeps the open
+    popovers, menus and the drawer in one list, and a layer joins it with
+    `closes_on_escape` while it is rendered.
   - Every view switches inside this window (⌘1 Engineering, ⌘2 Planning,
     ⌘3 Projects, and the View menu), and each project reopens on the view it
     showed last (`projectViews` in the state file), Planning at first. A
