@@ -78,24 +78,22 @@ impl NewTaskDialog {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "tab" => {
-                cx.stop_propagation();
-                let ring = [
-                    self.title.focus_handle(cx),
-                    self.description.focus_handle(cx),
-                    self.column.clone(),
-                ];
-                let at = ring.iter().position(|h| h.is_focused(window)).unwrap_or(0);
-                let next = if event.keystroke.modifiers.shift {
-                    (at + ring.len() - 1) % ring.len()
-                } else {
-                    (at + 1) % ring.len()
-                };
-                window.focus(&ring[next]);
-            }
-            _ => {}
+        if event.keystroke.key != "tab" {
+            return;
         }
+        cx.stop_propagation();
+        let ring = [
+            self.title.focus_handle(cx),
+            self.description.focus_handle(cx),
+            self.column.clone(),
+        ];
+        let at = ring.iter().position(|h| h.is_focused(window)).unwrap_or(0);
+        let next = if event.keystroke.modifiers.shift {
+            (at + ring.len() - 1) % ring.len()
+        } else {
+            (at + 1) % ring.len()
+        };
+        window.focus(&ring[next]);
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
