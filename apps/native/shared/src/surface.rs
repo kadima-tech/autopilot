@@ -275,7 +275,7 @@ mod tests {
                 );
                 sizes
             },
-            shell: crate::shell::ShellState { chosen: Some(crate::shell::ShellKind::Classic), ..Default::default() },
+            shell: crate::shell::ShellState { folds: [("proj_1".to_owned(), false)].into_iter().collect() },
         };
         state.save(&path).expect("save");
         assert_eq!(ViewState::load(&path), state);

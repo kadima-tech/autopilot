@@ -6,50 +6,10 @@ use crate::projects::workflow_editor;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ShellKind {
-    Classic,
-    #[default]
-    Tree,
-}
-
-impl ShellKind {
-    pub fn parse(key: &str) -> Option<Self> {
-        match key {
-            "classic" => Some(Self::Classic),
-            "tree" => Some(Self::Tree),
-            _ => None,
-        }
-    }
-
-    pub fn other(self) -> Self {
-        match self {
-            Self::Classic => Self::Tree,
-            Self::Tree => Self::Classic,
-        }
-    }
-
-    pub fn switch_label(self) -> &'static str {
-        match self {
-            Self::Classic => "Use the New Layout",
-            Self::Tree => "Use the Classic Layout",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ShellState {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chosen: Option<ShellKind>,
     pub folds: BTreeMap<String, bool>,
-}
-
-impl ShellState {
-    pub fn kind(&self) -> ShellKind {
-        self.chosen.unwrap_or_default()
-    }
 }
 
 pub const MIN_WINDOW: (f32, f32) = (900., 560.);
@@ -258,20 +218,11 @@ mod tests {
     }
 
     #[test]
-    fn everyone_gets_the_new_layout_until_they_choose_the_classic_one() {
-        let read = |saved: serde_json::Value| serde_json::from_value::<ShellState>(saved).unwrap();
-        assert_eq!(read(json!({})).kind(), ShellKind::Tree, "a fresh start");
-        let unasked = read(json!({ "kind": "classic", "folds": { "p1": false } }));
-        assert_eq!(unasked.kind(), ShellKind::Tree, "a saved former default is not a choice");
-        assert_eq!(unasked.folds.get("p1"), Some(&false));
-        let kept = serde_json::to_value(ShellState::default()).unwrap();
-        assert!(kept.get("chosen").is_none(), "following the default is not saved as a choice");
-        for kind in [ShellKind::Classic, ShellKind::Tree] {
-            let saved = ShellState { chosen: Some(kind), folds: [("p1".to_owned(), false)].into_iter().collect() };
-            let again = read(serde_json::to_value(&saved).unwrap());
-            assert_eq!((again.kind(), &again), (kind, &saved));
-            assert_eq!(kind.other().other(), kind);
-            assert_eq!(ShellKind::parse(serde_json::to_value(kind).unwrap().as_str().unwrap()), Some(kind));
+    fn a_state_file_that_names_the_former_layouts_keeps_its_folds() {
+        for saved in [json!({ "chosen": "classic", "folds": { "p1": false } }), json!({ "kind": "classic", "folds": { "p1": false } }), json!({ "chosen": "tree", "folds": { "p1": false } })] {
+            let read: ShellState = serde_json::from_value(saved).unwrap();
+            assert_eq!(serde_json::to_value(&read).unwrap(), json!({ "folds": { "p1": false } }), "the layout is not written back");
         }
+        assert_eq!(serde_json::from_value::<ShellState>(json!({})).unwrap(), ShellState::default());
     }
 }

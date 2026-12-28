@@ -1,10 +1,10 @@
 use super::PlanningScreen;
 use autopilot_kit::cards::{self, hint, title};
-use autopilot_kit::screen::{section_head, tab_body};
-use autopilot_shared::planning::{history_entry, PlanningTab};
+use autopilot_kit::screen::tab_body;
+use autopilot_shared::planning::history_entry;
 use autopilot_shared::present::{now_seconds, relative_time};
-use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{markdown, Button, EmptyNote};
+use autopilot_ui::theme::{color, theme};
+use autopilot_ui::{Button, EmptyNote};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 pub(super) fn note(text_: impl Into<SharedString>) -> AnyElement {
@@ -100,52 +100,6 @@ impl PlanningScreen {
         body.children(entries)
             .when_some(self.history.error.clone(), |el, error| {
                 el.child(hint(format!("Could not refresh the history: {error}")))
-            })
-            .into_any_element()
-    }
-
-    pub(super) fn render_plan(&self, cx: &mut Context<Self>) -> AnyElement {
-        let plan = self.overview.as_ref().and_then(|o| o.plan.clone());
-        let now = now_seconds();
-        tab_body("planning-plan")
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(section_head("Current plan", None))
-                    .child(div().flex_1())
-                    .when_some(plan.as_ref(), |el, plan| {
-                        el.child(hint(format!(
-                            "Updated {}",
-                            relative_time(&plan.updated_at, now)
-                        )))
-                    }),
-            )
-            .child(match plan.filter(|p| !p.body.trim().is_empty()) {
-                Some(plan) => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .line_height(px(19.))
-                    .text_size(text::body())
-                    .children(markdown::render(&plan.body, "planning-plan", &self.links))
-                    .into_any_element(),
-                None => cards::dim(
-                    "Discuss the project’s goals and priorities with the PM to build a shared plan. It will stay up to date here as you decide what comes next.",
-                )
-                .into_any_element(),
-            })
-            .when(self.chat.is_some(), |el| {
-                el.child(
-                    div().flex().pt(px(4.)).child(
-                        Button::new("plan-discuss", "Discuss in Conversation").on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.set_tab(PlanningTab::Conversation, cx)
-                            }),
-                        ),
-                    ),
-                )
             })
             .into_any_element()
     }

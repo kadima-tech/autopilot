@@ -82,7 +82,7 @@ mod tests {
             ws("need", "needs_action", 2),
             ws("done", "done", 0),
         ];
-        let groups = sidebar_groups(&workstreams, &[], None);
+        let groups = sidebar_groups(&workstreams, &[]);
         let open = |key: GroupKey| key != GroupKey::Archived;
         let rows = navigable(&groups, open);
         let ids: Vec<_> = rows.iter().map(|r| r.workstream_id.as_str()).collect();

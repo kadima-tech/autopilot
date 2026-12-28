@@ -14,7 +14,7 @@ impl AppWindow {
         match app.scope.project_id() {
             Some(project) => {
                 let steps = navigation::project_views(self.workflows.get(project), &app.config);
-                if self.is_tree() { shell::views(&self.shell_tabs(cx), steps) } else { steps }
+                shell::views(&self.shell_tabs(cx), steps)
             }
             None => navigation::top_level_views(&app.config, intents::PROJECT_CLOSE),
         }
@@ -44,11 +44,6 @@ impl AppWindow {
 
     pub(super) fn nav_entry(&self, id: &str, cx: &App) -> Option<LayoutView> {
         self.find_nav(id, cx).map(|view| view.entry)
-    }
-
-    pub(super) fn nav_toggle(&self, cx: &App) -> (Vec<NavView>, Option<usize>) {
-        let active = (!self.active.is_empty()).then(|| self.find_nav(&self.active, cx)).flatten();
-        navigation::toggle(self.nav_views(cx), active)
     }
 
     pub(super) fn select_scope(&mut self, scope: ProjectScope, window: &mut Window, cx: &mut Context<Self>) {

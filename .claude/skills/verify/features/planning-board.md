@@ -10,7 +10,7 @@ The planning board shows a project's tickets (planning tasks) in Backlog, Planne
 
 ## How to get to it (user POV)
 
-- Open a project, then the `Board` tab in the top bar (in the classic layout, Planning's own `Board` tab).
+- Open a project, then the `Board` tab in the top bar.
 - Choose `Board` or `Open board` on a project page.
 
 ## Driving it with verify.mjs

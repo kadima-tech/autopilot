@@ -5,7 +5,6 @@ use autopilot_plugin::{intents, Host, HostRequest, Intent, Plugin, Registry, Vie
 use autopilot_shared::layout::{LayoutView, WorkspaceConfig};
 use autopilot_shared::navigation;
 use autopilot_shared::present::ProjectScope;
-use autopilot_shared::shell::ShellKind;
 use autopilot_shared::terminal_drawer;
 use gpui::{App, Context, KeyBinding, Menu, MenuItem, Window};
 use serde_json::Value;
@@ -69,7 +68,7 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     }));
 }
 
-fn menus(config: &WorkspaceConfig, shell: ShellKind) -> Vec<Menu> {
+fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
     use crate::{CloseWindow, OpenPreferences, Quit};
 
     vec![
@@ -113,7 +112,6 @@ fn menus(config: &WorkspaceConfig, shell: ShellKind) -> Vec<Menu> {
                     MenuItem::action("Next Request", super::requests::NextRequest),
                     MenuItem::action("Handled Requests", super::requests::ShowHandled),
                     MenuItem::action(terminal_drawer::TITLE, super::terminal::ToggleTerminal),
-                    MenuItem::action(shell.switch_label(), super::tree::SwitchShell),
                 ])
                 .collect(),
         },
@@ -132,9 +130,7 @@ impl AppWindow {
     pub(super) fn apply_layout(&mut self, cx: &mut Context<Self>) {
         let config = self.config(cx).clone();
         rebind_keys(&config, &self.plugin_bindings, cx);
-        let wide = self.is_tree();
-        self.switcher.update(cx, |switcher, cx| switcher.set_wide(wide, cx));
-        cx.set_menus(menus(&config, self.saved.shell.kind()));
+        cx.set_menus(menus(&config));
         let stale: Vec<String> = self
             .views
             .iter()
@@ -334,29 +330,9 @@ impl AppWindow {
         let routed = {
             let config = self.config(cx);
             let project = self.app(cx).scope.project_id().map(str::to_owned);
-            project.as_deref().and_then(|project| {
-                let workflow = self.workflows.get(project);
-                if workflow.nodes.is_empty() {
-                    return None;
-                }
-                if let Some(id) = navigation::intent_target(workflow, config, &intent.name) {
-                    return Some(Ok(id));
-                }
-                (!self.is_tree() && navigation::is_node_intent(config, &intent.name)).then_some(Err(()))
-            })
+            project.and_then(|project| navigation::intent_target(self.workflows.get(&project), config, &intent.name))
         };
-        if let Some(routed) = routed {
-            if let Ok(id) = routed {
-                self.show_view(&id, window, cx);
-                if let Some(open) = self.views.get(&id) {
-                    open.view.handle(&intent, window, cx);
-                }
-            }
-            self.save_state(cx);
-            cx.notify();
-            return;
-        }
-        let target = self.config(cx).resolved.intent_view(&intent.name).map(|view| view.id.clone());
+        let target = routed.or_else(|| self.config(cx).resolved.intent_view(&intent.name).map(|view| view.id.clone()));
         if let Some(id) = target {
             self.show_view(&id, window, cx);
             if let Some(open) = self.views.get(&id) {

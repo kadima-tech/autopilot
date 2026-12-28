@@ -10,15 +10,13 @@ use autopilot_shared::panel_sizes::panels::SHELL_SIDEBAR;
 use autopilot_shared::planning::PlanningBreakout;
 use autopilot_shared::present::project_tree::{self, RowKind, Section, Selected, Tree, TreeRow};
 use autopilot_shared::present::{now_seconds, ProjectScope};
-use autopilot_shared::shell::{self, AgentRef, Crumb, Page, Place, ShellKind, ShellTab};
+use autopilot_shared::shell::{self, AgentRef, Crumb, Page, Place, ShellTab};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::resizable;
 use autopilot_ui::theme::{color, theme};
-use gpui::{actions, div, prelude::*, AnyElement, App, Context, KeyBinding, ScrollHandle, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, KeyBinding, ScrollHandle, Window};
 use std::collections::HashMap;
 use std::rc::Rc;
-
-actions!(host, [SwitchShell]);
 
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("cmd-shift-n", NextRequest, Some(KEY_CONTEXT))]
@@ -37,32 +35,8 @@ pub(super) struct TreeState {
 }
 
 impl AppWindow {
-    pub(super) fn is_tree(&self) -> bool {
-        self.saved.shell.kind() == ShellKind::Tree
-    }
-
-    pub(super) fn switch_shell(&mut self, _: &SwitchShell, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_shell(self.saved.shell.kind().other(), cx);
-    }
-
-    pub(super) fn set_shell(&mut self, kind: ShellKind, cx: &mut Context<Self>) {
-        self.saved.shell.chosen = Some(kind);
-        self.leave_requests();
-        self.workspace.update(cx, |app, cx| {
-            app.shell = kind;
-            cx.notify();
-        });
-        self.apply_layout(cx);
-        self.load_tree(cx);
-        self.save_state(cx);
-        cx.notify();
-    }
-
     pub(super) fn load_tree(&mut self, cx: &mut Context<Self>) {
         self.load_pending(cx);
-        if !self.is_tree() {
-            return;
-        }
         for project in self.open.ids().to_vec() {
             self.load_breakouts(project, cx);
         }
@@ -72,14 +46,9 @@ impl AppWindow {
     }
 
     pub(super) fn tree_on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
-        if matches!(message, StreamMessage::Pending { .. }) {
-            self.load_pending(cx);
-        }
-        if !self.is_tree() {
-            return;
-        }
         match message {
             StreamMessage::Pending { project_id } => {
+                self.load_pending(cx);
                 self.load_project(project_id.clone(), cx);
             }
             StreamMessage::Activity { project_id } => self.load_project(project_id.clone(), cx),
@@ -420,9 +389,6 @@ impl AppWindow {
     }
 
     pub(super) fn ensure_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_tree() {
-            return;
-        }
         if let Some(tab) = self.shell_tabs(cx).into_iter().next() {
             self.ensure_view(&tab.view.entry, window, cx);
         }

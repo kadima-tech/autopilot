@@ -1,5 +1,5 @@
 use crate::badge::Keycap;
-use crate::events::{ClickHandler, SelectHandler};
+use crate::events::SelectHandler;
 use crate::theme::{color, text, theme, translucent};
 use gpui::{
     anchored, div, point, prelude::*, px, AnyElement, App, ElementId, FontWeight, MouseButton,
@@ -14,59 +14,21 @@ pub const SEARCH_GLYPH: &str = "⌕";
 #[derive(IntoElement)]
 pub struct SearchField {
     id: ElementId,
-    field: Option<AnyElement>,
-    placeholder: SharedString,
-    keycap: Option<SharedString>,
-    on_click: Option<ClickHandler>,
+    field: AnyElement,
 }
 
 impl SearchField {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ElementId>, field: impl IntoElement) -> Self {
         Self {
             id: id.into(),
-            field: None,
-            placeholder: SharedString::default(),
-            keycap: None,
-            on_click: None,
+            field: field.into_any_element(),
         }
-    }
-
-    pub fn field(mut self, field: impl IntoElement) -> Self {
-        self.field = Some(field.into_any_element());
-        self
-    }
-
-    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
-        self.placeholder = text.into();
-        self
-    }
-
-    pub fn keycap(mut self, keys: impl Into<SharedString>) -> Self {
-        self.keycap = Some(keys.into());
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
     }
 }
 
 impl RenderOnce for SearchField {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let base = theme().base;
-        let body = match self.field {
-            Some(field) => div().flex_1().min_w_0().flex().child(field),
-            None => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(color(base.faint))
-                .child(self.placeholder),
-        };
         div()
             .id(self.id)
             .w_full()
@@ -88,12 +50,7 @@ impl RenderOnce for SearchField {
                     .text_color(color(base.faint))
                     .child(SEARCH_GLYPH),
             )
-            .child(body)
-            .children(self.keycap.map(Keycap::new))
-            .when_some(self.on_click, |el, handler| {
-                el.cursor_pointer()
-                    .on_click(move |event, window, cx| handler(event, window, cx))
-            })
+            .child(div().flex_1().min_w_0().flex().child(self.field))
     }
 }
 

@@ -57,11 +57,10 @@ fn sync(screen: &mut PlanningScreen, app: &Workspace, cx: &mut Context<PlanningS
             .iter()
             .map(|project| (project.id.clone(), project.name.clone()))
             .collect();
-    screen.set_shell(app.shell, cx);
     screen.set_tabs(
         app.config
             .resolved
-            .slot_tabs(PLUGIN, TABS_SLOT, &PlanningTab::PRIMARY, PlanningTab::key),
+            .slot_tabs(PLUGIN, TABS_SLOT, &PlanningTab::ALL, PlanningTab::key),
         cx,
     );
     screen.sync_other_tabs(&app.config, cx);

@@ -257,7 +257,7 @@ impl Render for EngineeringScreen {
             .flex_1()
             .min_h_0()
             .flex()
-            .children((!self.is_tree()).then(|| self.render_sidebar(cx)))
+            .children((!self.in_project()).then(|| self.render_sidebar(cx)))
             .child(self.render_detail(cx))
             .children(self.update_dialog())
             .children(self.fork.as_ref().map(|(dialog, _)| dialog.clone()))

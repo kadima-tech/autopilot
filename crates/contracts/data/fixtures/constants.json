@@ -339,6 +339,13 @@
           "handles": []
         },
         {
+          "id": "history",
+          "kind": "tab",
+          "title": "History",
+          "slot": "autopilot.planning/tabs",
+          "handles": []
+        },
+        {
           "id": "mcps",
           "kind": "tab",
           "title": "MCPs",
@@ -721,6 +728,7 @@
         "autopilot.planning/board",
         "autopilot.planning/notes",
         "autopilot.planning/memory",
+        "autopilot.planning/history",
         "autopilot.planning/mcps",
         "autopilot.planning/terminal",
         "autopilot.projects/settings"

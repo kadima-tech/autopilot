@@ -1,4 +1,3 @@
-use super::tree::SwitchShell;
 use super::{AppWindow, KEY_CONTEXT};
 use crate::palette::{CommandPalette, PaletteEvent};
 use autopilot_kit::new_task::{NewTaskDialog, NewTaskEvent};
@@ -58,7 +57,7 @@ impl AppWindow {
             self.registry.command(reference).is_some()
         });
         let entity = cx.new(|cx| {
-            CommandPalette::new(app.shell, &commands, &app.projects, &app.workstreams, window, cx)
+            CommandPalette::new(&commands, &app.projects, &app.workstreams, window, cx)
         });
         let palette = entity.clone();
         let projects = app.projects.clone();
@@ -73,7 +72,7 @@ impl AppWindow {
                         live.push(workstream);
                     }
                 }
-                let items = palette_items(app.shell, &commands, &projects, &live);
+                let items = palette_items(&commands, &projects, &live);
                 palette.update(cx, |palette, cx| palette.set_items(items, cx));
             },
         );
@@ -105,7 +104,6 @@ impl AppWindow {
             PaletteTarget::NewTask => self.open_new_task(window, cx),
             PaletteTarget::CaptureNote => self.open_capture(window, cx),
             PaletteTarget::ResetPanels => autopilot_ui::resizable::reset_all(cx),
-            PaletteTarget::SwitchShell => self.switch_shell(&SwitchShell, window, cx),
             PaletteTarget::Command(reference) => {
                 if let Some(run) = self.registry.command(&reference) {
                     run(&self.host());

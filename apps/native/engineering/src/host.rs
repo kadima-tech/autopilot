@@ -28,7 +28,6 @@ use autopilot_shared::api::ApiClient;
 use autopilot_shared::attention;
 use autopilot_shared::navigation::{ProjectWorkflows, RememberedViews};
 use autopilot_shared::present::{CloseGuard, OpenProjects, ProjectScope};
-use autopilot_shared::shell::ShellKind;
 use autopilot_shared::stream::LiveStream;
 use autopilot_shared::surface::{Route, ViewId, ViewState, TEST_INPUT_ENV};
 use autopilot_shared::refs::RefDirectory;
@@ -82,7 +81,6 @@ pub struct Options {
     pub open_updates: Option<String>,
     pub open_bug_report: Option<Option<autopilot_shared::bug_report::FailingCall>>,
     pub show_changes: Option<bool>,
-    pub shell: Option<ShellKind>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,
     pub window_size: Option<(f32, f32)>,
@@ -212,10 +210,6 @@ impl AppWindow {
             );
         }
 
-        if options.shell.is_some() {
-            saved.shell.chosen = options.shell;
-        }
-
         if let Some(dir) = autopilot_shared::local_plugins::support_dir() {
             autopilot_shared::read_cache::set_dir(dir);
         }
@@ -288,8 +282,7 @@ impl AppWindow {
             .clone()
             .map(ProjectScope::Project)
             .unwrap_or_default();
-        let shell = saved.shell.kind();
-        let workspace = cx.new(|_| Workspace::new(scope, config).with_shell(shell));
+        let workspace = cx.new(|_| Workspace::new(scope, config));
         resizable::init(saved.panel_sizes.clone(), saved.project_id.clone(), cx);
         let panel_scope = cx.observe(&workspace, |_, workspace, cx| {
             let project = workspace.read(cx).scope.project_id().map(str::to_owned);
@@ -396,13 +389,13 @@ impl AppWindow {
     }
 
     fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tell_active(Intent::new(intents::SELECT_NEXT), window, cx) && self.is_tree() {
+        if !self.tell_active(Intent::new(intents::SELECT_NEXT), window, cx) {
             self.step_tree(1, window, cx);
         }
     }
 
     fn select_previous(&mut self, _: &SelectPrevious, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tell_active(Intent::new(intents::SELECT_PREVIOUS), window, cx) && self.is_tree() {
+        if !self.tell_active(Intent::new(intents::SELECT_PREVIOUS), window, cx) {
             self.step_tree(-1, window, cx);
         }
     }
@@ -455,7 +448,6 @@ impl Render for AppWindow {
             .on_action(cx.listener(Self::toggle_capture))
             .on_action(cx.listener(Self::next_request))
             .on_action(cx.listener(Self::show_handled))
-            .on_action(cx.listener(Self::switch_shell))
             .on_action(cx.listener(Self::toggle_terminal))
             .size_full()
             .flex()
@@ -464,7 +456,7 @@ impl Render for AppWindow {
             .text_color(color(theme().base.text))
             .font_family(UI_FONT)
             .text_size(px(13.))
-            .children(self.render_layout(window, cx))
+            .child(self.render_tree_layout(window, cx))
             .children(self.render_terminal(cx))
             .child(self.render_status_bar(window, cx))
             .children(self.render_overlays())

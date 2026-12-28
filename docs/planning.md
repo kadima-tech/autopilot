@@ -312,8 +312,9 @@ The PM creates one high-level ticket per user outcome by default. Engineering
 workers own technical decomposition once work starts. For example, adding a
 GitHub Issues integration is one task, with scope and acceptance criteria.
 
-Plan shows a current project document, shared across conversations, rather than
-an action list or the last response. The PM replaces it with the scoped `plan`
+The plan is a current project document, shared across conversations, rather than
+an action list or the last response. The PM reads it; no screen shows it, and
+History lists its updates. The PM replaces it with the scoped `plan`
 tool: `{body, expectedRevision, summary}`. Read `plan.revision` from context
 (or use 0 for the initial document). Stale revisions are rejected, so conversations
 cannot silently overwrite each other's priorities. Plan updates follow the

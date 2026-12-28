@@ -1,6 +1,5 @@
 use crate::api::{Project, Workstream};
 use crate::layout::{WorkspaceConfig, KIND_COMMAND, PALETTE_SLOT};
-use crate::shell::ShellKind;
 
 pub const SEARCH_PLACEHOLDER: &str = "Find anything…";
 pub const PALETTE_PLACEHOLDER: &str = "Search workstreams, projects, actions…";
@@ -14,7 +13,6 @@ pub enum PaletteTarget {
     NewTask,
     CaptureNote,
     ResetPanels,
-    SwitchShell,
     Command(String),
     Project(String),
     Workstream {
@@ -59,7 +57,6 @@ pub fn palette_commands(
 }
 
 pub fn palette_items(
-    shell: ShellKind,
     commands: &[PaletteCommand],
     projects: &[Project],
     workstreams: &[Workstream],
@@ -88,12 +85,6 @@ pub fn palette_items(
             crate::panel_sizes::RESET_PANELS,
             "Action",
             PaletteTarget::ResetPanels,
-        ),
-        item(
-            "switch-layout".into(),
-            shell.switch_label(),
-            "Action",
-            PaletteTarget::SwitchShell,
         ),
     ];
     items.extend(commands.iter().map(|command| {
@@ -171,7 +162,6 @@ mod tests {
         archived.archived = true;
         let commands = palette_commands(&WorkspaceConfig::default(), |_| true);
         let items = palette_items(
-            ShellKind::Tree,
             &commands,
             &[project("p1", "Autopilot")],
             &[workstream("w1", "Fix login", "p1"), archived],
@@ -186,7 +176,6 @@ mod tests {
                 ("New task", "Action"),
                 ("Capture a note", "Action"),
                 ("Reset panel sizes", "Action"),
-                ("Use the Classic Layout", "Action"),
                 ("All Work", "Project"),
                 ("Projects overview", "View"),
                 ("Autopilot", "Project"),
@@ -195,7 +184,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            items[7].target,
+            items[6].target,
             PaletteTarget::Workstream {
                 id: "w1".into(),
                 project_id: "p1".into()
@@ -208,7 +197,7 @@ mod tests {
         let workstreams: Vec<_> = (0..20)
             .map(|n| workstream(&format!("w{n}"), &format!("Task {n}"), "p1"))
             .collect();
-        let items = palette_items(ShellKind::Classic, &[], &[project("p1", "Autopilot")], &workstreams);
+        let items = palette_items(&[], &[project("p1", "Autopilot")], &workstreams);
         assert_eq!(filter_palette(&items, "").len(), PALETTE_LIMIT);
         let labels: Vec<_> = filter_palette(&items, "  AUTO ")
             .iter()

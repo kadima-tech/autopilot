@@ -160,7 +160,6 @@ impl SidebarGroup<'_> {
 pub fn sidebar_groups<'a>(
     workstreams: &'a [Workstream],
     archived: &'a [Workstream],
-    project: Option<&str>,
 ) -> Vec<SidebarGroup<'a>> {
     GroupKey::ORDER
         .into_iter()
@@ -185,11 +184,7 @@ pub fn sidebar_groups<'a>(
                         }
                     })
                     .collect(),
-                GroupKey::Archived => archived
-                    .iter()
-                    .filter(|ws| project.is_none_or(|id| ws.project_id == id))
-                    .map(plain_row)
-                    .collect(),
+                GroupKey::Archived => archived.iter().map(plain_row).collect(),
                 _ => workstreams
                     .iter()
                     .filter(|ws| key.holds(ws))
@@ -241,7 +236,7 @@ mod tests {
 
     #[test]
     fn review_and_merge_is_the_first_group_above_needs_action() {
-        let groups = sidebar_groups(&[], &[], None);
+        let groups = sidebar_groups(&[], &[]);
         let labels: Vec<_> = groups.iter().map(SidebarGroup::label).collect();
         assert_eq!(
             labels,
@@ -270,7 +265,7 @@ mod tests {
             ws("i", "p", "needs_action"),
             ws("j", "p", "running"),
         ];
-        let groups = sidebar_groups(&list, &[], None);
+        let groups = sidebar_groups(&list, &[]);
         assert_eq!(ids(group(&groups, GroupKey::Ready)), ["b", "d"]);
         assert_eq!(ids(group(&groups, GroupKey::Running)), ["a", "j"]);
         assert_eq!(ids(group(&groups, GroupKey::Backlog)), ["f"]);
@@ -288,7 +283,7 @@ mod tests {
         let mut second = ws("b", "p", "running");
         second.attentions = vec![attention("z", "failure", "Tests failed")];
         let list = [first, second];
-        let groups = sidebar_groups(&list, &[], None);
+        let groups = sidebar_groups(&list, &[]);
         let needs = group(&groups, GroupKey::NeedsAction);
         assert_eq!(needs.count(), 3);
         let shorts: Vec<_> = needs.rows.iter().map(|row| row.short(|id| id.to_owned())).collect();
@@ -304,12 +299,10 @@ mod tests {
     }
 
     #[test]
-    fn the_archive_is_filtered_to_the_selected_project() {
+    fn the_archive_lists_every_project() {
         let archived = [ws("a", "p1", "done"), ws("b", "p2", "failed")];
-        let all = sidebar_groups(&[], &archived, None);
+        let all = sidebar_groups(&[], &archived);
         assert_eq!(ids(group(&all, GroupKey::Archived)), ["a", "b"]);
-        let one = sidebar_groups(&[], &archived, Some("p2"));
-        assert_eq!(ids(group(&one, GroupKey::Archived)), ["b"]);
     }
 
     #[test]
