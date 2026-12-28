@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::parity::{command, compare_transcript, rows_json};
-use support::worker::{admit, fence, queue_run, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
+use support::worker::{admit, fence, leases, queue_run, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
 use support::{start, start_with, Database};
 
 async fn runtime_row(db: &PgPool) -> Value {
@@ -395,13 +395,6 @@ async fn queue_runs(db: &PgPool, runs: &[(&str, &str, Option<&str>)]) {
     }
     sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
-}
-
-async fn leases(worker: &mut Worker, count: usize) -> Vec<Value> {
-    while worker.received.iter().filter(|frame| frame["type"] == "lease").count() < count {
-        worker.until(Some("lease")).await;
-    }
-    worker.received.iter().filter(|frame| frame["type"] == "lease").cloned().collect()
 }
 
 async fn dispatch_rows(db: &PgPool) -> Value {

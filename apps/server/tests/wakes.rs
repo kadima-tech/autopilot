@@ -3,7 +3,7 @@ mod support;
 use serde_json::{json, Value};
 
 use support::delegation::{act_as, command, delegate, end_turn, finish, free, investigate, kinds, next_turn, park, prompt, say, stage, told};
-use support::worker::{complete, execute, fence, gets_no_lease, next_lease, wait_for, with, SETTLE};
+use support::worker::{complete, execute, fence, gets_no_lease, leases, next_lease, wait_for, with, SETTLE};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reports_that_land_together_start_one_turn_that_reads_them_all() {
@@ -268,10 +268,7 @@ async fn a_run_that_works_on_without_progress_ends_as_stalled() {
     delegate(&stage.server, &stage.db, "ptask_a").await;
     delegate(&stage.server, &stage.db, "ptask_b").await;
     delegate(&stage.server, &stage.db, "ptask_c").await;
-    stage.worker.until(Some("lease")).await;
-    wait_for(&stage.db, "select count(*) = 3 from leases where status = 'active'").await;
-    stage.worker.listen(SETTLE).await;
-    let leases: Vec<Value> = stage.worker.received.iter().filter(|frame| frame["type"] == "lease").cloned().collect();
+    let leases = leases(&mut stage.worker, 3).await;
     let progress = |message: &str| json!({ "type": "event", "event": { "type": "run.progress", "payload": { "message": message } } });
     for lease in &leases {
         stage.worker.send(with(&fence(lease), progress("Running the tests"))).await;
@@ -281,10 +278,11 @@ async fn a_run_that_works_on_without_progress_ends_as_stalled() {
     let (stuck, busy, waited) = (&leases[0], &leases[1], leases[2]["runId"].as_str().unwrap());
     let approved = "insert into approvals (id, workstream_id, run_id, action, status, resolved_at) select 'apr_late', workstream_id, id, 'permission', 'approved', now() from runs where id";
     execute(&stage.db, &format!("{approved} = '{waited}'")).await;
-    stage.worker.send(with(&fence(stuck), progress("Running the tests"))).await;
-    wait_for(&stage.db, "select count(*) = 4 from events where type = 'run.progress'").await;
-    execute(&stage.db, "update events set created_at = now() - interval '90 minutes' where seq < (select max(seq) from events where type = 'run.progress')").await;
     stage.worker.send(with(&fence(busy), progress("Fixing the last test"))).await;
+    wait_for(&stage.db, "select count(*) = 4 from events where type = 'run.progress'").await;
+    stage.worker.send(with(&fence(stuck), progress("Running the tests"))).await;
+    wait_for(&stage.db, "select count(*) = 5 from events where type = 'run.progress'").await;
+    execute(&stage.db, "update events set created_at = now() - interval '90 minutes' where seq < (select seq from events where type = 'run.progress' order by seq desc offset 1 limit 1)").await;
 
     let run = stuck["runId"].as_str().unwrap();
     wait_for(&stage.db, &format!("select exists (select 1 from agent_reports where run_id = '{run}' and outcome = 'stalled')")).await;

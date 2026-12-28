@@ -172,6 +172,14 @@ pub async fn next_lease(worker: &mut Worker) -> Value {
     worker.until(Some("lease")).await
 }
 
+/// The leases since `received` was last cleared, once there are `count`. The database has a lease before its worker does.
+pub async fn leases(worker: &mut Worker, count: usize) -> Vec<Value> {
+    while worker.received.iter().filter(|frame| frame["type"] == "lease").count() < count {
+        worker.until(Some("lease")).await;
+    }
+    worker.received.iter().filter(|frame| frame["type"] == "lease").cloned().collect()
+}
+
 pub async fn gets_no_lease(worker: &mut Worker) {
     worker.received.clear();
     worker.listen(SETTLE).await;
