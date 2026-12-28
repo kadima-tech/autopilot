@@ -1,5 +1,6 @@
 use crate::badge::Keycap;
 use crate::images::{self, picture_element, Picture};
+use crate::popover::closes_on_escape;
 use crate::theme::{color, text, theme, translucent};
 use autopilot_shared::images::{fit_within, next_index, previous_index, AttachmentRef};
 use gpui::{
@@ -8,14 +9,13 @@ use gpui::{
 };
 use std::rc::Rc;
 
-actions!(image_viewer, [CloseViewer, PreviousImage, NextImage]);
+actions!(image_viewer, [PreviousImage, NextImage]);
 
 pub const CONTEXT: &str = "ImageViewer";
 
 pub fn bindings() -> Vec<KeyBinding> {
     let cx = Some(CONTEXT);
     vec![
-        KeyBinding::new("escape", CloseViewer, cx),
         KeyBinding::new("left", PreviousImage, cx),
         KeyBinding::new("right", NextImage, cx),
     ]
@@ -133,6 +133,7 @@ impl RenderOnce for ImageViewer {
         );
         let (show_prev, show_next) = (self.on_show.clone(), self.on_show.clone());
         let (key_prev, key_next) = (self.on_show.clone(), self.on_show.clone());
+        closes_on_escape("image-viewer", window, cx, move |window, cx| close_key(window, cx));
         let title: SharedString = image.title().to_owned().into();
         let file = (!image.caption.is_empty()).then(|| image.name.clone());
 
@@ -264,7 +265,6 @@ impl RenderOnce for ImageViewer {
                     .id("image-viewer")
                     .key_context(CONTEXT)
                     .track_focus(&self.focus)
-                    .on_action(move |_: &CloseViewer, window, cx| close_key(window, cx))
                     .on_action(move |_: &PreviousImage, window, cx| {
                         if multiple {
                             key_prev(previous_index(index, count), window, cx)

@@ -1,6 +1,6 @@
 use super::{missing, AppWindow, ImportProjects, OpenView, ShowView, KEY_CONTEXT};
 use crate::capture::ToggleCapture;
-use crate::{bug_report, capture, palette, updates};
+use crate::{bug_report, capture, updates};
 use autopilot_plugin::{intents, Host, HostRequest, Intent, Plugin, Registry, View, ViewContext};
 use autopilot_shared::layout::{LayoutView, WorkspaceConfig};
 use autopilot_shared::navigation;
@@ -46,10 +46,8 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     cx.bind_keys(super::overlay_bindings());
     cx.bind_keys(super::tree::bindings());
     cx.bind_keys(super::terminal::bindings());
-    cx.bind_keys(palette::bindings());
     cx.bind_keys(capture::bindings());
     cx.bind_keys(bug_report::bindings());
-    cx.bind_keys(updates::bindings());
     cx.bind_keys([
         KeyBinding::new("1", ShowActivity, Some(&list)),
         KeyBinding::new("2", ShowChanges, Some(&list)),

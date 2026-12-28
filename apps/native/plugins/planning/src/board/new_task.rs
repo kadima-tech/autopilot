@@ -79,10 +79,6 @@ impl NewTaskDialog {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "escape" => {
-                cx.stop_propagation();
-                self.close(cx);
-            }
             "tab" => {
                 cx.stop_propagation();
                 let ring = [

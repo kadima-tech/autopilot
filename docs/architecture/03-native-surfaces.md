@@ -426,9 +426,12 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     sits beside the page. When it does not, the top bar gets a button that opens
     it as a drawer (`TreeState.drawer`). The widths are in `DESIGN.md`, Narrow
     windows.
-  - Escape closes the layer opened last: `autopilot_ui::popover` keeps the open
-    popovers, menus, the drawer and the "Close this project?" warning in one
-    list, and a layer joins it with `closes_on_escape` while it is rendered.
+  - Escape closes the layer opened last, wherever the focus is:
+    `autopilot_ui::popover` keeps the open popovers, menus, dialogs, palette,
+    viewers and the drawer in one list, and a layer joins it with
+    `closes_on_escape` while it is rendered. `Dialog`, `Palette` and
+    `ImageViewer` join by themselves; a `Dialog` without `on_close` stays open
+    and keeps the key from what is under it.
   - Every view switches inside this window (⌘1 Engineering, ⌘2 Planning,
     ⌘3 Projects, and the View menu), and each project reopens on the view it
     showed last (`projectViews` in the state file), Planning at first. A
