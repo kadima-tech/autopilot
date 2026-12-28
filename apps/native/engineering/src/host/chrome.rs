@@ -5,7 +5,7 @@ use crate::usage::{UsageEvent, UsagePanel};
 use autopilot_shared::present::{close_guard, computers_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, Dialog};
+use autopilot_ui::{popover, Button, Dialog};
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, IntoElement, SharedString, Window,
 };
@@ -116,15 +116,25 @@ impl AppWindow {
         cx.notify();
     }
 
-    pub(super) fn render_close_guard(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn keep_project_open(&mut self, cx: &mut Context<Self>) {
+        self.pending_close = None;
+        cx.notify();
+    }
+
+    pub(super) fn render_close_guard(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let pending = self.pending_close.as_ref()?;
         let message = pending.guard.message(&pending.project_name);
-        let keep = Button::new("close-project-keep", "Keep it open").on_click(cx.listener(
-            |this, _: &gpui::ClickEvent, _, cx| {
-                this.pending_close = None;
-                cx.notify();
-            },
-        ));
+        let view = cx.entity().downgrade();
+        popover::closes_on_escape("close-project", window, cx, move |_, cx| {
+            let _ = view.update(cx, |this, cx| this.keep_project_open(cx));
+        });
+        let keep = Button::new("close-project-keep", "Keep it open").on_click(
+            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.keep_project_open(cx)),
+        );
         let close = Button::new("close-project-anyway", "Close anyway")
             .danger()
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -134,10 +144,7 @@ impl AppWindow {
             }));
         let dialog = Dialog::new("close-project", "Close this project?")
             .width(520.)
-            .on_close(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                this.pending_close = None;
-                cx.notify();
-            }))
+            .on_close(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.keep_project_open(cx)))
             .child(
                 div()
                     .text_size(text::body())
@@ -219,5 +226,59 @@ impl AppWindow {
             voice_popover,
             report: Some(report),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::host::{plugins, AppWindow, Options};
+    use autopilot_shared::api::Project;
+    use autopilot_shared::window_capture::CaptureFlags;
+    use gpui::TestAppContext;
+    use std::rc::Rc;
+
+    fn options() -> Options {
+        Options {
+            api: "http://127.0.0.1:0".into(),
+            token: None,
+            workstream: None,
+            control: false,
+            capture: CaptureFlags::app(),
+            open_usage: false,
+            open_voice: false,
+            open_new_task: false,
+            open_task: None,
+            open_settings: None,
+            open_updates: None,
+            open_bug_report: None,
+            show_changes: None,
+            state: None,
+            screen: None,
+            window_size: None,
+        }
+    }
+
+    #[gpui::test]
+    fn escape_closes_the_warning_and_keeps_the_project_open(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let (registry, bindings) = plugins(&[]);
+            AppWindow::new(options(), Rc::new(registry), bindings, window, cx)
+        });
+        let project = Project {
+            id: "p1".into(),
+            name: "Notes API".into(),
+            active_workstreams: 1,
+            ..Default::default()
+        };
+        view.update(cx, |view, cx| {
+            view.workspace.update(cx, |app, _| app.projects = vec![project]);
+            view.open.open("p1");
+            view.request_close("p1".into(), cx);
+        });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.pending_close.is_some()), "the warning is on show");
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |view, _| view.pending_close.is_none()), "Escape closed it");
+        assert!(view.read_with(cx, |view, _| view.open.contains("p1")), "the project stays open");
     }
 }
