@@ -1,10 +1,20 @@
-//! macOS's temp cleaner can prune pglite-rs's unpacked runtime, with or without its `.extracted` mark; such a runtime is removed so it unpacks again.
+//! Postgres as pglite-rs unpacks it: one folder in the temporary directory that every server and test run on the computer uses.
+//! macOS deletes files there that were not read for three days, and the unpacked ones carry the months-old dates of their archive.
 
+use std::fs::{File, FileTimes};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use pglite::{MultiProcessOptions, PGlite};
+use tokio::task::JoinHandle;
 
 const PREFIX: &str = "pglite-rs-runtime-";
 
-const REQUIRED: [&str; 6] = [
+/// Well within the three days after which macOS deletes a file.
+const KEEP_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
+
+const REQUIRED: [&str; 7] = [
+    ".extracted",
     "bin/postgres",
     "bin/initdb",
     "share/postgresql/postgres.bki",
@@ -13,13 +23,9 @@ const REQUIRED: [&str; 6] = [
     "share/postgresql/information_schema.sql",
 ];
 
-/// pglite-rs renames a finished unpack into place, so an unmarked folder with files in it is a pruned one the crate cannot replace.
+/// Looks for files first: a finished unpack is renamed into place, so what is missing after that was deleted.
 pub fn is_pruned(runtime: &Path) -> bool {
-    if runtime.join(".extracted").is_file() {
-        REQUIRED.iter().any(|file| !runtime.join(file).is_file())
-    } else {
-        std::fs::read_dir(runtime).is_ok_and(|mut entries| entries.next().is_some())
-    }
+    std::fs::read_dir(runtime).is_ok_and(|mut entries| entries.next().is_some()) && REQUIRED.iter().any(|file| !runtime.join(file).is_file())
 }
 
 /// Runtime folder names carry an archive fingerprint only pglite-rs knows, so every one is checked.
@@ -39,41 +45,135 @@ fn candidates() -> Vec<PathBuf> {
         .collect()
 }
 
-pub fn repair() {
-    for runtime in candidates().into_iter().filter(|runtime| is_pruned(runtime)) {
-        eprintln!("[server] the database runtime in {} is incomplete; unpacking it again", runtime.display());
-        if let Err(err) = std::fs::remove_dir_all(&runtime) {
+/// Several processes find the same pruned runtime at once; only the first may remove it, or a later one takes the new one away.
+fn remove_pruned(runtime: &Path) -> std::io::Result<()> {
+    if !is_pruned(runtime) {
+        return Ok(());
+    }
+    let name = runtime.file_name().unwrap_or_default().to_string_lossy();
+    let lock = File::create(runtime.with_file_name(format!("removing-{name}.lock")))?;
+    lock.lock()?;
+    if !is_pruned(runtime) {
+        return Ok(());
+    }
+    eprintln!("[server] the database runtime in {} is incomplete; unpacking it again", runtime.display());
+    let aside = runtime.with_file_name(format!("removing-{name}-{}", std::process::id()));
+    std::fs::rename(runtime, &aside)?;
+    std::fs::remove_dir_all(aside)
+}
+
+fn mark_read(folder: &Path, now: SystemTime) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        if metadata.is_dir() {
+            mark_read(&entry.path(), now)?;
+        } else if metadata.is_file() && metadata.accessed()? + KEEP_EVERY < now {
+            File::open(entry.path())?.set_times(FileTimes::new().set_accessed(now))?;
+        }
+    }
+    Ok(())
+}
+
+fn keep() {
+    for runtime in candidates() {
+        if let Err(err) = mark_read(&runtime, SystemTime::now()) {
+            eprintln!("[server] could not keep the database runtime in {} from being cleaned up: {err}", runtime.display());
+        }
+    }
+}
+
+pub async fn open(dir: impl AsRef<Path>, options: MultiProcessOptions) -> Result<PGlite, pglite::Error> {
+    for runtime in candidates() {
+        if let Err(err) = remove_pruned(&runtime) {
             eprintln!("[server] could not remove {}: {err}", runtime.display());
         }
     }
+    keep();
+    let engine = PGlite::open_multi_process(dir, options).await;
+    keep();
+    engine
+}
+
+/// Postgres reads files of its runtime for as long as it runs.
+pub fn keep_while_running() -> JoinHandle<()> {
+    tokio::spawn(async {
+        loop {
+            tokio::time::sleep(KEEP_EVERY).await;
+            let _ = tokio::task::spawn_blocking(keep).await;
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_marked_runtime_missing_a_required_file_is_pruned() {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = dir.path();
-        assert!(!is_pruned(runtime), "an unmarked directory is the crate's to fill");
-        std::fs::write(runtime.join(".extracted"), b"").unwrap();
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    fn unpack(runtime: &Path) {
         for file in REQUIRED {
             let path = runtime.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, b"x").unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            let long_ago = SystemTime::now() - DAY * 200;
+            File::open(path).unwrap().set_times(FileTimes::new().set_accessed(long_ago).set_modified(long_ago)).unwrap();
         }
-        assert!(!is_pruned(runtime));
-        std::fs::remove_file(runtime.join("share/postgresql/postgres.bki")).unwrap();
-        assert!(is_pruned(runtime));
     }
 
     #[test]
-    fn an_unmarked_runtime_with_files_left_is_pruned() {
+    fn a_runtime_missing_a_required_file_is_pruned() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in REQUIRED {
+            let runtime = dir.path().join(file.replace('/', "-"));
+            assert!(!is_pruned(&runtime), "a missing folder is the crate's to unpack");
+            std::fs::create_dir(&runtime).unwrap();
+            assert!(!is_pruned(&runtime), "an empty folder is the crate's to fill");
+            unpack(&runtime);
+            assert!(!is_pruned(&runtime));
+            std::fs::remove_file(runtime.join(file)).unwrap();
+            assert!(is_pruned(&runtime), "without {file}");
+        }
+    }
+
+    #[test]
+    fn only_a_pruned_runtime_is_removed() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = dir.path().join("runtime");
-        assert!(!is_pruned(&runtime), "a missing folder is the crate's to unpack");
+        unpack(&runtime);
+        remove_pruned(&runtime).unwrap();
+        assert!(runtime.join("bin/postgres").is_file());
+        std::fs::remove_file(runtime.join("bin/postgres")).unwrap();
+        remove_pruned(&runtime).unwrap();
+        assert!(!runtime.exists());
+    }
+
+    #[test]
+    fn who_waited_to_remove_a_pruned_runtime_spares_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("runtime");
         std::fs::create_dir_all(runtime.join("bin")).unwrap();
-        assert!(is_pruned(&runtime), "the crate's rename cannot replace a folder with files in it");
+        let lock = File::create(dir.path().join("removing-runtime.lock")).unwrap();
+        lock.lock().unwrap();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| remove_pruned(&runtime));
+            std::thread::sleep(Duration::from_millis(200));
+            unpack(&runtime);
+            drop(lock);
+            waiting.join().unwrap().unwrap();
+        });
+        assert!(!is_pruned(&runtime) && runtime.join("bin/postgres").is_file());
+    }
+
+    #[test]
+    fn a_kept_runtime_was_just_read_as_far_as_the_cleaner_can_tell() {
+        let dir = tempfile::tempdir().unwrap();
+        unpack(dir.path());
+        mark_read(dir.path(), SystemTime::now()).unwrap();
+        for file in REQUIRED {
+            let metadata = dir.path().join(file).metadata().unwrap();
+            assert!(metadata.accessed().unwrap().elapsed().unwrap() < DAY, "{file}");
+            assert!(metadata.modified().unwrap().elapsed().unwrap() > DAY * 100, "{file} is unchanged");
+        }
     }
 }

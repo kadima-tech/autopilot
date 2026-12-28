@@ -49,6 +49,12 @@ impl Watchdog {
         Watchdog(child)
     }
 
+    /// What happens when the test is gone, up to the end of the cleanup.
+    pub fn lose_the_test(mut self) {
+        drop(self.0.stdin.take());
+        self.0.wait().unwrap();
+    }
+
     pub fn dismiss(mut self) {
         let _ = self.0.stdin.take().unwrap().write_all(b"closed\n");
         let _ = self.0.wait();
