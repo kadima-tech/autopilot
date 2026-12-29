@@ -463,6 +463,6 @@ impl Render for AppWindow {
             .child(self.capture.clone())
             .child(self.bug_report.clone())
             .child(self.updates.clone())
-            .children(self.render_close_guard(cx))
+            .children(self.render_close_guard(window, cx))
     }
 }
