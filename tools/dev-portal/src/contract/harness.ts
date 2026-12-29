@@ -39,7 +39,7 @@ export interface RunningApi {
 
 let serverBinary: string | null = null;
 
-function server(): string {
+export function builtServer(): string {
   if (!serverBinary) {
     serverBinary = process.env.AUTOPILOT_SERVER_BIN?.trim() || null;
     if (!serverBinary) {
@@ -51,7 +51,7 @@ function server(): string {
 }
 
 export async function startApi(env: Record<string, string> = {}): Promise<RunningApi> {
-  const binary = server();
+  const binary = builtServer();
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const api = await startOn(binary, await freePort(), env);
     if (api) return api;

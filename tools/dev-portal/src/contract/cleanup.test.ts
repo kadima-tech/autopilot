@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { builtServer } from "./harness";
 
 const START_LIMIT_MS = 600_000;
 const holder = [process.execPath, "--import", "tsx", fileURLToPath(new URL("./hold-api.ts", import.meta.url))];
@@ -18,10 +19,10 @@ function isAlive(pid: number): boolean {
   }
 }
 
-async function eventually(what: string, limitMs: number, holds: () => boolean): Promise<void> {
+async function eventually(what: string | (() => string), limitMs: number, holds: () => boolean): Promise<void> {
   const deadline = Date.now() + limitMs;
   while (!holds()) {
-    assert.ok(Date.now() < deadline, what);
+    if (Date.now() >= deadline) assert.fail(typeof what === "string" ? what : what());
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
@@ -34,11 +35,17 @@ async function nothingOutlives(t: TestContext, command: string[]): Promise<void>
   const dir = mkdtempSync(path.join(os.tmpdir(), "autopilot-cleanup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ready = path.join(dir, "ready");
+  const said = path.join(dir, "said");
   const [program, ...args] = [...command, ready];
-  const held: ChildProcess = spawn(program!, args, { stdio: "ignore", env: { ...process.env, NODE_TEST_CONTEXT: "child" } });
+  const env = { ...process.env, NODE_TEST_CONTEXT: "child", AUTOPILOT_SERVER_BIN: builtServer() };
+  const output = openSync(said, "w");
+  const held: ChildProcess = spawn(program!, args, { stdio: ["ignore", output, output], env });
+  closeSync(output);
   t.after(() => held.kill("SIGKILL"));
-  await eventually("the server never started", START_LIMIT_MS, () => {
-    assert.equal(held.exitCode, null, "the process that holds the server ended");
+  const withOutput = (what: string) => `${what}; it said:\n${readFileSync(said, "utf8")}`;
+  await eventually(() => withOutput("the server never started"), START_LIMIT_MS, () => {
+    const ended = held.exitCode ?? held.signalCode;
+    if (ended !== null) assert.fail(withOutput(`the process that holds the server ended with ${ended}`));
     return existsSync(ready);
   });
   const dataDir = readFileSync(ready, "utf8");
