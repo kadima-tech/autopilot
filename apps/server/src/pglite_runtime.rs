@@ -1,7 +1,9 @@
 //! Postgres as pglite-rs unpacks it: one folder in the temporary directory that every server and test run on the computer uses.
 //! macOS deletes files there that were not read for three days, and the unpacked ones carry the months-old dates of their archive.
 
-use std::fs::{File, FileTimes};
+use std::ffi::CString;
+use std::fs::File;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -68,11 +70,22 @@ fn mark_read(folder: &Path, now: SystemTime) -> std::io::Result<()> {
         let metadata = entry.metadata()?;
         if metadata.is_dir() {
             mark_read(&entry.path(), now)?;
-        } else if metadata.is_file() && metadata.accessed()? + KEEP_EVERY < now {
-            File::open(entry.path())?.set_times(FileTimes::new().set_accessed(now))?;
+        } else if metadata.accessed()? + KEEP_EVERY < now {
+            touch_accessed(&entry.path())?;
         }
     }
     Ok(())
+}
+
+/// A symbolic link has times of its own, which opening it would not reach.
+fn touch_accessed(path: &Path) -> std::io::Result<()> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    let times = [libc::UTIME_NOW, libc::UTIME_OMIT].map(|tv_nsec| libc::timespec { tv_sec: 0, tv_nsec });
+    // SAFETY: `path` ends in a NUL and `times` holds the two values the call reads.
+    match unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
 }
 
 fn keep() {
@@ -107,6 +120,8 @@ pub fn keep_while_running() -> JoinHandle<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::FileTimes;
+
     use super::*;
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -169,11 +184,16 @@ mod tests {
     fn a_kept_runtime_was_just_read_as_far_as_the_cleaner_can_tell() {
         let dir = tempfile::tempdir().unwrap();
         unpack(dir.path());
-        mark_read(dir.path(), SystemTime::now()).unwrap();
+        let link = dir.path().join("lib.so");
+        std::os::unix::fs::symlink("bin/postgres", &link).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        mark_read(dir.path(), SystemTime::now() + DAY * 3).unwrap();
         for file in REQUIRED {
             let metadata = dir.path().join(file).metadata().unwrap();
             assert!(metadata.accessed().unwrap().elapsed().unwrap() < DAY, "{file}");
             assert!(metadata.modified().unwrap().elapsed().unwrap() > DAY * 100, "{file} is unchanged");
         }
+        let made = link.symlink_metadata().unwrap();
+        assert!(made.accessed().unwrap() > made.modified().unwrap(), "the link itself is marked");
     }
 }
