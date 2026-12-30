@@ -73,3 +73,10 @@ Results with TLC `2026.12.16` (the pinned jar), on a busy laptop with 14 cores:
   session (`docker compose up -d`, a Gradle daemon) leaves it running, as it
   would at home. A guard that is killed on its own no longer watches.
 - **What a command did**: files copied to another computer stay there.
+
+## Pin
+
+At `9f5b26b5`, the part of `apps/worker/src/reach.rs` that runs a command, copies
+files and joins a port became `answer_here`, which the agent in a Firecracker machine
+also uses. A link between computers still goes through `open`, `serve` and `end_older`
+as before, so no step here changed.

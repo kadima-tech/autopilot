@@ -142,3 +142,7 @@ At `0a5c1c3c`, `choose` picks by load before special tools when ranking decides,
 the record of a move says what ranking would have picked. The model lets the switch
 pick any computer that fits, and the slot, the claim and the commit are as they
 were, so no step here changed.
+
+At `9f5b26b5`, `made_devices.rs` has one more built-in template and `devices/mod.rs`
+one more driver, for Firecracker machines. They are made, stopped and destroyed by
+the same steps as every made device, so no step here changed.

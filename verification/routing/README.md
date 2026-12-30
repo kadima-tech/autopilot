@@ -120,3 +120,9 @@ looks at older work of every kind, so it does not lean on there being two here.
 - **Left out:** leases, crashes and disconnects ([`../leases`](../leases/README.md)),
   computers that go offline, accounts, and workstreams tied to one computer
   (a need only that computer meets).
+
+## Pin
+
+At `9f5b26b5`, `made_devices.rs` has one more built-in template, for Firecracker
+machines. They count toward the host's three like other made devices with Linux, and
+`share_out`, `create` and `give_way` are as they were, so no step here changed.
