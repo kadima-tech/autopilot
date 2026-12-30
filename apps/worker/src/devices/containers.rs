@@ -15,8 +15,8 @@ use crate::engines::owner::Owner;
 use crate::engines::{prepare, Power};
 
 const LABEL: &str = "dev.autopilot.device";
-const HOME: &str = "/home/node";
-const DATA: &str = "/data";
+pub const HOME: &str = "/home/node";
+pub const DATA: &str = "/data";
 const WORKER: &str = "autopilot-worker";
 const ALIAS_ENV: &str = "AUTOPILOT_DEVICE_ALIAS";
 

@@ -56,7 +56,7 @@ pub struct DeviceFactView {
 /// A way a host can make devices, and whether it works there now.
 #[view(derive(Eq))]
 pub struct HostDriver {
-    /// `docker`, `apple-container` or `tart`.
+    /// `docker`, `apple-container`, `tart` or `firecracker`.
     pub driver: String,
     pub ready: bool,
     /// Why it cannot be used and how to fix it; null when it is ready.

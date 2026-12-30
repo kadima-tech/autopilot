@@ -7,7 +7,6 @@ use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use autopilot_contracts::made_devices::{Driver, WantedDevice};
 use autopilot_contracts::virtual_desktop::MACOS_GUEST_LIMIT;
-use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use super::{mirror, Boot, DeviceDriver, Found, Later, PREFIX, SLOW, TICKET_ENV};
@@ -15,13 +14,12 @@ use crate::engines::containers::last_line;
 use crate::engines::owner::Owner;
 use crate::engines::prepare::{self, Progress};
 use crate::engines::quote;
+use crate::engines::recipe::Baked;
 use crate::engines::tart::{self, at_limit, limit_reached, Tart};
 
 const IMAGE_PREFIX: &str = "autopilot-image-";
 const BAKE_PREFIX: &str = "autopilot-bake-";
 const JOB: &str = "device:tart:";
-/// How long the harnesses in an image stay as they are.
-const FRESH: u64 = 14 * 24 * 3600;
 /// macOS takes seconds to start from a fast disk, and many minutes from a slow external one.
 const BOOT: Duration = Duration::from_secs(1200);
 const ANSWER: Duration = Duration::from_secs(30);
@@ -122,24 +120,24 @@ impl Vms {
     }
 
     /// The image of the template with the harnesses in it, so that a new device has them at once.
-    async fn bake(&self, image: &str, baked: &str, progress: &Progress) -> Result<()> {
+    async fn bake(&self, image: &str, baked: &Baked, progress: &Progress) -> Result<()> {
         let tart = self.tart()?;
         if !tart.has_image(image).await? {
             tart.pull(image, progress).await?;
         }
-        let name = self.owner.name(BAKE_PREFIX, baked.trim_start_matches(IMAGE_PREFIX));
+        let name = self.owner.name(BAKE_PREFIX, baked.name().trim_start_matches(IMAGE_PREFIX));
         progress.set("adding the harnesses to its image");
         tart.clone_image(image, &name).await?;
         let made = self.fill(&name, progress).await;
         let made = match made {
-            Ok(()) => tart.must("keep the image", &["rename", &name, baked], SLOW).await.map(drop),
+            Ok(()) => tart.must("keep the image", &["rename", &name, baked.name()], SLOW).await.map(drop),
             Err(err) => Err(err),
         };
         if made.is_err() {
             tart.destroy(&name).await;
             return made;
         }
-        for old in tart.list().await?.iter().filter(|vm| superseded(&vm.name, baked)) {
+        for old in tart.list().await?.iter().filter(|vm| baked.supersedes(&vm.name)) {
             tart.destroy(&old.name).await;
         }
         Ok(())
@@ -212,20 +210,8 @@ fn launch(alias: Option<&str>) -> String {
     format!("mkdir -p \"$HOME/{DIR}/data\" && {named}launchctl bootstrap gui/$(id -u) \"$HOME/{AGENT}\"")
 }
 
-/// Another recipe has another name, and so has the same recipe some weeks later.
-fn baked(image: &str, now: u64) -> String {
-    let digest = Sha256::new().chain_update(image).chain_update([0u8]).chain_update(HARNESSES).finalize();
-    let recipe: String = digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect();
-    format!("{IMAGE_PREFIX}{recipe}-{}", now / FRESH)
-}
-
-fn superseded(name: &str, baked: &str) -> bool {
-    let recipe = |name: &str| name.strip_prefix(IMAGE_PREFIX)?.split_once('-').map(|(recipe, _)| recipe.to_owned());
-    name != baked && recipe(name).is_some() && recipe(name) == recipe(baked)
-}
-
-fn baked_now(image: &str) -> String {
-    baked(image, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs())
+fn baked_now(image: &str) -> Baked {
+    Baked::now(IMAGE_PREFIX, &[image, HARNESSES])
 }
 
 #[async_trait]
@@ -237,7 +223,7 @@ impl DeviceDriver for Vms {
     async fn prepare(&self, image: &str) -> Option<Result<String, String>> {
         let baked = baked_now(image);
         let there = match self.tart() {
-            Ok(tart) => tart.has_image(&baked).await,
+            Ok(tart) => tart.has_image(baked.name()).await,
             Err(problem) => Err(problem),
         };
         let there = match there {
@@ -245,13 +231,13 @@ impl DeviceDriver for Vms {
             Err(problem) => return Some(Err(format!("{problem:#}"))),
         };
         let vms = Vms { owner: self.owner.clone(), logs: self.logs.clone(), tart: self.tart.clone() };
-        let (key, image) = (format!("{JOB}{baked}"), image.to_owned());
+        let (key, image) = (format!("{JOB}{}", baked.name()), image.to_owned());
         prepare::ensure(&key, there, move |progress| async move { vms.bake(&image, &baked, &progress).await })
             .map(|made| made.map(|doing| format!("preparing its image, which takes long the first time ({doing})")))
     }
 
     async fn only_prepare(&self, images: &[String]) {
-        let wanted: Vec<String> = images.iter().map(|image| format!("{JOB}{}", baked_now(image))).collect();
+        let wanted: Vec<String> = images.iter().map(|image| format!("{JOB}{}", baked_now(image).name())).collect();
         prepare::stop_others(JOB, &wanted);
         let Some(tart) = &self.tart else { return };
         for vm in tart.list().await.unwrap_or_default() {
@@ -264,7 +250,7 @@ impl DeviceDriver for Vms {
 
     async fn create(&self, device: &WantedDevice, boot: &Boot) -> Result<()> {
         let (tart, name) = (self.tart()?, self.name(&device.device_id));
-        tart.clone_image(&baked_now(&device.image), &name).await?;
+        tart.clone_image(baked_now(&device.image).name(), &name).await?;
         let size = ["set", &name, "--cpu", &device.cpus.to_string(), "--memory", &device.memory_mb.to_string()];
         let made = match tart.must("set its size", &size, SLOW).await {
             Ok(_) => self.furnish(&name, device, boot).await,
@@ -339,15 +325,5 @@ mod tests {
         assert!(settings.contains("export RUNTIME_NAME='Sam'\\''s macOS 1'\n") && settings.contains("export CONTROL_URL='wss://a.example/api/worker'\n"), "{settings}");
         assert!(launch(boot.alias.as_deref()).contains("echo '127.0.0.1 a.example' | sudo -n tee -a /etc/hosts"));
         assert!(!launch(None).contains("/etc/hosts"));
-    }
-
-    #[test]
-    fn an_image_is_made_again_when_its_recipe_changes_or_it_gets_old() {
-        let (base, xcode) = (baked("base", 0), baked("xcode", 0));
-        assert_ne!(base, xcode);
-        assert_eq!(baked("base", FRESH - 1), base);
-        let later = baked("base", FRESH);
-        assert!(superseded(&base, &later) && !superseded(&later, &later) && !superseded(&xcode, &later));
-        assert!(!superseded("autopilot-device-aaaaaaaa-made_1", &later) && !superseded("ghcr.io/cirruslabs/macos-tahoe-base:latest", &later));
     }
 }

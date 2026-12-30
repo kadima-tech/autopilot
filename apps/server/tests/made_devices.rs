@@ -464,6 +464,30 @@ async fn a_mac_makes_what_a_run_needs_and_never_more_macos_than_apple_allows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_linux_computer_with_only_kvm_makes_micro_vms_and_no_more_than_three() {
+    let offers = json!({ "makesDevices": true, "deviceDrivers": ["docker", "apple-container", "tart", "firecracker"] });
+    let Some(mut bench) = Bench::with_drivers(offers, &["firecracker"]).await else { return };
+    for run in ["run_a", "run_b", "run_c"] {
+        bench.queue(run, &["linux", "isolated"]).await;
+        bench.device_of(run).await;
+    }
+    let wanted = bench.report(json!([])).await;
+    let made: Vec<(&str, &str)> = wanted.iter().map(|device| (device["driver"].as_str().unwrap(), device["image"].as_str().unwrap())).collect();
+    assert_eq!(made, [("firecracker", "autopilot-device"); 3]);
+    let (_, mut device) = bench.start_device("run_a").await;
+    let lease = device.until(Some("lease")).await;
+    assert_eq!(lease["runId"], "run_a");
+    let (kind, os): (String, String) = sqlx::query_as("select kind, os from runtimes join made_devices on device_id = id limit 1").fetch_one(&bench.db).await.unwrap();
+    assert_eq!((kind.as_str(), os.as_str()), ("microvm", "linux"));
+
+    bench.queue("run_d", &["isolated"]).await;
+    bench.waits("run_d", "3 devices").await;
+    let made: i64 = sqlx::query_scalar("select count(*) from made_devices where state <> 'gone'").fetch_one(&bench.db).await.unwrap();
+    assert_eq!(made, 3);
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn no_second_macos_image_is_downloaded_in_place_of_one_that_failed_or_is_on_its_way() {
     let Some(mut bench) = Bench::on_a_mac().await else { return };
     let made = "select count(*) from made_devices where state <> 'gone'";

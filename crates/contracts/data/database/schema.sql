@@ -1048,7 +1048,7 @@ create table if not exists device_templates (
   id          text primary key,
   project_id  text,
   name        text not null,
-  -- docker | apple-container | tart
+  -- docker | apple-container | tart | firecracker
   driver      text not null default 'docker',
   -- For Linux autopilot-device (each host builds it), or an image that starts
   -- from it; for macOS a Tart image.

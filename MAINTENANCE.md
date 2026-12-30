@@ -72,6 +72,33 @@ That jar leaves out the libraries, and its `pom` names only one of them.
   changed the file first; for a TLC build, find the upstream CI run that made
   it, as above.
 
+## Bumping what a micro-VM is made of
+
+Firecracker devices (`apps/worker/src/engines/firecracker`) run on two files
+that `programs.rs` pins by version and SHA-256 for both processors:
+Firecracker's release from GitHub, and a kernel from the bucket of
+Firecracker's own CI. The disk comes from `BASE` in `image.rs`, the same
+`node:…-slim` as `deploy/docker/Dockerfile`, and the scripts in
+`deploy/docker/setup`.
+
+- **Trigger:** a security release of Firecracker or of the 6.1 kernel; the
+  Dockerfile's Node or Debian version changes (a test holds the two together);
+  or a worker says it could not download the kernel. The bucket promises
+  nothing about how long a build stays.
+- **How:**
+  1. Take the digest of Firecracker from the release's `.sha256.txt` and check
+     it against the file. List the kernels with
+     `curl 'https://s3.amazonaws.com/spec.ccfc.min/?prefix=firecracker-ci/&delimiter=/'`,
+     take the newest build's `vmlinux-6.1.*` for both processors, and compute
+     their digests.
+  2. The kernel needs `TUN`, `VSOCKETS`, `VIRTIO_VSOCKETS`, `VIRTIO_BLK`, `EXT4_FS`,
+     `DEVTMPFS` and `BLK_DEV_INITRD` built in; the `.config` beside it says so. Nothing loads modules.
+  3. Run the `worker-microvm` job, or on a Linux computer with KVM the two
+     commands at its end.
+- **When the bucket no longer has the kernel:** workers that have it go on, new
+  ones cannot make devices. Move the pin; if no build is left, publish the
+  kernel as a release of our own, as for the TLA+ tools.
+
 ## Recurring patterns
 
 ### Moving a legacy table into a shared store at boot
@@ -270,3 +297,4 @@ Other candidates to watch: harness CLI upgrades in the worker image (a changed s
 - **2026-12-27:** made ranking fit to be turned on (`Fleet::best`, `dispatch.rs` `grant_one`; "Ranking" in `docs/server.md`). It looked at special tools before load, compared only the computers that asked for the same job, and called it agreement when it had compared one. **The records changed shape, not the table:** each entry in `placements.considered` now has a `standing` with the load ranking saw. There is nothing to migrate, an older server ignores it, and older rows read as before. **Rows without `standing` prove nothing** when `preferred` is empty, so the comparison the entry of 2026-12-23 asks for starts again from the day this is deployed; the query is in `docs/server.md`. TLC broke the first draft: a job moved to a computer out of its turn could keep the work only that computer can do waiting for ever (`ranked_past_older`). A run with a real server and two stand-in workers found another: the first claim of a new workstream only has its workspace prepared, and dispatch offered the run to the next computer at once, so with ranking on new work missed its best computer by a race. **A new thing for ranking to look at** is a `Rule` in `placement.rs` and a field of `DeviceStanding`, so that the record shows it. The switch stays off.
 - **2026-12-29:** fixed the flaky server test `parity_last_paths::a_workstream_chat_is_the_same_whichever_side_runs_it`, which failed once on a loaded Mac with the worker's messages missing from a step. Only the test was wrong. It waited until no run was queued and then took 0.8 seconds of silence for the end. But the server first ends a run and then starts the next one with the message that waits, and it stores a lease before it sends it, so nothing is queued in either gap. A run stopped by a steer already counts as cancelled before the worker reports back, so after that one it waited for nothing at all. It now waits for the end that the worker reported, for the waiting message to have become a run, and for that run's lease to arrive. With two seconds put in either gap the old test failed 20 of 20 times and the new one none.
 - **2026-12-27:** removed the native app's classic layout: its top bar and project strip, the layout item in the View menu and the ⌘K palette, the `--shell` flag, and Planning's own tab strip with its Decisions and Plan pages. No data moves: a state file that names a layout (`shell.chosen`, `shell.kind`) opens in the one layout, keeps its folds, and loses the name at the next save; one that names a removed Planning page opens Conversation. History is a page in the Project manager dropdown. It is a new entry in the default layout (`crates/contracts/data/workspace.defaults.json`), so `with_new_defaults` adds it once to layouts people already saved, voice can open it too, and the recordings that hold the layout or voice's choices changed with it. **A script that starts the app with `--shell` now fails** with an unknown argument.
+- **2026-12-30:** added Firecracker devices (`Driver::Firecracker`). **New things to bump:** Firecracker v1.19.0, its CI's kernel 6.1.188, and the crates `ipstack` and `tokio-vsock` ("Bumping what a micro-VM is made of"). The template `template_linux_firecracker` is added at boot by the block of `migrations.sql` that adds the others, so there is nothing to migrate; an older server ignores a driver it does not know, and an older worker does not list it. The steps that install an image's packages moved from `deploy/docker/Dockerfile` to `deploy/docker/setup/*.sh`, because a micro-VM is set up by the same scripts: **change packages there**. The first image build after this reinstalls everything, since the layers changed.

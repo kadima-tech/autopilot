@@ -235,11 +235,10 @@ paths:
       description: |
         Adds a template, or replaces the one with the same name in the same
         project. Devices that exist stay as they are. `driver` is `docker` (the
-        default), `apple-container` for a Linux virtual machine or `tart` for a
-        macOS one. A Linux image starts from `autopilot-device`, which each
-        computer builds itself; a macOS image has Tart's guest agent. `facts`
-        is what
-        a device made from it has, as `key` or `key=value`; when a new device
+        default), `apple-container` or `firecracker` for a Linux virtual
+        machine, or `tart` for a macOS one. A Linux image starts from
+        `autopilot-device`, which each computer builds itself; a macOS image
+        has Tart's guest agent. `facts` is what a device made from it has, as `key` or `key=value`; when a new device
         turns out to lack one, the template is not used until it is saved
         again.
       requestBody:
@@ -786,7 +785,7 @@ components:
                 items: { type: string }
             required: [templates, builtIn]
           example:
-            builtIn: [template_linux, template_linux_micro, template_macos, template_macos_xcode]
+            builtIn: [template_linux, template_linux_micro, template_linux_firecracker, template_macos, template_macos_xcode]
             templates:
               - id: template_linux
                 projectId: null

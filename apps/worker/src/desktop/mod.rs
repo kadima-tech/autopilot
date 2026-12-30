@@ -38,17 +38,6 @@ fn name_for(owner: &Owner, run_id: &str) -> String {
     owner.name(NAME_PREFIX, run_id)
 }
 
-pub async fn drivers() -> Vec<HostDriver> {
-    futures::future::join_all(DesktopKind::ALL.map(|kind| async move {
-        let problem = match linux::engine_for(kind) {
-            Some(engine) => Runtime::usable(engine).await.err(),
-            None => Tart::find().err(),
-        };
-        HostDriver { driver: kind.driver().as_str().to_owned(), ready: problem.is_none(), problem }
-    }))
-    .await
-}
-
 pub fn startable_kinds(drivers: &[HostDriver]) -> Vec<String> {
     let ready = |kind: &DesktopKind| drivers.iter().any(|driver| driver.ready && driver.driver == kind.driver().as_str());
     DesktopKind::ALL.iter().filter(|kind| ready(kind)).map(|kind| kind.as_str().to_owned()).collect()
@@ -644,14 +633,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_computer_offers_only_the_desktops_it_can_start() {
-        let drivers = drivers().await;
-        assert_eq!(drivers.iter().map(|driver| driver.driver.as_str()).collect::<Vec<_>>(), ["docker", "apple-container", "tart"]);
-        assert!(drivers.iter().all(|driver| driver.ready == driver.problem.is_none()), "{drivers:?}");
+        let drivers = crate::engines::drivers().await;
         let kinds = startable_kinds(&drivers);
         assert_eq!(kinds.contains(&"macos".to_owned()), Tart::find().is_ok(), "{drivers:?}");
         if !cfg!(target_os = "macos") {
             assert!(!kinds.contains(&"macos".to_owned()) && !kinds.contains(&"microvm".to_owned()), "{kinds:?}");
-            assert!(drivers[2].problem.as_deref().unwrap().contains("Apple Silicon"), "{drivers:?}");
         }
     }
 

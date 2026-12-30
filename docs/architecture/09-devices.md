@@ -51,7 +51,7 @@ itself to try an app on, and no run works in it.
 | Where do a project's services run? | `apps/worker/src/services` ([Project services](08-project-services.md)) | |
 
 **One module per engine, for everything that uses it.** `apps/worker/src/engines`
-finds, starts and asks Docker, Apple's `container` and Tart. Made devices,
+finds, starts and asks Docker, Apple's `container`, Tart and Firecracker. Made devices,
 project services and virtual desktops use it and hold no engine code of their
 own.
 
@@ -74,3 +74,7 @@ its host open its secrets.
 Placement, moving, services and the app follow from the template's facts and
 need no change. A driver whose devices are not on a computer of the user, such
 as a cloud, also needs an answer to what its host is.
+
+An engine without an `exec` of its own, as Firecracker, brings one: its machines
+start from the worker's own program, which answers over vsock with the same code
+that serves `ap device exec` (`apps/worker/src/reach.rs`).

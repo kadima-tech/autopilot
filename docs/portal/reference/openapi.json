@@ -12054,7 +12054,7 @@
         "properties": {
           "driver": {
             "type": "string",
-            "description": "`docker`, `apple-container` or `tart`."
+            "description": "`docker`, `apple-container`, `tart` or `firecracker`."
           },
           "ready": {
             "type": "boolean"
@@ -13312,7 +13312,7 @@
           },
           "driver": {
             "type": "string",
-            "description": "`docker` (when left out), `apple-container` for a Linux virtual machine, or `tart` for a macOS one."
+            "description": "`docker` (when left out), `apple-container` or `firecracker` for a Linux virtual machine, or `tart` for a macOS one."
           },
           "image": {
             "type": "string"
@@ -13360,7 +13360,7 @@
           },
           "driver": {
             "type": "string",
-            "description": "`docker`, `apple-container` or `tart`."
+            "description": "`docker`, `apple-container`, `tart` or `firecracker`."
           },
           "image": {
             "type": "string",
@@ -29368,6 +29368,7 @@
               "builtIn": [
                 "template_linux",
                 "template_linux_micro",
+                "template_linux_firecracker",
                 "template_macos",
                 "template_macos_xcode"
               ],
@@ -38502,7 +38503,7 @@
       },
       "post": {
         "summary": "Save a device template",
-        "description": "Adds a template, or replaces the one with the same name in the same\nproject. Devices that exist stay as they are. `driver` is `docker` (the\ndefault), `apple-container` for a Linux virtual machine or `tart` for a\nmacOS one. A Linux image starts from `autopilot-device`, which each\ncomputer builds itself; a macOS image has Tart's guest agent. `facts`\nis what\na device made from it has, as `key` or `key=value`; when a new device\nturns out to lack one, the template is not used until it is saved\nagain.\n",
+        "description": "Adds a template, or replaces the one with the same name in the same\nproject. Devices that exist stay as they are. `driver` is `docker` (the\ndefault), `apple-container` or `firecracker` for a Linux virtual\nmachine, or `tart` for a macOS one. A Linux image starts from\n`autopilot-device`, which each computer builds itself; a macOS image\nhas Tart's guest agent. `facts` is what a device made from it has, as `key` or `key=value`; when a new device\nturns out to lack one, the template is not used until it is saved\nagain.\n",
         "requestBody": {
           "required": true,
           "content": {

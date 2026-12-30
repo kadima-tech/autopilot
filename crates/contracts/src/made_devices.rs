@@ -17,16 +17,18 @@ pub enum Driver {
     Docker,
     AppleContainer,
     Tart,
+    Firecracker,
 }
 
 impl Driver {
-    pub const ALL: [Driver; 3] = [Driver::Docker, Driver::AppleContainer, Driver::Tart];
+    pub const ALL: [Driver; 4] = [Driver::Docker, Driver::AppleContainer, Driver::Tart, Driver::Firecracker];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Driver::Docker => "docker",
             Driver::AppleContainer => "apple-container",
             Driver::Tart => "tart",
+            Driver::Firecracker => "firecracker",
         }
     }
 
@@ -39,6 +41,7 @@ impl Driver {
             Driver::Docker => "Docker",
             Driver::AppleContainer => "Apple's container",
             Driver::Tart => "Tart",
+            Driver::Firecracker => "Firecracker",
         }
     }
 
@@ -49,7 +52,7 @@ impl Driver {
     pub fn kind(self) -> DeviceKind {
         match self {
             Driver::Docker => DeviceKind::Container,
-            Driver::AppleContainer => DeviceKind::Microvm,
+            Driver::AppleContainer | Driver::Firecracker => DeviceKind::Microvm,
             Driver::Tart => DeviceKind::Vm,
         }
     }
@@ -87,7 +90,7 @@ pub struct MadeTemplateView {
     /// Null for a template every project can use.
     pub project_id: Option<String>,
     pub name: String,
-    /// `docker`, `apple-container` or `tart`.
+    /// `docker`, `apple-container`, `tart` or `firecracker`.
     pub driver: String,
     /// For Linux `autopilot-device`, or an image that starts from it; for macOS a Tart image with its guest agent.
     pub image: String,
@@ -105,7 +108,7 @@ pub struct MadeTemplateSave {
     #[contract(optional)]
     pub project_id: Option<String>,
     pub name: String,
-    /// `docker` (when left out), `apple-container` for a Linux virtual machine, or `tart` for a macOS one.
+    /// `docker` (when left out), `apple-container` or `firecracker` for a Linux virtual machine, or `tart` for a macOS one.
     #[contract(optional)]
     pub driver: Option<String>,
     pub image: String,
@@ -316,7 +319,10 @@ mod tests {
         assert_eq!((micro.driver(), micro.cpus), (Some(Driver::AppleContainer), 2));
         assert!(micro.promised("arm64").iter().any(|fact| fact.key == "os" && fact.value == "linux"));
         assert!(with("tart", BUILT_IN_IMAGE).unwrap_err().contains("Linux image"));
-        assert!(with("firecracker", "x").unwrap_err().contains("docker, apple-container, tart"));
+        let on_linux = with("firecracker", BUILT_IN_IMAGE).unwrap();
+        assert_eq!((on_linux.words().as_str(), on_linux.driver().map(Driver::kind)), ("macOS virtual machine", Some(DeviceKind::Microvm)));
+        assert!(on_linux.promised("x64").iter().any(|fact| fact.key == "os" && fact.value == "linux"));
+        assert!(with("qemu", "x").unwrap_err().contains("docker, apple-container, tart, firecracker"));
     }
 
     #[test]

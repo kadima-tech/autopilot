@@ -15087,7 +15087,7 @@
       "properties": {
         "driver": {
           "type": "string",
-          "description": "`docker`, `apple-container` or `tart`."
+          "description": "`docker`, `apple-container`, `tart` or `firecracker`."
         },
         "ready": {
           "type": "boolean"
@@ -17942,7 +17942,7 @@
         },
         "driver": {
           "type": "string",
-          "description": "`docker` (when left out), `apple-container` for a Linux virtual machine, or `tart` for a macOS one."
+          "description": "`docker` (when left out), `apple-container` or `firecracker` for a Linux virtual machine, or `tart` for a macOS one."
         },
         "image": {
           "type": "string"
@@ -17989,7 +17989,7 @@
         },
         "driver": {
           "type": "string",
-          "description": "`docker`, `apple-container` or `tart`."
+          "description": "`docker`, `apple-container`, `tart` or `firecracker`."
         },
         "image": {
           "type": "string",
@@ -36174,7 +36174,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What it can make them with: `docker`, `apple-container`, `tart`; absent with `makesDevices` means only `docker`."
+          "description": "What it can make them with: `docker`, `apple-container`, `tart`, `firecracker`; absent with `makesDevices` means only `docker`."
         },
         "deviceServices": {
           "type": "boolean",
