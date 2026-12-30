@@ -8,9 +8,11 @@ use autopilot_shared::planning::board::{
 use autopilot_ui::text_input::newline_on_enter;
 use autopilot_ui::{hint_text, Button, Dialog, Field, InputEvent, Select, TextInput};
 use gpui::{
-    div, prelude::*, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    div, prelude::*, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     KeyDownEvent, Subscription, Window,
 };
+
+pub const NEW_TASK_DIALOG: &str = "board-new-task-dialog";
 
 pub enum NewTaskEvent {
     Close,
@@ -30,18 +32,22 @@ pub struct NewTaskDialog {
 
 impl EventEmitter<NewTaskEvent> for NewTaskDialog {}
 
+impl Focusable for NewTaskDialog {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.title.focus_handle(cx)
+    }
+}
+
 impl NewTaskDialog {
     pub fn new(
         client: ApiClient,
         project_id: String,
         column_status: &str,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let title = cx.new(|cx| TextInput::new(NEW_TASK_TITLE_PLACEHOLDER, cx));
         let description =
             cx.new(|cx| TextInput::new(NEW_TASK_DESCRIPTION_PLACEHOLDER, cx).multiline(6));
-        window.focus(&title.focus_handle(cx));
         let on_title = |this: &mut Self, _, event: &InputEvent, cx: &mut Context<Self>| {
             if matches!(event, InputEvent::Submit { .. }) {
                 this.submit(cx)
@@ -158,7 +164,7 @@ impl Render for NewTaskDialog {
                 this.status_ix = *ix;
                 cx.notify();
             }));
-        let mut dialog = Dialog::new("board-new-task-dialog", NEW_TASK_TITLE)
+        let mut dialog = Dialog::new(NEW_TASK_DIALOG, NEW_TASK_TITLE)
             .child(Field::new("Title", self.title.clone()))
             .child(Field::new(
                 NEW_TASK_DESCRIPTION_LABEL,

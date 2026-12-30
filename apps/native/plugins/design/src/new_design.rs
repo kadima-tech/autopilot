@@ -11,8 +11,11 @@ use autopilot_shared::projects::new_design::{
 use autopilot_ui::text_input::newline_on_enter;
 use autopilot_ui::{hint_text, Button, Dialog, Field, InputEvent, Select, TextInput};
 use gpui::{
-    div, prelude::*, px, ClickEvent, Context, Entity, EventEmitter, Focusable, Subscription, Window,
+    div, prelude::*, px, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    Subscription, Window,
 };
+
+pub const NEW_DESIGN_DIALOG: &str = "new-design-dialog";
 
 pub enum NewDesignEvent {
     Close,
@@ -38,19 +41,23 @@ pub struct NewDesignDialog {
 
 impl EventEmitter<NewDesignEvent> for NewDesignDialog {}
 
+impl Focusable for NewDesignDialog {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.title.focus_handle(cx)
+    }
+}
+
 impl NewDesignDialog {
     pub fn new(
         client: ApiClient,
         projects: Vec<Project>,
         scope: Option<&str>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let title = cx.new(|cx| TextInput::new(TITLE_PLACEHOLDER, cx));
         let objective = cx.new(|cx| TextInput::new(OBJECTIVE_PLACEHOLDER, cx).multiline(5));
         let route = cx.new(|cx| TextInput::new(ROUTE_PLACEHOLDER, cx));
         let screens = cx.new(|cx| TextInput::new(SCREENS_PLACEHOLDER, cx).multiline(3));
-        window.focus(&title.focus_handle(cx));
         let submit_on = |now_only: bool| {
             move |this: &mut Self, _, event: &InputEvent, cx: &mut Context<Self>| {
                 if matches!(event, InputEvent::Submit { now } if *now || !now_only) {
@@ -185,7 +192,7 @@ impl Render for NewDesignDialog {
                     cx.notify();
                 }
             }));
-        let mut dialog = Dialog::new("new-design-dialog", TITLE)
+        let mut dialog = Dialog::new(NEW_DESIGN_DIALOG, TITLE)
             .child(hint_text(INTRO))
             .child(Field::new("Project", project))
             .child(Field::new("Title", self.title.clone()))

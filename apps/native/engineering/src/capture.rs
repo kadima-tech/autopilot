@@ -2,6 +2,7 @@ use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::capture::{self as rules, NoteCapture, Status};
 use autopilot_shared::stream::StreamMessage;
+use autopilot_ui::layer::{self, FocusBelow};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{
     hint_text, Banner, Button, Count, CountTone, Dialog, InputEvent, Select, TextInput,
@@ -12,6 +13,8 @@ use gpui::{
 };
 use std::collections::HashMap;
 use std::time::Duration;
+
+pub const QUICK: &str = "capture-dialog";
 
 actions!(capture, [ToggleCapture]);
 
@@ -33,6 +36,7 @@ pub fn trigger(
 pub struct CaptureCenter {
     client: ApiClient,
     host_focus: FocusHandle,
+    below: FocusBelow,
     focus: FocusHandle,
     captures: Vec<NoteCapture>,
     projects: Vec<(String, String)>,
@@ -74,6 +78,7 @@ impl CaptureCenter {
         Self {
             client,
             host_focus,
+            below: FocusBelow::default(),
             focus: cx.focus_handle(),
             captures: Vec::new(),
             projects: Vec::new(),
@@ -93,6 +98,11 @@ impl CaptureCenter {
     pub fn set_projects(&mut self, projects: Vec<(String, String)>, cx: &mut Context<Self>) {
         self.projects = projects;
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn note(&self, cx: &App) -> String {
+        self.input.read(cx).text().to_owned()
     }
 
     pub fn awaiting(&self) -> usize {
@@ -128,7 +138,7 @@ impl CaptureCenter {
     }
 
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
+        if self.open && layer::on_top(QUICK, window, cx) {
             self.close(window, cx);
         } else {
             self.open(window, cx);
@@ -136,18 +146,24 @@ impl CaptureCenter {
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open = true;
-        self.resolve_open = false;
-        self.error = None;
-        self.input.update(cx, |input, cx| input.clear(cx));
-        window.focus(&self.input.focus_handle(cx));
+        if self.open {
+            if !layer::raise(QUICK, window, cx) {
+                return;
+            }
+        } else {
+            self.open = true;
+            self.resolve_open = false;
+            self.error = None;
+            self.input.update(cx, |input, cx| input.clear(cx));
+        }
+        self.below.take(&self.input.focus_handle(cx), window, cx);
         self.refresh(cx);
         cx.notify();
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
-        window.focus(&self.host_focus);
+        self.below.give_back(QUICK, Some(&self.host_focus), window, cx);
         cx.notify();
     }
 
@@ -333,7 +349,7 @@ impl CaptureCenter {
                 .text_color(color(theme().error.fg))
                 .child(error)
         });
-        Dialog::new("capture-dialog", rules::TITLE)
+        Dialog::new(QUICK, rules::TITLE)
             .width(560.)
             .on_close(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)),
@@ -630,8 +646,8 @@ impl Render for CaptureCenter {
             .flex_col()
             .items_end()
             .gap(px(10.))
-            .children(notice)
-            .children(prompt)
+            .children(notice.map(layer::above_all))
+            .children(prompt.map(layer::above_all))
             .children(dialog)
     }
 }

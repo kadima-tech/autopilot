@@ -3,7 +3,7 @@ use crate::shell::status_bar::OnPress;
 use autopilot_shared::shell::{Crumb, Page};
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme, translucent};
-use autopilot_ui::{icons, popover, tooltip, web_preview, Count, Select, Tabs};
+use autopilot_ui::{icons, layer, tooltip, web_preview, Count, Select, Tabs};
 use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, MouseButton, SharedString, Window};
 use std::rc::Rc;
 
@@ -53,7 +53,7 @@ impl SidebarButton {
 /// The sidebar over the page, until the user picks something in it, presses beside it or presses Escape.
 pub fn drawer(sidebar: AnyElement, on_close: OnPress, window: &mut Window, cx: &mut App) -> AnyElement {
     let escape = on_close.clone();
-    popover::closes_on_escape("shell-drawer", window, cx, move |window, cx| escape(window, cx));
+    layer::closes_on_escape("shell-drawer", window, cx, move |window, cx| escape(window, cx));
     div()
         .id("shell-drawer")
         .absolute()

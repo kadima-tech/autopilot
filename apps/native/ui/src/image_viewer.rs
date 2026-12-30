@@ -1,10 +1,10 @@
 use crate::badge::Keycap;
 use crate::images::{self, picture_element, Picture};
-use crate::popover::closes_on_escape;
+use crate::layer::{closes_on_escape, over_window};
 use crate::theme::{color, text, theme, translucent};
 use autopilot_shared::images::{fit_within, next_index, previous_index, AttachmentRef};
 use gpui::{
-    actions, anchored, deferred, div, point, prelude::*, px, relative, App, ClickEvent,
+    actions, div, prelude::*, px, relative, App, ClickEvent,
     FocusHandle, FontWeight, KeyBinding, SharedString, Window,
 };
 use std::rc::Rc;
@@ -133,7 +133,9 @@ impl RenderOnce for ImageViewer {
         );
         let (show_prev, show_next) = (self.on_show.clone(), self.on_show.clone());
         let (key_prev, key_next) = (self.on_show.clone(), self.on_show.clone());
-        closes_on_escape("image-viewer", window, cx, move |window, cx| close_key(window, cx));
+        let layer = closes_on_escape("image-viewer", window, cx, move |window, cx| {
+            close_key(window, cx)
+        });
         let title: SharedString = image.title().to_owned().into();
         let file = (!image.caption.is_empty()).then(|| image.name.clone());
 
@@ -259,36 +261,28 @@ impl RenderOnce for ImageViewer {
             .child(stage)
             .child(foot);
 
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("image-viewer")
-                    .key_context(CONTEXT)
-                    .track_focus(&self.focus)
-                    .on_action(move |_: &PreviousImage, window, cx| {
-                        if multiple {
-                            key_prev(previous_index(index, count), window, cx)
-                        }
-                    })
-                    .on_action(move |_: &NextImage, window, cx| {
-                        if multiple {
-                            key_next(next_index(index, count), window, cx)
-                        }
-                    })
-                    .occlude()
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .p(px(24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(translucent(theme.image_backdrop))
-                    .on_click(move |_: &ClickEvent, window, cx| close_backdrop(window, cx))
-                    .child(crate::web_preview::cover())
-                    .child(panel),
-            ),
-        )
-        .with_priority(3)
-        .into_any_element()
+        let backdrop = div()
+            .id("image-viewer")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(move |_: &PreviousImage, window, cx| {
+                if multiple {
+                    key_prev(previous_index(index, count), window, cx)
+                }
+            })
+            .on_action(move |_: &NextImage, window, cx| {
+                if multiple {
+                    key_next(next_index(index, count), window, cx)
+                }
+            })
+            .p(px(24.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(translucent(theme.image_backdrop))
+            .on_click(move |_: &ClickEvent, window, cx| close_backdrop(window, cx))
+            .child(crate::web_preview::cover())
+            .child(panel);
+        over_window(layer, backdrop, window).into_any_element()
     }
 }

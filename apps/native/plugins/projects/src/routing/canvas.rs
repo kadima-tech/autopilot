@@ -7,7 +7,7 @@ use autopilot_shared::routing_canvas::{
 };
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{hint_text, popover, Button, Select};
+use autopilot_ui::{hint_text, layer, Button, Select};
 use gpui::{
     canvas, div, point, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
@@ -639,7 +639,7 @@ impl RoutingPanel {
             return Vec::new();
         };
         let this = cx.entity().downgrade();
-        popover::closes_on_escape("routing-menu", window, cx, move |_, cx| {
+        layer::closes_on_escape("routing-menu", window, cx, move |_, cx| {
             let _ = this.update(cx, |this, cx| {
                 this.menu = None;
                 cx.notify();

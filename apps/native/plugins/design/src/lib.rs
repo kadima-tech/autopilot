@@ -34,10 +34,11 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, EmptyNote, Pill, Tabs, Tag};
 use autopilot_ui::{Button, SearchField, TextInput};
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FocusHandle, Subscription,
+    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription,
     Window,
 };
-use new_design::{NewDesignDialog, NewDesignEvent};
+use autopilot_ui::layer::{self, FocusBelow};
+use new_design::{NewDesignDialog, NewDesignEvent, NEW_DESIGN_DIALOG};
 use questions::{QuestionForm, SendAnswers, Slot};
 use session::NextRequestDialog;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -192,6 +193,7 @@ pub struct DesignScreen {
     query: Entity<TextInput>,
     query_text: String,
     new_design: Option<(Entity<NewDesignDialog>, Subscription)>,
+    below_new_design: FocusBelow,
     request: Option<(Entity<NextRequestDialog>, Subscription)>,
     selection_pending: Option<String>,
     _query: Subscription,
@@ -255,6 +257,7 @@ impl DesignScreen {
             query,
             query_text: String::new(),
             new_design: None,
+            below_new_design: FocusBelow::default(),
             request: None,
             selection_pending: None,
             _query: typed,
@@ -311,14 +314,20 @@ impl DesignScreen {
     }
 
     pub fn show_new_design(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_design.is_some() {
+        if let Some((dialog, _)) = &self.new_design {
+            if layer::raise(NEW_DESIGN_DIALOG, window, cx) {
+                let title = dialog.focus_handle(cx);
+                self.below_new_design.take(&title, window, cx);
+            }
             return;
         }
         let (client, projects) = (self.client.clone(), self.projects.clone());
         let scope = self.project.clone();
         let dialog =
-            cx.new(|cx| NewDesignDialog::new(client, projects, scope.as_deref(), window, cx));
-        let subscription = cx.subscribe(&dialog, |this, _, event: &NewDesignEvent, cx| {
+            cx.new(|cx| NewDesignDialog::new(client, projects, scope.as_deref(), cx));
+        self.below_new_design.take(&dialog.focus_handle(cx), window, cx);
+        let subscription = cx.subscribe_in(&dialog, window, |this, _, event: &NewDesignEvent, window, cx| {
+            this.below_new_design.give_back(NEW_DESIGN_DIALOG, None, window, cx);
             match event {
                 NewDesignEvent::Close => this.new_design = None,
                 NewDesignEvent::Created {
