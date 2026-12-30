@@ -7,17 +7,8 @@ use autopilot_shared::present::palette::{
 use autopilot_ui::text_input::{Down, Up};
 use autopilot_ui::{InputEvent, Palette, PaletteRow, TextInput};
 use gpui::{
-    actions, div, prelude::*, Context, Entity, EventEmitter, Focusable, KeyBinding, Subscription,
-    Window,
+    div, prelude::*, Context, Entity, EventEmitter, Focusable, Subscription, Window,
 };
-
-actions!(palette, [ClosePalette]);
-
-const CONTEXT: &str = "CommandPalette";
-
-pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("escape", ClosePalette, Some(CONTEXT))]
-}
 
 pub enum PaletteEvent {
     Close,
@@ -105,10 +96,8 @@ impl Render for CommandPalette {
             cx.entity().downgrade(),
         );
         div()
-            .key_context(CONTEXT)
             .capture_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .capture_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|_, _: &ClosePalette, _, cx| cx.emit(PaletteEvent::Close)))
             .child(
                 Palette::new("command-palette", self.query.clone())
                     .rows(rows)

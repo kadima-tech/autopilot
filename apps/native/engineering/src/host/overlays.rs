@@ -194,3 +194,29 @@ impl AppWindow {
         palette.into_iter().chain(dialog).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::host::test_window;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn escape_closes_the_palette_and_then_the_new_task_with_nothing_focused(cx: &mut TestAppContext) {
+        let (view, cx) = test_window::open(cx);
+        for palette in [true, false] {
+            view.update_in(cx, |view, window, cx| {
+                if palette {
+                    view.open_palette(window, cx);
+                } else {
+                    view.open_new_task(window, cx);
+                }
+            });
+            cx.run_until_parked();
+            cx.update(|window, _| window.blur());
+            let open = view.read_with(cx, |view, _| (view.overlays.palette.is_some(), view.overlays.new_task.is_some()));
+            assert_eq!(open, (palette, !palette));
+            cx.simulate_keystrokes("escape");
+            assert!(view.read_with(cx, |view, _| view.overlays.palette.is_none() && view.overlays.new_task.is_none()));
+        }
+    }
+}

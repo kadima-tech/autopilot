@@ -1,20 +1,14 @@
 use crate::events::ClickHandler;
+use crate::popover::closes_on_escape;
 use crate::theme::{color, text, theme, translucent};
 use gpui::{
-    actions, anchored, div, point, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight,
-    KeyBinding, SharedString, Window,
+    anchored, div, point, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight,
+    SharedString, Window,
 };
 use std::rc::Rc;
 
-actions!(dialog, [CloseDialog]);
-
-const CONTEXT: &str = "Dialog";
 /// The title and crumb bars of a screen, which it must not start under.
 const BELOW_BARS: f32 = 108.;
-
-pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("escape", CloseDialog, Some(CONTEXT))]
-}
 
 #[derive(IntoElement)]
 pub struct Dialog {
@@ -48,6 +42,7 @@ impl Dialog {
         self
     }
 
+    /// Runs on ✕ and Escape. A dialog without it, such as one that is saving, stays open and keeps Escape from what is under it.
     pub fn on_close(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -69,7 +64,7 @@ impl ParentElement for Dialog {
 }
 
 impl RenderOnce for Dialog {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme();
         let base = theme.base;
         let viewport = window.viewport_size();
@@ -78,6 +73,11 @@ impl RenderOnce for Dialog {
         let child_id =
             |name: &'static str| ElementId::NamedChild(Box::new(self.id.clone()), name.into());
         let on_escape = self.on_close.clone();
+        closes_on_escape(self.id.clone(), window, cx, move |window, cx| {
+            if let Some(close) = &on_escape {
+                close(&ClickEvent::default(), window, cx);
+            }
+        });
         let close = div()
             .id(child_id("close"))
             .px(px(6.))
@@ -145,10 +145,6 @@ impl RenderOnce for Dialog {
         anchored().position(point(px(0.), px(0.))).child(
             div()
                 .id(self.id)
-                .key_context(CONTEXT)
-                .when_some(on_escape, |el, handler| el.on_action(move |_: &CloseDialog, window, cx| {
-                    handler(&ClickEvent::default(), window, cx)
-                }))
                 .occlude()
                 .w(viewport.width)
                 .h(viewport.height)

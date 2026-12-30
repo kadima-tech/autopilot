@@ -13,15 +13,10 @@ use gpui::{
 use std::collections::HashMap;
 use std::time::Duration;
 
-actions!(capture, [ToggleCapture, CloseCapture]);
-
-const CONTEXT: &str = "Capture";
+actions!(capture, [ToggleCapture]);
 
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![
-        KeyBinding::new("cmd-shift-m", ToggleCapture, Some("Engineering")),
-        KeyBinding::new("escape", CloseCapture, Some(CONTEXT)),
-    ]
+    vec![KeyBinding::new("cmd-shift-m", ToggleCapture, Some("Engineering"))]
 }
 
 pub fn trigger(
@@ -154,11 +149,6 @@ impl CaptureCenter {
         self.open = false;
         window.focus(&self.host_focus);
         cx.notify();
-    }
-
-    fn close_any(&mut self, _: &CloseCapture, window: &mut Window, cx: &mut Context<Self>) {
-        self.resolve_open = false;
-        self.close(window, cx);
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -343,35 +333,30 @@ impl CaptureCenter {
                 .text_color(color(theme().error.fg))
                 .child(error)
         });
-        div()
-            .key_context(CONTEXT)
-            .on_action(cx.listener(Self::close_any))
-            .child(
-                Dialog::new("capture-dialog", rules::TITLE)
-                    .width(560.)
-                    .on_close(
-                        cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)),
-                    )
-                    .child(self.input.clone())
-                    .children(error)
-                    .footer(
-                        div()
-                            .flex_1()
-                            .text_size(px(10.5))
-                            .line_height(px(15.))
-                            .text_color(color(theme().base.faint))
-                            .child(rules::HINT),
-                    )
-                    .footer(
-                        Button::new("capture-submit", "Capture")
-                            .primary()
-                            .disabled(!can_submit)
-                            .pending(self.saving)
-                            .pending_label("Capturing…")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.submit(window, cx)
-                            })),
-                    ),
+        Dialog::new("capture-dialog", rules::TITLE)
+            .width(560.)
+            .on_close(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)),
+            )
+            .child(self.input.clone())
+            .children(error)
+            .footer(
+                div()
+                    .flex_1()
+                    .text_size(px(10.5))
+                    .line_height(px(15.))
+                    .text_color(color(theme().base.faint))
+                    .child(rules::HINT),
+            )
+            .footer(
+                Button::new("capture-submit", "Capture")
+                    .primary()
+                    .disabled(!can_submit)
+                    .pending(self.saving)
+                    .pending_label("Capturing…")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.submit(window, cx)
+                    })),
             )
             .into_any_element()
     }
@@ -530,9 +515,7 @@ impl CaptureCenter {
             )
         };
         div()
-            .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::close_any))
             .child(dialog)
             .into_any_element()
     }

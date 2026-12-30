@@ -28,7 +28,6 @@ gpui::actions!(
         PanRight,
         PanUp,
         PanDown,
-        CloseOverlay,
         RemoveElement
     ]
 );
@@ -57,7 +56,6 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("right", PanRight, context),
         KeyBinding::new("up", PanUp, context),
         KeyBinding::new("down", PanDown, context),
-        KeyBinding::new("escape", CloseOverlay, context),
         KeyBinding::new("backspace", RemoveElement, context),
         KeyBinding::new("delete", RemoveElement, context),
     ]
@@ -492,10 +490,6 @@ impl CanvasScreen {
             .on_action(cx.listener(|this, _: &PanRight, _, cx| this.pan_key(-PAN_STEP, 0., cx)))
             .on_action(cx.listener(|this, _: &PanUp, _, cx| this.pan_key(0., PAN_STEP, cx)))
             .on_action(cx.listener(|this, _: &PanDown, _, cx| this.pan_key(0., -PAN_STEP, cx)))
-            .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
-                this.overlay = None;
-                cx.notify()
-            }))
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_pan))

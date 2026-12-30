@@ -10,6 +10,7 @@ use autopilot_ui::images::{self, Picture};
 use autopilot_ui::theme::{color, text, theme, translucent, MONO_FONT};
 use autopilot_ui::web_preview::{self, cover, web_preview};
 use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::popover::closes_on_escape;
 use autopilot_ui::{Button, Keycap, Panel, Resizable, Surface, Tag};
 use gpui::{
     anchored, deferred, div, img, point, prelude::*, px, relative, AnyElement, ClickEvent, Context,
@@ -18,14 +19,13 @@ use gpui::{
 
 gpui::actions!(
     design_preview,
-    [CloseOverlay, PreviousProposal, NextProposal]
+    [PreviousProposal, NextProposal]
 );
 
 const CONTEXT: &str = "DesignOverlay";
 
 pub(super) fn bindings() -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("escape", CloseOverlay, Some(CONTEXT)),
         KeyBinding::new("left", PreviousProposal, Some(CONTEXT)),
         KeyBinding::new("right", NextProposal, Some(CONTEXT)),
     ]
@@ -260,15 +260,18 @@ impl DesignScreen {
     fn overlay(
         &self,
         id: &'static str,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let screen = cx.entity().downgrade();
+        closes_on_escape(id, window, cx, move |_, cx| {
+            let _ = screen.update(cx, |this, cx| this.close_overlay(cx));
+        });
         let viewport = window.viewport_size();
         div()
             .id(id)
             .key_context(CONTEXT)
             .track_focus(&self.overlay_focus)
-            .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| this.close_overlay(cx)))
             .on_action(cx.listener(|this, _: &PreviousProposal, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &NextProposal, _, cx| this.step(true, cx)))
             .occlude()
@@ -297,7 +300,7 @@ impl DesignScreen {
     fn render_gallery(
         &self,
         review: &DesignReview,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let set = review.directions()?;
@@ -489,7 +492,7 @@ impl DesignScreen {
         )
     }
 
-    fn render_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_viewer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let viewer = self.viewer.as_ref()?;
         let proposal = viewer.proposals.get(viewer.index)?;
         let base = theme().base;

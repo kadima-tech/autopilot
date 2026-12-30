@@ -797,6 +797,9 @@ impl SettingsScreen {
     }
 
     fn close_recovery(&mut self, cx: &mut Context<Self>) {
+        if self.recovery_busy {
+            return;
+        }
         self.recovery_open = false;
         self.recovery_error = None;
         self.recovery_input.update(cx, |input, cx| input.clear(cx));
@@ -1783,6 +1786,9 @@ impl SettingsScreen {
     }
 
     fn close_credential(&mut self, cx: &mut Context<Self>) {
+        if self.credential_saving {
+            return;
+        }
         self.credential_form = None;
         self.credential_error = None;
         self.credential_input.update(cx, |input, cx| input.clear(cx));

@@ -1,5 +1,6 @@
 use crate::badge::Keycap;
 use crate::events::SelectHandler;
+use crate::popover::closes_on_escape;
 use crate::theme::{color, text, theme, translucent};
 use gpui::{
     anchored, div, point, prelude::*, px, AnyElement, App, ElementId, FontWeight, MouseButton,
@@ -118,7 +119,10 @@ impl Palette {
 }
 
 impl RenderOnce for Palette {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(dismiss) = self.on_dismiss.clone() {
+            closes_on_escape(self.id.clone(), window, cx, move |window, cx| dismiss(window, cx));
+        }
         let theme = theme();
         let base = theme.base;
         let viewport = window.viewport_size();
