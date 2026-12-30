@@ -23,10 +23,11 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Banner, Button, EmptyNote, InputEvent, KeyedList, TextInput};
 use column::board_columns;
 use discovery::DiscoveryForm;
-use new_task::{NewTaskDialog, NewTaskEvent};
+use autopilot_ui::layer;
+use new_task::{NewTaskDialog, NewTaskEvent, NEW_TASK_DIALOG};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, KeyDownEvent, SharedString, Subscription,
-    Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, Focusable, KeyDownEvent, SharedString,
+    Subscription, Window,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -297,7 +298,10 @@ impl PlanningScreen {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if self.board.new_task.is_some() {
+        if let Some((dialog, _)) = &self.board.new_task {
+            if layer::raise(NEW_TASK_DIALOG, window, cx) {
+                window.focus(&dialog.focus_handle(cx));
+            }
             return;
         }
         let client = self.client.clone();

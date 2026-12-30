@@ -34,10 +34,11 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, EmptyNote, Pill, Tabs, Tag};
 use autopilot_ui::{Button, SearchField, TextInput};
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FocusHandle, Subscription,
+    div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription,
     Window,
 };
-use new_design::{NewDesignDialog, NewDesignEvent};
+use autopilot_ui::layer;
+use new_design::{NewDesignDialog, NewDesignEvent, NEW_DESIGN_DIALOG};
 use questions::{QuestionForm, SendAnswers, Slot};
 use session::NextRequestDialog;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -311,7 +312,10 @@ impl DesignScreen {
     }
 
     pub fn show_new_design(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_design.is_some() {
+        if let Some((dialog, _)) = &self.new_design {
+            if layer::raise(NEW_DESIGN_DIALOG, window, cx) {
+                window.focus(&dialog.focus_handle(cx));
+            }
             return;
         }
         let (client, projects) = (self.client.clone(), self.projects.clone());

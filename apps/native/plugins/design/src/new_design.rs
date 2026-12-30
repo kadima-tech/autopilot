@@ -11,8 +11,11 @@ use autopilot_shared::projects::new_design::{
 use autopilot_ui::text_input::newline_on_enter;
 use autopilot_ui::{hint_text, Button, Dialog, Field, InputEvent, Select, TextInput};
 use gpui::{
-    div, prelude::*, px, ClickEvent, Context, Entity, EventEmitter, Focusable, Subscription, Window,
+    div, prelude::*, px, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    Subscription, Window,
 };
+
+pub const NEW_DESIGN_DIALOG: &str = "new-design-dialog";
 
 pub enum NewDesignEvent {
     Close,
@@ -37,6 +40,12 @@ pub struct NewDesignDialog {
 }
 
 impl EventEmitter<NewDesignEvent> for NewDesignDialog {}
+
+impl Focusable for NewDesignDialog {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.title.focus_handle(cx)
+    }
+}
 
 impl NewDesignDialog {
     pub fn new(
@@ -185,7 +194,7 @@ impl Render for NewDesignDialog {
                     cx.notify();
                 }
             }));
-        let mut dialog = Dialog::new("new-design-dialog", TITLE)
+        let mut dialog = Dialog::new(NEW_DESIGN_DIALOG, TITLE)
             .child(hint_text(INTRO))
             .child(Field::new("Project", project))
             .child(Field::new("Title", self.title.clone()))

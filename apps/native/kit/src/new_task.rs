@@ -16,10 +16,12 @@ use autopilot_ui::{
     hint_text, Banner, Button, Dialog, Field, HarnessPicker, InputEvent, Select, TextInput,
 };
 use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, ExternalPaths,
-    Focusable, Subscription, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, EventEmitter,
+    ExternalPaths, FocusHandle, Focusable, Subscription, Window,
 };
 use std::path::PathBuf;
+
+pub const NEW_TASK_DIALOG: &str = "new-task-dialog";
 
 pub enum NewTaskEvent {
     Close,
@@ -45,17 +47,21 @@ pub struct NewTaskDialog {
 
 impl EventEmitter<NewTaskEvent> for NewTaskDialog {}
 
+impl Focusable for NewTaskDialog {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.title.focus_handle(cx)
+    }
+}
+
 impl NewTaskDialog {
     pub fn new(
         client: ApiClient,
         projects: Vec<Project>,
         focused: Option<String>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let title = cx.new(|cx| TextInput::new("Add note normalisation helper", cx));
         let objective = cx.new(|cx| TextInput::new(OBJECTIVE_PLACEHOLDER, cx).multiline(6));
-        window.focus(&title.focus_handle(cx));
         let on_submit = |this: &mut Self, _, event: &InputEvent, cx: &mut Context<Self>| {
             if matches!(event, InputEvent::Submit { now: true }) {
                 this.submit(cx)
@@ -428,7 +434,7 @@ impl Render for NewTaskDialog {
                 })),
         );
 
-        let mut dialog = Dialog::new("new-task-dialog", "New task")
+        let mut dialog = Dialog::new(NEW_TASK_DIALOG, "New task")
             .child(Field::new("Title", self.title.clone()))
             .child(self.render_objective(cx))
             .child(risk)

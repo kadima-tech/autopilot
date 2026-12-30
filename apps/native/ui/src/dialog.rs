@@ -1,14 +1,10 @@
 use crate::events::ClickHandler;
-use crate::popover::closes_on_escape;
+use crate::layer::{closes_on_escape, over_window};
 use crate::theme::{color, text, theme, translucent};
 use gpui::{
-    anchored, div, point, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight,
-    SharedString, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, SharedString, Window,
 };
 use std::rc::Rc;
-
-/// The title and crumb bars of a screen, which it must not start under.
-const BELOW_BARS: f32 = 108.;
 
 #[derive(IntoElement)]
 pub struct Dialog {
@@ -68,12 +64,12 @@ impl RenderOnce for Dialog {
         let theme = theme();
         let base = theme.base;
         let viewport = window.viewport_size();
-        let top = (viewport.height * 0.1).max(px(BELOW_BARS));
+        let top = viewport.height * 0.1;
         let width = px(self.width).min(viewport.width * 0.92);
         let child_id =
             |name: &'static str| ElementId::NamedChild(Box::new(self.id.clone()), name.into());
         let on_escape = self.on_close.clone();
-        closes_on_escape(self.id.clone(), window, cx, move |window, cx| {
+        let layer = closes_on_escape(self.id.clone(), window, cx, move |window, cx| {
             if let Some(close) = &on_escape {
                 close(&ClickEvent::default(), window, cx);
             }
@@ -141,21 +137,16 @@ impl RenderOnce for Dialog {
                 )
             });
         let enter = child_id("enter");
-        // Not deferred: GPUI cannot nest deferred draws, and a Select inside defers its menu. Render the dialog last in its screen.
-        anchored().position(point(px(0.), px(0.))).child(
-            div()
-                .id(self.id)
-                .occlude()
-                .w(viewport.width)
-                .h(viewport.height)
-                .bg(translucent(theme.backdrop))
-                .flex()
-                .justify_center()
-                .items_start()
-                .pt(top)
-                .child(crate::web_preview::cover())
-                .child(crate::motion::fade_in(modal, enter)),
-        )
+        let backdrop = div()
+            .id(self.id)
+            .bg(translucent(theme.backdrop))
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(top)
+            .child(crate::web_preview::cover())
+            .child(crate::motion::fade_in(modal, enter));
+        over_window(layer, backdrop, window)
     }
 }
 
@@ -189,7 +180,7 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             if self.outer {
                 let this = cx.entity().downgrade();
-                crate::popover::closes_on_escape("outer", window, cx, move |_, cx| {
+                crate::layer::closes_on_escape("outer", window, cx, move |_, cx| {
                     let _ = this.update(cx, |this, cx| {
                         this.outer = false;
                         cx.notify();
