@@ -106,7 +106,9 @@ impl AppWindow {
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlays.palette.take().is_some() {
-            self.overlays.below_palette.give_back(&self.focus, window);
+            self.overlays
+                .below_palette
+                .give_back(PALETTE, Some(&self.focus), window, cx);
             cx.notify();
         }
     }
@@ -169,7 +171,12 @@ impl AppWindow {
             |this, _, event: &NewTaskEvent, window, cx| match event {
                 NewTaskEvent::Close => {
                     this.overlays.new_task = None;
-                    this.overlays.below_new_task.give_back(&this.focus, window);
+                    this.overlays.below_new_task.give_back(
+                        NEW_TASK_DIALOG,
+                        Some(&this.focus),
+                        window,
+                        cx,
+                    );
                     cx.notify();
                 }
                 NewTaskEvent::Submitted => {
@@ -178,7 +185,12 @@ impl AppWindow {
                 }
                 NewTaskEvent::Created { workstream, .. } => {
                     this.overlays.new_task = None;
-                    window.focus(&this.focus);
+                    this.overlays.below_new_task.give_back(
+                        NEW_TASK_DIALOG,
+                        Some(&this.focus),
+                        window,
+                        cx,
+                    );
                     this.load_snapshot(cx);
                     if let Some(id) = workstream.clone() {
                         this.dispatch(
@@ -287,5 +299,15 @@ mod tests {
         assert!(on_top(PALETTE, cx));
         cx.simulate_keystrokes("cmd-n");
         assert!(on_top(NEW_TASK_DIALOG, cx));
+    }
+
+    #[gpui::test]
+    fn a_layer_that_closes_while_covered_leaves_the_focus_with_the_one_on_top(cx: &mut TestAppContext) {
+        let (view, cx) = test_window::open(cx);
+        cx.simulate_keystrokes("cmd-k cmd-shift-m");
+        cx.simulate_input("one");
+        view.update_in(cx, |view, window, cx| view.close_palette(window, cx));
+        cx.simulate_input(" two");
+        assert_eq!(view.read_with(cx, |view, cx| view.capture.read(cx).note(cx)), "one two");
     }
 }

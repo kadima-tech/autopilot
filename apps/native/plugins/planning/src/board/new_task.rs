@@ -43,13 +43,11 @@ impl NewTaskDialog {
         client: ApiClient,
         project_id: String,
         column_status: &str,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let title = cx.new(|cx| TextInput::new(NEW_TASK_TITLE_PLACEHOLDER, cx));
         let description =
             cx.new(|cx| TextInput::new(NEW_TASK_DESCRIPTION_PLACEHOLDER, cx).multiline(6));
-        window.focus(&title.focus_handle(cx));
         let on_title = |this: &mut Self, _, event: &InputEvent, cx: &mut Context<Self>| {
             if matches!(event, InputEvent::Submit { .. }) {
                 this.submit(cx)

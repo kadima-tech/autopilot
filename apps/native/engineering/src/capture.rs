@@ -163,7 +163,7 @@ impl CaptureCenter {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
-        self.below.give_back(&self.host_focus, window);
+        self.below.give_back(QUICK, Some(&self.host_focus), window, cx);
         cx.notify();
     }
 
@@ -646,8 +646,8 @@ impl Render for CaptureCenter {
             .flex_col()
             .items_end()
             .gap(px(10.))
-            .children(notice)
-            .children(prompt)
+            .children(notice.map(layer::above_all))
+            .children(prompt.map(layer::above_all))
             .children(dialog)
     }
 }

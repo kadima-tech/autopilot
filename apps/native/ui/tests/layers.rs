@@ -1,4 +1,4 @@
-use autopilot_ui::{Button, Dialog, Palette, Select};
+use autopilot_ui::{layer, Button, Dialog, Palette, Select};
 use gpui::{
     div, point, prelude::*, px, AnyElement, ClickEvent, Context, Entity, Modifiers, Pixels, Point,
     TestAppContext, VisualTestContext, Window,
@@ -108,4 +108,21 @@ fn the_layer_opened_last_is_on_top_wherever_it_is_in_the_tree(cx: &mut TestAppCo
     assert_eq!(shell.read_with(cx, |shell, _| shell.pressed.clone()), [Open::Palette, Open::InPage]);
     cx.simulate_keystrokes("escape");
     assert_eq!(shell.read_with(cx, |shell, _| shell.open.clone()), [Open::AboveInTree], "Escape closed the one on top");
+}
+
+#[gpui::test]
+fn of_two_layers_with_one_id_the_topmost_counts(cx: &mut TestAppContext) {
+    cx.update(autopilot_ui::init);
+    let (_, cx) = cx.add_window_view(|_, _| Twins);
+    cx.run_until_parked();
+    assert!(cx.update(|window, cx| layer::on_top("twin", window, cx)));
+    assert!(!cx.update(|window, cx| layer::raise("twin", window, cx)), "nothing covers it");
+}
+
+struct Twins;
+
+impl Render for Twins {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().children(["twin", "between", "twin"].into_iter().enumerate().map(|(ix, id)| div().id(ix).child(Dialog::new(id, "A dialog"))))
+    }
 }

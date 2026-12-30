@@ -52,14 +52,12 @@ impl NewDesignDialog {
         client: ApiClient,
         projects: Vec<Project>,
         scope: Option<&str>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let title = cx.new(|cx| TextInput::new(TITLE_PLACEHOLDER, cx));
         let objective = cx.new(|cx| TextInput::new(OBJECTIVE_PLACEHOLDER, cx).multiline(5));
         let route = cx.new(|cx| TextInput::new(ROUTE_PLACEHOLDER, cx));
         let screens = cx.new(|cx| TextInput::new(SCREENS_PLACEHOLDER, cx).multiline(3));
-        window.focus(&title.focus_handle(cx));
         let submit_on = |now_only: bool| {
             move |this: &mut Self, _, event: &InputEvent, cx: &mut Context<Self>| {
                 if matches!(event, InputEvent::Submit { now } if *now || !now_only) {

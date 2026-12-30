@@ -68,14 +68,17 @@ fn close_top(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// The layer `id` with the ones opened in it, and whether another layer is over them.
+/// The layer `id`, the topmost if several have it, with the ones opened in it, and whether another layer is over them.
 fn stack(id: &ElementId, window: &Window, cx: &mut App) -> (Vec<Entity<Layer>>, bool) {
     let mut own: Vec<Entity<Layer>> = Vec::new();
     let mut covered = false;
     for layer in open_in(window, cx) {
         let shown = layer.read(cx);
         let inside = |inside| own.iter().any(|layer| layer.entity_id() == inside);
-        if shown.id == *id || shown.inside.is_some_and(inside) {
+        if shown.id == *id {
+            own = vec![layer];
+            covered = false;
+        } else if shown.inside.is_some_and(inside) {
             own.push(layer);
         } else {
             covered |= !own.is_empty();
@@ -170,6 +173,11 @@ pub fn over_window(layer: OpenLayer, backdrop: Stateful<Div>, window: &Window) -
     )
 }
 
+/// `child` over every layer, for a notice that must stay in reach while one is open.
+pub fn above_all(child: impl IntoElement) -> impl IntoElement {
+    deferred(child).with_priority(usize::MAX)
+}
+
 /// What had the focus before a layer took it.
 #[derive(Default)]
 pub struct FocusBelow(Option<FocusHandle>);
@@ -182,10 +190,21 @@ impl FocusBelow {
         }
     }
 
-    /// Gives the focus back, or to `root` once the element that had it is gone.
-    pub fn give_back(&mut self, root: &FocusHandle, window: &mut Window) {
-        let below = self.0.take().filter(|below| root.contains(below, window));
-        window.focus(below.as_ref().unwrap_or(root));
+    /// Gives the focus back as the layer `id` closes, or to `root` once the element that had it is gone; without a `root` the window decides. A layer over it keeps the focus.
+    pub fn give_back(
+        &mut self,
+        id: impl Into<ElementId>,
+        root: Option<&FocusHandle>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let shown = |below: &FocusHandle| root.is_none_or(|root| root.contains(below, window));
+        let below = self.0.take().filter(shown);
+        if let Some(handle) = below.as_ref().or(root) {
+            if on_top(id, window, cx) {
+                window.focus(handle);
+            }
+        }
     }
 }
 
