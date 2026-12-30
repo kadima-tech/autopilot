@@ -81,7 +81,7 @@ test("computers, harnesses and accounts routes answer as documented", async (t) 
   assert.equal(await reset((await simulator()).id), 200);
 
   const templates = await api.call("get", "/api/device-templates");
-  assert.deepEqual(templates.body.templates.map((template: { name: string }) => template.name), ["Linux", "Linux micro", "macOS", "macOS Xcode"]);
+  assert.deepEqual(templates.body.templates.map((template: { name: string }) => template.name), ["Linux", "Linux Firecracker", "Linux micro", "macOS", "macOS Xcode"]);
   const save = (body: unknown) => api.call("post", "/api/device-templates", { body });
   const saved = await save({ name: "Android", image: "registry.example.com/team/android:3", facts: ["toolchain.java=21"] });
   assert.equal(saved.status, 200);
