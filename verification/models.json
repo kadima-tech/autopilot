@@ -140,7 +140,7 @@
       "check": "verification/reach/check.sh",
       "setup": "Java 11 or later and the pinned tla2tools.jar, which verification/install-tools.sh installs in $AUTOPILOT_TOOLCHAIN_HOME/tla (JAVA and TLA2TOOLS name them). Every check together takes under a minute.",
       "assumptions": "verification/reach/README.md",
-      "pin": "a4cda7893b80a4b63bc0611372a2bbd07b122d00"
+      "pin": "01beae22e0c096f8701b10a0267e82f4c45edc85"
     },
     {
       "id": "delegation",
