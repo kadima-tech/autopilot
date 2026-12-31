@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use autopilot_server::lock::is_process_alive;
-use support::cleanup::{sweep, DATABASE_DIR_ENV};
+use support::cleanup::{sweep, Watchdog, DATABASE_DIR_ENV};
 use support::{start, Database, DATABASE_URL_ENV};
 
 const START_LIMIT: Duration = Duration::from_secs(600);
@@ -79,7 +79,7 @@ fn held(test: &mut Child, ready: &Path) -> Held {
     Held { postgres: postgres.parse().unwrap(), server: server.parse().unwrap(), folder: folder.into() }
 }
 
-fn kill(mut child: Child) {
+fn kill(child: &mut Child) {
     child.kill().unwrap();
     child.wait().unwrap();
 }
@@ -106,7 +106,7 @@ fn a_killed_test_takes_its_database_with_it() {
     let mut test = hold(&mut Command::new(std::env::current_exe().unwrap()), dir.path(), &ready);
     let held = held(&mut test, &ready);
     assert!(is_process_alive(held.postgres) && is_process_alive(held.server));
-    kill(test);
+    kill(&mut test);
     expect_gone(held);
 }
 
@@ -120,7 +120,7 @@ fn a_test_killed_while_its_database_starts_leaves_nothing() {
     let mut test = hold(&mut Command::new(std::env::current_exe().unwrap()), dir.path(), &ready);
     while_held(&mut test, &ready, || !postgres_folders(dir.path()).is_empty());
     let folder = postgres_folders(dir.path()).remove(0);
-    kill(test);
+    kill(&mut test);
     let name = folder.file_name().unwrap().to_str().unwrap();
     let running = || Command::new("pgrep").args(["-f", "--", &format!("-D .*/{name}/pg")]).output().unwrap().status.success();
     eventually(&format!("{} was left behind", folder.display()), Duration::from_secs(10), || !folder.exists() && !running());
@@ -137,8 +137,63 @@ fn a_killed_nextest_ends_its_tests_and_their_databases() {
     runner.args(["-c", "\"$0\" \"$@\"; exit"]).arg(std::env::current_exe().unwrap());
     let mut runner = hold(&mut runner, dir.path(), &ready);
     let held = held(&mut runner, &ready);
-    kill(runner);
+    kill(&mut runner);
     expect_gone(held);
+}
+
+/// Stands in for a Postgres: it has the same `-D` and waits for its input to end.
+fn postgres_in(folder: &Path) -> Child {
+    std::fs::create_dir_all(folder.join("pg")).unwrap();
+    Command::new("/bin/sh").args(["-c", "read -r line; exit", "postgres", "-D"]).arg(folder.join("pg")).stdin(Stdio::piped()).spawn().unwrap()
+}
+
+#[test]
+fn a_test_that_is_gone_takes_only_its_own_database_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let [own, same_name, longer_name] = ["one/.tmpAbCdEf", "two/.tmpAbCdEf", "one/.tmpAbCdEf2"].map(|name| dir.path().join(name));
+    let mut stopped = postgres_in(&own);
+    let mut spared = [&same_name, &longer_name].map(|folder| postgres_in(folder));
+
+    Watchdog::over_database(&own).lose_the_test();
+
+    assert!(stopped.try_wait().unwrap().is_some_and(|status| !status.success()) && !own.exists());
+    for (postgres, folder) in spared.iter_mut().zip([&same_name, &longer_name]) {
+        assert_eq!(postgres.try_wait().unwrap(), None, "{} belongs to another test", folder.display());
+        assert!(folder.join("pg").exists());
+        kill(postgres);
+    }
+}
+
+fn read_lately(folder: &Path) -> (usize, usize) {
+    let mut counted = (0, 0);
+    for entry in std::fs::read_dir(folder).unwrap().map(Result::unwrap) {
+        let metadata = entry.metadata().unwrap();
+        if metadata.is_dir() {
+            let (lately, all) = read_lately(&entry.path());
+            counted = (counted.0 + lately, counted.1 + all);
+        } else {
+            let lately = metadata.accessed().unwrap().elapsed().is_ok_and(|age| age < Duration::from_secs(24 * 60 * 60));
+            counted = (counted.0 + usize::from(lately), counted.1 + 1);
+        }
+    }
+    counted
+}
+
+/// macOS deletes the temporary files nothing has read for three days, every night, whether or not a test uses them.
+#[test]
+fn the_files_postgres_runs_from_are_not_old_enough_to_be_cleaned_up() {
+    if !uses_embedded_engine() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (ready, runtime) = (dir.path().join("ready"), dir.path().join("runtime"));
+    let mut test = hold(Command::new(std::env::current_exe().unwrap()).env("PGLITE_RUNTIME_DIR", &runtime), dir.path(), &ready);
+    let held = held(&mut test, &ready);
+    let (lately, all) = read_lately(&runtime);
+    kill(&mut test);
+    expect_gone(held);
+    assert!(all > 100, "{all} files are not a whole runtime");
+    assert_eq!(lately, all);
 }
 
 #[test]

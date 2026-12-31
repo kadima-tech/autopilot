@@ -72,7 +72,9 @@ next run once the process that made it is gone.
 An embedded engine ends with its test, also when the test or nextest is killed
 with SIGKILL: a small shell process beside it (`scripts/stop-with-test.sh`,
 started by `Watchdog` in `tests/support/cleanup.rs`) notices that the test is
-gone, stops Postgres and deletes the folder. The `autopilot-server` a test
+gone, stops Postgres and deletes the folder. It knows its Postgres by the
+folder's whole path, since two tests can have folders of the same name in
+different places. The `autopilot-server` a test
 started has one too, and so has the one of the developer portal's contract
 tests, with its database (`tools/dev-portal/src/contract/watchdog.ts`). A
 folder that is left all the same (`.tmp*/pg`, after a power cut) is deleted by
@@ -102,9 +104,14 @@ which still has the step:
   `design_executions`), which that build moved into the chat store.
 
 The engine's PostgreSQL runtime is unpacked once into the system temp
-directory. macOS's temp cleaner can later remove its files, so a runtime
-missing its core files is removed at start and unpacked again
-(`src/pglite_runtime.rs`).
+directory, where every server and test run on the computer uses it. Every
+night (03:35) macOS deletes the files there that were neither read nor changed
+for three days. The unpacked files keep the dates of their archive, so without
+more all but a few are deleted the first night, also from under a running
+Postgres. `src/pglite_runtime.rs` prevents that: it opens every embedded
+database, and marks the runtime's files as read at each open and every twelve
+hours while a server runs. A runtime that misses its core files all the same
+is moved aside and unpacked again, by one process at a time.
 
 ## Parity recordings
 
