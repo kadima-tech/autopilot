@@ -84,3 +84,6 @@ At `9f5b26b5`, the part of `apps/worker/src/reach.rs` that runs a command, copie
 files and joins a port became `answer_here`, which the agent in a Firecracker machine
 also uses. A link between computers still goes through `open`, `serve` and `end_older`
 as before, so no step here changed.
+
+At `df0f5ce8`, that change and the one to `wire.rs` above are merged. They touch
+different files, and neither changes a step of the model.
