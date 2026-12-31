@@ -67,9 +67,12 @@ where
     S: Stream<Item = Result<Message, Error>> + Sink<Message, Error = Error> + Send + Unpin + 'static,
 {
     let (here, there) = pair(end.clone());
-    let (sink, stream) = socket.split();
+    let (sink, mut stream) = socket.split();
     tokio::spawn(write(sink, there.incoming, end.clone(), ping, silence));
-    tokio::spawn(read(stream, there.outgoing, end, silence));
+    tokio::spawn(async move {
+        read(&mut stream, there.outgoing, end, silence).await;
+        let _ = tokio::time::timeout(silence, closed(stream)).await;
+    });
     here
 }
 
@@ -90,16 +93,19 @@ where
             },
             _ = pings.tick() => Message::Ping(Bytes::new()),
         };
-        if !matches!(tokio::time::timeout(silence, sink.send(message)).await, Ok(Ok(()))) {
-            end.over(LOST);
-            return;
+        let sent = tokio::time::timeout(silence, sink.send(message)).await;
+        if !matches!(sent, Ok(Ok(()))) {
+            if sent.is_ok() {
+                let _ = tokio::time::timeout(ping, end.wait()).await;
+            }
+            return end.over(LOST);
         }
     }
     let close = CloseFrame { code: LINK_OVER_CLOSE.into(), reason: end.why().to_owned().into() };
     let _ = tokio::time::timeout(ping, sink.send(Message::Close(Some(close)))).await;
 }
 
-async fn read<S>(mut stream: S, incoming: mpsc::Sender<Bytes>, end: End, silence: Duration)
+async fn read<S>(stream: &mut S, incoming: mpsc::Sender<Bytes>, end: End, silence: Duration)
 where
     S: Stream<Item = Result<Message, Error>> + Unpin,
 {
@@ -123,6 +129,11 @@ where
             Ok(Some(Err(_)) | None) | Err(_) => return end.over(LOST),
         }
     }
+}
+
+/// Waits until the other end has closed too: a socket dropped before that fails its writes, and it never reads the reason.
+async fn closed(mut stream: impl Stream<Item = Result<Message, Error>> + Unpin) {
+    while matches!(stream.next().await, Some(Ok(message)) if !message.is_close()) {}
 }
 
 /// An end that another process on this computer reads and writes, such as a command's input and output.
@@ -173,14 +184,15 @@ mod tests {
     use tokio_tungstenite::tungstenite::protocol::Role;
     use tokio_tungstenite::WebSocketStream;
 
-    async fn sockets() -> (WebSocketStream<tokio::io::DuplexStream>, WebSocketStream<tokio::io::DuplexStream>) {
+    async fn sockets(near: Role) -> (WebSocketStream<tokio::io::DuplexStream>, WebSocketStream<tokio::io::DuplexStream>) {
+        let far = if near == Role::Client { Role::Server } else { Role::Client };
         let (one, other) = tokio::io::duplex(1 << 16);
-        (WebSocketStream::from_raw_socket(one, Role::Client, None).await, WebSocketStream::from_raw_socket(other, Role::Server, None).await)
+        (WebSocketStream::from_raw_socket(one, near, None).await, WebSocketStream::from_raw_socket(other, far, None).await)
     }
 
     #[tokio::test]
     async fn the_end_of_a_link_reaches_the_other_computer_with_its_reason() {
-        let (near, far) = sockets().await;
+        let (near, far) = sockets(Role::Client).await;
         let (near, mut far) = (socket(near, End::default()), socket(far, End::default()));
         near.outgoing.send(Bytes::from_static(b"hello")).await.unwrap();
         assert_eq!(far.incoming.recv().await.unwrap(), "hello");
@@ -188,6 +200,41 @@ mod tests {
         far.end.wait().await;
         assert_eq!(far.end.why(), "the run's turn ended");
         assert!(far.incoming.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_reason_is_heard_by_a_computer_that_is_late_and_still_talks() {
+        for near_role in [Role::Client, Role::Server] {
+            let (near, far) = sockets(near_role).await;
+            let near = socket(near, End::default());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            near.end.over("the run's turn ended");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let far = socket(far, End::default());
+            far.end.wait().await;
+            assert_eq!(far.end.why(), "the run's turn ended", "ended by the {near_role:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_leaves_the_reason_to_what_is_read_but_not_for_ever() {
+        let (short, long) = (Duration::from_millis(40), Duration::from_secs(60));
+        let failing = |end: &End, ping| {
+            let sink = Box::pin(futures::sink::unfold((), |(), _: Message| async { Err(Error::ConnectionClosed) }));
+            let (here, there) = pair(end.clone());
+            tokio::spawn(write(sink, there.incoming, end.clone(), ping, long));
+            here
+        };
+        let end = End::default();
+        let _here = failing(&end, long);
+        tokio::time::sleep(short).await;
+        end.over("the run's turn ended");
+        assert_eq!(end.why(), "the run's turn ended");
+
+        let end = End::default();
+        let _here = failing(&end, short);
+        end.wait().await;
+        assert_eq!(end.why(), LOST);
     }
 
     #[tokio::test]
@@ -209,13 +256,13 @@ mod tests {
     #[tokio::test]
     async fn an_end_that_falls_silent_ends_the_link_and_one_that_only_pings_does_not() {
         let (short, long) = (Duration::from_millis(40), Duration::from_millis(400));
-        let (near, silent) = sockets().await;
+        let (near, silent) = sockets(Role::Client).await;
         let near = timed(near, End::default(), short, long);
         tokio::time::timeout(long * 10, near.end.wait()).await.expect("nobody answers");
         assert_eq!(near.end.why(), LOST);
         drop(silent);
 
-        let (near, far) = sockets().await;
+        let (near, far) = sockets(Role::Client).await;
         let (near, far) = (timed(near, End::default(), short, long), timed(far, End::default(), short, long));
         tokio::time::sleep(long * 3).await;
         assert!(!near.end.is_over() && !far.end.is_over());
