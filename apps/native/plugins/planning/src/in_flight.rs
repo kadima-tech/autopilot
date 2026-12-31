@@ -458,20 +458,20 @@ impl super::PlanningScreen {
             .min_h_0()
             .min_w_0()
             .flex()
-            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(chat))
             .child(
                 Resizable::new(
                     panels::PLANNING_IN_FLIGHT,
-                    Edge::Left,
+                    Edge::Right,
                     div()
                         .size_full()
                         .min_h_0()
-                        .border_l_1()
+                        .border_r_1()
                         .border_color(color(base.line))
                         .child(self.in_flight.clone()),
                 )
                 .default_fraction(0.4),
             )
+            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(chat))
             .into_any_element()
     }
 }
