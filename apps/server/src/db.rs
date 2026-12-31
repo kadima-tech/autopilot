@@ -23,6 +23,7 @@ pub struct Database {
 struct Embedded {
     engine: PGlite,
     deadlocks: tokio::task::JoinHandle<()>,
+    runtime: tokio::task::JoinHandle<()>,
     _lock: DataDirLock,
 }
 
@@ -59,7 +60,6 @@ async fn stop_orphan_postmaster(dir: &Path) {
 
 async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     stop_orphan_postmaster(dir).await;
-    crate::pglite_runtime::repair();
     let mut options = MultiProcessOptions {
         max_connections: 1,
         extra_connections: POOL_SIZE as usize + 10 + 3 + 6 + 1,
@@ -72,7 +72,7 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
                 .map(String::from)
                 .to_vec();
     }
-    let engine = PGlite::open_multi_process(dir, options)
+    let engine = crate::pglite_runtime::open(dir, options)
         .await
         .with_context(|| format!("starting the embedded database in {}", dir.display()))?;
     let url = engine.unix_uri().await.context("reading the embedded database's socket")?;
@@ -95,7 +95,8 @@ async fn open_embedded(config: &Config) -> Result<Database> {
         .await
         .context("connecting to the embedded database")?;
     let deadlocks = crate::deadlocks::watch(url.clone());
-    Ok(Database { pool, url, embedded: Some(Embedded { engine, deadlocks, _lock: lock }) })
+    let runtime = crate::pglite_runtime::keep_while_running();
+    Ok(Database { pool, url, embedded: Some(Embedded { engine, deadlocks, runtime, _lock: lock }) })
 }
 
 async fn open_url(url: &str) -> Result<Database> {
@@ -124,6 +125,7 @@ impl Database {
         self.pool.close().await;
         if let Some(embedded) = self.embedded {
             embedded.deadlocks.abort();
+            embedded.runtime.abort();
             if let Err(err) = embedded.engine.close().await {
                 eprintln!("[server] closing the embedded database failed: {err}");
             }

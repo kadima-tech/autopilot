@@ -17,8 +17,6 @@ fn main() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let manifest = dir.join("plugin.json");
         let definition = dir.join("definition.json");
-        println!("cargo:rerun-if-changed={}", manifest.display());
-        println!("cargo:rerun-if-changed={}", definition.display());
         let definitions = if definition.is_file() {
             format!("Some(include_str!({:?}))", definition.display().to_string())
         } else {
