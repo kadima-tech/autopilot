@@ -77,3 +77,13 @@ Results with TLC `2026.12.16` (the pinned jar), on a busy laptop with 14 cores:
 ## Changes to the code that the model did not need
 
 Why a link ended is always heard: the pin moved to `01beae22`. In `wire.rs`, the end that closes a link now keeps its socket until the other end has closed too, for at most 30 seconds, and an end whose write fails waits up to 10 seconds for the reason to be read before it says that the connection was lost. `SeeEnd` still happens when the close is read, and that is still what drops the work; the closing end drops its own work without waiting for the other. 30 seconds of silence still end a link whatever its writes do, and no link is resumed. The model does not cover the words of the reason.
+
+## Pin
+
+At `9f5b26b5`, the part of `apps/worker/src/reach.rs` that runs a command, copies
+files and joins a port became `answer_here`, which the agent in a Firecracker machine
+also uses. A link between computers still goes through `open`, `serve` and `end_older`
+as before, so no step here changed.
+
+At `df0f5ce8`, that change and the one to `wire.rs` above are merged. They touch
+different files, and neither changes a step of the model.

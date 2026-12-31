@@ -67,7 +67,7 @@ pub fn send(shared: &Shared, message: WorkerToControl) {
 }
 
 async fn scan(shared: &Shared, force: bool, model_only: Option<&str>) -> Scan {
-    let (harnesses, docker, drivers, probed) = tokio::join!(detect_harnesses(force), crate::services::check::check(), crate::desktop::drivers(), probed());
+    let (harnesses, docker, drivers, probed) = tokio::join!(detect_harnesses(force), crate::services::check::check(), crate::engines::drivers(), probed());
     let candidates = detect_config_candidates();
     let instances = attach_usage(detect_instances(&harnesses, &candidates, &shared.config.runtime_id).await).await;
     let (harnesses, catalogs) = attach_model_catalogs(harnesses, &instances, force, model_only).await;

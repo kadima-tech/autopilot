@@ -4,6 +4,8 @@
 mod containers;
 mod image;
 pub mod link;
+#[cfg(target_os = "linux")]
+mod micro;
 mod mirror;
 mod vms;
 
@@ -102,6 +104,8 @@ fn drivers(data_dir: &Path) -> Vec<Arc<dyn DeviceDriver>> {
         Arc::new(containers::Containers::of(data_dir, Engine::Docker)),
         Arc::new(containers::Containers::of(data_dir, Engine::AppleContainer)),
         Arc::new(vms::Vms::of(data_dir)),
+        #[cfg(target_os = "linux")]
+        Arc::new(micro::Micro::of(data_dir)),
     ]
 }
 

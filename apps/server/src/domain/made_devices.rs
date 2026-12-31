@@ -31,7 +31,7 @@ use crate::domain::worker_hub::WorkerHub;
 use crate::stream::publish_hint;
 
 /// The templates that every install starts with, in the order they are tried.
-pub const BUILT_IN: [&str; 4] = ["template_linux", "template_linux_micro", "template_macos", "template_macos_xcode"];
+pub const BUILT_IN: [&str; 5] = ["template_linux", "template_linux_micro", "template_linux_firecracker", "template_macos", "template_macos_xcode"];
 /// The worker capability of a host that makes devices.
 pub const CAPABILITY: &str = "makesDevices";
 /// How long an unused device stays awake.

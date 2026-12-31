@@ -1,6 +1,7 @@
 //! Serves links to runs on other computers: what `ap device exec`, `shell`, `cp` and `forward` ask of this one.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -12,6 +13,7 @@ use autopilot_reach::files::{named, pack, place, unpack};
 use autopilot_reach::frames::{hear, receive, say, send, Frame, CHUNK};
 use autopilot_reach::mux::{Mux, Stream};
 use autopilot_reach::wire::{self, End};
+use autopilot_worker_kit::env::Env;
 use autopilot_worker_kit::paths::{expand_home, home_dir};
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
@@ -146,29 +148,6 @@ impl Link {
             return refuse(&mut stream, "This link is only for the phones the run holds there.").await;
         }
         match ask {
-            ReachAsk::Exec { command, cwd, terminal } => self.exec(stream, command, cwd, terminal).await,
-            ReachAsk::Put { path, name, folder } => {
-                let target = place(&local(&path), &name);
-                say(&mut stream, &ReachAnswer::default()).await?;
-                match unpack(&mut stream, &target, folder).await {
-                    Ok(()) => say(&mut stream, &ReachAnswer { name: Some(target.display().to_string()), ..ReachAnswer::default() }).await,
-                    Err(err) => refuse(&mut stream, format!("{}: {err}", target.display())).await,
-                }
-            }
-            ReachAsk::Get { path } => {
-                let path = local(&path);
-                match named(&path) {
-                    Ok((name, folder)) => {
-                        say(&mut stream, &ReachAnswer { name: Some(name), folder, ..ReachAnswer::default() }).await?;
-                        pack(&path, &mut stream).await
-                    }
-                    Err(err) => refuse(&mut stream, format!("{}: {err}", path.display())).await,
-                }
-            }
-            ReachAsk::Port { port } => match connect(port).await {
-                Ok(socket) => join(stream, socket).await,
-                Err(err) => refuse(&mut stream, format!("Nothing there answers on port {port}: {err}")).await,
-            },
             ReachAsk::Adb => match self.adb().await {
                 Some(phones) => match connect(phones.port).await {
                     Ok(socket) => join(stream, socket).await,
@@ -177,7 +156,18 @@ impl Link {
                 None => refuse(&mut stream, "adb is not installed there.").await,
             },
             ReachAsk::Listen { port } => self.listen(stream, port).await,
+            ask => answer_here(stream, ask, self.env()).await,
         }
+    }
+
+    async fn env(&self) -> Env {
+        let mut env = autopilot_worker_kit::env::process_env();
+        let path = autopilot_worker_kit::tools::toolchain_path(env.get("PATH").map_or("", String::as_str), &home_dir());
+        env.insert("PATH".into(), path);
+        if let Some(phones) = self.adb().await {
+            env.extend(phones.env.iter().cloned());
+        }
+        env
     }
 
     async fn listen(self: &Arc<Self>, mut stream: Stream, port: u16) -> std::io::Result<()> {
@@ -207,35 +197,60 @@ impl Link {
             });
         }
     }
+}
 
-    async fn exec(&self, mut stream: Stream, command: ReachCommand, cwd: Option<String>, terminal: Option<TerminalSize>) -> std::io::Result<()> {
-        let folder = cwd.as_deref().map_or_else(home_dir, local);
-        if !folder.is_dir() {
-            return refuse(&mut stream, format!("The folder {} does not exist there.", folder.display())).await;
-        }
-        let mut command = match command {
-            ReachCommand::Shell => login(),
-            ReachCommand::Line(line) => crate::investigate::shell(&line),
-            ReachCommand::Program(words) => {
-                let Some((program, arguments)) = words.split_first() else { return refuse(&mut stream, "Say which command to run.").await };
-                let mut command = Command::new(program);
-                command.args(arguments);
-                command
+/// Answers what needs nothing but this computer: a command, a copy or a port.
+pub async fn answer_here(mut stream: Stream, ask: ReachAsk, env: impl Future<Output = Env>) -> std::io::Result<()> {
+    match ask {
+        ReachAsk::Exec { command, cwd, terminal } => exec(stream, command, cwd, terminal, env.await).await,
+        ReachAsk::Put { path, name, folder } => {
+            let target = place(&local(&path), &name);
+            say(&mut stream, &ReachAnswer::default()).await?;
+            match unpack(&mut stream, &target, folder).await {
+                Ok(()) => say(&mut stream, &ReachAnswer { name: Some(target.display().to_string()), ..ReachAnswer::default() }).await,
+                Err(err) => refuse(&mut stream, format!("{}: {err}", target.display())).await,
             }
-        };
-        let env = autopilot_worker_kit::env::process_env();
-        let path = autopilot_worker_kit::tools::toolchain_path(env.get("PATH").map_or("", String::as_str), &home_dir());
-        command.env_clear().envs(env).env("PATH", path).current_dir(folder);
-        if let Some(phones) = self.adb().await {
-            command.envs(phones.env.iter().cloned());
         }
-        match Running::start(&mut command, terminal) {
-            Ok(running) => {
-                say(&mut stream, &ReachAnswer::default()).await?;
-                running.follow(stream).await
+        ReachAsk::Get { path } => {
+            let path = local(&path);
+            match named(&path) {
+                Ok((name, folder)) => {
+                    say(&mut stream, &ReachAnswer { name: Some(name), folder, ..ReachAnswer::default() }).await?;
+                    pack(&path, &mut stream).await
+                }
+                Err(err) => refuse(&mut stream, format!("{}: {err}", path.display())).await,
             }
-            Err(err) => refuse(&mut stream, format!("Could not start {} there: {err}", command.as_std().get_program().to_string_lossy())).await,
         }
+        ReachAsk::Port { port } => match connect(port).await {
+            Ok(socket) => join(stream, socket).await,
+            Err(err) => refuse(&mut stream, format!("Nothing there answers on port {port}: {err}")).await,
+        },
+        ReachAsk::Adb | ReachAsk::Listen { .. } => refuse(&mut stream, "That is not possible there.").await,
+    }
+}
+
+async fn exec(mut stream: Stream, command: ReachCommand, cwd: Option<String>, terminal: Option<TerminalSize>, env: Env) -> std::io::Result<()> {
+    let folder = cwd.as_deref().map_or_else(home_dir, local);
+    if !folder.is_dir() {
+        return refuse(&mut stream, format!("The folder {} does not exist there.", folder.display())).await;
+    }
+    let mut command = match command {
+        ReachCommand::Shell => login(),
+        ReachCommand::Line(line) => crate::investigate::shell(&line),
+        ReachCommand::Program(words) => {
+            let Some((program, arguments)) = words.split_first() else { return refuse(&mut stream, "Say which command to run.").await };
+            let mut command = Command::new(program);
+            command.args(arguments);
+            command
+        }
+    };
+    command.env_clear().envs(env).current_dir(folder);
+    match Running::start(&mut command, terminal) {
+        Ok(running) => {
+            say(&mut stream, &ReachAnswer::default()).await?;
+            running.follow(stream).await
+        }
+        Err(err) => refuse(&mut stream, format!("Could not start {} there: {err}", command.as_std().get_program().to_string_lossy())).await,
     }
 }
 

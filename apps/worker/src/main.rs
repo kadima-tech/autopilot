@@ -9,6 +9,7 @@ mod credential_files;
 mod desktop;
 mod detect;
 mod devices;
+mod download;
 mod engines;
 mod forge_access;
 mod git_progress;
@@ -66,6 +67,14 @@ async fn main() {
             Ok(config) => devices::link::pipe_to_worker(&config.data_dir).await,
             Err(_) => 1,
         },
+        #[cfg(target_os = "linux")]
+        Some(engines::firecracker::guest::FIRST) => engines::firecracker::guest::first(),
+        #[cfg(target_os = "linux")]
+        Some(engines::firecracker::guest::AGENT) => engines::firecracker::guest::agent().await,
+        #[cfg(target_os = "linux")]
+        Some(engines::firecracker::machine::KEEP) if args.len() == 3 => engines::firecracker::machine::keep(args[1].as_ref(), args[2].as_ref()).await,
+        #[cfg(target_os = "linux")]
+        Some(engines::firecracker::machine::EXEC) if args.len() > 2 => engines::firecracker::machine::exec_in(args[1].as_ref(), args[2..].to_vec()).await,
         Some("--help" | "-h" | "help") => {
             println!("usage: autopilot-worker [harnesses [--json] | tool … | harness-helper <id> …]");
             0

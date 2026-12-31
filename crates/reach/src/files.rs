@@ -20,7 +20,8 @@ impl Write for Pieces {
     }
 }
 
-struct Arriving {
+/// What the other side sends, as it arrives.
+pub struct Arriving {
     pieces: mpsc::Receiver<Result<Bytes>>,
     piece: Bytes,
 }
@@ -53,23 +54,33 @@ pub fn place(path: &Path, name: &str) -> PathBuf {
 }
 
 fn archive(path: &Path, name: &str, folder: bool, to: impl Write) -> Result<()> {
-    let mut archive = tar::Builder::new(BufWriter::with_capacity(CHUNK, to));
+    let mut archive = tar::Builder::new(to);
     archive.follow_symlinks(false);
     if folder {
         archive.append_dir_all(".", path)?;
     } else {
         archive.append_file(name, &mut std::fs::File::open(path)?)?;
     }
-    archive.into_inner()?.flush()
+    archive.finish()
 }
 
 /// Sends a file or folder and says that it is complete, or why it is not.
 pub async fn pack(path: &Path, to: &mut (impl AsyncWrite + Unpin)) -> Result<()> {
-    let (pieces, mut packed) = mpsc::channel(4);
     let path = path.to_owned();
-    let packing = tokio::task::spawn_blocking(move || {
+    give(to, move |pieces| {
         let (name, folder) = named(&path)?;
-        archive(&path, &name, folder, Pieces(pieces))
+        archive(&path, &name, folder, pieces)
+    })
+    .await
+}
+
+/// Sends everything that is written, and then that it is complete, or why it is not.
+pub async fn give(to: &mut (impl AsyncWrite + Unpin), written: impl FnOnce(&mut dyn Write) -> Result<()> + Send + 'static) -> Result<()> {
+    let (pieces, mut packed) = mpsc::channel(4);
+    let packing = tokio::task::spawn_blocking(move || {
+        let mut whole = BufWriter::with_capacity(CHUNK, Pieces(pieces));
+        written(&mut whole)?;
+        whole.flush()
     });
     while let Some(piece) = packed.recv().await {
         send(to, &Frame::Data(piece)).await?;
@@ -99,9 +110,14 @@ fn write(archived: Arriving, target: &Path, folder: bool) -> Result<()> {
 
 /// Writes what `pack` sends. A file appears only once it is complete.
 pub async fn unpack(from: &mut (impl AsyncRead + Unpin), target: &Path, folder: bool) -> Result<()> {
-    let (pieces, arriving) = mpsc::channel(4);
     let target = target.to_owned();
-    let writing = tokio::task::spawn_blocking(move || write(Arriving { pieces: arriving, piece: Bytes::new() }, &target, folder));
+    take(from, move |arriving| write(arriving, &target, folder)).await
+}
+
+/// Reads what `give` sends. An incomplete whole is an error, also for the reader.
+pub async fn take(from: &mut (impl AsyncRead + Unpin), read: impl FnOnce(Arriving) -> Result<()> + Send + 'static) -> Result<()> {
+    let (pieces, arriving) = mpsc::channel(4);
+    let writing = tokio::task::spawn_blocking(move || read(Arriving { pieces: arriving, piece: Bytes::new() }));
     let cut = loop {
         match receive(from).await {
             Ok(Frame::Data(piece)) => {

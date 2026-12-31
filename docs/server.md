@@ -731,8 +731,8 @@ longer finds in the list, and reports what it has (`devices.report`). A host
 that never got an answer therefore leaves nothing behind.
 
 **Templates** (`/api/device-templates`) say which image, how large, and what a
-device made from it has. Four come with Autopilot: `Linux` and `Linux micro`,
-whose image each host builds, and `macOS` and `macOS Xcode`, whose images are
+device made from it has. Five come with Autopilot: `Linux`, `Linux micro` and
+`Linux Firecracker`, whose image each host builds, and `macOS` and `macOS Xcode`, whose images are
 Cirrus Labs'. A run gets the first one that fits and that a computer can make.
 When a new device lacks something its template promised, another is made after a
 few minutes. When that one lacks the same, the template is not used until it is
@@ -748,14 +748,15 @@ are ready:
 |---|---|---|---|
 | `docker` | a Linux container | paused | Docker |
 | `apple-container` | a Linux virtual machine of its own | stopped, disk kept | [`container`](https://github.com/apple/container) on an Apple Silicon Mac; the worker starts its service when it needs it |
+| `firecracker` | a Linux virtual machine of its own | shut down, disk kept | Linux with `/dev/kvm` that the worker's user may use, and `mke2fs` (the package e2fsprogs). The worker downloads [Firecracker](https://firecracker-microvm.github.io) and a kernel itself |
 | `tart` | a macOS virtual machine | stopped, disk kept | [Tart](https://tart.run) on an Apple Silicon Mac, and 35 to 140 GB of disk for an image |
 
 Each device carries the worker's owner id, so two workers on one computer leave
 each other's alone. A driver that does not answer is reported as `silent`, which
 says nothing about its devices, rather than as "gone". A step that takes long
 goes on beside the other devices. Everything else goes through the worker
-inside, over one link: the host runs `docker exec`, `container exec` or `tart
-exec` and both ends speak over its input and output. Over it the device reaches the control plane (also one on
+inside, over one link: the host runs `docker exec`, `container exec`, `tart
+exec` or the worker's own `microvm-exec` and both ends speak over its input and output. Over it the device reaches the control plane (also one on
 `127.0.0.1`) and its project's services, which the host runs
 (`docs/architecture/08-project-services.md`), has its secrets opened, and says how many runs it has, which
 keeps the computer awake and its worker from updating under them. When the
@@ -766,6 +767,26 @@ the host for its own version of the worker, with the usual toolchain and
 `sudo`. The user's instructions, skills, agents and commands come along, and
 from Claude's settings only those that hold no secret and name no program.
 Sign-ins, hooks and MCP servers stay behind.
+
+**How a Firecracker device works** (`apps/worker/src/engines/firecracker`). It
+needs no root, no network card and no setting on the host: everything goes over
+vsock, which Firecracker offers as a file in the machine's folder. The machine
+starts from the worker's own program (`microvm-init`), so it always has the
+version of its host. That program answers for commands, files and ports in the
+same way as the link between two computers (`crates/reach`), and keeps the
+device's worker running. It also takes the device's network traffic from a TUN
+device and has a process on the host (`microvm-keep`, one for each machine) make the
+connections. So a device reaches what the host can reach, but not the host's
+own `127.0.0.1` and not link-local addresses, where clouds keep their
+credentials. It has IPv4 only, and `ping` does not work.
+
+Its disk is made without Docker: the worker fetches the image from its registry,
+unpacks it in a machine, and runs the scripts in `deploy/docker/setup`, which
+`deploy/docker/Dockerfile` runs too. That takes a minute or two and is done
+again every two weeks. A device starts from a copy of that disk in about two
+seconds. An image of your own needs a user `node`, `git`, `tar` and `setpriv`,
+and a registry that gives it without a login. Everything is in
+`firecracker/` in the worker's data directory.
 
 **What is inside a macOS device.** A copy of the template's image, which needs
 Tart's guest agent (all but the `vanilla` Cirrus Labs images have it). The host

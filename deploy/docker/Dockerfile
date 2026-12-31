@@ -12,7 +12,6 @@ ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
     CI=1 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable
 WORKDIR /app
 
 # The Rust binaries: the worker (apps/worker) and the control plane's server
@@ -48,6 +47,8 @@ COPY apps/worker apps/worker
 COPY apps/server apps/server
 COPY apps/plugin-runner apps/plugin-runner
 COPY plugins plugins
+# The worker carries these: a micro-VM is set up with them as the images are.
+COPY deploy/docker deploy/docker
 RUN sed -i -e '/"apps\/native\//d' Cargo.toml
 # One registry per architecture: both builds unpacking crates into a shared one
 # collide ("failed to unpack package … File exists").
@@ -71,9 +72,7 @@ RUN --mount=type=cache,id=autopilot-cargo-registry-${TARGETARCH},target=/usr/loc
 # OS packages and the entrypoint: independent of the source, so a code change
 # never rebuilds them.
 FROM base AS os
-RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client ca-certificates tini curl procps \
- && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,source=deploy/docker/setup/os.sh,target=/setup/os.sh sh /setup/os.sh
 COPY deploy/docker/entrypoint.sh /usr/local/bin/autopilot-entrypoint
 RUN chmod 0755 /usr/local/bin/autopilot-entrypoint \
  && mkdir -p /data \
@@ -86,26 +85,15 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/autopilot-entrypoint"]
 # The worker's toolchain and harness CLIs, also independent of the source:
 # they used to sit after the app copy and were reinstalled on every commit.
 FROM os AS worker-tools
-# Agents run project builds and tests, so the worker carries a general toolchain.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 make g++ ripgrep jq procps less unzip \
- && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,source=deploy/docker/setup/tools.sh,target=/setup/tools.sh sh /setup/tools.sh
 ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
 ARG OPENCODE_VERSION=latest
 # CI passes the date, so "latest" is re-resolved once a day rather than frozen
 # in the layer cache (or reinstalled on every commit, as before).
 ARG HARNESS_CLI_REFRESH=unset
-RUN echo "harness CLIs as of ${HARNESS_CLI_REFRESH}" \
- && npm install -g --no-fund --no-audit \
-      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-      "@openai/codex@${CODEX_VERSION}" \
-      "opencode-ai@${OPENCODE_VERSION}" \
- && npm cache clean --force \
- && claude --version && codex --version && opencode --version
-# Mount points for harness logins, so a named volume inherits node ownership.
-RUN mkdir -p /home/node/.claude /home/node/.codex /home/node/.config/opencode /home/node/.local/share/opencode \
- && chown -R node:node /home/node
+RUN --mount=type=bind,source=deploy/docker/setup/harnesses.sh,target=/setup/harnesses.sh \
+    echo "harness CLIs as of ${HARNESS_CLI_REFRESH}" && sh /setup/harnesses.sh
 
 # autopilot-server owns the port and the database and answers every route;
 # built-in plugins are compiled into it (docs/server.md).
@@ -133,10 +121,7 @@ CMD ["/usr/local/bin/autopilot-worker"]
 
 # A device a worker makes on demand. Agents may install what a job needs.
 FROM worker-tools AS device-tools
-RUN apt-get update \
- && apt-get install -y --no-install-recommends sudo \
- && rm -rf /var/lib/apt/lists/* \
- && echo 'node ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/node
+RUN --mount=type=bind,source=deploy/docker/setup/device.sh,target=/setup/device.sh sh /setup/device.sh
 
 FROM device-tools AS device
 # With NODE_ENV=production `npm install` leaves out what a project needs to build and test.

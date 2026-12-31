@@ -1827,6 +1827,8 @@ insert into device_templates (id, name, driver, image, cpus, memory_mb, facts) v
    '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"22"},{"key":"toolchain.python","value":"3"}]'),
   ('template_linux_micro', 'Linux micro', 'apple-container', 'autopilot-device', 2, 4096,
    '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"22"},{"key":"toolchain.python","value":"3"}]'),
+  ('template_linux_firecracker', 'Linux Firecracker', 'firecracker', 'autopilot-device', 2, 4096,
+   '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"22"},{"key":"toolchain.python","value":"3"}]'),
   ('template_macos', 'macOS', 'tart', 'ghcr.io/cirruslabs/macos-tahoe-base:latest', 4, 8192,
    '[{"key":"harness.claude","value":"true"},{"key":"harness.codex","value":"true"},{"key":"harness.opencode","value":"true"},{"key":"toolchain.node","value":"true"},{"key":"gui","value":"true"}]'),
   ('template_macos_xcode', 'macOS Xcode', 'tart', 'ghcr.io/cirruslabs/macos-tahoe-xcode:27.2', 4, 8192,

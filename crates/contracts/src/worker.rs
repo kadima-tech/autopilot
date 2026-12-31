@@ -84,7 +84,7 @@ pub struct WorkerCapabilities {
     /// Makes devices on this computer (`devices.made`) and opens vault items for them; an older worker must not be sent one.
     #[contract(optional)]
     pub makes_devices: Option<bool>,
-    /// What it can make them with: `docker`, `apple-container`, `tart`; absent with `makesDevices` means only `docker`.
+    /// What it can make them with: `docker`, `apple-container`, `tart`, `firecracker`; absent with `makesDevices` means only `docker`.
     #[contract(optional)]
     pub device_drivers: Option<Vec<String>>,
     /// It runs a project's services for the devices it makes.

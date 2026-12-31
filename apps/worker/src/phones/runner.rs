@@ -6,7 +6,8 @@ use std::time::Duration;
 use autopilot_worker_kit::command::{self, CommandOptions};
 use autopilot_worker_kit::http::client;
 use serde_json::{json, Value};
-use sha2::{Digest as _, Sha256};
+
+use crate::download;
 
 use super::screen::{from_webdriver, Element};
 use super::simulators::simctl;
@@ -50,16 +51,10 @@ impl Runners {
         }
         let failed = |err: String| format!("could not get WebDriverAgent, which taps and types on a simulator: {err}");
         let url = format!("https://github.com/appium/WebDriverAgent/releases/download/{RELEASE}/{}.zip", BUILD.0);
-        let answer = client().get(url).timeout(FETCH_LIMIT).send().await.and_then(|answer| answer.error_for_status()).map_err(|err| failed(err.to_string()))?;
-        let bytes = answer.bytes().await.map_err(|err| failed(err.to_string()))?;
-        let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
-        if digest != BUILD.1 {
-            return Err(failed("the download is not the build this worker expects".into()));
-        }
         tokio::fs::create_dir_all(&self.folder).await.map_err(|err| failed(err.to_string()))?;
         let unpacked = tempfile::tempdir_in(&self.folder).map_err(|err| failed(err.to_string()))?;
         let zip = unpacked.path().join("runner.zip");
-        tokio::fs::write(&zip, &bytes).await.map_err(|err| failed(err.to_string()))?;
+        download::fetch(client().get(url), BUILD.1, &zip, FETCH_LIMIT).await.map_err(failed)?;
         let (from, to) = (zip.display().to_string(), unpacked.path().join("app").display().to_string());
         let out = command::output("/usr/bin/unzip", &["-q", &from, "-d", &to], CommandOptions { timeout: Some(INSTALL_LIMIT), ..Default::default() }).await;
         if !out.ok() {

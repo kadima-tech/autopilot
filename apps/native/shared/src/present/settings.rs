@@ -442,7 +442,7 @@ mod tests {
             .unwrap()
         };
         let driver = |driver: &str, problem: Option<&str>| serde_json::json!({ "driver": driver, "ready": problem.is_none(), "problem": problem });
-        let mac = device(serde_json::json!([driver("docker", None), driver("apple-container", Some("it needs macOS 26")), driver("tart", None), driver("firecracker", None)]));
+        let mac = device(serde_json::json!([driver("docker", None), driver("apple-container", Some("it needs macOS 26")), driver("tart", None), driver("abacus", None)]));
         assert_eq!(engines_line(&mac).as_deref(), Some("Makes devices with Docker and Tart."));
         assert_eq!(engine_problems(&mac), ["Apple's container: it needs macOS 26"]);
         assert_eq!(engines_line(&device(serde_json::json!([driver("docker", None)]))).as_deref(), Some("Makes devices with Docker."));
