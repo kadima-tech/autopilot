@@ -211,9 +211,8 @@ impl Database {
     async fn embedded(dir: tempfile::TempDir) -> Database {
         static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = OPENING.lock().await;
-        autopilot_server::pglite_runtime::repair();
         let watchdog = cleanup::Watchdog::over_database(dir.path());
-        let engine = pglite::PGlite::open_multi_process(dir.path().join("pg"), pglite::MultiProcessOptions {
+        let engine = autopilot_server::pglite_runtime::open(dir.path().join("pg"), pglite::MultiProcessOptions {
             extra_connections: 30,
             ..Default::default()
         })

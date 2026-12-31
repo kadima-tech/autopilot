@@ -2510,6 +2510,8 @@ impl SettingsScreen {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(text::small())
                             .text_color(color(base.faint))
                             .child("Runs, PM turns and design stages together, across every harness and account."),
