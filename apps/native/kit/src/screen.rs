@@ -346,6 +346,8 @@ pub fn tab_body(id: &'static str) -> gpui::Stateful<Div> {
         .py(px(18.))
 }
 
+const SECTION_HINT: &str = "section-hint";
+
 pub fn section_head(label: impl Into<SharedString>, hint: Option<&str>) -> Div {
     let base = theme().base;
     div()
@@ -363,6 +365,8 @@ pub fn section_head(label: impl Into<SharedString>, hint: Option<&str>) -> Div {
         .when_some(hint, |el, hint| {
             el.child(
                 div()
+                    .debug_selector(|| SECTION_HINT.into())
+                    .flex_1()
                     .min_w_0()
                     .text_size(text::small())
                     .text_color(color(base.faint))
@@ -392,7 +396,42 @@ pub fn list_note(text_: impl Into<SharedString>) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::Coalesced;
+    use super::{section_head, tab_body, Coalesced, PAGE_MARGIN, SECTION_HINT};
+    use gpui::{div, px, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window};
+
+    const HINT: &str = "Each computer that runs the app or takes work. Approve a computer before it can take work or use stored credentials.";
+
+    struct Page {
+        width: f32,
+        beside_a_button: bool,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let head = section_head("Computers", Some(HINT)).debug_selector(|| "head".into());
+            let button = div().debug_selector(|| "button".into()).flex_none().w(px(90.)).h(px(20.));
+            let row = if self.beside_a_button { div().flex().items_center().gap(px(8.)).child(head).child(div().flex_1()).child(button) } else { head };
+            let longer_than_the_page = div().flex_none().h(px(900.));
+            let section = div().flex().flex_col().gap(px(8.)).child(row).child(longer_than_the_page);
+            let page = div().flex_1().min_w_0().flex().flex_col().child(tab_body("page").child(section));
+            div().w(px(self.width)).h(px(600.)).flex().child(page)
+        }
+    }
+
+    #[gpui::test]
+    fn a_section_heads_hint_stays_in_its_row(cx: &mut TestAppContext) {
+        for width in (400..2400).step_by(50).map(|width| width as f32) {
+            for beside_a_button in [false, true] {
+                let (_, cx) = cx.add_window_view(|_, _| Page { width, beside_a_button });
+                cx.run_until_parked();
+                let mut bounds = |name| cx.debug_bounds(name).expect("it was laid out");
+                let (head, hint) = (bounds("head"), bounds(SECTION_HINT));
+                assert!(hint.top() >= head.top() && hint.bottom() <= head.bottom(), "{width} {beside_a_button}: {hint:?} in {head:?}");
+                let edge = if beside_a_button { bounds("button").left() } else { px(width - PAGE_MARGIN) };
+                assert!(hint.right() <= edge && hint.size.width >= px(100.), "{width} {beside_a_button}: {hint:?} before {edge:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_burst_of_refreshes_sends_one_more_request() {
