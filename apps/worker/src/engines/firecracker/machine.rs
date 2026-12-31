@@ -1,5 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, Write as _};
+use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ use crate::engines::Power;
 const DISK: &str = "disk.ext4";
 const SIZE: &str = "size.json";
 const SETTINGS: &str = "machine.json";
-/// Held, with the process id in it, for as long as the machine runs.
+/// Held, with the keeper's process id in it, for as long as the keeper or Firecracker runs.
 const LOCK: &str = "running";
 const CONSOLE: &str = "console.log";
 /// A guest can write to its console without end.
@@ -33,6 +34,8 @@ const CONSOLE_LIMIT: u64 = 256 << 10;
 
 const BOOT: Duration = Duration::from_secs(60);
 const SHUT_DOWN: Duration = Duration::from_secs(40);
+/// Killed, it first gives back all the memory of the guest.
+const GOES: Duration = Duration::from_secs(30);
 const COPY: Duration = Duration::from_secs(600);
 const AGAIN: Duration = Duration::from_millis(50);
 /// The most Firecracker gives one machine.
@@ -121,7 +124,7 @@ impl Machine {
                 bail!("the virtual machine stopped while starting: {}", self.said());
             }
             if Instant::now() > deadline {
-                self.kill().await;
+                let _ = self.kill_within(GOES).await;
                 bail!("the virtual machine did not answer within {} seconds: {}", BOOT.as_secs(), self.said());
             }
             tokio::time::sleep(AGAIN).await;
@@ -145,9 +148,13 @@ impl Machine {
             "entropy": {},
         });
         std::fs::write(self.folder.join(SETTINGS), serde_json::to_vec_pretty(&settings)?)?;
+        self.keep_running(&programs.firecracker).await
+    }
+
+    async fn keep_running(&self, firecracker: &Path) -> Result<()> {
         let console = File::create(self.folder.join(CONSOLE))?;
         let mut keeper = std::process::Command::new(own_program());
-        keeper.arg0("autopilot-worker").arg(KEEP).arg(&self.folder).arg(&programs.firecracker).env_clear();
+        keeper.arg0("autopilot-worker").arg(KEEP).arg(&self.folder).arg(firecracker).env_clear();
         keeper.stdin(Stdio::null()).stdout(console.try_clone()?).stderr(console).current_dir(&self.folder).process_group(0);
         let mut keeper = keeper.spawn().map_err(|err| anyhow!("could not start a virtual machine: {err}"))?;
         // Until it holds the lock it does not count as running.
@@ -213,8 +220,7 @@ impl Machine {
                 return Ok(());
             }
         }
-        self.kill().await;
-        if self.power() == Power::Stopped { Ok(()) } else { Err(anyhow!("the virtual machine {} does not stop", self.name)) }
+        self.kill_within(GOES).await
     }
 
     async fn ends_within(&self, limit: Duration) -> bool {
@@ -228,21 +234,28 @@ impl Machine {
         true
     }
 
-    async fn kill(&self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while let Some(keeper) = self.keeper().filter(|_| Instant::now() < deadline) {
-            if keeper > 1 {
-                autopilot_platform::groups::signal_group(keeper, libc::SIGKILL);
+    /// Ends it at once, and waits until none of its processes is left.
+    async fn kill_within(&self, limit: Duration) -> Result<()> {
+        let deadline = Instant::now() + limit;
+        let mut group = None;
+        loop {
+            let keeper = self.keeper();
+            group = keeper.filter(|keeper| *keeper > 1).or(group);
+            if keeper.is_none() && group.is_none_or(|group| running_in(group).is_empty()) {
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                bail!("the virtual machine {} does not stop: it still runs {limit:?} after it was killed (process group {})", self.name, group.unwrap_or(0));
+            }
+            if let Some(group) = group.filter(|_| keeper.is_some()) {
+                autopilot_platform::groups::signal_group(group, libc::SIGKILL);
             }
             tokio::time::sleep(AGAIN).await;
         }
     }
 
     pub async fn destroy(&self) -> Result<()> {
-        self.kill().await;
-        if self.power() == Power::Running {
-            bail!("the virtual machine {} does not stop", self.name);
-        }
+        self.kill_within(GOES).await?;
         match std::fs::remove_dir_all(&self.folder) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
             _ => Ok(()),
@@ -254,6 +267,18 @@ impl Machine {
         let args = [EXEC, &self.folder.display().to_string()].into_iter().chain(words.iter().copied()).map(str::to_owned).collect();
         (own_program(), args)
     }
+}
+
+/// The processes of a group that have not ended, also when nobody has collected those that have.
+fn running_in(group: u32) -> Vec<i32> {
+    let of_group = |entry: std::fs::DirEntry| {
+        let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+        // Its name is in parentheses and may hold anything; its state, parent and group come next.
+        let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+        let (state, of) = (fields.next()?, fields.nth(1)?);
+        (of.parse() == Ok(group) && !matches!(state, "Z" | "X")).then(|| entry.file_name().to_string_lossy().parse().ok())?
+    };
+    std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(of_group).collect()
 }
 
 /// What a console says last, without Firecracker's own log. A kernel that panics says why before a long trace.
@@ -289,9 +314,11 @@ async fn kept(folder: &Path, firecracker: &Path) -> Result<()> {
     let _ = std::fs::remove_file(folder.join(SOCKET));
     let mut command = tokio::process::Command::new(firecracker);
     command.args(["--no-api", "--config-file", SETTINGS]).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
-    // SAFETY: prctl is async-signal-safe. The thread that starts it is the main one, so the signal comes when this process ends.
+    // Firecracker keeps the lock open too, so that it is held until both have ended.
+    let held = lock.as_raw_fd();
+    // SAFETY: prctl and fcntl are async-signal-safe. The thread that starts it is the main one, so the signal comes when this process ends.
     unsafe {
-        command.pre_exec(|| match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) {
+        command.pre_exec(move || match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) | libc::fcntl(held, libc::F_SETFD, 0) {
             0 => Ok(()),
             _ => Err(std::io::Error::last_os_error()),
         });
@@ -368,6 +395,56 @@ mod tests {
         }
     }
 
+    /// A machine whose Firecracker is a stand-in, and which cannot finish ending until told or this is dropped.
+    async fn slow_to_end(store: &Store, name: &str) -> (Gone, u32, std::sync::mpsc::Sender<()>) {
+        let machine = Gone(store.machine(&format!("{name}-{}", std::process::id())));
+        std::fs::create_dir_all(&machine.0.folder).unwrap();
+        let firecracker = machine.0.folder.join("firecracker");
+        autopilot_worker_kit::testing::script(&firecracker, "#!/bin/sh\n[ $# = 0 ] || exec sleep 600\n");
+        machine.0.keep_running(&firecracker).await.unwrap();
+        let keeper = loop {
+            match machine.0.keeper() {
+                Some(keeper) if running_in(keeper).len() == 2 => break keeper,
+                _ => tokio::time::sleep(AGAIN).await,
+            }
+        };
+        let child = running_in(keeper).into_iter().find(|process| *process != keeper as i32).unwrap();
+        let ((go, told), (ready, held)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        std::thread::spawn(move || {
+            // SAFETY: it takes numbers only. The traced process waits at its end until this thread, which traces it, is over.
+            let traced = unsafe { libc::ptrace(libc::PTRACE_SEIZE, child, 0 as libc::c_long, libc::PTRACE_O_TRACEEXIT as libc::c_long) };
+            ready.send(if traced == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }).unwrap();
+            let _ = told.recv();
+        });
+        held.recv().unwrap().unwrap();
+        (machine, keeper, go)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_machine_is_gone_only_when_firecracker_is() {
+        let Some(store) = super::super::tested() else { return };
+        let (machine, keeper, go) = slow_to_end(&store, "slow").await;
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            go.send(()).unwrap();
+        });
+        machine.0.destroy().await.unwrap();
+        assert!(running_in(keeper).is_empty(), "nothing of it runs on");
+        assert!(!machine.0.folder.exists(), "its folder goes");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_machine_that_does_not_end_is_an_error_and_still_counts_as_running() {
+        let Some(store) = super::super::tested() else { return };
+        let (machine, keeper, go) = slow_to_end(&store, "stuck").await;
+        let problem = machine.0.kill_within(Duration::from_millis(300)).await.unwrap_err().to_string();
+        assert!(problem.contains("does not stop") && problem.contains(&keeper.to_string()), "{problem}");
+        assert_eq!(machine.0.power(), Power::Running);
+        go.send(()).unwrap();
+        machine.0.destroy().await.unwrap();
+        assert!(running_in(keeper).is_empty());
+    }
+
     async fn said(machine: &Machine, script: &str) -> String {
         let out = machine.run(&["bash", "-c", script], b"", QUICK).await;
         assert!(out.ok(), "{script}: {} {}", out.stdout, out.stderr);
@@ -428,7 +505,8 @@ mod tests {
         }
         assert!(tokio::time::timeout(Duration::from_millis(200), host.accept()).await.is_err(), "nothing of the host is reached");
 
-        said(&machine, "busybox httpd -p 8080 -h /srv").await;
+        // It goes into the background before it listens.
+        said(&machine, "busybox httpd -p 8080 -h /srv; curl -fsS --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8080/big").await;
         let (mut stream, _) = ask(&reach, &ReachAsk::Port { port: 8080 }).await.unwrap();
         stream.write_all(b"GET /big HTTP/1.0\r\n\r\n").await.unwrap();
         let mut answer = Vec::new();
@@ -440,7 +518,7 @@ mod tests {
         assert_eq!(said(&machine, "stat -c %s /srv/big").await, data.len().to_string(), "the disk stays");
         let keeper = machine.keeper().unwrap();
         machine.destroy().await.unwrap();
-        // SAFETY: signal 0 only asks whether the group is there.
-        assert!(!machine.folder.exists() && unsafe { libc::kill(-(keeper as i32), 0) } != 0, "nothing of it runs on");
+        assert!(!machine.folder.exists(), "its folder goes");
+        assert!(running_in(keeper).is_empty(), "nothing of it runs on");
     }
 }
