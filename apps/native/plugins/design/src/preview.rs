@@ -10,22 +10,22 @@ use autopilot_ui::images::{self, Picture};
 use autopilot_ui::theme::{color, text, theme, translucent, MONO_FONT};
 use autopilot_ui::web_preview::{self, cover, web_preview};
 use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_ui::layer::{closes_on_escape, over_window};
 use autopilot_ui::{Button, Keycap, Panel, Resizable, Surface, Tag};
 use gpui::{
-    anchored, deferred, div, img, point, prelude::*, px, relative, AnyElement, ClickEvent, Context,
+    div, img, prelude::*, px, relative, AnyElement, ClickEvent, Context,
     Div, KeyBinding, SharedString, Window,
 };
 
 gpui::actions!(
     design_preview,
-    [CloseOverlay, PreviousProposal, NextProposal]
+    [PreviousProposal, NextProposal]
 );
 
 const CONTEXT: &str = "DesignOverlay";
 
 pub(super) fn bindings() -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("escape", CloseOverlay, Some(CONTEXT)),
         KeyBinding::new("left", PreviousProposal, Some(CONTEXT)),
         KeyBinding::new("right", NextProposal, Some(CONTEXT)),
     ]
@@ -246,13 +246,13 @@ impl DesignScreen {
         if self.gallery {
             if let Some(gallery) = review.and_then(|review| self.render_gallery(review, window, cx))
             {
-                out.push(deferred(gallery).with_priority(1).into_any_element());
+                out.push(gallery);
             } else {
                 self.gallery = false;
             }
         }
         if let Some(viewer) = self.render_viewer(window, cx) {
-            out.push(deferred(viewer).with_priority(2).into_any_element());
+            out.push(viewer);
         }
         out
     }
@@ -260,24 +260,26 @@ impl DesignScreen {
     fn overlay(
         &self,
         id: &'static str,
-        window: &Window,
+        panel: Div,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let viewport = window.viewport_size();
-        div()
+    ) -> AnyElement {
+        let screen = cx.entity().downgrade();
+        let layer = closes_on_escape(id, window, cx, move |_, cx| {
+            let _ = screen.update(cx, |this, cx| this.close_overlay(cx));
+        });
+        let backdrop = div()
             .id(id)
             .key_context(CONTEXT)
             .track_focus(&self.overlay_focus)
-            .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| this.close_overlay(cx)))
             .on_action(cx.listener(|this, _: &PreviousProposal, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &NextProposal, _, cx| this.step(true, cx)))
-            .occlude()
-            .w(viewport.width)
-            .h(viewport.height)
             .p(px(14.))
             .flex()
             .bg(translucent(theme().backdrop))
             .child(cover())
+            .child(panel);
+        over_window(layer, backdrop, window).into_any_element()
     }
 
     fn close_button(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
@@ -297,7 +299,7 @@ impl DesignScreen {
     fn render_gallery(
         &self,
         review: &DesignReview,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let set = review.directions()?;
@@ -459,12 +461,7 @@ impl DesignScreen {
                         }
                     ))),
             );
-        Some(
-            anchored()
-                .position(point(px(0.), px(0.)))
-                .child(self.overlay("design-gallery", window, cx).child(panel))
-                .into_any_element(),
-        )
+        Some(self.overlay("design-gallery", panel, window, cx))
     }
 
     fn written_option(&self, option: &DesignOption, height: f32) -> Div {
@@ -489,7 +486,7 @@ impl DesignScreen {
         )
     }
 
-    fn render_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_viewer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let viewer = self.viewer.as_ref()?;
         let proposal = viewer.proposals.get(viewer.index)?;
         let base = theme().base;
@@ -618,12 +615,7 @@ impl DesignScreen {
                     .children(annotations),
             )
             .child(foot);
-        Some(
-            anchored()
-                .position(point(px(0.), px(0.)))
-                .child(self.overlay("design-viewer", window, cx).child(panel))
-                .into_any_element(),
-        )
+        Some(self.overlay("design-viewer", panel, window, cx))
     }
 
     fn viewer_artifact(

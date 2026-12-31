@@ -211,13 +211,14 @@ take every colour from `theme`. No colour literal lives outside `theme.rs`.
 | `markdown` | `markdown::render(text, id, &LinkHandler)`; the host decides what a link click does. `LinkHandler::new(open_url).with_tasks(directory, open_task).with_references(wake, open)` resolves references as they are laid out; ids it cannot name yet are queued in the directory and `wake` tells the host to look them up |
 | `chip` | `Chip` (stage filters, summary figures, repository chips; dot, figure, count, active, dashed) and `StageBadge` (a project stage in `Theme::stage` colours) |
 | `select` | `Select`: a dropdown whose chosen value is controlled and whose open state lives in the element |
-| `popover` | A floating panel by its trigger: `popover(id, window, on_dismiss, panel)` returns the click-away backdrop and the anchored panel (deferred above the screen), `popover_above` opens upward (`Select::upward`, the composer's harness picker), and `surface(id)` / `surface_above(id)` is the panel's bordered surface that covers web previews. `Select`, the top bar's overflow menu and the project switcher use it |
+| `layer` | What opens over the page. `closes_on_escape(id, …, dismiss)` puts a layer in the window's one list, in the order they opened, and returns it; `over(layer, element)` and `over_window(layer, backdrop, window)` draw it in that order, clipped by nothing but the window, so what is on top is what Escape closes. GPUI cannot nest deferred draws, so a layer inside another, such as a `Select`'s menu in a `Dialog`, is drawn last by the one it is in. `on_top(id)` and `raise(id)` are for a shortcut whose layer may be covered, `above_all(element)` keeps a toast over every layer, and `FocusBelow` gives the focus back to what had it |
+| `popover` | A floating panel by its trigger: `popover(id, window, on_dismiss, panel)` returns the click-away backdrop and the anchored panel (each a layer, see `layer`), `popover_above` opens upward (`Select::upward`, the composer's harness picker), and `surface(id)` / `surface_above(id)` is the panel's bordered surface that covers web previews. `Select`, the top bar's overflow menu and the project switcher use it |
 | `form` | `Field` (label, control, hint), `Checkbox`, `hint_text`, `section_title` |
 | `path_field` | `PathField`: a `TextInput` with a "Choose…" folder picker and a folder drop target with a drag-over state; emits `FolderPicked`, and `input()` is the field to read and observe. What the text means (`~`, `file://`, a URL) is the caller's: `shared::projects::checkout` |
 | `attachments` | `DraftImages` (a draft's images with their thumbnails, `add` / `add_read` / `remove` / `clear`, the chip `strip` and `error_line`), `read_files` (run off the UI thread), `clipboard_images` and the picker options; the chat composer and the New task dialog share it |
 | `images` | `init(client)` installs one store for the app that reads `/api/attachments/:id` off the UI thread and keeps up to 120 finished images by id, so a re-render never fetches again; `attachment(id)` returns `Picture::{Loading, Ready, Failed}`; `decode(bytes)` turns bytes read elsewhere (the design viewer's images) into the same `Picture`; `picture_element` and `thumbnail` draw it scaled down, with a placeholder while loading or on failure |
-| `image_viewer` | `ImageViewer`: the web's `ImagePreview` over the window (deferred, calls `web_preview::cover()`), ← / → wrap, Escape / ✕ / backdrop close; the owner keeps the index and a focus handle and restores focus on close |
-| `dialog` | `Dialog`: a modal over the window (title and close, scrolling body, footer; `.wide()` or `.width(px)`). Not deferred, because GPUI cannot nest deferred draws and a `Select` inside defers its menu; render it last in the screen |
+| `image_viewer` | `ImageViewer`: the web's `ImagePreview` over the window (a layer, calls `web_preview::cover()`), ← / → wrap, Escape / ✕ / backdrop close; the owner keeps the index and a focus handle and restores focus on close |
+| `dialog` | `Dialog`: a modal over the window (title and close, scrolling body, footer; `.wide()` or `.width(px)`). It is a layer, so it covers the whole window wherever the screen renders it |
 | `harness` | `capture`, the one way a native window becomes an image (see "How a window is captured"), with `capture_after` / `capture_to` / `capture_png` over it and `fixture_flags` for an example's command line; replay of `test-input` messages, for any native window |
 | `harness_picker` | `HarnessCatalog` and `HarnessPicker` (see "Harness and model choice") |
 
@@ -426,9 +427,14 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     sits beside the page. When it does not, the top bar gets a button that opens
     it as a drawer (`TreeState.drawer`). The widths are in `DESIGN.md`, Narrow
     windows.
-  - Escape closes the layer opened last: `autopilot_ui::popover` keeps the open
-    popovers, menus, the drawer and the "Close this project?" warning in one
-    list, and a layer joins it with `closes_on_escape` while it is rendered.
+  - Escape closes the topmost layer, wherever the focus is, and the newest layer
+    is the topmost: `autopilot_ui::layer` keeps the open popovers, menus,
+    dialogs, palette, viewers and the drawer in one list that decides both. A
+    layer joins it with `closes_on_escape` while it is rendered. `Dialog`,
+    `Palette` and `ImageViewer` join by themselves; a `Dialog` without
+    `on_close` stays open and keeps the key from what is under it. ⌘N, ⌘K and
+    ⌘⇧M work over an open dialog, and bring their own layer back to the top
+    when another covers it.
   - Every view switches inside this window (⌘1 Engineering, ⌘2 Planning,
     ⌘3 Projects, and the View menu), and each project reopens on the view it
     showed last (`projectViews` in the state file), Planning at first. A

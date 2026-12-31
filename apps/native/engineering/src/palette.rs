@@ -7,17 +7,11 @@ use autopilot_shared::present::palette::{
 use autopilot_ui::text_input::{Down, Up};
 use autopilot_ui::{InputEvent, Palette, PaletteRow, TextInput};
 use gpui::{
-    actions, div, prelude::*, Context, Entity, EventEmitter, Focusable, KeyBinding, Subscription,
+    div, prelude::*, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription,
     Window,
 };
 
-actions!(palette, [ClosePalette]);
-
-const CONTEXT: &str = "CommandPalette";
-
-pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("escape", ClosePalette, Some(CONTEXT))]
-}
+pub const PALETTE: &str = "command-palette";
 
 pub enum PaletteEvent {
     Close,
@@ -39,11 +33,9 @@ impl CommandPalette {
         commands: &[PaletteCommand],
         projects: &[Project],
         workstreams: &[Workstream],
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let query = cx.new(|cx| TextInput::new(PALETTE_PLACEHOLDER, cx).bare());
-        window.focus(&query.focus_handle(cx));
         let typed = cx.observe(&query, |this: &mut Self, query, cx| {
             let text = query.read(cx).text().to_owned();
             if text != this.last_query {
@@ -89,6 +81,12 @@ impl CommandPalette {
     }
 }
 
+impl Focusable for CommandPalette {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.query.focus_handle(cx)
+    }
+}
+
 impl Render for CommandPalette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self
@@ -105,12 +103,10 @@ impl Render for CommandPalette {
             cx.entity().downgrade(),
         );
         div()
-            .key_context(CONTEXT)
             .capture_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .capture_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|_, _: &ClosePalette, _, cx| cx.emit(PaletteEvent::Close)))
             .child(
-                Palette::new("command-palette", self.query.clone())
+                Palette::new(PALETTE, self.query.clone())
                     .rows(rows)
                     .active(self.active)
                     .empty(NO_MATCHES)

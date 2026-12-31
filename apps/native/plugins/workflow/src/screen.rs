@@ -18,7 +18,7 @@ use autopilot_shared::workstream_permissions::WorkstreamPermissions;
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::harness_picker;
-use autopilot_ui::{hint_text, popover, section_title, Button, Chip, HarnessPicker};
+use autopilot_ui::{hint_text, layer, section_title, Button, Chip, HarnessPicker};
 use gpui::{
     canvas, div, point, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, FocusHandle, Focusable, FontWeight,
     Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
@@ -761,7 +761,7 @@ impl WorkflowScreen {
             return Vec::new();
         };
         let this = cx.entity().downgrade();
-        popover::closes_on_escape("workflow-menu", window, cx, move |_, cx| {
+        layer::closes_on_escape("workflow-menu", window, cx, move |_, cx| {
             let _ = this.update(cx, |this, cx| {
                 this.menu = None;
                 cx.notify();

@@ -74,7 +74,18 @@ struct Leases(std::collections::HashMap<String, Value>);
 impl Leases {
     async fn settle(&mut self, worker: &mut Worker, db: &PgPool) {
         wait_for(db, "select not exists (select 1 from runs where workstream_id = 'ws_chat' and status = 'queued')").await;
+        while let Some(run) = self.running(db).await {
+            self.keep(worker);
+            if self.0.contains_key(&run) {
+                break;
+            }
+            worker.until(Some("lease")).await;
+        }
         worker.listen(SETTLE * 2).await;
+        self.keep(worker);
+    }
+
+    fn keep(&mut self, worker: &Worker) {
         for frame in worker.received.iter().filter(|frame| frame["type"] == "lease") {
             self.0.insert(frame["runId"].as_str().unwrap().to_string(), frame.clone());
         }
@@ -94,7 +105,13 @@ impl Leases {
     async fn complete(&mut self, worker: &mut Worker, db: &PgPool, run: &str, status: &str) {
         let lease = self.0.get(run).unwrap_or_else(|| panic!("no lease for {run}")).clone();
         worker.send(with(&fence(&lease), json!({ "type": "complete", "status": status, "summary": format!("{status} by the worker") }))).await;
-        wait_for(db, &format!("select status in ('completed','failed','cancelled') from runs where id = '{run}'")).await;
+        wait_for(db, &format!("select exists (select 1 from events where run_id = '{run}' and actor_id = 'worker' and type = 'run.{status}')")).await;
+        wait_for(
+            db,
+            "select exists (select 1 from runs where workstream_id = 'ws_chat' and status in ('queued','leased','running'))
+                 or not exists (select 1 from chat_pending_messages where chat_id = 'ws_chat' and status in ('pending','delivering'))",
+        )
+        .await;
         self.settle(worker, db).await;
     }
 }

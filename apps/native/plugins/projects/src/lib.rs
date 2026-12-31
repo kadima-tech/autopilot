@@ -44,7 +44,7 @@ use environments::EnvironmentDialog;
 use autopilot_chat::WidgetRegistry;
 use autopilot_ui::markdown::LinkHandler;
 use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Focusable, FocusHandle,
     MouseButton, MouseDownEvent, ScrollHandle, Subscription, Window,
 };
 use new_task::{NewTaskDialog, NewTaskEvent};
@@ -452,7 +452,8 @@ impl ProjectsScreen {
 
     fn show_new_task(&mut self, project: String, window: &mut Window, cx: &mut Context<Self>) {
         let (client, projects) = (self.client.clone(), self.projects.clone());
-        let dialog = cx.new(|cx| NewTaskDialog::new(client, projects, Some(project), window, cx));
+        let dialog = cx.new(|cx| NewTaskDialog::new(client, projects, Some(project), cx));
+        window.focus(&dialog.focus_handle(cx));
         let subscription = cx.subscribe(&dialog, |this, _, event: &NewTaskEvent, cx| match event {
             NewTaskEvent::Close => {
                 this.new_task = None;

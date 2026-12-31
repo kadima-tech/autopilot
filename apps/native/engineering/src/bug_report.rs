@@ -11,16 +11,13 @@ use gpui::{
 };
 use std::sync::Arc;
 
-actions!(bug_report, [CloseBugReport, FileBugReport]);
+actions!(bug_report, [FileBugReport]);
 
 const CONTEXT: &str = "BugReport";
 pub const ICON: &str = "icons/bug.svg";
 
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![
-        KeyBinding::new("escape", CloseBugReport, Some(CONTEXT)),
-        KeyBinding::new("cmd-enter", FileBugReport, Some(CONTEXT)),
-    ]
+    vec![KeyBinding::new("cmd-enter", FileBugReport, Some(CONTEXT))]
 }
 
 pub fn trigger(preparing: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
@@ -267,10 +264,6 @@ impl BugReporter {
         );
     }
 
-    fn on_close(&mut self, _: &CloseBugReport, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(window, cx);
-    }
-
     fn on_file(&mut self, _: &FileBugReport, window: &mut Window, cx: &mut Context<Self>) {
         self.submit(window, cx);
     }
@@ -503,7 +496,6 @@ impl Render for BugReporter {
         }
         div()
             .key_context(CONTEXT)
-            .on_action(cx.listener(Self::on_close))
             .on_action(cx.listener(Self::on_file))
             .child(dialog)
             .into_any_element()

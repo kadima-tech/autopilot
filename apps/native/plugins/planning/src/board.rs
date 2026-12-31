@@ -23,10 +23,11 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{tooltip, Banner, Button, EmptyNote, InputEvent, KeyedList, TextInput};
 use column::board_columns;
 use discovery::DiscoveryForm;
-use new_task::{NewTaskDialog, NewTaskEvent};
+use autopilot_ui::layer::{self, FocusBelow};
+use new_task::{NewTaskDialog, NewTaskEvent, NEW_TASK_DIALOG};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, KeyDownEvent, SharedString, Subscription,
-    Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, Focusable, KeyDownEvent, SharedString,
+    Subscription, Window,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -93,6 +94,7 @@ pub struct BoardState {
     follow_up_error: Option<String>,
     follow_ups_sent: Vec<(String, String, FollowUpKind)>,
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
+    below_new_task: FocusBelow,
     lists: RefCell<HashMap<&'static str, KeyedList>>,
 }
 
@@ -180,6 +182,7 @@ impl BoardState {
             follow_up_error: None,
             follow_ups_sent: Vec::new(),
             new_task: None,
+            below_new_task: FocusBelow::default(),
             lists: RefCell::default(),
         }
     }
@@ -297,13 +300,19 @@ impl PlanningScreen {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if self.board.new_task.is_some() {
+        if let Some((dialog, _)) = &self.board.new_task {
+            if layer::raise(NEW_TASK_DIALOG, window, cx) {
+                let title = dialog.focus_handle(cx);
+                self.board.below_new_task.take(&title, window, cx);
+            }
             return;
         }
         let client = self.client.clone();
-        let dialog = cx.new(|cx| NewTaskDialog::new(client, project, column, window, cx));
-        let subscription = cx.subscribe(&dialog, |this, _, event: &NewTaskEvent, cx| {
+        let dialog = cx.new(|cx| NewTaskDialog::new(client, project, column, cx));
+        self.board.below_new_task.take(&dialog.focus_handle(cx), window, cx);
+        let subscription = cx.subscribe_in(&dialog, window, |this, _, event: &NewTaskEvent, window, cx| {
             this.board.new_task = None;
+            this.board.below_new_task.give_back(NEW_TASK_DIALOG, None, window, cx);
             if let NewTaskEvent::Created { tasks } = event {
                 if tasks.is_empty() {
                     this.load_tasks(cx);

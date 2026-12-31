@@ -5,17 +5,11 @@ use autopilot_shared::present::{now_seconds, relative_time};
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{hint_text, Banner, Button, Dialog};
 use gpui::{
-    actions, div, prelude::*, px, AnyElement, ClickEvent, Context, FocusHandle, KeyBinding, Window,
+    actions, div, prelude::*, px, AnyElement, ClickEvent, Context, FocusHandle, Window,
 };
 use std::process::{Command, Stdio};
 
-actions!(updates, [CheckForUpdates, CloseUpdates]);
-
-const CONTEXT: &str = "Updates";
-
-pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("escape", CloseUpdates, Some(CONTEXT))]
-}
+actions!(updates, [CheckForUpdates]);
 
 pub fn current() -> BuildInfo {
     BuildInfo::from_env(
@@ -199,10 +193,6 @@ impl Updater {
         cx.notify();
     }
 
-    fn on_close(&mut self, _: &CloseUpdates, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(window, cx);
-    }
-
     fn render_available(
         &self,
         release: &Release,
@@ -332,9 +322,7 @@ impl Render for Updater {
             }
         }
         div()
-            .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::on_close))
             .child(dialog)
             .into_any_element()
     }

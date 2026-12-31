@@ -9,6 +9,8 @@ pub mod switcher;
 mod requests;
 mod task_links;
 mod terminal;
+#[cfg(test)]
+mod test_window;
 mod tree;
 mod views;
 mod voice;
@@ -463,6 +465,6 @@ impl Render for AppWindow {
             .child(self.capture.clone())
             .child(self.bug_report.clone())
             .child(self.updates.clone())
-            .children(self.render_close_guard(window, cx))
+            .children(self.render_close_guard(cx))
     }
 }

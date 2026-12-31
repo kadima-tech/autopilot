@@ -1,8 +1,9 @@
 use crate::badge::Keycap;
 use crate::events::SelectHandler;
+use crate::layer::{closes_on_escape, over_window};
 use crate::theme::{color, text, theme, translucent};
 use gpui::{
-    anchored, div, point, prelude::*, px, AnyElement, App, ElementId, FontWeight, MouseButton,
+    div, prelude::*, px, AnyElement, App, ElementId, FontWeight, MouseButton,
     SharedString, Window,
 };
 use std::rc::Rc;
@@ -118,7 +119,13 @@ impl Palette {
 }
 
 impl RenderOnce for Palette {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let on_escape = self.on_dismiss.clone();
+        let layer = closes_on_escape(self.id.clone(), window, cx, move |window, cx| {
+            if let Some(dismiss) = &on_escape {
+                dismiss(window, cx);
+            }
+        });
         let theme = theme();
         let base = theme.base;
         let viewport = window.viewport_size();
@@ -211,22 +218,18 @@ impl RenderOnce for Palette {
                     .flex_col()
                     .children(rows),
             );
-        let dismiss = self.on_dismiss;
-        anchored().position(point(px(0.), px(0.))).child(
-            div()
-                .id(self.id)
-                .occlude()
-                .w(viewport.width)
-                .h(viewport.height)
-                .bg(translucent(theme.backdrop))
-                .flex()
-                .justify_center()
-                .items_start()
-                .pt(viewport.height * 0.1)
-                .when_some(dismiss, |el, handler| {
-                    el.on_mouse_down(MouseButton::Left, move |_, window, cx| handler(window, cx))
-                })
-                .child(modal),
-        )
+        let backdrop = div()
+            .id(self.id)
+            .bg(translucent(theme.backdrop))
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(viewport.height * 0.1)
+            .when_some(self.on_dismiss, |el, handler| {
+                el.on_mouse_down(MouseButton::Left, move |_, window, cx| handler(window, cx))
+            })
+            .child(crate::web_preview::cover())
+            .child(modal);
+        over_window(layer, backdrop, window)
     }
 }
